@@ -81,3 +81,9 @@
 +            self.gui2.reset()
          self.request_ends = []
          self.meta.pop("compaction_usage", None)
+@@ -1782,3 +1791,5 @@
+         resumed = self.load_state()
++        if self.gui2 is not None:
++            self.gui2.reset()
+         self.state_loaded = True
+         self.load_config()
