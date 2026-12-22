@@ -31,6 +31,26 @@ func (r Runner) Design(release, effort string) (sessions.Outcome, error) {
 	return sessions.Outcome{}, work.ErrStale
 }
 
+// A return comes from the manager's comparison, not caller-written prose.
+func (r Runner) Revise(s *work.Store, decision, effort string) (sessions.Outcome, error) {
+	c, err := s.DesignReturnTarget(decision)
+	if err != nil {
+		return sessions.Outcome{}, err
+	}
+	return r.runRole(c.Job, designerRole(), effort, &c.Session, func(*work.Store, string) (roleInput, error) {
+		if err := quietRole(c.Session, c.Previous, r.Project.Workspace); err != nil {
+			return roleInput{}, err
+		}
+		data, err := json.Marshal(struct {
+			Return     work.DesignReturn
+			Comparison work.Comparison
+		}{c.Return, c.Comparison})
+		return roleInput{text: string(data)}, err
+	}, func(s *work.Store, evidence string) (work.Reservation, error) {
+		return s.StartDesignReturn(c, evidence)
+	})
+}
+
 func (r Runner) Plan(s *work.Store, release, effort string) (sessions.Outcome, error) {
 	inv, err := work.Inspect(r.Project)
 	if err != nil {

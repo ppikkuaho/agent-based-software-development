@@ -64,23 +64,21 @@ func turnTarget(q queryer, job, request string) (TurnTarget, error) {
 	return t, err
 }
 
-func (s *Store) reserveTurn(t TurnTarget, evidence string, lookup func(queryer, string) (TurnTarget, error)) (Reservation, error) {
+func (t TurnTarget) reserve(tx *sql.Tx, evidence string) error {
 	if !filepath.IsAbs(evidence) {
-		return Reservation{}, ErrAttempt
+		return ErrAttempt
 	}
-	err := s.change(func(tx *sql.Tx) error {
-		current, err := lookup(tx, t.Request)
-		if err != nil {
-			return err
-		}
-		if current != t {
-			return ErrStale
-		}
-		_, err = tx.Exec(`INSERT INTO role_turns(evidence,launch,request,reserved) VALUES(?,?,?,?)`, evidence, t.Launch, t.Request, now())
-		return err
-	})
+	current, err := turnTarget(tx, t.Job, t.Request)
 	if err != nil {
-		return Reservation{}, err
+		return err
 	}
-	return Reservation{job: t.Job, evidence: evidence, resume: t.Session}, nil
+	if current != t {
+		return ErrStale
+	}
+	_, err = tx.Exec(`INSERT INTO role_turns(evidence,launch,request,reserved) VALUES(?,?,?,?)`, evidence, t.Launch, t.Request, now())
+	return err
+}
+
+func (t TurnTarget) reservation(evidence string) Reservation {
+	return Reservation{job: t.Job, evidence: evidence, resume: t.Session}
 }

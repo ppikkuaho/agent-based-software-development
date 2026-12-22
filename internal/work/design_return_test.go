@@ -20,12 +20,17 @@ func TestDesignReturnKeepsOriginalAuthority(t *testing.T) {
 	returned, err := s.ReviewPlanning(manager, cmp)
 	must(err)
 	link := work.DesignReturn{Review: d.Review, Output: original.Output, Decision: returned.Ref}
+	prior, err := s.DesignReturnTarget(returned.Ref)
+	must(err)
 	withdraw := cmp
 	withdraw.Previous, withdraw.Decision, withdraw.Reason = returned.Ref, "release", "original example covers this case"
 	released, err := s.ReviewPlanning(manager, withdraw)
 	must(err)
 	if err = s.TakeDesignReturn(designer, link); !errors.Is(err, work.ErrStale) {
 		t.Fatal("claimed withdrawn return", err)
+	}
+	if _, err = s.StartDesignReturn(prior, t.TempDir()); !errors.Is(err, work.ErrStale) {
+		t.Fatal("started withdrawn return", err)
 	}
 	cmp.Previous = released.Ref
 	returned, err = s.ReviewPlanning(manager, cmp)
@@ -44,7 +49,22 @@ func TestDesignReturnKeepsOriginalAuthority(t *testing.T) {
 		t.Fatal(err)
 	}
 	must(s.Pause(manager, false))
-	must(s.TakeDesignReturn(designer, link))
+	turn, err := s.DesignReturnTarget(returned.Ref)
+	must(err)
+	if turn.Session != designer || turn.Request != link.Decision {
+		t.Fatal(turn)
+	}
+	start, err := s.StartDesignReturn(turn, t.TempDir())
+	must(err)
+	must(s.NotStarted(start, "exec failed"))
+	cleared, err := work.Inspect(p)
+	must(err)
+	if cleared.Architecture.Active != nil || len(cleared.DesignRevisions) != 0 || len(cleared.HeldPlanning) != 1 || cleared.HeldPlanning[0].Output != original.Output {
+		t.Fatal(cleared)
+	}
+	start, err = s.StartDesignReturn(turn, t.TempDir())
+	must(err)
+	must(s.AttachInitial(start, designer))
 	retry, err := work.Open(p)
 	must(err)
 	defer retry.Close()

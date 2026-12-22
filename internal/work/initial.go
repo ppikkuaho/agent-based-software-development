@@ -35,6 +35,7 @@ CREATE UNIQUE INDEX IF NOT EXISTS one_initial_launch ON initial_launches(job) WH
 type Reservation struct {
 	job, evidence string
 	design        *DesignStart
+	returned      *DesignReturn
 	resume        project.Session
 }
 
@@ -116,6 +117,9 @@ func (s *Store) NotStarted(r Reservation, reason string) error {
 			return err
 		} else if n != 1 {
 			return ErrAttempt
+		}
+		if r.returned != nil {
+			return undoDesignReturn(tx, *r.returned)
 		}
 		if r.job == Planner {
 			_, err = tx.Exec(`DELETE FROM planner_assignments WHERE evidence=?`, r.evidence)

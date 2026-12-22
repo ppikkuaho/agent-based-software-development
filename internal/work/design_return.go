@@ -41,9 +41,74 @@ func priorDesign(q queryer, review, output string) (DesignReceipt, error) {
 	return receipt, err
 }
 
+// A returned design is an assignment to its original designer. Pass the
+// manager's actual comparison, not a reconstruction of its reason.
+type DesignReturnCall struct {
+	TurnTarget
+	Return     DesignReturn
+	Comparison Comparison
+}
+
+func (s *Store) DesignReturnTarget(decision string) (DesignReturnCall, error) {
+	var c DesignReturnCall
+	ref := DesignReturn{Decision: decision}
+	err := s.db.QueryRow(`SELECT source,output FROM planning_reviews WHERE ref=? AND decision='return'`, decision).Scan(&ref.Review, &ref.Output)
+	if errors.Is(err, sql.ErrNoRows) {
+		return c, ErrStale
+	}
+	if err != nil {
+		return c, err
+	}
+	c.Return = ref
+	c.TurnTarget, err = turnTarget(s.db, DesignJob(ref.Review), decision)
+	if err != nil {
+		return c, err
+	}
+	raw, err := s.project.Revision(decision)
+	if err != nil {
+		return c, err
+	}
+	err = json.Unmarshal([]byte(raw), &c.Comparison)
+	return c, err
+}
+
+func (s *Store) StartDesignReturn(c DesignReturnCall, evidence string) (Reservation, error) {
+	if c.Job != DesignJob(c.Return.Review) || c.Request != c.Return.Decision {
+		return Reservation{}, ErrStale
+	}
+	err := s.claimDesignReturn(c.Session, c.Return, func(tx *sql.Tx) error { return c.reserve(tx, evidence) })
+	if err != nil {
+		return Reservation{}, err
+	}
+	r := c.reservation(evidence)
+	r.returned = &c.Return
+	return r, nil
+}
+
+// A synchronous exec failure never transferred the assignment. Restore the
+// previous held handoff, retaining the non-start in role_turns.
+func undoDesignReturn(tx *sql.Tx, ref DesignReturn) error {
+	res, err := tx.Exec(`UPDATE design_starts SET finished=(SELECT prior FROM design_returns WHERE decision=?)
+ WHERE review=? AND finished IS NULL AND EXISTS (SELECT 1 FROM design_returns WHERE decision=? AND review=? AND output=? AND replacement IS NULL)`, ref.Decision, ref.Review, ref.Decision, ref.Review, ref.Output)
+	if err != nil {
+		return err
+	}
+	if n, err := res.RowsAffected(); err != nil {
+		return err
+	} else if n != 1 {
+		return ErrAttempt
+	}
+	_, err = tx.Exec(`DELETE FROM design_returns WHERE decision=?`, ref.Decision)
+	return err
+}
+
 // TakeDesignReturn is for the original session. It neither launches nor
 // wakes one. Preserve the earlier receipt before charging the slot again.
 func (s *Store) TakeDesignReturn(actor project.Session, ref DesignReturn) error {
+	return s.claimDesignReturn(actor, ref, nil)
+}
+
+func (s *Store) claimDesignReturn(actor project.Session, ref DesignReturn, reserve func(*sql.Tx) error) error {
 	if !completeRefs(ref.Review, ref.Output, ref.Decision) {
 		return ErrAttempt
 	}
@@ -93,6 +158,9 @@ func (s *Store) TakeDesignReturn(actor project.Session, ref DesignReturn) error 
 			return err
 		}
 		if receipt.Output == "" {
+			if reserve != nil {
+				return ErrReserved
+			}
 			// Only acknowledge the same, still-current open return. A different
 			// return, first start or superseded release cannot inherit this claim.
 			var open bool
@@ -123,6 +191,11 @@ func (s *Store) TakeDesignReturn(actor project.Session, ref DesignReturn) error 
 		}
 		if active != nil {
 			return ErrDesignerBusy
+		}
+		if reserve != nil {
+			if err = reserve(tx); err != nil {
+				return err
+			}
 		}
 		_, err = tx.Exec(`INSERT INTO design_returns(decision,review,output,prior,started)
    SELECT ?,review,?,finished,? FROM design_starts WHERE review=? AND finished IS NOT NULL`, ref.Decision, ref.Output, now(), ref.Review)

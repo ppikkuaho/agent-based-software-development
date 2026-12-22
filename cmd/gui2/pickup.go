@@ -13,6 +13,7 @@ import (
 
 const pickupUsage = `gui2 pickup ACTION WORKSPACE [--detach] (manager or coordinator, JSON on stdin)
   design    Release (architecture review Ref), Effort
+  revise    Decision (manager return reference), Effort; claims for the original designer
   plan      Release (planning review Ref), Effort; uses the project's original planner
   detail    Key, Plan, Amount, Reason, Effort; request further detail from that planner
   deliver   Ticket, Effort; current planned order or direct correction, through checked integration
@@ -90,12 +91,16 @@ func pickup(args []string) error {
 			return err
 		}
 		result, err = r.Review(req.Job, req.Effort, q.FetchPublished)
-	case "recheck":
+	case "recheck", "revise":
 		var req struct{ Decision, Effort string }
 		if err = dispatchInput(mode, &req); err != nil {
 			return err
 		}
-		result, err = r.Recheck(s, req.Decision, req.Effort, q.FetchPublished)
+		if args[0] == "revise" {
+			result, err = r.Revise(s, req.Decision, req.Effort)
+		} else {
+			result, err = r.Recheck(s, req.Decision, req.Effort, q.FetchPublished)
+		}
 	case "deliver":
 		var req struct{ Ticket, Effort string }
 		if err = dispatchInput(mode, &req); err != nil {
