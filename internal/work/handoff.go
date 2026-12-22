@@ -21,11 +21,18 @@ var (
 // assisted handover. The caller supplies the actual locked session and the
 // decision reference, not a role name. No production job is started here.
 func (s *Store) AuthorizePrepared(manager project.Session, decision string, slots int) error {
-	if manager != s.project.Manager || decision == "" || slots < 0 {
+	if manager != s.project.Manager || strings.TrimSpace(decision) == "" || slots < 0 {
 		return ErrAuthority
 	}
 	return s.change(func(tx *sql.Tx) error {
-		_, err := tx.Exec(`INSERT INTO authority(singleton,manager_home,manager_id,decision,slots)
+		normal, err := entry(tx, manager)
+		if err != nil {
+			return err
+		}
+		if normal != nil && strings.TrimSpace(normal.AuthorizationRef) == strings.TrimSpace(decision) {
+			return ErrAuthority
+		}
+		_, err = tx.Exec(`INSERT INTO authority(singleton,manager_home,manager_id,decision,slots)
 		 VALUES(1,?,?,?,?) ON CONFLICT(singleton) DO NOTHING`, manager.Home, manager.ID, decision, slots)
 		if err != nil {
 			return err

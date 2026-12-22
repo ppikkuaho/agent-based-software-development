@@ -23,6 +23,7 @@ type Outstanding struct {
 }
 
 type Inventory struct {
+	Entry              *Entry `json:",omitempty"` // Separate from prepared-delivery authority below.
 	Authorized, Paused bool
 	Slots              *int
 	Attempts           []Outstanding
@@ -52,6 +53,16 @@ func Inspect(p project.Project) (Inventory, error) {
 		return inv, err
 	}
 	defer tx.Rollback()
+	var hasEntry bool
+	if err = tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='production_entry')`).Scan(&hasEntry); err != nil {
+		return inv, err
+	}
+	if hasEntry {
+		inv.Entry, err = entry(tx, p.Manager)
+		if err != nil {
+			return inv, err
+		}
+	}
 	err = tx.QueryRow(`SELECT paused,slots FROM authority`).Scan(&inv.Paused, &inv.Slots)
 	if errors.Is(err, sql.ErrNoRows) {
 		return inv, nil

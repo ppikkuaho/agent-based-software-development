@@ -28,6 +28,7 @@ type Recovery struct {
 }
 
 type Inspection struct {
+	Entry              *work.Entry `json:",omitempty"`
 	Authorized, Paused bool
 	Slots              *int
 	Attempts           []Recovery
@@ -38,7 +39,7 @@ func Inspect(p project.Project) (Inspection, error) {
 	if err != nil {
 		return Inspection{}, err
 	}
-	out := Inspection{Authorized: inv.Authorized, Paused: inv.Paused, Slots: inv.Slots}
+	out := Inspection{Entry: inv.Entry, Authorized: inv.Authorized, Paused: inv.Paused, Slots: inv.Slots}
 	if len(inv.Attempts) == 0 {
 		return out, nil
 	}
