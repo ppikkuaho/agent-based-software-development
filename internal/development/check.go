@@ -181,11 +181,34 @@ func (r request) archives() string {
 
 func (r request) checkArgs() []string {
 	script := checkScript
-	if r.JobInputs {
+	if len(r.ToolNames) == 2 {
+		// Pass names as arguments, never interpolate paths into a shell script.
+		script = `mv -- "$OFFLOAD_INPUTS/$4" go.tar.gz
+mv -- "$OFFLOAD_INPUTS/$5" modules.tar.gz
+mv -- "$OFFLOAD_INPUTS/source.tar" .
+` + script
+	} else if r.JobInputs {
 		script = `mv -- "$OFFLOAD_INPUTS"/{go.tar.gz,modules.tar.gz,source.tar} .
 ` + script
 	}
-	return []string{"bash", "-ec", script, "check", r.Format, r.Tree, strconv.FormatInt(r.Storage.ScratchMiB, 10)}
+	return append([]string{"bash", "-ec", script, "check", r.Format, r.Tree, strconv.FormatInt(r.Storage.ScratchMiB, 10)}, r.ToolNames...)
+}
+
+// Offload copies external inputs under their own basenames. Ordinary files
+// need no extra local copy. Preserve the staged path for name collisions
+// and links: the worker must receive archive bytes, not a local symlink.
+func (c GoCheck) directNames() []string {
+	sdk, modules := filepath.Base(c.SDK), filepath.Base(c.Modules)
+	if sdk == modules || sdk == "source.tar" || modules == "source.tar" {
+		return nil
+	}
+	for _, path := range []string{c.SDK, c.Modules} {
+		info, err := os.Lstat(path)
+		if err != nil || !info.Mode().IsRegular() || !filepath.IsAbs(path) {
+			return nil
+		}
+	}
+	return []string{sdk, modules}
 }
 
 func (c GoCheck) run(w Workspace, dir string, r *Result, key string) (err error) {
@@ -201,7 +224,7 @@ func (c GoCheck) run(w Workspace, dir string, r *Result, key string) (err error)
 	if err != nil {
 		return err
 	}
-	req := request{Stage: stage, Format: format, JobInputs: true}
+	req := request{Stage: stage, Format: format, JobInputs: true, ToolNames: c.directNames()}
 	archives := req.archives()
 	if err = os.Mkdir(archives, 0700); err != nil {
 		return errors.Join(err, os.Remove(stage))
@@ -221,7 +244,11 @@ func (c GoCheck) run(w Workspace, dir string, r *Result, key string) (err error)
 		}
 	}()
 	var storage Storage
-	if err = storage.preflight(w.Root, r.Revision, dir, inputs); err != nil {
+	copies := inputs
+	if req.ToolNames != nil {
+		copies = nil
+	}
+	if err = storage.preflight(w.Root, r.Revision, dir, copies); err != nil {
 		return err
 	}
 	r.Storage = &storage
@@ -234,10 +261,13 @@ func (c GoCheck) run(w Workspace, dir string, r *Result, key string) (err error)
 	}
 	for _, name := range checkArchives {
 		path := filepath.Join(archives, name)
-		if src, ok := inputs[name]; ok {
+		if src, ok := inputs[name]; ok && req.ToolNames != nil {
+			path = src
+		} else if ok {
 			if err = copyInput(src, path); err != nil {
 				return err
 			}
+			inputs[name] = path
 		}
 		sum, e := digest(path)
 		if e != nil {
@@ -261,9 +291,7 @@ func (c GoCheck) run(w Workspace, dir string, r *Result, key string) (err error)
 	r.Log = log.Name()
 	req.Result = *r
 	args := []string{"--project", "gui2", "--class", "verification", "-n", "gui2-check", "--disk", strconv.FormatInt(storage.ScratchMiB, 10)}
-	for _, name := range checkArchives {
-		args = append(args, "-i", filepath.Join(archives, name))
-	}
+	args = append(args, "-i", inputs["go.tar.gz"], "-i", inputs["modules.tar.gz"], "-i", archive)
 	args = append(args, "--")
 	cmd := exec.Command("offload", append(args, req.checkArgs()...)...)
 	cmd.Dir = stage

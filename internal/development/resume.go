@@ -22,7 +22,8 @@ var errUncollected = errors.New("pool delivery unresolved; repeat dev check to i
 type request struct {
 	Result
 	Stage, Format string
-	JobInputs     bool `json:",omitempty"`
+	ToolNames     []string `json:",omitempty"`
+	JobInputs     bool     `json:",omitempty"`
 }
 
 func lockCheck(path string) (*os.File, error) {
@@ -129,7 +130,7 @@ func (r *request) reconnect() error {
 	if err = json.Unmarshal(data, &m); err != nil {
 		return err
 	}
-	if m.ID != id || m.Repo != r.Stage || r.Storage == nil ||
+	if m.ID != id || m.Repo != r.Stage || r.Storage == nil || (len(r.ToolNames) != 0 && (len(r.ToolNames) != 2 || !r.JobInputs)) ||
 		!slices.Equal(m.Argv, r.checkArgs()) {
 		return errors.New("different pool operation")
 	}

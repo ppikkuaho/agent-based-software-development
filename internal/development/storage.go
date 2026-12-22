@@ -122,8 +122,7 @@ func (s *Storage) request(stage string, inputs map[string]string) error {
 	}
 	scratch := buildBytes + 2*source.Size()
 	s.StageBytes = source.Size()
-	for name := range inputs {
-		path := filepath.Join(stage, name)
+	for name, path := range inputs {
 		info, err := os.Stat(path)
 		if err != nil {
 			return err
