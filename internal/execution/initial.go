@@ -96,8 +96,10 @@ func (r Runner) startDesign(revision, id, review string, role sessions.Role, eff
 // coordinator. Integration supplies the exact accepted mainline object.
 func (r Runner) startReview(job work.ReviewJob, role sessions.Role, effort string, fetchPublished func(checkout, version string) error) (sessions.Outcome, error) {
 	var checkout development.Workspace
+	var call work.ReviewCall
 	return r.runRole(job.Job, role, effort, nil, func(s *work.Store, evidence string) (roleInput, error) {
-		in, err := s.ReviewInput(job)
+		var err error
+		call, err = s.PrepareReview(job)
 		if err != nil {
 			return roleInput{}, err
 		}
@@ -108,7 +110,7 @@ func (r Runner) startReview(job work.ReviewJob, role sessions.Role, effort strin
 		if err != nil {
 			return roleInput{}, err
 		}
-		data, err := json.Marshal(in)
+		data, err := json.Marshal(call.Input())
 		return roleInput{text: string(data), directory: checkout.Root}, err
 	}, func(s *work.Store, evidence string) (work.Reservation, error) {
 		head, err := checkout.Pin()
@@ -118,7 +120,7 @@ func (r Runner) startReview(job work.ReviewJob, role sessions.Role, effort strin
 		if head != job.IntegratedVersion {
 			return work.Reservation{}, work.ErrStale
 		}
-		return s.TakeReview(job, evidence)
+		return s.TakeReview(call, evidence)
 	})
 }
 

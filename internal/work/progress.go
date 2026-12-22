@@ -125,14 +125,10 @@ func Stage(p project.Project, stage, revision string) (StageEvidence, error) {
 	if tables["landings"] {
 		fields, join = "l.observation,l.cause", "LEFT JOIN landings l USING(ticket,attempt)"
 	}
-	where := "t.stage=? AND t.revision=?"
-	if normal {
-		where = `EXISTS(SELECT 1 FROM normal_coverage c WHERE c.ticket=t.ticket AND c.stage=? AND c.revision=?)`
-	}
 	rows, err := tx.Query(`SELECT t.ticket,t.details,t.completed,a.attempt,a.started,x.session,`+fields+`
 	 FROM tickets t LEFT JOIN attempts a USING(ticket)
 	 LEFT JOIN targets x USING(ticket,attempt) `+join+`
-	 WHERE `+where+` ORDER BY t.ticket,a.attempt`, stage, revision)
+	 WHERE `+stageTickets(normal)+` ORDER BY t.ticket,a.attempt`, stage, revision)
 	if err != nil {
 		return view, err
 	}

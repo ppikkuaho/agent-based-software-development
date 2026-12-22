@@ -108,10 +108,15 @@ type ReviewInput struct {
 	Architecture            string `json:",omitempty"`
 }
 
+// Like a proposal call, the runner receives the verified input and the
+// reservation uses the same job, not a reconstruction of its materials.
+type ReviewCall struct{ input ReviewInput }
+
+func (c ReviewCall) Input() ReviewInput { return c.input }
+
 // Give reviewers original material before any implementation account. The
 // stage query supplies ticket, report and publication evidence separately.
-func (s *Store) ReviewInput(job ReviewJob) (ReviewInput, error) {
-	var in ReviewInput
+func (s *Store) PrepareReview(job ReviewJob) (ReviewCall, error) {
 	if err := s.change(func(tx *sql.Tx) error {
 		if err := checkReviewJob(tx, job); err != nil {
 			return err
@@ -128,46 +133,44 @@ func (s *Store) ReviewInput(job ReviewJob) (ReviewInput, error) {
 		}
 		return nil
 	}); err != nil {
-		return in, err
+		return ReviewCall{}, err
 	}
 	v, err := Stage(s.project, job.Stage, job.Revision)
 	if err != nil {
-		return in, err
+		return ReviewCall{}, err
 	}
 	raw, err := s.project.Revision(job.Revision)
 	if err != nil {
-		return in, err
+		return ReviewCall{}, err
 	}
 	var d FunctionalDesign
 	if err = json.Unmarshal([]byte(raw), &d); err != nil {
-		return in, err
+		return ReviewCall{}, err
 	}
-	in = ReviewInput{ReviewJob: job, Criteria: v.Acceptance.Criteria, Design: d.Design, Trace: d.Trace}
+	in := ReviewInput{ReviewJob: job, Criteria: v.Acceptance.Criteria, Design: d.Design, Trace: d.Trace}
 	for _, ticket := range v.Tickets {
 		in.Tickets = append(in.Tickets, ticket.Order.Ticket)
 		if job.Kind == CodeReview && in.Architecture == "" {
 			stage, _, err := stageObligations(ticket.Order, job.StageRef)
 			if err != nil {
-				return ReviewInput{}, err
+				return ReviewCall{}, err
 			}
 			manifest, err := s.project.Revision(stage.Architecture)
 			if err != nil {
-				return ReviewInput{}, err
+				return ReviewCall{}, err
 			}
 			var draft ArchitectureDraft
 			if err = json.Unmarshal([]byte(manifest), &draft); err != nil {
-				return ReviewInput{}, err
+				return ReviewCall{}, err
 			}
 			in.Architecture = draft.Architecture
 		}
 	}
-	return in, nil
+	return ReviewCall{in}, nil
 }
 
-func (s *Store) TakeReview(job ReviewJob, evidence string) (Reservation, error) {
-	if _, err := s.ReviewInput(job); err != nil {
-		return Reservation{}, err
-	}
+func (s *Store) TakeReview(call ReviewCall, evidence string) (Reservation, error) {
+	job := call.input.ReviewJob
 	return s.reserveLaunch(job.Job, evidence, func(tx *sql.Tx) error { return checkReviewJob(tx, job) })
 }
 

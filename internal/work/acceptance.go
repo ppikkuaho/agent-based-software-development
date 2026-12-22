@@ -100,12 +100,17 @@ func (s *Store) AcceptPrepared(manager project.Session, a Assessment, covered Co
 	})
 }
 
-func checkPublications(tx *sql.Tx, ref StageRef, covered map[string]string, normal bool) error {
-	where := "t.stage=? AND t.revision=?"
+// The stage view and the transactional publication check must select
+// the same tickets, including coverage shared across designs.
+func stageTickets(normal bool) string {
 	if normal {
-		where = `EXISTS(SELECT 1 FROM normal_coverage c WHERE c.ticket=t.ticket AND c.stage=? AND c.revision=?)`
+		return `EXISTS(SELECT 1 FROM normal_coverage c WHERE c.ticket=t.ticket AND c.stage=? AND c.revision=?)`
 	}
-	rows, err := tx.Query(`SELECT ticket,completed,(SELECT max(attempt) FROM attempts a WHERE a.ticket=t.ticket) FROM tickets t WHERE `+where, ref.Stage, ref.Revision)
+	return "t.stage=? AND t.revision=?"
+}
+
+func checkPublications(tx *sql.Tx, ref StageRef, covered map[string]string, normal bool) error {
+	rows, err := tx.Query(`SELECT ticket,completed,(SELECT max(attempt) FROM attempts a WHERE a.ticket=t.ticket) FROM tickets t WHERE `+stageTickets(normal), ref.Stage, ref.Revision)
 	if err != nil {
 		return err
 	}

@@ -274,15 +274,7 @@ func checkOrderReleases(tx *sql.Tx, actor project.Session, count int, inputs []P
 				return err
 			}
 		}
-		r, err := planningRelease(tx, req)
-		if err != nil {
-			return err
-		}
-		start, err := planningSource(tx, r)
-		if err != nil {
-			return err
-		}
-		if err = checkDesignRelease(tx, start); err != nil {
+		if err := checkCurrentPlanning(tx, req); err != nil {
 			return err
 		}
 	}

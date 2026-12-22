@@ -28,20 +28,9 @@ type Recovery struct {
 }
 
 type Inspection struct {
-	Reviews            []work.ReviewStatus      `json:",omitempty"`
-	ProductionSlots    *int                     `json:",omitempty"`
-	Details            []work.DetailReceipt     `json:",omitempty"`
-	PlannerAssignments []work.PlannerAssignment `json:",omitempty"`
-	DesignRevisions    []work.DesignRevision    `json:",omitempty"`
-	ReleasedPlanning   []work.PlanningHandoff   `json:",omitempty"`
-	HeldPlanning       []work.PlanningHandoff   `json:",omitempty"`
-	Proposals          []work.ProposalPair      `json:",omitempty"`
-	Architecture       *work.ArchitectureView   `json:",omitempty"`
-	Initial            []InitialRecovery        `json:",omitempty"`
-	Entry              *work.Entry              `json:",omitempty"`
-	Authorized, Paused bool
-	Slots              *int
-	Attempts           []Recovery
+	work.ProjectState
+	Initial  []InitialRecovery `json:",omitempty"`
+	Attempts []Recovery
 }
 
 func Inspect(p project.Project) (Inspection, error) {
@@ -49,7 +38,7 @@ func Inspect(p project.Project) (Inspection, error) {
 	if err != nil {
 		return Inspection{}, err
 	}
-	out := Inspection{Reviews: inv.Reviews, ProductionSlots: inv.ProductionSlots, Details: inv.Details, PlannerAssignments: inv.PlannerAssignments, DesignRevisions: inv.DesignRevisions, ReleasedPlanning: inv.ReleasedPlanning, HeldPlanning: inv.HeldPlanning, Proposals: inv.Proposals, Architecture: inv.Architecture, Entry: inv.Entry, Authorized: inv.Authorized, Paused: inv.Paused, Slots: inv.Slots}
+	out := Inspection{ProjectState: inv.ProjectState}
 	if len(inv.Attempts) == 0 && len(inv.Launches) == 0 {
 		return out, nil
 	}

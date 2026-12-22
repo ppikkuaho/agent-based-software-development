@@ -52,6 +52,20 @@ func planningRelease(q queryer, request PlanningRequest) (DesignReview, error) {
 	return *r, nil
 }
 
+// A current planning decision is necessary but not sufficient: its
+// functional source must still have the same released architecture basis.
+func checkCurrentPlanning(tx *sql.Tx, request PlanningRequest) error {
+	release, err := planningRelease(tx, request)
+	if err != nil {
+		return err
+	}
+	start, err := planningSource(tx, release)
+	if err != nil {
+		return err
+	}
+	return checkDesignRelease(tx, start)
+}
+
 func (s *Store) preparePlanning(request PlanningRequest) (PlannerInput, DesignStart, error) {
 	var input PlannerInput
 	r, err := planningRelease(s.db, request)

@@ -89,15 +89,7 @@ func (s *Store) sharedSources(p ImplementationPlan) (map[string]PlanningRequest,
 
 func recordSharing(tx *sql.Tx, revision string, links []SharedCoverage, sources map[string]PlanningRequest) error {
 	for _, request := range sources {
-		release, err := planningRelease(tx, request)
-		if err != nil {
-			return err
-		}
-		start, err := planningSource(tx, release)
-		if err != nil {
-			return err
-		}
-		if err = checkDesignRelease(tx, start); err != nil {
+		if err := checkCurrentPlanning(tx, request); err != nil {
 			return err
 		}
 	}

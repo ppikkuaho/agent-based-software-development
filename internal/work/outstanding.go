@@ -22,7 +22,9 @@ type Outstanding struct {
 	Observation *Observation `json:",omitempty"`
 }
 
-type Inventory struct {
+// ProjectState is shared by durable inspection and live recovery. Only
+// launches and ticket attempts need enrichment from the running processes.
+type ProjectState struct {
 	Reviews            []ReviewStatus      `json:",omitempty"`
 	ProductionSlots    *int                `json:",omitempty"`
 	Details            []DetailReceipt     `json:",omitempty"`
@@ -32,11 +34,15 @@ type Inventory struct {
 	HeldPlanning       []PlanningHandoff   `json:",omitempty"`
 	Proposals          []ProposalPair      `json:",omitempty"`
 	Architecture       *ArchitectureView   `json:",omitempty"`
-	Launches           []Launch            `json:",omitempty"`
 	Entry              *Entry              `json:",omitempty"` // Separate from prepared-delivery authority below.
 	Authorized, Paused bool
 	Slots              *int
-	Attempts           []Outstanding
+}
+
+type Inventory struct {
+	ProjectState
+	Launches []Launch `json:",omitempty"`
+	Attempts []Outstanding
 }
 
 // Inspect must also work before the first production operation. It never

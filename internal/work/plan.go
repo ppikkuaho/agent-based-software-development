@@ -197,15 +197,7 @@ func (s *Store) RecordPlan(actor project.Session, p ImplementationPlan) (PlanRec
 				return err
 			}
 			if expected != current {
-				release, err := planningRelease(tx, p.PlanningRequest)
-				if err != nil {
-					return err
-				}
-				source, err := planningSource(tx, release)
-				if err != nil {
-					return err
-				}
-				if err = checkDesignRelease(tx, source); err != nil {
+				if err := checkCurrentPlanning(tx, p.PlanningRequest); err != nil {
 					return err
 				}
 			}

@@ -34,27 +34,34 @@ func checkIndependentReviews(t *testing.T, p project.Project, s *work.Store, acc
 	}
 	pair := jobs()
 	qa, code := pair[work.FunctionalQA].ReviewJob, pair[work.CodeReview].ReviewJob
-	input, err := s.ReviewInput(qa)
+	qaCall, err := s.PrepareReview(qa)
+	input := qaCall.Input()
 	must(err)
 	if input.Criteria != accepted.Criteria || input.Architecture != "" || len(input.Tickets) != 2 || input.Trace != "map" {
 		t.Fatal(input)
 	}
-	input, err = s.ReviewInput(code)
+	codeCall, err := s.PrepareReview(code)
+	input = codeCall.Input()
 	must(err)
 	if input.Architecture != "read notes" {
 		t.Fatal(input)
 	}
 	stale := code
 	stale.IntegratedVersion = "unreviewed"
-	if _, err = s.TakeReview(stale, t.TempDir()); !errors.Is(err, work.ErrStale) {
+	if _, err = s.PrepareReview(stale); !errors.Is(err, work.ErrStale) {
 		t.Fatal(err)
 	}
-	a, err := s.TakeReview(qa, t.TempDir())
+	must(s.Pause(p.Manager, true))
+	if _, err = s.TakeReview(qaCall, t.TempDir()); !errors.Is(err, work.ErrPaused) {
+		t.Fatal("pause after preparation", err)
+	}
+	must(s.Pause(p.Manager, false))
+	a, err := s.TakeReview(qaCall, t.TempDir())
 	must(err)
-	if _, err = s.TakeReview(qa, t.TempDir()); !errors.Is(err, work.ErrReserved) {
+	if _, err = s.TakeReview(qaCall, t.TempDir()); !errors.Is(err, work.ErrReserved) {
 		t.Fatal(err)
 	}
-	b, err := s.TakeReview(code, t.TempDir())
+	b, err := s.TakeReview(codeCall, t.TempDir())
 	must(err)
 	qaActor := project.Session{Home: p.Manager.Home, ID: "qa"}
 	codeActor := project.Session{Home: p.Manager.Home, ID: "code"}
