@@ -116,6 +116,16 @@ func (q Queue) Enqueue(s *work.Store, a work.Attempt) (string, error) {
 	if err = q.preflight(r.Revision); err != nil {
 		return "", err
 	}
+	// A manager's shell can resolve a different interpreter than the train.
+	// Verify the submit client loads before reserving an external effect.
+	// Once reserved, even an apparent startup failure remains ambiguous.
+	client, err := exec.LookPath("landing")
+	if err != nil {
+		return "", err
+	}
+	if _, err = output(q.Checkout, client, "submit", "--help"); err != nil {
+		return "", fmt.Errorf("landing client unavailable before enqueue; check the shell PATH and reconcile the submission: %w", err)
+	}
 	l, first, err := s.BeginLanding(a)
 	if err != nil {
 		return "", err
@@ -128,7 +138,7 @@ func (q Queue) Enqueue(s *work.Store, a work.Attempt) (string, error) {
 		args = append(args, "--front")
 	}
 	args = append(args, l.Revision)
-	id, err := output(q.Checkout, "landing", args...)
+	id, err := output(q.Checkout, client, args...)
 	if err == nil && id != "" {
 		return id, nil
 	}
