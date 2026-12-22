@@ -50,25 +50,31 @@ func inspectInitial(dir, root string, l work.Launch) InitialRecovery {
 	return r
 }
 
-// The architect gets the exact retained assignment, not a second version
-// supplied by the dispatcher. The coordinator can consult the same records
-// independently, even if an architect start needs investigation.
+// The architect works from the retained brief. The coordinator works from
+// the project's charter and current work, not the architect's instructions.
 func (r Runner) startInitial(entry work.Entry, job string, role sessions.Role, effort string) (sessions.Outcome, error) {
 	return r.runRole(job, role, effort, nil, func(*work.Store, string) (roleInput, error) {
-		input := struct {
-			Job, AssignmentRevision string
-			Assignment              string `json:",omitempty"`
-			Records                 project.Records
-		}{Job: job, AssignmentRevision: entry.AssignmentRevision, Records: r.Project.Records}
-		if job == entry.ArchitectureJob {
-			text, err := r.Project.Revision(entry.AssignmentRevision)
+		if job == entry.CoordinatorJob {
+			pair, err := r.Project.ReadSteering()
 			if err != nil {
 				return roleInput{}, err
 			}
-			input.Assignment = text
+			data, err := json.Marshal(struct {
+				Job, ArchitectureAssignmentRevision string
+				CoordinatorAssignment               project.Steering
+				Records                             project.Records
+			}{job, entry.AssignmentRevision, pair, r.Project.Records})
+			return roleInput{text: string(data), delivery: true}, err
 		}
-		data, err := json.Marshal(input)
-		return roleInput{text: string(data), delivery: job == entry.CoordinatorJob}, err
+		text, err := r.Project.Revision(entry.AssignmentRevision)
+		if err != nil {
+			return roleInput{}, err
+		}
+		data, err := json.Marshal(struct {
+			Job, AssignmentRevision, Assignment string
+			Records                             project.Records
+		}{job, entry.AssignmentRevision, text, r.Project.Records})
+		return roleInput{text: string(data)}, err
 	}, func(s *work.Store, evidence string) (work.Reservation, error) {
 		return s.ReserveInitial(entry, job, evidence)
 	})
