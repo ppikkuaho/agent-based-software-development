@@ -15,7 +15,7 @@ from typing import Any
 from unittest.mock import patch
 
 from freehand import cli, hooks, session, ui
-from freehand.runtime import providers
+from freehand.runtime import compaction, providers
 from freehand.runtime.agent import Agent
 from freehand.runtime.gui2 import Manager
 
@@ -72,6 +72,72 @@ class ManagerContext(unittest.TestCase):
                 for request in requests[3:]:
                     self.assertEqual(request["instructions"].count("agreed edit\r\n"), 1)
                     self.assertEqual(request["instructions"].count("updated charter"), 1)
+
+    def test_exact_resume_and_compaction(self) -> None:
+        binary = str(Path(os.environ["GUI2_TEST_BIN"]).resolve(strict=True))
+        instruction = "offline manager"
+        seen: list[str] = []
+
+        def send(_: Any, url: str, headers: Any, body: dict[str, Any], read: Any) -> dict[str, Any]:
+            seen.append(body["instructions"])
+            return {"status": "completed", "output": [{
+                "type": "message", "role": "assistant", "content": [{"type": "output_text", "text": "ok"}],
+            }]}
+
+        with (tempfile.TemporaryDirectory() as home, patch.dict(os.environ, {
+                "HOME": home, "FREEHAND_HOME": str(Path(home) / "freehand")}),
+              patch.object(socket.socket, "connect", side_effect=AssertionError("offline only")),
+              patch.object(sys.stdin, "isatty", return_value=True), patch.object(cli, "ask_trust", return_value=False),
+              patch.object(session, "credentials_problem", return_value=None),
+              patch.object(ui.Interactive, "run", autospec=True, return_value=0) as run,
+              patch.object(Agent, "credentials", return_value=(None, "local")), patch.object(providers, "_post", send)):
+            workspace = Path(home) / "project"
+            overrides = {"mid_turn_steering": "off"}
+            original = session.create(Path(home), interactive=True, overrides=overrides)
+            agent = Agent(original)
+            agent.start()
+            self.assertEqual(agent.submit("original idea")[0], "replied")
+            with agent._session_lock():
+                agent.tool_bash({"command": shlex.join([binary, "establish", str(workspace)])}, 0)
+            paths = json.loads(subprocess.check_output([binary, "open", workspace]))["Records"]
+            work, charter = Path(paths["CurrentWork"]), Path(paths["Charter"])
+            session.create(Path(home), interactive=True, overrides=overrides)
+            sessions = set(original.parent.iterdir())
+            for name in ("absent", original.name):
+                with patch.dict(os.environ, GUI2_BRIDGE=binary, GUI2_INSTRUCTION=instruction):
+                    status = cli.run_interactive(workspace, Namespace(resume=name, cont=False), overrides)
+                self.assertEqual(status, 0 if name == original.name else 1)
+                self.assertEqual(set(original.parent.iterdir()), sessions)
+            run.assert_called_once()
+            app = run.call_args.args[0]
+            self.assertEqual((app.dir, app.cwd), (original, Path(home)))
+            self.assertIn("original idea", str(app.agent.items))
+            agent = app.agent
+
+            def check_pair() -> None:
+                for text in (instruction, charter.read_text(), work.read_text()):
+                    self.assertEqual(seen[-1].count(text), 1)
+
+            work.write_text("updated while closed")
+            self.assertEqual(agent.submit("continue")[0], "replied")
+            check_pair()
+            for enabled in (True, False):
+                # Trigger each stock path on synthetic history. This does not
+                # measure the model's actual available context.
+                agent.cfg["compaction"] = {"enabled": enabled, "keep_recent_tokens": 0}
+                agent.cfg["context_window"] = 1_000_000
+                self.assertEqual(agent.submit("history " + agent.prompt)[0], "replied")
+                prior = len(seen)
+                charter.write_text(f"new direction before compaction {enabled}")
+                if enabled:
+                    agent.cfg["compaction"]["threshold_tokens"] = 1
+                else:
+                    reserve = compaction.settings(agent.cfg)["reserve_tokens"]
+                    agent.cfg["context_window"] = reserve + compaction.context_tokens(agent) - 1
+                self.assertEqual(agent.submit("after reset")[0], "replied")
+                self.assertGreater(len(seen), prior + 1)
+                self.assertNotIn(instruction, seen[prior])  # summary, not work
+                check_pair()
 
     def test_establish_retry_and_picker_return(self) -> None:
         binary = str(Path(os.environ["GUI2_TEST_BIN"]).resolve(strict=True))
