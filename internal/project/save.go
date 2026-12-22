@@ -6,8 +6,24 @@ import (
 	"os"
 )
 
-// Conflict leaves the replacement in a private file for reconsideration.
-type Conflict struct{ Proposal string }
+// Conflict identifies the private proposal and the version that defeated it.
+type Conflict struct {
+	Proposal string
+	Current  Document
+}
+
+// SaveForManager resolves the active association without refreshing the basis
+// for the edit. Save checks that the original path still belongs to it.
+func SaveForManager(manager Session, base Document, replacement string) (Document, error) {
+	p, err := forManager(manager)
+	if err != nil {
+		return Document{}, err
+	}
+	if p == nil {
+		return Document{}, errors.New("manager association missing")
+	}
+	return p.Save(base, replacement)
+}
 
 func (c *Conflict) Error() string {
 	return fmt.Sprintf("steering changed; reconsider the proposal at %s", c.Proposal)
@@ -35,7 +51,7 @@ func (p Project) Save(base Document, replacement string) (Document, error) {
 	}
 	live, err := readDocument(base.Path)
 	if err == nil && live != base {
-		return Document{}, &Conflict{proposal}
+		return Document{}, &Conflict{Proposal: proposal, Current: live}
 	}
 	if err == nil {
 		err = os.Rename(proposal, base.Path)

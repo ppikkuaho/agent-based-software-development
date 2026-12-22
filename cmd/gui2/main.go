@@ -5,6 +5,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"os"
 
 	"gui2/internal/execution"
@@ -37,10 +38,13 @@ func run(args []string) error {
 	}
 	// Private handoff from the selected Freehand request builder. Derive
 	// identity from the same locked session as establish, never an argument.
-	if args[0] == "manager-context" && flags.NArg() == 0 {
+	if (args[0] == "manager-context" || args[0] == "manager-save") && flags.NArg() == 0 {
 		current, err := sessions.Current()
 		if err != nil {
 			return err
+		}
+		if args[0] == "manager-save" {
+			return managerSave(current)
 		}
 		pair, err := project.ForRequest(current)
 		if err != nil {
@@ -76,4 +80,30 @@ func run(args []string) error {
 		return err
 	}
 	return json.NewEncoder(os.Stdout).Encode(p)
+}
+
+func managerSave(current project.Session) error {
+	data, err := io.ReadAll(os.Stdin)
+	if err != nil {
+		return err
+	}
+	var input struct {
+		Base        project.Document
+		Replacement *string
+	}
+	if err := json.Unmarshal(data, &input); err != nil {
+		return err
+	}
+	if input.Replacement == nil || input.Base.Revision == "" {
+		return errors.New("steering save requires a known base and replacement")
+	}
+	saved, err := project.SaveForManager(current, input.Base, *input.Replacement)
+	var conflict *project.Conflict
+	if errors.As(err, &conflict) {
+		return json.NewEncoder(os.Stdout).Encode(conflict)
+	}
+	if err != nil {
+		return err
+	}
+	return json.NewEncoder(os.Stdout).Encode(saved)
 }

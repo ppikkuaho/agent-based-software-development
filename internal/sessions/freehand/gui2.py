@@ -6,7 +6,7 @@ import os
 import subprocess
 from contextlib import contextmanager
 from pathlib import Path
-from typing import TYPE_CHECKING, Iterator
+from typing import TYPE_CHECKING, Any, Iterator
 
 from . import compaction
 
@@ -28,32 +28,65 @@ def resume_cwd(directory: Path, expected_id: str) -> Path:
     return cwd
 
 
+Document = dict[str, str]
+FILES = ("Charter", "CurrentWork")
+SAVE = {
+    "type": "function", "name": "save_steering",
+    "description": "Save the complete project charter or current work Markdown against the version in context. "
+                   "On conflict the intervening edit survives and the proposal is kept separately for reconsideration.",
+    "parameters": {"type": "object", "additionalProperties": False,
+                   "properties": {"file": {"type": "string", "enum": list(FILES)},
+                                  "replacement": {"type": "string"}},
+                   "required": ["file", "replacement"]},
+}
+
+
 class Manager:
     def __init__(self, bridge: str, instruction: str, bound: bool) -> None:
         self.bridge = bridge
         self.instruction = instruction
         self.bound = bound
-        self.accepted: str | None = None
+        self.accepted: dict[str, Document] | None = None
+        self.pending: dict[str, Document] = {}
 
     def reset(self) -> None:
         self.accepted = None
+        self.pending.clear()
 
-    def snapshot(self, agent: Agent) -> str | None:
-        if self.accepted is not None:
-            return self.accepted
-        result = subprocess.run([self.bridge, "manager-context"], cwd=agent.cfg["workdir"],
+    def _call(self, agent: Agent, operation: str, data: bytes | None = None) -> Any:
+        result = subprocess.run([self.bridge, operation], cwd=agent.cfg["workdir"],
                                 env={**os.environ, "FREEHAND_SESSION": str(agent.h)},
-                                capture_output=True)
+                                input=data, capture_output=True)
         if result.returncode:
             raise ValueError(result.stderr.decode(errors="replace").strip())
-        pair = json.loads(result.stdout)
+        return json.loads(result.stdout)
+
+    def save(self, agent: Agent, args: dict[str, Any]) -> str:
+        key, text = args.get("file"), args.get("replacement")
+        if key not in FILES or not isinstance(text, str) or set(args) != {"file", "replacement"}:
+            raise ValueError("expected a steering file and its complete replacement text")
+        if self.accepted is None or key in self.pending:
+            raise ValueError("save withheld until the next request delivers the document")
+        data = json.dumps({"Base": self.accepted[key], "Replacement": text}, ensure_ascii=False).encode()
+        result = self._call(agent, "manager-save", data)
+        # Never authorize a second call from this response against an unseen
+        # version. Present the exact save result in the next work request.
+        if "Proposal" in result:
+            self.pending[key] = result["Current"]
+            return f"Conflict: {key} changed. Reconsider the proposal at {result['Proposal']}"
+        self.pending[key] = result
+        return f"Saved {key} revision {result['Revision']}"
+
+    def snapshot(self, agent: Agent) -> dict[str, Document] | None:
+        if self.accepted is not None:
+            return self.accepted | self.pending
+        pair = self._call(agent, "manager-context")
         if pair is None:
             if self.bound:
                 raise ValueError("manager association missing")
             return None  # Exploring. Establishment can happen during the next tool call.
         self.bound = True
-        return "".join("\n\n" + doc["Path"] + "\n" + doc["Text"]
-                       for doc in (pair["Charter"], pair["CurrentWork"]))
+        return pair
 
     @contextmanager
     def request(self, agent: Agent) -> Iterator[None]:
@@ -62,8 +95,11 @@ class Manager:
         original = agent.prompt
         try:
             snapshot = self.snapshot(agent)
-            prompt = original + "\n\n" + self.instruction + (snapshot or "")
+            prompt = original + "\n\n" + self.instruction
             if snapshot is not None:
+                for key in FILES:
+                    doc = snapshot[key]
+                    prompt += "\n\n" + doc["Path"] + "\n" + doc["Text"]
                 window = agent.cfg.get("context_window")
                 # An unknown window is not a rejection. Keep the provider's
                 # normal overflow recovery, always with the complete pair.
@@ -78,5 +114,6 @@ class Manager:
         try:
             yield
             self.accepted = snapshot
+            self.pending.clear()
         finally:
             agent.prompt = original

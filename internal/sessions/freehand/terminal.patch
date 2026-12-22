@@ -113,7 +113,13 @@
 +        self.gui2: Manager | None = None
          self.items: list[dict[str, Any]] = []
          self.transcript_sha: str = ""
-@@ -1198,5 +1201,9 @@
+@@ -785,2 +788,5 @@
+     def tools(self) -> list[dict[str, Any]]:
++        if self.gui2 is not None and self.gui2.bound:
++            from .gui2 import SAVE
++            return [*tool_specs(self.user, interactive=self._interactive), SAVE]
+         return tool_specs(self.user, interactive=self._interactive)
+@@ -1198,5 +1204,9 @@
          self._last_transport = "http"
          try:
 -            out = self.provider.send(self._summary_request or self, token, kind)
@@ -124,15 +130,33 @@
 +                out = self.provider.send(self._summary_request or self, token, kind)
          except BaseException as exc:
              self._outcome(False, latency_s=round(now() - t1, 3), error_type=type(exc).__name__,
-@@ -1573,3 +1580,5 @@
+@@ -1573,3 +1583,5 @@
          self.items = replacement
 +        if self.gui2 is not None:
 +            self.gui2.reset()
          self.request_ends = []
          self.meta.pop("compaction_usage", None)
-@@ -1782,3 +1791,5 @@
+@@ -1589,5 +1601,8 @@
+-    def tool_bash(self, args: dict[str, Any], k: int) -> str:
++    def _wait_for_snapshot(self) -> None:
+         gate = self.tools_gate
+         while gate is not None and not gate.wait(0.2):   # no command before the snapshot it could be undone to
+             self._check_cancel()
++
++    def tool_bash(self, args: dict[str, Any], k: int) -> str:
++        self._wait_for_snapshot()
+         cmd = str(args.get("command") or "")
+@@ -1782,3 +1797,5 @@
          resumed = self.load_state()
 +        if self.gui2 is not None:
 +            self.gui2.reset()
          self.state_loaded = True
          self.load_config()
+@@ -2046,4 +2063,7 @@
+                         if name == "bash":
+                             result = self.tool_bash(args, k)
++                        elif name == "save_steering" and self.gui2 is not None and self.gui2.bound:
++                            self._wait_for_snapshot()
++                            result = self.gui2.save(self, args)
+                         else:
+                             result = f"unknown tool {name}"
