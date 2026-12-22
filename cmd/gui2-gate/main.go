@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 
 	"gui2/internal/development"
+	"gui2/internal/integration"
 )
 
 func main() { os.Exit(check()) }
@@ -35,7 +36,7 @@ func check() int {
 		fmt.Fprintln(os.Stderr, err)
 		return 2
 	}
-	if err = os.WriteFile(filepath.Join(filepath.Dir(junit), "gui2.run"), []byte(r.Run), 0600); err != nil {
+	if err = integration.RecordGate(checks.Runs, junit, r.Run); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		return 2
 	}

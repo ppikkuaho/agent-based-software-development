@@ -2,7 +2,6 @@ package integration
 
 import (
 	"errors"
-	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
@@ -53,11 +52,10 @@ func (q Queue) verify(row queueResult) (work.Observation, error) {
 	if len(ids) != 3 || ids[0] != row.Tested || ids[2] != row.Candidate {
 		return blank, errors.New("queue merge does not match submission")
 	}
-	data, err := os.ReadFile(filepath.Join(q.State, "jobs", row.Item, "gui2-go", "gui2.run"))
+	run, err := q.gateRun(row.Item)
 	if err != nil {
 		return blank, err
 	}
-	run := string(data)
 	check, err := q.Checks.Result(run)
 	if err != nil {
 		return blank, err
