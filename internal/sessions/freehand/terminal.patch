@@ -1,0 +1,55 @@
+--- a/pyproject.toml
++++ b/pyproject.toml
+@@ -40,2 +40,3 @@
+ [project.scripts]
++gui2-freehand = "freehand.cli:main"
+ freehand = "freehand.cli:main"
+--- a/src/freehand/cli.py
++++ b/src/freehand/cli.py
+@@ -698,6 +698,10 @@
+     from freehand import session, ui
+     d = pick_session(cwd, args.resume or None, args.cont) if (args.cont or args.resume is not None) else None
+     resumed = d is not None
++    exact = bool(os.environ.get("GUI2_BRIDGE")) and args.resume is not None
++    if exact and (d is None or d.name != args.resume or d.is_symlink()):
++        print(f"Cannot resume exact GUI 2 session {args.resume!r}.", file=sys.stderr)
++        return 1
+     if d is not None and getattr(args, "fork", False):   # --fork: go on in a copy; the session picked stays as it was
+         before = d.name
+         d = session.fork(d)
+@@ -706,7 +710,24 @@
+         if session.trust(cwd) is None and ask_trust(cwd) is None:
+             return 0
+         d = session.create(cwd, interactive=True, overrides=overrides)
+-    app = ui.Interactive(d, cwd, first=getattr(args, "first", None), overrides=overrides)
++    if exact:
++        try:
++            with session.locked(d):
++                info = session.info(d)
++                if (info.get("id") != args.resume or not info.get("interactive")
++                        or not all((d / f).is_file() for f in ("config.json", "prompt.md", "transcript.json"))):
++                    raise ValueError("missing or mismatched manager session")
++                cwd = Path(info["cwd"])
++                if not cwd.is_absolute() or not cwd.is_dir():
++                    raise ValueError("missing original working directory")
++                app = ui.Interactive(d, cwd, overrides=overrides)
++                if not app.resumed or app.dir != d or not app.agent.items:
++                    raise ValueError("manager conversation unavailable")
++        except (KeyError, OSError, RuntimeError, TypeError, ValueError) as exc:
++            print(f"Cannot resume GUI 2 session {args.resume}: {exc}", file=sys.stderr)
++            return 1
++    else:
++        app = ui.Interactive(d, cwd, first=getattr(args, "first", None), overrides=overrides)
+     if resumed:
+         bound = [k for k in ("provider", "api_base", "api_key_env") if k in overrides]
+         if bound:                                    # the transcript is in the session's provider format
+--- a/src/freehand/runtime/agent.py
++++ b/src/freehand/runtime/agent.py
+@@ -944,5 +944,7 @@
+         # the API whose format transcript.json is in.
+         self.prompt = (raw.decode("utf-8").replace("{transcript_path}", str(self.h / "transcript.json"))
+                        .replace("{image_part}", self.provider.image_part))
++        if os.environ.get("GUI2_BRIDGE"):
++            self.prompt += "\n\n" + os.environ["GUI2_INSTRUCTION"]
+         if self.cfg.get("progress_updates") is True:
+             self.prompt += _progress.PROMPT

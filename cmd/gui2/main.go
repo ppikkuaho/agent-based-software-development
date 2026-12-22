@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 
+	"gui2/internal/execution"
 	"gui2/internal/project"
 	"gui2/internal/sessions"
 )
@@ -19,7 +20,9 @@ func main() {
 }
 
 func run(args []string) error {
-	const usage = `usage: gui2 establish [--] WORKSPACE   bind this Freehand conversation and prepare drafts
+	const usage = `usage: gui2 start                      explore in a new Freehand terminal
+       gui2 resume [--] WORKSPACE      return to the project's manager
+       gui2 establish [--] WORKSPACE   bind this Freehand conversation and prepare drafts
        gui2 open [--] WORKSPACE        show the association and record paths without starting a session`
 	if len(args) == 0 || args[0] == "-h" || args[0] == "--help" {
 		fmt.Println(usage)
@@ -31,6 +34,9 @@ func run(args []string) error {
 		return nil
 	} else if err != nil {
 		return err
+	}
+	if args[0] == "start" && flags.NArg() == 0 {
+		return sessions.Open(nil, execution.Manager())
 	}
 	if flags.NArg() != 1 || flags.Arg(0) == "" || flags.Arg(0) == "-" {
 		return errors.New(usage)
@@ -45,10 +51,13 @@ func run(args []string) error {
 			return e
 		}
 		p, err = project.Establish(current, "", workspace)
-	case "open":
+	case "open", "resume":
 		p, err = project.Open(workspace)
+		if err == nil && args[0] == "resume" {
+			return sessions.Open(&p, execution.Manager())
+		}
 	default:
-		return errors.New("expected establish or open")
+		return errors.New(usage)
 	}
 	if err != nil {
 		return err
