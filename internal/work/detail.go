@@ -85,6 +85,9 @@ func (s *Store) Detail(actor project.Session, d TicketDetail) (DetailReceipt, er
 	if err != nil {
 		return DetailReceipt{}, err
 	}
+	if err = s.ensurePlanWaits(); err != nil {
+		return DetailReceipt{}, err
+	}
 	var receipt DetailReceipt
 	err = s.change(func(tx *sql.Tx) error {
 		old, err := detailReceipt(tx, request)
@@ -96,6 +99,9 @@ func (s *Store) Detail(actor project.Session, d TicketDetail) (DetailReceipt, er
 			return err
 		}
 		if err = checkOrderInputs(tx, actor, d.Ticket, d.Plans, inputs); err != nil {
+			return err
+		}
+		if err = planDependencies(tx); err != nil {
 			return err
 		}
 		var current string

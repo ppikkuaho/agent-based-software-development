@@ -164,6 +164,9 @@ func (s *Store) RecordPlan(actor project.Session, p ImplementationPlan) (PlanRec
 	if err != nil {
 		return PlanReceipt{}, err
 	}
+	if err = s.ensurePlanWaits(); err != nil {
+		return PlanReceipt{}, err
+	}
 	var receipt PlanReceipt
 	err = s.change(func(tx *sql.Tx) error {
 		if err := plannerFor(tx, actor, p.PlanningRequest); err != nil {
@@ -245,6 +248,9 @@ func (s *Store) RecordPlan(actor project.Session, p ImplementationPlan) (PlanRec
 		if err = recordSharing(tx, ref, p.Shared, sources); err != nil {
 			return err
 		}
+		if err = indexPlanWaits(tx, ref, p, d); err != nil {
+			return err
+		}
 		return planDependencies(tx)
 	})
 	if err != nil {
@@ -292,6 +298,9 @@ func planDependencies(tx *sql.Tx) error {
 		}
 	}
 	if err = rows.Err(); err != nil {
+		return err
+	}
+	if err = addStageWaits(tx, graph); err != nil {
 		return err
 	}
 	visiting, done := map[string]bool{}, map[string]bool{}

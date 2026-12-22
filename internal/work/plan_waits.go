@@ -1,0 +1,138 @@
+package work
+
+import (
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"slices"
+)
+
+// Keep only the edges needed by admission, not a second copy of the
+// designs. A stage can have many tickets, and a ticket many stages.
+const waitSchema = `
+CREATE TABLE IF NOT EXISTS plan_waits (
+ plan TEXT NOT NULL REFERENCES plans(revision), ticket TEXT NOT NULL,
+ stage TEXT NOT NULL, output TEXT NOT NULL, prerequisites TEXT NOT NULL,
+ PRIMARY KEY(plan,ticket,stage)
+);`
+
+func indexPlanWaits(tx *sql.Tx, ref string, p ImplementationPlan, d FunctionalDesign) error {
+	deps := map[string][]string{}
+	for _, stage := range d.Stages {
+		deps[stage.Stage] = stage.Requires
+	}
+	add := func(id, name string) error {
+		requires, ok := deps[name]
+		if !ok {
+			return ErrChanged
+		}
+		data, err := json.Marshal(requires)
+		if err != nil {
+			return err
+		}
+		_, err = tx.Exec(`INSERT INTO plan_waits(plan,ticket,stage,output,prerequisites) VALUES(?,?,?,?,?)`, ref, id, name, p.Output, string(data))
+		return err
+	}
+	for _, ticket := range p.Tickets {
+		for _, stage := range append([]string{ticket.Stage}, ticket.Also...) {
+			if err := add(ticket.Ticket, stage); err != nil {
+				return err
+			}
+		}
+	}
+	for _, link := range p.Shared {
+		if err := add(link.Ticket, link.Stage); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// Older plans predate the stage edge index. Build it on writable use only,
+// from retained material outside the transaction. Never guess lost edges.
+func (s *Store) ensurePlanWaits() error {
+	for {
+		var ref string
+		err := s.db.QueryRow(`SELECT revision FROM effective_plans WHERE NOT EXISTS(SELECT 1 FROM plan_waits WHERE plan=revision)`).Scan(&ref)
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		text, err := s.project.Revision(ref)
+		if err != nil {
+			return err
+		}
+		var p ImplementationPlan
+		if err = json.Unmarshal([]byte(text), &p); err != nil {
+			return err
+		}
+		text, err = s.project.Revision(p.Output)
+		if err != nil {
+			return err
+		}
+		var d FunctionalDesign
+		if err = json.Unmarshal([]byte(text), &d); err != nil {
+			return err
+		}
+		if err = s.change(func(tx *sql.Tx) error {
+			var present bool
+			if err := tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM plan_waits WHERE plan=?)`, ref).Scan(&present); err != nil || present {
+				return err
+			}
+			return indexPlanWaits(tx, ref, p, d)
+		}); err != nil {
+			return err
+		}
+	}
+}
+
+// Extend the ticket graph for cycle detection only. An edge through a
+// capability must still wait for acceptance, not just ticket completion.
+func addStageWaits(tx *sql.Tx, graph map[string][]string) error {
+	rows, err := tx.Query(`SELECT w.ticket,w.stage,w.output,w.prerequisites FROM plan_waits w
+ JOIN effective_plans p ON p.revision=w.plan`)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	providers := map[string]map[string][]string{}
+	needs := map[string][]StageRef{}
+	for rows.Next() {
+		var ticket, name, output, raw string
+		if err = rows.Scan(&ticket, &name, &output, &raw); err != nil {
+			return err
+		}
+		if providers[name] == nil {
+			providers[name] = map[string][]string{}
+		}
+		providers[name][output] = append(providers[name][output], ticket)
+		var deps []string
+		if err = json.Unmarshal([]byte(raw), &deps); err != nil {
+			return err
+		}
+		for _, dep := range deps {
+			needs[ticket] = append(needs[ticket], StageRef{dep, output})
+		}
+	}
+	if err = rows.Err(); err != nil {
+		return err
+	}
+	for ticket, refs := range needs {
+		for _, dep := range refs {
+			versions := providers[dep.Stage]
+			suppliers := versions[dep.Revision]
+			if len(suppliers) == 0 && len(versions) == 1 {
+				for _, ids := range versions {
+					suppliers = ids
+				}
+			}
+			// The order does not wait on a capability it implements itself.
+			if !slices.Contains(suppliers, ticket) {
+				graph[ticket] = append(graph[ticket], suppliers...)
+			}
+		}
+	}
+	return nil
+}
