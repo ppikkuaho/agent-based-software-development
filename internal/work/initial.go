@@ -35,6 +35,7 @@ CREATE UNIQUE INDEX IF NOT EXISTS one_initial_launch ON initial_launches(job) WH
 type Reservation struct {
 	job, evidence string
 	design        *DesignStart
+	resume        project.Session
 }
 
 func (s *Store) ReserveInitial(candidate Entry, job, evidence string) (Reservation, error) {
@@ -93,7 +94,13 @@ func (s *Store) NotStarted(r Reservation, reason string) error {
 		return ErrAttempt
 	}
 	return s.change(func(tx *sql.Tx) error {
-		res, err := tx.Exec(`UPDATE initial_launches SET not_started=? WHERE job=? AND evidence=? AND session IS NULL AND not_started IS NULL`, reason, r.job, r.evidence)
+		var res sql.Result
+		var err error
+		if r.resume.ID != "" {
+			res, err = tx.Exec(`UPDATE planner_recalls SET not_started=? WHERE evidence=? AND confirmed IS NULL AND not_started IS NULL`, reason, r.evidence)
+		} else {
+			res, err = tx.Exec(`UPDATE initial_launches SET not_started=? WHERE job=? AND evidence=? AND session IS NULL AND not_started IS NULL`, reason, r.job, r.evidence)
+		}
 		if err != nil {
 			return err
 		}
@@ -130,6 +137,9 @@ func (s *Store) AttachInitial(r Reservation, ref project.Session) error {
 		return ErrAttempt
 	}
 	return s.change(func(tx *sql.Tx) error {
+		if r.resume.ID != "" {
+			return confirmPlanner(tx, r, ref)
+		}
 		var taken bool
 		err := tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM targets WHERE home=? AND session=?) OR EXISTS(SELECT 1 FROM initial_launches WHERE home=? AND session=? AND evidence<>?)`, ref.Home, ref.ID, ref.Home, ref.ID, r.evidence).Scan(&taken)
 		if err != nil {

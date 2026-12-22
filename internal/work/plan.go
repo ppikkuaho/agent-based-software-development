@@ -46,7 +46,8 @@ func plannerFor(q queryer, actor project.Session, request PlanningRequest) error
 	var ok bool
 	err := q.QueryRow(`SELECT EXISTS(SELECT 1 FROM planner_assignments a
  JOIN planning_reviews r ON a.release=r.ref JOIN initial_launches l ON l.job=?
- WHERE l.home=? AND l.session=? AND a.job=? AND a.release=? AND r.output=?)`, Planner, actor.Home, actor.ID, request.Job, request.Release, request.Output).Scan(&ok)
+ WHERE l.home=? AND l.session=? AND a.job=? AND a.release=? AND r.output=?
+ AND (l.evidence=a.evidence OR EXISTS(SELECT 1 FROM planner_recalls c WHERE c.evidence=a.evidence AND c.confirmed IS NOT NULL)))`, Planner, actor.Home, actor.ID, request.Job, request.Release, request.Output).Scan(&ok)
 	if err == nil && !ok {
 		return ErrAuthority
 	}

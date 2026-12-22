@@ -53,7 +53,7 @@ func inspectInitial(dir, root string, l work.Launch) InitialRecovery {
 // until approved role material and the reviewed input are available. An
 // outcome is transport evidence, not the role's professional sign-out.
 func (r Runner) startInitial(entry work.Entry, job string, role sessions.Role, effort, input string) (sessions.Outcome, error) {
-	return r.startFresh(job, role, effort, func(*work.Store, string) (string, error) { return input, nil }, func(s *work.Store, evidence string) (work.Reservation, error) {
+	return r.runRole(job, role, effort, nil, func(*work.Store, string) (string, error) { return input, nil }, func(s *work.Store, evidence string) (work.Reservation, error) {
 		return s.ReserveInitial(entry, job, evidence)
 	})
 }
@@ -62,7 +62,7 @@ func (r Runner) startInitial(entry work.Entry, job string, role sessions.Role, e
 // A transport result alone says nothing about whether the proposal is usable.
 func (r Runner) startProposal(actor project.Session, parent, key, ref string, role sessions.Role, effort string) (sessions.Outcome, error) {
 	var c work.ProposalCall
-	return r.startFresh(ref, role, effort, func(s *work.Store, evidence string) (string, error) {
+	return r.runRole(ref, role, effort, nil, func(s *work.Store, evidence string) (string, error) {
 		var err error
 		c, err = s.Proposal(actor, parent, key, ref)
 		if err != nil {
@@ -78,7 +78,7 @@ func (r Runner) startProposal(actor project.Session, parent, key, ref string, ro
 
 // Like the other first starts, this stays internal until the role is approved.
 func (r Runner) startDesign(revision, id, review string, role sessions.Role, effort string) (sessions.Outcome, error) {
-	return r.startFresh(work.DesignJob(review), role, effort, func(s *work.Store, _ string) (string, error) {
+	return r.runRole(work.DesignJob(review), role, effort, nil, func(s *work.Store, _ string) (string, error) {
 		input, err := s.DesignInput(revision, id, review)
 		if err != nil {
 			return "", err
@@ -94,7 +94,31 @@ func (r Runner) startDesign(revision, id, review string, role sessions.Role, eff
 // The planner owns the session across jobs. A later assignment must not
 // fall back to another fresh start when the original cannot be reached.
 func (r Runner) startPlanner(request work.PlanningRequest, role sessions.Role, effort string) (sessions.Outcome, error) {
-	return r.startFresh(work.Planner, role, effort, func(s *work.Store, _ string) (string, error) {
+	return r.runPlanning(request, role, effort, nil)
+}
+
+func (r Runner) resumePlanner(request work.PlanningRequest, role sessions.Role, effort string, target work.PlannerTarget) (sessions.Outcome, error) {
+	return r.runPlanning(request, role, effort, &target)
+}
+
+func (r Runner) runPlanning(request work.PlanningRequest, role sessions.Role, effort string, target *work.PlannerTarget) (sessions.Outcome, error) {
+	var resume *project.Session
+	if target != nil {
+		resume = &target.Session
+	}
+	return r.runRole(work.Planner, role, effort, resume, func(s *work.Store, _ string) (string, error) {
+		if target != nil {
+			current, err := s.PlannerTarget()
+			if err != nil {
+				return "", err
+			}
+			if current != *target {
+				return "", work.ErrStale
+			}
+			if err := quietPlanner(*target, r.Project.Workspace); err != nil {
+				return "", err
+			}
+		}
 		input, err := s.PlannerInput(request)
 		if err != nil {
 			return "", err
@@ -102,14 +126,44 @@ func (r Runner) startPlanner(request work.PlanningRequest, role sessions.Role, e
 		data, err := json.Marshal(input)
 		return string(data), err
 	}, func(s *work.Store, evidence string) (work.Reservation, error) {
+		if target != nil {
+			return s.TakeNextPlanning(*target, request, evidence)
+		}
 		return s.TakeFirstPlanning(request, evidence)
 	})
 }
 
-func (r Runner) startFresh(job string, role sessions.Role, effort string, prepare func(*work.Store, string) (string, error), reserve func(*work.Store, string) (work.Reservation, error)) (sessions.Outcome, error) {
+type roleResult struct {
+	Issue   string
+	Outcome sessions.Outcome
+}
+
+func quietPlanner(target work.PlannerTarget, root string) error {
+	data, err := os.ReadFile(filepath.Join(target.Evidence, "result.json"))
+	if err != nil {
+		return err
+	}
+	var last roleResult
+	if err = json.Unmarshal(data, &last); err != nil {
+		return err
+	}
+	if last.Issue != "" || last.Outcome.Session != target.Session || (last.Outcome.Status != "done" && last.Outcome.Status != "replied") {
+		return errors.New("inspect previous planner result before resuming")
+	}
+	activity, err := sessions.Inspect(target.Session, root)
+	if err != nil {
+		return err
+	}
+	if activity.Busy || activity.UnfinishedTools != 0 || (activity.Status != "done" && activity.Status != "idle") {
+		return errors.New("planner activity unresolved")
+	}
+	return nil
+}
+
+func (r Runner) runRole(job string, role sessions.Role, effort string, resume *project.Session, prepare func(*work.Store, string) (string, error), reserve func(*work.Store, string) (work.Reservation, error)) (sessions.Outcome, error) {
 	var out sessions.Outcome
 	if !filepath.IsAbs(r.Home) || !filepath.IsAbs(r.Bin) || strings.TrimSpace(role.Model) == "" || strings.TrimSpace(role.Instruction) == "" || strings.TrimSpace(effort) == "" || job == "" {
-		return out, errors.New("initial job requires private paths, role, settings and input")
+		return out, errors.New("role execution requires private paths, role, settings and input")
 	}
 	home, err := filepath.EvalSymlinks(r.Home)
 	if err != nil {
@@ -157,6 +211,7 @@ func (r Runner) startFresh(job string, role sessions.Role, effort string, prepar
 	defer log.Close()
 	var reservation work.Reservation
 	h := r.headless(role, effort, r.Project.Workspace)
+	h.Resume = resume
 	out, err = h.Start(task, log, func() error {
 		var e error
 		reservation, e = reserve(s, evidence)
@@ -168,10 +223,7 @@ func (r Runner) startFresh(job string, role sessions.Role, effort string, prepar
 	if errors.As(err, &failed) {
 		err = errors.Join(err, s.NotStarted(reservation, failed.Error()))
 	}
-	result := struct {
-		Issue   string
-		Outcome sessions.Outcome
-	}{Outcome: out}
+	result := roleResult{Outcome: out}
 	if err != nil {
 		result.Issue = err.Error()
 	}
