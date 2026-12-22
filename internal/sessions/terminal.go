@@ -43,6 +43,13 @@ func Open(p *project.Project, role Role) error {
 		if err != nil {
 			return err
 		}
+		// Terminal starts its own shell, not a child of this one. Carry only
+		// the private delivery paths, not the caller's whole environment.
+		for _, key := range []string{"GUI2_AUTHORITY", "GUI2_QUEUE_STATE", "GUI2_GO_SDK", "GUI2_GO_MODULES"} {
+			if value, ok := os.LookupEnv(key); ok {
+				env = append(env, key+"="+value)
+			}
+		}
 		command := []string{"-e", newWindow, cwd, "/usr/bin/env"}
 		command = append(command, env...)
 		command = append(command, harness)
