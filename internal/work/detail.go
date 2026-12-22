@@ -1,0 +1,289 @@
+package work
+
+import (
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"slices"
+	"strings"
+
+	"gui2/internal/project"
+)
+
+// A planner supplies just the additional information. The ticket, stage
+// criteria and dependencies come from checked plans and reviewed designs.
+type TicketDetail struct {
+	Ticket, Goal, Boundaries, Sources, Verification string
+	Plans                                           []string
+	Previous                                        string     `json:",omitempty"`
+	RequiresStages                                  []StageRef `json:",omitempty"`
+}
+
+type OrderStage struct {
+	StageRef
+	Plan, Architecture, Criteria string
+	Requires                     []string `json:",omitempty"`
+}
+
+type OrderBasis struct {
+	Description string
+	Coverage    []OrderStage
+}
+
+type DetailReceipt struct{ Ticket, Revision, Previous, Recorded string }
+
+const detailSchema = `
+CREATE TABLE IF NOT EXISTS ticket_details (
+ revision TEXT PRIMARY KEY NOT NULL, ticket TEXT NOT NULL, previous TEXT NOT NULL,
+ request TEXT UNIQUE NOT NULL, recorded TEXT NOT NULL, UNIQUE(ticket,previous)
+);`
+
+func detailReceipt(q queryer, request string) (DetailReceipt, error) {
+	var r DetailReceipt
+	err := q.QueryRow(`SELECT ticket,revision,previous,recorded FROM ticket_details WHERE request=?`, request).Scan(&r.Ticket, &r.Revision, &r.Previous, &r.Recorded)
+	return r, err
+}
+
+// Detail commits no start and grants no allowance. Reconcile a lost reply
+// even after a later plan or release has replaced its original inputs.
+func (s *Store) Detail(actor project.Session, d TicketDetail) (DetailReceipt, error) {
+	var ok bool
+	if err := s.db.QueryRow(`SELECT EXISTS(SELECT 1 FROM initial_launches WHERE job=? AND home=? AND session=?)`, Planner, actor.Home, actor.ID).Scan(&ok); err != nil {
+		return DetailReceipt{}, err
+	}
+	if !ok {
+		return DetailReceipt{}, ErrAuthority
+	}
+	if !completeRefs(d.Ticket, d.Goal, d.Boundaries, d.Sources, d.Verification) || len(d.Plans) == 0 {
+		return DetailReceipt{}, errors.New("ticket, current plans, goal, boundaries, relevant sources and verification required")
+	}
+	d.Plans = slices.Sorted(slices.Values(d.Plans))
+	data, err := json.Marshal(d)
+	if err != nil {
+		return DetailReceipt{}, err
+	}
+	request, err := s.project.Retain(string(data))
+	if err != nil {
+		return DetailReceipt{}, err
+	}
+	if old, err := detailReceipt(s.db, request); !errors.Is(err, sql.ErrNoRows) {
+		return old, err
+	}
+	order, inputs, err := s.buildOrder(d)
+	if err != nil {
+		return DetailReceipt{}, err
+	}
+	data, err = json.Marshal(struct {
+		Order
+		Previous string `json:",omitempty"`
+	}{order, d.Previous})
+	if err != nil {
+		return DetailReceipt{}, err
+	}
+	ref, err := s.project.Retain(string(data))
+	if err != nil {
+		return DetailReceipt{}, err
+	}
+	var receipt DetailReceipt
+	err = s.change(func(tx *sql.Tx) error {
+		old, err := detailReceipt(tx, request)
+		if err == nil {
+			receipt = old
+			return nil
+		}
+		if !errors.Is(err, sql.ErrNoRows) {
+			return err
+		}
+		if err = checkOrderInputs(tx, actor, d.Ticket, d.Plans, inputs); err != nil {
+			return err
+		}
+		var current string
+		err = tx.QueryRow(`SELECT revision FROM ticket_details WHERE ticket=? ORDER BY rowid DESC LIMIT 1`, d.Ticket).Scan(&current)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return err
+		}
+		if d.Previous != current {
+			return ErrStale
+		}
+		receipt = DetailReceipt{d.Ticket, ref, d.Previous, now()}
+		_, err = tx.Exec(`INSERT INTO ticket_details(revision,ticket,previous,request,recorded) VALUES(?,?,?,?,?)`, ref, d.Ticket, d.Previous, request, receipt.Recorded)
+		return err
+	})
+	if err != nil {
+		return DetailReceipt{}, err
+	}
+	return receipt, nil
+}
+
+func (s *Store) buildOrder(d TicketDetail) (Order, []PlanningRequest, error) {
+	o := Order{Ticket: d.Ticket, Goal: d.Goal, Boundaries: d.Boundaries, Sources: d.Sources, Verification: d.Verification, Planned: &OrderBasis{}}
+	var inputs []PlanningRequest
+	var criteria []string
+	covered := map[string]string{}
+	required := map[string]string{}
+	for _, ref := range d.Plans {
+		text, err := s.project.Revision(ref)
+		if err != nil {
+			return Order{}, nil, err
+		}
+		var plan ImplementationPlan
+		if err = json.Unmarshal([]byte(text), &plan); err != nil {
+			return Order{}, nil, err
+		}
+		input, err := s.PlannerInput(plan.PlanningRequest)
+		if err != nil {
+			return Order{}, nil, err
+		}
+		inputs = append(inputs, plan.PlanningRequest)
+		var names []string
+		for _, t := range plan.Tickets {
+			if t.Ticket == d.Ticket {
+				if o.Stage != "" {
+					return Order{}, nil, ErrChanged
+				}
+				o.Stage, o.Revision, o.Title, o.Size, o.Requires = t.Stage, plan.Output, t.Title, t.Size, t.Requires
+				o.Planned.Description = t.Description
+				names = append([]string{t.Stage}, t.Also...)
+			}
+		}
+		for _, link := range plan.Shared {
+			if link.Ticket == d.Ticket {
+				names = append(names, link.Stage)
+			}
+		}
+		for _, name := range names {
+			if covered[name] != "" {
+				return Order{}, nil, fmt.Errorf("ambiguous stage: %s", name)
+			}
+			i := slices.IndexFunc(input.Functional.Stages, func(stage FunctionalStage) bool { return stage.Stage == name })
+			if i < 0 {
+				return Order{}, nil, ErrStale
+			}
+			stage := input.Functional.Stages[i]
+			covered[name] = plan.Output
+			criteria = append(criteria, name+": "+stage.Criteria)
+			o.Planned.Coverage = append(o.Planned.Coverage, OrderStage{StageRef{name, plan.Output}, ref, input.Source.ReviewedRevision, stage.Criteria, stage.Requires})
+			for _, dep := range stage.Requires {
+				// A prerequisite defined in this same design already has a
+				// revision. It cannot be rebound to a namesake in another design.
+				bound := required[dep]
+				if slices.ContainsFunc(input.Functional.Stages, func(s FunctionalStage) bool { return s.Stage == dep }) {
+					if bound != "" && bound != plan.Output {
+						return Order{}, nil, ErrDependency
+					}
+					bound = plan.Output
+				}
+				required[dep] = bound
+			}
+		}
+	}
+	if o.Stage == "" {
+		return Order{}, nil, ErrStale
+	}
+	o.Acceptance = strings.Join(criteria, "\n")
+	// Keep internal dependencies on the stage for assessment, but do not
+	// wait on acceptance of the very ticket that supplies that capability.
+	for name, version := range covered {
+		if bound := required[name]; bound != "" && bound != version {
+			return Order{}, nil, ErrDependency
+		}
+		delete(required, name)
+	}
+	for _, dep := range d.RequiresStages {
+		if bound, needed := required[dep.Stage]; !needed || !completeRefs(dep.Revision) || (bound != "" && dep.Revision != bound) {
+			return Order{}, nil, ErrDependency
+		}
+		r, err := latestPlanning(s.db, dep.Revision)
+		if err != nil {
+			return Order{}, nil, err
+		}
+		if r == nil || r.Decision != "release" {
+			return Order{}, nil, ErrDependency
+		}
+		req := PlanningRequest{Job: r.Assignment, Output: r.Revision, Release: r.Ref}
+		source, err := s.PlannerInput(req)
+		if err != nil {
+			return Order{}, nil, err
+		}
+		if !slices.ContainsFunc(source.Functional.Stages, func(stage FunctionalStage) bool { return stage.Stage == dep.Stage }) {
+			return Order{}, nil, ErrDependency
+		}
+		inputs = append(inputs, req)
+		delete(required, dep.Stage)
+		o.RequiresStages = append(o.RequiresStages, dep)
+	}
+	if len(required) != 0 {
+		return Order{}, nil, ErrDependency
+	}
+	return o, inputs, nil
+}
+
+// The current membership is derived from both ownership and sharing. No
+// supplied subset can silently omit the criteria of a second capability.
+func checkOrderInputs(tx *sql.Tx, actor project.Session, ticket string, plans []string, inputs []PlanningRequest) error {
+	rows, err := tx.Query(`SELECT t.revision,1 FROM plan_tickets t JOIN effective_plans USING(revision) WHERE t.ticket=?
+ UNION SELECT s.revision,linked.basis=cur.basis FROM shared_coverage s JOIN effective_plans b ON b.revision=s.revision
+ JOIN ticket_versions linked ON linked.revision=s.owner_plan AND linked.ticket=s.ticket
+ JOIN ticket_versions cur ON cur.ticket=s.ticket JOIN effective_plans a ON a.revision=cur.revision
+ WHERE s.ticket=? ORDER BY 1`, ticket, ticket)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	var refs []string
+	for rows.Next() {
+		var ref string
+		var same bool
+		if err = rows.Scan(&ref, &same); err != nil {
+			return err
+		}
+		if !same {
+			return ErrStale
+		}
+		refs = append(refs, ref)
+	}
+	if err = rows.Err(); err != nil {
+		return err
+	}
+	if !slices.Equal(refs, plans) {
+		return ErrStale
+	}
+	for i, req := range inputs {
+		if i < len(plans) {
+			if err = plannerFor(tx, actor, req); err != nil {
+				return err
+			}
+		}
+		r, err := planningRelease(tx, req)
+		if err != nil {
+			return err
+		}
+		start, err := planningSource(tx, r)
+		if err != nil {
+			return err
+		}
+		if err = checkDesignRelease(tx, start); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func details(tx *sql.Tx) ([]DetailReceipt, error) {
+	rows, err := tx.Query(`SELECT d.ticket,d.revision,d.previous,d.recorded FROM ticket_details d
+ WHERE NOT EXISTS(SELECT 1 FROM ticket_details n WHERE n.ticket=d.ticket AND n.previous=d.revision) ORDER BY d.ticket`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var records []DetailReceipt
+	for rows.Next() {
+		var r DetailReceipt
+		if err = rows.Scan(&r.Ticket, &r.Revision, &r.Previous, &r.Recorded); err != nil {
+			return nil, err
+		}
+		records = append(records, r)
+	}
+	return records, rows.Err()
+}

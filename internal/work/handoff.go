@@ -132,6 +132,7 @@ type Correction struct {
 // Order is the prepared ticket, not the role instruction. Sources and
 // Revision refer to retained material, not the mutable working checkout.
 type Order struct {
+	Planned                                                          *OrderBasis `json:",omitempty"`
 	Ticket, Stage, Revision                                          string
 	Title, Goal, Size, Boundaries, Sources, Acceptance, Verification string
 	Requires                                                         []string
@@ -140,7 +141,7 @@ type Order struct {
 }
 
 func (s *Store) Prepare(manager project.Session, o Order) error {
-	if manager != s.project.Manager {
+	if manager != s.project.Manager || o.Planned != nil {
 		return ErrAuthority
 	}
 	if o.Ticket == "" || o.Stage == "" || o.Revision == "" || o.Title == "" || o.Goal == "" || o.Size == "" || o.Boundaries == "" || o.Sources == "" || o.Acceptance == "" || o.Verification == "" {

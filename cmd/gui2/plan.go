@@ -19,6 +19,10 @@ const planUsage = `gui2 plan ACTION WORKSPACE [REVISION]
            and optional Requires: implementation ticket IDs).
            Shared (optional array of Stage, Ticket, Plan: link a local stage to a ticket in another current plan).
            A plan is not an executable order or approval.
+  detail   from the attached planner: Ticket, Plans (all current covering plan revisions), Goal,
+           Boundaries, Sources, Verification, optional Previous (order revision) and RequiresStages
+           (Stage, Revision pairs for external functional prerequisites only; Revision is the design output).
+  orders   latest detail receipts, not proof of current eligibility
   show     list assignments, current plan receipts and any release impact
   read     retrieve the retained plan at a revision`
 
@@ -39,19 +43,18 @@ func plan(args []string) error {
 	}
 	enc := json.NewEncoder(os.Stdout)
 	switch args[0] {
-	case "show":
+	case "show", "orders":
 		inv, err := work.Inspect(p)
 		if err != nil {
 			return err
 		}
+		if args[0] == "orders" {
+			return enc.Encode(inv.Details)
+		}
 		return enc.Encode(inv.PlannerAssignments)
-	case "record":
+	case "record", "detail":
 		actor, err := sessions.Worker()
 		if err != nil {
-			return err
-		}
-		var draft work.ImplementationPlan
-		if err = input(&draft); err != nil {
 			return err
 		}
 		s, err := work.Open(p)
@@ -59,6 +62,21 @@ func plan(args []string) error {
 			return err
 		}
 		defer s.Close()
+		if args[0] == "detail" {
+			var d work.TicketDetail
+			if err = input(&d); err != nil {
+				return err
+			}
+			receipt, err := s.Detail(actor, d)
+			if err != nil {
+				return err
+			}
+			return enc.Encode(receipt)
+		}
+		var draft work.ImplementationPlan
+		if err = input(&draft); err != nil {
+			return err
+		}
 		receipt, err := s.RecordPlan(actor, draft)
 		if err != nil {
 			return err
