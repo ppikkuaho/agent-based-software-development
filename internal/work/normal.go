@@ -35,6 +35,19 @@ type normalOrder struct {
 	inputs orderInputs
 }
 
+// ProductionOrder resolves a planned ticket or a linked correction, never
+// a prepared order. Take checks the revision again when claiming the work.
+func (s *Store) ProductionOrder(ticket string) (string, error) {
+	var revision string
+	err := s.db.QueryRow(`SELECT coalesce(
+ (SELECT revision FROM ticket_details WHERE ticket=?1 ORDER BY rowid DESC LIMIT 1),
+ (SELECT revision FROM fix_authority WHERE ticket=?1), '')`, ticket).Scan(&revision)
+	if err == nil && revision == "" {
+		return "", ErrAuthority
+	}
+	return revision, err
+}
+
 // Read and verify retained files before taking the write lock. Rebuild
 // from the request rather than trusting a previously materialized order.
 func (s *Store) normalOrder(ticket, revision string) (*normalOrder, error) {

@@ -98,7 +98,8 @@ func (r Runner) startProposal(actor project.Session, parent, key, ref string, ro
 	}, func(s *work.Store, evidence string) (work.Reservation, error) { return s.ReserveProposal(c, evidence) })
 }
 
-// Like the other first starts, this stays internal until the role is approved.
+// The assignment is the designer's prompt. TakeDesign checks the release
+// again at launch, including any inherited review.
 func (r Runner) startDesign(revision, id, review string, role sessions.Role, effort string) (sessions.Outcome, error) {
 	return r.runRole(work.DesignJob(review), role, effort, nil, func(s *work.Store, _ string) (roleInput, error) {
 		input, err := s.DesignInput(revision, id, review)

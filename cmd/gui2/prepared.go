@@ -198,15 +198,6 @@ func delivery(scope string, args []string) error {
 	if err != nil {
 		return err
 	}
-	followUp := func(req any) error {
-		if err := input(req); err != nil {
-			return err
-		}
-		if mode == "--dispatch-child" {
-			return acknowledgeDispatch()
-		}
-		return nil
-	}
 	var run execution.Run
 	out := json.NewEncoder(os.Stdout)
 	switch action {
@@ -229,30 +220,13 @@ func delivery(scope string, args []string) error {
 		if err = input(&req); err != nil {
 			return err
 		}
-		plan, e := runner.Startup()
-		if e != nil {
-			return e
-		}
-		base, e := q.Base()
-		if e != nil {
-			return e
-		}
-		resumed := q.Pickup(s, plan.Submissions)
-		if len(resumed) > 0 || len(plan.Investigate) > 0 {
-			if e = json.NewEncoder(os.Stderr).Encode(struct {
-				Recovered   []integration.Pickup
-				Investigate []work.Attempt
-			}{resumed, plan.Investigate}); e != nil {
-				return e
-			}
-		}
-		run, err = runner.Start(req.Ticket, req.Revision, base, req.Effort)
+		run, err = startDelivery(runner, q, s, req.Ticket, req.Revision, req.Effort)
 	case "correct":
 		var req struct {
 			work.Attempt
 			Cause, Effort string
 		}
-		if err = followUp(&req); err != nil {
+		if err = dispatchInput(mode, &req); err != nil {
 			return err
 		}
 		run, err = runner.Correct(actor, req.Attempt, req.Cause, req.Effort)
@@ -261,7 +235,7 @@ func delivery(scope string, args []string) error {
 			work.QuestionRef
 			Effort string
 		}
-		if err = followUp(&req); err != nil {
+		if err = dispatchInput(mode, &req); err != nil {
 			return err
 		}
 		run, err = runner.RecoverWait(actor, req.QuestionRef, req.Effort)
@@ -276,6 +250,32 @@ func delivery(scope string, args []string) error {
 		}
 		return out.Encode(o)
 	}
+	return finishDelivery(q, s, run, err)
+}
+
+func startDelivery(runner execution.Runner, q integration.Queue, s *work.Store, ticket, revision, effort string) (execution.Run, error) {
+	plan, e := runner.Startup()
+	if e != nil {
+		return execution.Run{}, e
+	}
+	base, e := q.Base()
+	if e != nil {
+		return execution.Run{}, e
+	}
+	resumed := q.Pickup(s, plan.Submissions)
+	if len(resumed) > 0 || len(plan.Investigate) > 0 {
+		if e = json.NewEncoder(os.Stderr).Encode(struct {
+			Recovered   []integration.Pickup
+			Investigate []work.Attempt
+		}{resumed, plan.Investigate}); e != nil {
+			return execution.Run{}, e
+		}
+	}
+	return runner.Start(ticket, revision, base, effort)
+}
+
+func finishDelivery(q integration.Queue, s *work.Store, run execution.Run, err error) error {
+	out := json.NewEncoder(os.Stdout)
 	if run.Receipt == nil {
 		if run.Assignment.Ticket != "" {
 			return errors.Join(err, out.Encode(run)) // Preserve the session and blocker for follow-up.

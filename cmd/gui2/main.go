@@ -27,6 +27,7 @@ func run(args []string) error {
        gui2 open [--] WORKSPACE        show the association and record paths without starting a session
        gui2 prepared --help             private assisted handover operations
        gui2 production --help           bound manager assignment and authorized entry
+       gui2 pickup --help               run released design, planning, ticket or review work
        gui2 architecture --help         private architecture offer, review and retrieval
        gui2 design --help               private functional design handoff
        gui2 plan --help                 private implementation planning
@@ -39,6 +40,9 @@ func run(args []string) error {
 	if len(args) == 0 || args[0] == "-h" || args[0] == "--help" {
 		fmt.Println(usage)
 		return nil
+	}
+	if args[0] == "pickup" {
+		return pickup(args[1:])
 	}
 	if args[0] == "production" {
 		return production(args[1:])

@@ -75,6 +75,16 @@ func handoff(p project.Project, scope, action string, input io.Reader) (string, 
 	return dir, nil
 }
 
+func dispatchInput(mode string, req any) error {
+	if err := input(req); err != nil {
+		return err
+	}
+	if mode == "--dispatch-child" {
+		return acknowledgeDispatch()
+	}
+	return nil
+}
+
 // The pipe conveys readiness only. A child invoked directly must pass the
 // same locked caller, request and assignment checks as a foreground call.
 func acknowledgeDispatch() error {
