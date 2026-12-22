@@ -83,7 +83,7 @@ func (s *Store) Release(manager project.Session, r Release) error {
 		if _, err := active(tx); err != nil {
 			return err
 		}
-		if err := preparedStage(tx, r.Stage); err != nil {
+		if err := preparedStage(tx, r.Stage, r.Revision); err != nil {
 			return err
 		}
 		var review, previous string
@@ -167,7 +167,7 @@ func (s *Store) Prepare(manager project.Session, o Order) error {
 		return err
 	}
 	return s.change(func(tx *sql.Tx) error {
-		if err := preparedStage(tx, o.Stage); err != nil {
+		if err := preparedStage(tx, o.Stage, o.Revision); err != nil {
 			return err
 		}
 		var planned bool
@@ -224,9 +224,9 @@ func (s *Store) Prepare(manager project.Session, o Order) error {
 	})
 }
 
-func preparedStage(tx *sql.Tx, stage string) error {
+func preparedStage(tx *sql.Tx, stage, revision string) error {
 	var normal bool
-	err := tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM normal_coverage WHERE release_key=?)`, stage).Scan(&normal)
+	err := tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM normal_coverage WHERE release_key=? OR (stage=? AND revision=?))`, stage, stage, revision).Scan(&normal)
 	if err == nil && normal {
 		return ErrAuthority
 	}

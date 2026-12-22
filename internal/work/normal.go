@@ -121,12 +121,14 @@ func (o *normalOrder) bind(tx *sql.Tx) error {
 			return ErrStale
 		}
 		review := o.inputs.Requests[i].Release
-		var exists, normal bool
-		err := tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM releases WHERE stage=?),EXISTS(SELECT 1 FROM normal_coverage WHERE release_key=?)`, key, key).Scan(&exists, &normal)
+		var collision, exists bool
+		err := tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM releases WHERE (stage=? AND revision=?) OR (stage=? AND (revision<>? OR review<>?)))
+   OR EXISTS(SELECT 1 FROM releases WHERE stage=? AND NOT EXISTS(SELECT 1 FROM normal_coverage WHERE release_key=?)),
+   EXISTS(SELECT 1 FROM normal_coverage WHERE release_key=?)`, stage.Stage, stage.Revision, key, stage.Revision, review, key, key, key).Scan(&collision, &exists)
 		if err != nil {
 			return err
 		}
-		if exists && !normal {
+		if collision {
 			return ErrChanged
 		}
 		if !exists {

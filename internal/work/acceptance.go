@@ -64,7 +64,7 @@ func (s *Store) AcceptPrepared(manager project.Session, a Assessment, covered Co
 		}
 	}
 	return s.change(func(tx *sql.Tx) error {
-		if err := preparedStage(tx, a.Stage); err != nil {
+		if err := preparedStage(tx, a.Stage, a.Revision); err != nil {
 			return err
 		}
 		old, err := acceptance(tx, a.StageRef)

@@ -69,7 +69,7 @@ func Stage(p project.Project, stage, revision string) (StageEvidence, error) {
 			return view, err
 		}
 		if !normal {
-			if err = preparedStage(tx, stage); err != nil {
+			if err = preparedStage(tx, stage, revision); err != nil {
 				return view, err
 			}
 		}
@@ -86,7 +86,7 @@ func Stage(p project.Project, stage, revision string) (StageEvidence, error) {
 		if e != nil {
 			return view, e
 		}
-		if r != nil && r.Decision == "release" {
+		if r != nil && r.Decision == "release" && r.Ref == view.Release.Review {
 			source, err := planningSource(tx, *r)
 			if err == nil {
 				err = checkDesignRelease(tx, source)

@@ -118,12 +118,16 @@ func TestPlannedOrderAdmission(t *testing.T) {
 	_, err = s.Detail(planner, independent)
 	must(err)
 	d.Plans = []string{updated.Revision, shared.Revision}
+	if err = s.Release(p.Manager, work.Release{Stage: "edit", Revision: edit.Output, Review: "trial"}); err == nil {
+		t.Fatal("prepared release hid a normal stage")
+	}
+	must(s.Release(p.Manager, work.Release{Stage: "edit", Revision: "other", Review: "trial"}))
 	d.Previous = r.Revision
 	d.Goal = "change started work"
 	if _, err = s.Detail(planner, d); !errors.Is(err, work.ErrOwned) {
 		t.Fatal(err)
 	}
-	_, err = s.ReviewPlanning(p.Manager, work.Comparison{Revision: edit.Output, Assignment: edit.Job, Previous: edit.Release, Decision: "hold", Reason: "new example", Evidence: "clarify"})
+	held, err := s.ReviewPlanning(p.Manager, work.Comparison{Revision: edit.Output, Assignment: edit.Job, Previous: edit.Release, Decision: "hold", Reason: "new example", Evidence: "clarify"})
 	must(err)
 	if err = s.MayRun(win.a.Attempt); !errors.Is(err, work.ErrStale) {
 		t.Fatal("held assignment runnable", err)
@@ -131,4 +135,12 @@ func TestPlannedOrderAdmission(t *testing.T) {
 	if len(inspect().Attempts) != 1 {
 		t.Fatal("lost claim")
 	}
+	_, err = s.ReviewPlanning(p.Manager, work.Comparison{Revision: edit.Output, Assignment: edit.Job, Previous: held.Ref, Decision: "release", Reason: "resolved", Evidence: "checked"})
+	must(err)
+	view, err := work.Stage(p, "edit", edit.Output)
+	must(err)
+	if view.Current || view.Release.Review != edit.Release || len(view.Tickets) != 1 {
+		t.Fatal("old review became current", view)
+	}
+
 }
