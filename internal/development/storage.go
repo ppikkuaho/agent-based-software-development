@@ -14,7 +14,8 @@ import (
 // against available space. Another process can still consume it after preflight.
 type Storage struct {
 	LocalFreeBytes, StageBytes, ReturnEstimateBytes int64
-	ScratchMiB                                      int64 `json:",omitempty"`
+	ImportantFreeBytes                              *int64 `json:",omitempty"`
+	ScratchMiB                                      int64  `json:",omitempty"`
 }
 
 // 6d48036, Go 1.27.3 Linux/amd64, 2026-12-22 (roadmap 1.2.3): retain
@@ -58,8 +59,21 @@ func (s *Storage) preflight(root, revision, dir string, inputs map[string]string
 		return err
 	}
 	s.LocalFreeBytes = int64(disk.Bavail) * int64(disk.Bsize)
-	if s.LocalFreeBytes < s.StageBytes+s.ReturnEstimateBytes {
-		return fmt.Errorf("insufficient local check storage: %d bytes free, %d estimated", s.LocalFreeBytes, s.StageBytes+s.ReturnEstimateBytes)
+	var err error
+	s.ImportantFreeBytes, err = importantSpace(dir)
+	return err
+}
+
+// Pool D418/D1067: keep 20 decimal GB available on the Mac. Staging a
+// Linux check is not an iCloud move. Physical room is a separate condition.
+func (s Storage) room() error {
+	const macFloor = 20_000_000_000
+	need := s.StageBytes + s.ReturnEstimateBytes
+	if s.LocalFreeBytes < need {
+		return fmt.Errorf("insufficient local check storage: %d bytes free, %d estimated", s.LocalFreeBytes, need)
+	}
+	if n := s.ImportantFreeBytes; n != nil && *n-macFloor < need {
+		return fmt.Errorf("check staging would breach the Mac storage floor: %d bytes available, %d estimated, %d required to remain", *n, need, macFloor)
 	}
 	return nil
 }

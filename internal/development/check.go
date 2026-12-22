@@ -203,6 +203,9 @@ func (c GoCheck) run(w Workspace, dir string, r *Result, key string) (err error)
 		return err
 	}
 	r.Storage = &storage
+	if err = storage.room(); err != nil {
+		return err
+	}
 	archive := filepath.Join(stage, "source.tar")
 	if _, err = git(w.Root, "archive", "--format=tar", "--output="+archive, r.Revision); err != nil {
 		return err
