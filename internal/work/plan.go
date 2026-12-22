@@ -20,6 +20,7 @@ type PlannedTicket struct {
 }
 
 type ImplementationPlan struct {
+	Shared []SharedCoverage `json:",omitempty"`
 	PlanningRequest
 	Previous                                    string `json:",omitempty"`
 	Sequence, Parallel, Verification, Alignment string
@@ -82,6 +83,15 @@ func (p ImplementationPlan) validate(design FunctionalDesign) error {
 			}
 		}
 	}
+	shared := map[[2]string]bool{}
+	for _, link := range p.Shared {
+		key := [2]string{link.Stage, link.Ticket}
+		if _, ok := covered[link.Stage]; !ok || !completeRefs(link.Ticket, link.Plan) || seen[link.Ticket] || shared[key] {
+			return errors.New("shared coverage must name a distinct existing ticket, its plan and a local stage")
+		}
+		shared[key] = true
+		covered[link.Stage] = true
+	}
 	for _, stage := range design.Stages {
 		if !covered[stage.Stage] {
 			return fmt.Errorf("uncovered stage: %s", stage.Stage)
@@ -123,6 +133,14 @@ func (s *Store) RecordPlan(actor project.Session, p ImplementationPlan) (PlanRec
 		return PlanReceipt{}, err
 	}
 	if err = p.validate(d); err != nil {
+		return PlanReceipt{}, err
+	}
+	unchanged, err := s.unchangedTickets(p)
+	if err != nil {
+		return PlanReceipt{}, err
+	}
+	sources, err := s.sharedSources(p)
+	if err != nil {
 		return PlanReceipt{}, err
 	}
 	var receipt PlanReceipt
@@ -167,6 +185,15 @@ func (s *Store) RecordPlan(actor project.Session, p ImplementationPlan) (PlanRec
 			if _, err = tx.Exec(`INSERT INTO plan_tickets(revision,ticket,stage,requires) VALUES(?,?,?,?)`, ref, item.Ticket, item.Stage, string(deps)); err != nil {
 				return err
 			}
+		}
+		for _, ticket := range unchanged {
+			if _, err = tx.Exec(`INSERT INTO ticket_continuity(revision,ticket,basis)
+ SELECT ?,ticket,basis FROM ticket_versions WHERE revision=? AND ticket=?`, ref, p.Previous, ticket); err != nil {
+				return err
+			}
+		}
+		if err = recordSharing(tx, ref, p.Shared, sources); err != nil {
+			return err
 		}
 		return planDependencies(tx)
 	})

@@ -17,6 +17,7 @@ const planUsage = `gui2 plan ACTION WORKSPACE [REVISION]
            Sequence, Parallel, Verification, Alignment (checks against design and architecture),
            Tickets (array of Ticket, Stage, Title, Description, Size, optional Also: other covered stages,
            and optional Requires: implementation ticket IDs).
+           Shared (optional array of Stage, Ticket, Plan: link a local stage to a ticket in another current plan).
            A plan is not an executable order or approval.
   show     list assignments, current plan receipts and any release impact
   read     retrieve the retained plan at a revision`
