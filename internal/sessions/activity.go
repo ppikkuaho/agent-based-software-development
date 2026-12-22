@@ -71,7 +71,7 @@ func (a Activity) withJournal(dir string, prior error) (Activity, error) {
 	defer journal.Close()
 	d := json.NewDecoder(journal)
 	for {
-		var e struct{ Kind, Tool string }
+		var e struct{ Kind, Tool, Args string }
 		if err = d.Decode(&e); errors.Is(err, io.EOF) {
 			return a, prior
 		} else if err != nil {
@@ -82,6 +82,15 @@ func (a Activity) withJournal(dir string, prior error) (Activity, error) {
 		}
 		switch e.Kind {
 		case "tool_call":
+			// Stock journals even invalid calls, before dispatch. A parsed
+			// argument object without a string command cannot start bash.
+			// An unreadable record is not proof of a rejected call.
+			var args map[string]any
+			if json.Unmarshal([]byte(e.Args), &args) == nil {
+				if _, ok := args["command"].(string); !ok {
+					continue
+				}
+			}
 			a.UnfinishedTools++
 		case "tool_result":
 			a.UnfinishedTools--
