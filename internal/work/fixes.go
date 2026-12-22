@@ -21,6 +21,19 @@ CREATE TABLE IF NOT EXISTS finding_fixes (
  ticket TEXT NOT NULL UNIQUE REFERENCES tickets(ticket), ordered TEXT NOT NULL
 );`
 
+// A superseded decision remains readable and its receipt replayable,
+// but cannot issue work or let an old, unstarted order into production.
+func currentFix(tx *sql.Tx, decision string) error {
+	var superseded bool
+	if err := tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM finding_decisions WHERE previous=?)`, decision).Scan(&superseded); err != nil {
+		return err
+	}
+	if superseded {
+		return ErrStale
+	}
+	return nil
+}
+
 func (s *Store) IssueFix(actor project.Session, req FixRequest) (Order, error) {
 	if err := s.CheckCoordinator(actor); err != nil {
 		return Order{}, err
@@ -74,6 +87,9 @@ func (s *Store) IssueFix(actor project.Session, req FixRequest) (Order, error) {
 			return nil
 		}
 		if !errors.Is(err, sql.ErrNoRows) {
+			return err
+		}
+		if err = currentFix(tx, req.Decision); err != nil {
 			return err
 		}
 		if _, err = productionRoom(tx); err != nil {

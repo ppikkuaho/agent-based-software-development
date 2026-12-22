@@ -160,7 +160,10 @@ func (s *Store) DecideFinding(actor project.Session, d FindingDecision) (Finding
 			if err != nil {
 				return err
 			}
-			if fix == nil || fix.Recheck == nil || fix.Recheck.Result != "unresolved" {
+			// An order is not a launch. Until a worker takes it the decision
+			// owner can still revise or refer it. A started fix instead needs
+			// the original reviewer’s unresolved result before another decision.
+			if fix != nil && fix.Started && (fix.Recheck == nil || fix.Recheck.Result != "unresolved") {
 				return ErrOwned
 			}
 		}
@@ -173,6 +176,11 @@ func (s *Store) DecideFinding(actor project.Session, d FindingDecision) (Finding
 		}
 		if _, err = productionRoom(tx); err != nil {
 			return err
+		}
+		if d.Disposition == "correct" {
+			if _, err = acceptedStage(tx, report.StageRef); err != nil {
+				return err
+			}
 		}
 		result = FindingReceipt{FindingRef: d.FindingRef, Revision: ref, Previous: d.Previous, Disposition: d.Disposition, DecidedBy: actor.ID, Recorded: now()}
 		_, err = tx.Exec(`INSERT INTO finding_decisions(revision,report,number,previous,disposition,decided_by,recorded) VALUES(?,?,?,?,?,?,?)`, ref, d.Report, d.Number, d.Previous, d.Disposition, actor.ID, result.Recorded)

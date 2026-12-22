@@ -160,4 +160,27 @@ func checkFindingDecisions(t *testing.T, p project.Project, s *work.Store, recei
 		t.Fatal("reopened met finding", err)
 	}
 
+	// Reassess the referred issue before a worker takes it. A retried
+	// issuance can identify the old ticket, but cannot make it eligible.
+	follow.Previous = next.Revision
+	follow.Disposition = "correct"
+	follow.ClosingCondition = "preserve accents"
+	fix, err := s.DecideFinding(p.Manager, follow)
+	must(err)
+	req = work.FixRequest{Decision: fix.Revision, Ticket: "G", Title: "Accents", Goal: "retain accents", Size: "small", Boundaries: "reader", Sources: "example", Verification: "read example"}
+	pending, err := s.IssueFix(coordinator, req)
+	must(err)
+	follow.Previous = fix.Revision
+	follow.Disposition = "investigate"
+	follow.ClosingCondition = ""
+	follow.Reason = "conflicting examples"
+	_, err = s.DecideFinding(p.Manager, follow)
+	must(err)
+	if replay, err := s.IssueFix(coordinator, req); err != nil || replay.Ticket != pending.Ticket {
+		t.Fatal(replay, err)
+	}
+	if _, err = s.Take(pending.Ticket, pending.Revision); !errors.Is(err, work.ErrStale) {
+		t.Fatal("obsolete correction admitted", err)
+	}
+
 }

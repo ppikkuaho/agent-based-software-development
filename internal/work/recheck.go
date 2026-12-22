@@ -12,6 +12,7 @@ import (
 // reviewer can judge closure. An unresolved result returns evidence to the
 // decision owner without reopening either implementation attempt.
 type FixStatus struct {
+	Started           bool
 	Ticket            string
 	IntegratedVersion string          `json:",omitempty"`
 	Recheck           *RecheckReceipt `json:",omitempty"`
@@ -32,11 +33,11 @@ CREATE TABLE IF NOT EXISTS finding_rechecks (
 func fixStatus(q queryer, decision string) (*FixStatus, error) {
 	var f FixStatus
 	var r RecheckReceipt
-	err := q.QueryRow(`SELECT f.ticket,coalesce(json_extract(l.observation,'$.Combined'),''),
+	err := q.QueryRow(`SELECT EXISTS(SELECT 1 FROM attempts WHERE ticket=f.ticket),f.ticket,coalesce(json_extract(l.observation,'$.Combined'),''),
  coalesce(c.revision,''),coalesce(c.result,''),coalesce(c.recorded,'')
  FROM finding_fixes f LEFT JOIN completions a USING(ticket)
  LEFT JOIN landings l USING(ticket,attempt) LEFT JOIN finding_rechecks c USING(decision)
- WHERE f.decision=?`, decision).Scan(&f.Ticket, &f.IntegratedVersion, &r.Revision, &r.Result, &r.Recorded)
+ WHERE f.decision=?`, decision).Scan(&f.Started, &f.Ticket, &f.IntegratedVersion, &r.Revision, &r.Result, &r.Recorded)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
