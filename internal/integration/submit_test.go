@@ -83,7 +83,29 @@ func TestLostSubmitReply(t *testing.T) {
 	if !first || second || again.Stream != l.Stream {
 		t.Fatal("second enqueue possible")
 	}
+	if err = s.RecordCause(manager, a.Attempt, "premature"); !errors.Is(err, work.ErrAttempt) {
+		t.Fatalf("diagnosis before refusal: %v", err)
+	}
 	must(s.Observe(a.Attempt, work.Observation{Base: "m", Evidence: "conflict paths", Failure: "merge-conflict"}))
+	if err = s.RecordCause(target.Session, a.Attempt, "wrong actor"); !errors.Is(err, work.ErrAuthority) {
+		t.Fatalf("unauthorized diagnosis: %v", err)
+	}
+	must(s.Pause(manager, true))
+	must(s.RecordCause(manager, a.Attempt, "fixture investigation"))
+	must(s.RecordCause(manager, a.Attempt, "fixture investigation"))
+	if _, _, err = s.Correct(manager, a.Attempt, "fixture investigation"); !errors.Is(err, work.ErrPaused) {
+		t.Fatalf("launched during pause: %v", err)
+	}
+	must(s.Pause(manager, false))
+	if _, _, err = s.Correct(manager, a.Attempt, "different"); !errors.Is(err, work.ErrChanged) {
+		t.Fatalf("replaced investigation: %v", err)
+	}
+	before, err := work.Stage(p, "s", "v")
+	must(err)
+	attempts := before.Tickets[0].Attempts
+	if len(attempts) != 1 || attempts[0].Cause != "fixture investigation" || attempts[0].Investigator != manager.ID || attempts[0].Investigated == "" {
+		t.Fatalf("investigation must stand alone: %+v", attempts)
+	}
 	fix, retained, err := s.Correct(manager, a.Attempt, "fixture investigation")
 	must(err)
 	target.Number++

@@ -29,6 +29,7 @@ func run(args []string) error {
        gui2 architecture --help         private architecture offer, review and retrieval
        gui2 design --help               private functional design handoff
        gui2 plan --help                 private implementation planning
+       gui2 investigate --help          record an integration failure cause
        gui2 assess --help               private coordinator assessment
        gui2 review --help               private independent review jobs and reports`
 	if len(args) == 0 || args[0] == "-h" || args[0] == "--help" {
@@ -37,6 +38,9 @@ func run(args []string) error {
 	}
 	if args[0] == "review" {
 		return review(args[1:])
+	}
+	if args[0] == "investigate" {
+		return investigate(args[1:])
 	}
 	if args[0] == "assess" {
 		return assess(args[1:])

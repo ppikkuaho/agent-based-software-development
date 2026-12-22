@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 
 	"gui2/internal/project"
 )
@@ -165,6 +166,53 @@ func correctionInput(q queryer, failed Attempt) (Assignment, Target, error) {
 	return a, t, err
 }
 
+// RecordCause preserves a completed investigation independently of deciding
+// whether code needs to change. Like other in-flight evidence it may arrive
+// during pause. It never gives permission to launch, submit or publish.
+func (s *Store) RecordCause(actor project.Session, failed Attempt, cause string) error {
+	return s.change(func(tx *sql.Tx) error {
+		if actor != s.project.Manager {
+			if err := coordinator(tx, actor); err != nil {
+				return err
+			}
+			var normal bool
+			if err := tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM normal_claims WHERE ticket=?)`, failed.Ticket).Scan(&normal); err != nil {
+				return err
+			}
+			if !normal {
+				return ErrAuthority
+			}
+		}
+		return recordCause(tx, actor, failed, cause)
+	})
+}
+
+func recordCause(tx *sql.Tx, actor project.Session, failed Attempt, cause string) error {
+	if strings.TrimSpace(cause) == "" {
+		return errors.New("investigated cause required")
+	}
+	l, err := landing(tx, failed)
+	if err != nil {
+		return err
+	}
+	if l.Observation == nil || l.Observation.Failure == "" {
+		return ErrAttempt
+	}
+	if l.Cause != "" {
+		if l.Cause != cause {
+			return ErrChanged
+		}
+		// Replaying an earlier investigation never changes its author or time,
+		// nor supplies missing attribution for a legacy cause.
+		return nil
+	}
+	if _, err = tx.Exec(`UPDATE landings SET cause=? WHERE ticket=? AND attempt=?`, cause, failed.Ticket, failed.Number); err != nil {
+		return err
+	}
+	_, err = tx.Exec(`INSERT INTO investigations(ticket,attempt,home,session,recorded) VALUES(?,?,?,?,?)`, failed.Ticket, failed.Number, actor.Home, actor.ID, now())
+	return err
+}
+
 // Correct is called under the original ticket lock after an assisted
 // investigation. Require the actual manager for this handover, not a role
 // label. Charge another attempt even at capacity, leaving the allowance alone.
@@ -178,26 +226,17 @@ func (s *Store) Correct(manager project.Session, failed Attempt, cause string) (
 		if _, err := activeTicket(tx, failed.Ticket); err != nil {
 			return err
 		}
-		l, err := landing(tx, failed)
+		if err := recordCause(tx, manager, failed, cause); err != nil {
+			return err
+		}
+		// A prior investigation does not imply a launch. A successor does.
+		var successor bool
+		err := tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM attempts WHERE ticket=? AND attempt>?)`, failed.Ticket, failed.Number).Scan(&successor)
 		if err != nil {
 			return err
 		}
-		if l.Observation == nil || l.Observation.Failure == "" {
-			return ErrAttempt
-		}
-		if l.Cause != "" {
-			if l.Cause != cause {
-				return ErrChanged
-			}
-			// An investigated cause survives a proven non-start. Only the same
-			// cause can be retried, and only if there is no successor attempt.
-			var successor bool
-			if err = tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM attempts WHERE ticket=? AND attempt>?)`, failed.Ticket, failed.Number).Scan(&successor); err != nil {
-				return err
-			}
-			if successor {
-				return ErrOwned
-			}
+		if successor {
+			return ErrOwned
 		}
 		a, t, err = correctionInput(tx, failed)
 		if err != nil {
@@ -206,9 +245,6 @@ func (s *Store) Correct(manager project.Session, failed Attempt, cause string) (
 		a.Started = now()
 		a.launch = &launchClaim{a.Attempt, a.Started}
 		t.Attempt = a.Attempt
-		if _, err = tx.Exec(`UPDATE landings SET cause=? WHERE ticket=? AND attempt=?`, cause, failed.Ticket, failed.Number); err != nil {
-			return err
-		}
 		if _, err = tx.Exec(`INSERT INTO attempts(ticket,attempt,started) VALUES(?,?,?)`, a.Ticket, a.Number, a.Started); err != nil {
 			return err
 		}

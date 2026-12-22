@@ -29,12 +29,14 @@ type TicketEvidence struct {
 }
 
 type AttemptEvidence struct {
-	Number      int
-	Started     string
-	SessionID   string       `json:",omitempty"`
-	Submission  *Receipt     `json:",omitempty"`
-	Observation *Observation `json:",omitempty"`
-	Cause       string       `json:",omitempty"`
+	Investigator string `json:",omitempty"`
+	Investigated string `json:",omitempty"`
+	Number       int
+	Started      string
+	SessionID    string       `json:",omitempty"`
+	Submission   *Receipt     `json:",omitempty"`
+	Observation  *Observation `json:",omitempty"`
+	Cause        string       `json:",omitempty"`
 }
 
 // Stage reads one consistent revision, including attempts no longer visible
@@ -125,6 +127,12 @@ func Stage(p project.Project, stage, revision string) (StageEvidence, error) {
 	if tables["landings"] {
 		fields, join = "l.observation,l.cause", "LEFT JOIN landings l USING(ticket,attempt)"
 	}
+	if tables["investigations"] {
+		fields += ",i.session,i.recorded"
+		join += " LEFT JOIN investigations i USING(ticket,attempt)"
+	} else {
+		fields += ",NULL,NULL"
+	}
 	rows, err := tx.Query(`SELECT t.ticket,t.details,t.completed,a.attempt,a.started,x.session,`+fields+`
 	 FROM tickets t LEFT JOIN attempts a USING(ticket)
 	 LEFT JOIN targets x USING(ticket,attempt) `+join+`
@@ -136,9 +144,9 @@ func Stage(p project.Project, stage, revision string) (StageEvidence, error) {
 	var ticket *TicketEvidence
 	for rows.Next() {
 		var id, details string
-		var completion, started, session, observation, cause sql.NullString
+		var completion, started, session, observation, cause, investigator, investigated sql.NullString
 		var number sql.NullInt64
-		if err = rows.Scan(&id, &details, &completion, &number, &started, &session, &observation, &cause); err != nil {
+		if err = rows.Scan(&id, &details, &completion, &number, &started, &session, &observation, &cause, &investigator, &investigated); err != nil {
 			return view, err
 		}
 		if ticket == nil || ticket.Order.Ticket != id {
@@ -174,7 +182,7 @@ func Stage(p project.Project, stage, revision string) (StageEvidence, error) {
 		if !number.Valid {
 			continue
 		}
-		a := AttemptEvidence{Number: int(number.Int64), Started: started.String, SessionID: session.String, Cause: cause.String}
+		a := AttemptEvidence{Number: int(number.Int64), Started: started.String, SessionID: session.String, Cause: cause.String, Investigator: investigator.String, Investigated: investigated.String}
 		if a.Submission, err = receipt(tx, Attempt{id, a.Number}); err != nil {
 			return view, err
 		}
