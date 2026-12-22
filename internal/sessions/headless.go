@@ -157,6 +157,12 @@ func SignedOut(out Outcome, expected any) bool {
 		return false
 	}
 	reply := strings.TrimSpace(out.Summary)
+	// dev submit prints one JSON line. A report may precede that line,
+	// but never search backward past a later statement or strip a quote.
+	last := reply[strings.LastIndexByte(reply, '\n')+1:]
+	if strings.HasPrefix(last, "{") {
+		reply = last
+	}
 	if strings.HasPrefix(reply, "{") {
 		var got, want any
 		return json.Unmarshal(data, &want) == nil && json.Unmarshal([]byte(reply), &got) == nil && reflect.DeepEqual(got, want)

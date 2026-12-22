@@ -24,6 +24,9 @@ func TestFinalReceipt(t *testing.T) {
 		ok          bool
 	}{
 		{"complete JSON", string(data), true},
+		{"terminal JSON", "Checked the change.\n\n" + string(data), true},
+		{"quoted JSON", "Earlier result:\n\n> " + string(data), false},
+		{"later JSON blocker", "Checked the change.\n\n" + string(data) + "\nBlocked: still pending.", false},
 		{"terminal Markdown", "Checked both cases.\n\n" + block, true},
 		{"other ticket", strings.Replace(block, "Label", "Other", 1), false},
 		{"other attempt", strings.Replace(block, "#1", "#10", 1), false},
