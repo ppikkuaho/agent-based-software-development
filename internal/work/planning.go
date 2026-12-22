@@ -57,6 +57,25 @@ func (s *Store) planningMaterial(r DesignReview, source DesignStart) (Functional
 	if err = d.validate(); err != nil {
 		return FunctionalDesign{}, err
 	}
+	// A corrected submission needs the actual findings and earlier outputs
+	// for the manager to recheck alignment, not just a link to the last one.
+	for link := d.Return; link != nil; {
+		if _, err = s.project.Revision(link.Decision); err != nil {
+			return FunctionalDesign{}, err
+		}
+		prior, err := s.project.Revision(link.Output)
+		if err != nil {
+			return FunctionalDesign{}, err
+		}
+		var old FunctionalDesign
+		if err = json.Unmarshal([]byte(prior), &old); err != nil {
+			return FunctionalDesign{}, err
+		}
+		if old.Review != source.Review {
+			return FunctionalDesign{}, ErrChanged
+		}
+		link = old.Return
+	}
 	current, err := currentArchitecture(s.db)
 	if err != nil {
 		return FunctionalDesign{}, err
@@ -84,16 +103,16 @@ func (s *Store) ReviewPlanning(actor project.Session, c Comparison) (DesignRevie
 	if err != nil {
 		return DesignReview{}, err
 	}
-	source, err := planningSource(s.db, r)
-	if err != nil {
-		return DesignReview{}, err
-	}
 	var replay bool
 	if err = s.db.QueryRow(`SELECT EXISTS(SELECT 1 FROM planning_reviews WHERE ref=?)`, r.Ref).Scan(&replay); err != nil {
 		return DesignReview{}, err
 	}
 	if replay {
 		return r, nil
+	}
+	source, err := planningSource(s.db, r)
+	if err != nil {
+		return DesignReview{}, err
 	}
 	if _, err = s.planningMaterial(r, source); err != nil {
 		return DesignReview{}, err
@@ -103,23 +122,8 @@ func (s *Store) ReviewPlanning(actor project.Session, c Comparison) (DesignRevie
 		if err := tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM planning_reviews WHERE ref=?)`, r.Ref).Scan(&known); err != nil || known {
 			return err
 		}
-		start, err := planningSource(tx, r)
-		if err != nil {
+		if err := checkPlanningSource(tx, r, source); err != nil {
 			return err
-		}
-		if start != source {
-			return ErrChanged
-		}
-		revision, err := currentArchitecture(tx)
-		if err != nil {
-			return err
-		}
-		basis, decision, err := reviewedBasis(tx, revision, start.ID, start.Review)
-		if err != nil {
-			return err
-		}
-		if decision != "release" || basis != start.Basis {
-			return ErrStale
 		}
 		prior, err := latestPlanning(tx, r.Revision)
 		if err != nil {
@@ -138,4 +142,26 @@ func (s *Store) ReviewPlanning(actor project.Session, c Comparison) (DesignRevie
 		return DesignReview{}, err
 	}
 	return r, nil
+}
+
+func checkPlanningSource(tx *sql.Tx, r DesignReview, source DesignStart) error {
+	start, err := planningSource(tx, r)
+	if err != nil {
+		return err
+	}
+	if start != source {
+		return ErrChanged
+	}
+	revision, err := currentArchitecture(tx)
+	if err != nil {
+		return err
+	}
+	basis, decision, err := reviewedBasis(tx, revision, start.ID, start.Review)
+	if err != nil {
+		return err
+	}
+	if decision != "release" || basis != start.Basis {
+		return ErrStale
+	}
+	return nil
 }

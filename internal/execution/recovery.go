@@ -28,6 +28,7 @@ type Recovery struct {
 }
 
 type Inspection struct {
+	DesignRevisions    []work.DesignRevision  `json:",omitempty"`
 	ReleasedPlanning   []work.PlanningHandoff `json:",omitempty"`
 	HeldPlanning       []work.PlanningHandoff `json:",omitempty"`
 	Proposals          []work.ProposalPair    `json:",omitempty"`
@@ -44,7 +45,7 @@ func Inspect(p project.Project) (Inspection, error) {
 	if err != nil {
 		return Inspection{}, err
 	}
-	out := Inspection{ReleasedPlanning: inv.ReleasedPlanning, HeldPlanning: inv.HeldPlanning, Proposals: inv.Proposals, Architecture: inv.Architecture, Entry: inv.Entry, Authorized: inv.Authorized, Paused: inv.Paused, Slots: inv.Slots}
+	out := Inspection{DesignRevisions: inv.DesignRevisions, ReleasedPlanning: inv.ReleasedPlanning, HeldPlanning: inv.HeldPlanning, Proposals: inv.Proposals, Architecture: inv.Architecture, Entry: inv.Entry, Authorized: inv.Authorized, Paused: inv.Paused, Slots: inv.Slots}
 	if len(inv.Attempts) == 0 && len(inv.Launches) == 0 {
 		return out, nil
 	}

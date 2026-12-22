@@ -9,7 +9,8 @@ import (
 	"gui2/internal/work"
 )
 
-func TestPlanningReviewFollowsDesignRelease(t *testing.T) {
+func offeredDesign(t *testing.T) (project.Project, *work.Store, project.Session, project.Session, work.ArchitectureDraft, work.ArchitectureOffer, work.FunctionalDesign, work.DesignReceipt) {
+	t.Helper()
 	home := t.TempDir()
 	t.Setenv("HOME", home)
 	manager := project.Session{Home: home, ID: "manager"}
@@ -25,7 +26,7 @@ func TestPlanningReviewFollowsDesignRelease(t *testing.T) {
 	must(err)
 	s, err := work.Open(p)
 	must(err)
-	defer s.Close()
+	t.Cleanup(func() { s.Close() })
 	entry, err := s.Begin(manager, work.Production{AssignmentRevision: "brief", VerificationRef: "comparison", AuthorizationRef: "normal"})
 	must(err)
 	r, err := s.ReserveInitial(entry, entry.ArchitectureJob, t.TempDir())
@@ -39,15 +40,28 @@ func TestPlanningReviewFollowsDesignRelease(t *testing.T) {
 	_, reservation, err := s.TakeDesign(o.Revision, "reader", review.Ref, t.TempDir())
 	must(err)
 	must(s.AttachInitial(reservation, designer))
-	output, err := s.OfferFunctional(designer, work.FunctionalDesign{Review: review.Ref, Design: "reader design", Trace: "map", Planning: "plan reading", Stages: []work.FunctionalStage{{Stage: "read", Criteria: "preserve lines"}}})
+	design := work.FunctionalDesign{Review: review.Ref, Design: "reader design", Trace: "map", Planning: "plan reading", Stages: []work.FunctionalStage{{Stage: "read", Criteria: "preserve lines"}}}
+	output, err := s.OfferFunctional(designer, design)
 	must(err)
+	return p, s, actor, designer, draft, o, design, output
+}
+
+func TestPlanningReviewFollowsDesignRelease(t *testing.T) {
+	p, s, actor, designer, draft, o, _, output := offeredDesign(t)
+	manager := p.Manager
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
 	cmp := work.Comparison{Revision: output.Output, Assignment: output.PlanningJob, Decision: "release", Reason: "matches", Evidence: "preserves lines"}
-	if _, err = s.ReviewPlanning(designer, cmp); !errors.Is(err, work.ErrAuthority) {
+	if _, err := s.ReviewPlanning(designer, cmp); !errors.Is(err, work.ErrAuthority) {
 		t.Fatal(err)
 	}
 	bad := cmp
 	bad.Assignment = "different"
-	if _, err = s.ReviewPlanning(manager, bad); !errors.Is(err, work.ErrStale) {
+	if _, err := s.ReviewPlanning(manager, bad); !errors.Is(err, work.ErrStale) {
 		t.Fatal(err)
 	}
 	hold := cmp
@@ -96,7 +110,7 @@ func TestPlanningReviewFollowsDesignRelease(t *testing.T) {
 		t.Fatal(replay)
 	}
 	hold.Previous = release.Ref
-	if _, err = s.ReviewPlanning(manager, hold); !errors.Is(err, work.ErrStale) {
+	if _, err := s.ReviewPlanning(manager, hold); !errors.Is(err, work.ErrStale) {
 		t.Fatal(err)
 	}
 	view, err = work.Inspect(p)

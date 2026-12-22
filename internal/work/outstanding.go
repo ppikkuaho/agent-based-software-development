@@ -23,6 +23,7 @@ type Outstanding struct {
 }
 
 type Inventory struct {
+	DesignRevisions    []DesignRevision  `json:",omitempty"`
 	ReleasedPlanning   []PlanningHandoff `json:",omitempty"`
 	HeldPlanning       []PlanningHandoff `json:",omitempty"`
 	Proposals          []ProposalPair    `json:",omitempty"`
@@ -69,6 +70,12 @@ func Inspect(p project.Project) (Inventory, error) {
 		}
 	}
 	if inv.Entry != nil {
+		if tables["design_returns"] {
+			inv.DesignRevisions, err = designRevisions(tx)
+			if err != nil {
+				return inv, err
+			}
+		}
 		if tables["interface_comparisons"] {
 			inv.Proposals, err = proposalPairs(tx)
 			if err != nil {

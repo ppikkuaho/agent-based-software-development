@@ -16,6 +16,7 @@ type FunctionalStage struct {
 }
 
 type FunctionalDesign struct {
+	Return                          *DesignReturn `json:",omitempty"`
 	Review, Design, Trace, Planning string
 	Stages                          []FunctionalStage
 }
@@ -84,18 +85,31 @@ func (s *Store) OfferFunctional(actor project.Session, d FunctionalDesign) (Desi
 	if err != nil {
 		return DesignReceipt{}, err
 	}
+	// Read the previous version outside the transaction, but apply this
+	// check only to a new offer. A lost reply still has its original receipt.
+	contentErr := s.revisedContent(d)
 	var receipt DesignReceipt
 	err = s.change(func(tx *sql.Tx) error {
 		prior, err := designer(tx, actor, d.Review)
 		if err != nil {
 			return err
 		}
-		if prior.Output != "" {
-			if prior.Output != output {
-				return ErrChanged
-			}
+		if prior.Output == output {
 			receipt = prior
 			return nil
+		}
+		receipt, err = priorDesign(tx, d.Review, output)
+		if err != nil || receipt.Output != "" {
+			return err
+		}
+		if prior.Output != "" {
+			return ErrChanged
+		}
+		if contentErr != nil {
+			return contentErr
+		}
+		if err = finishReturn(tx, d, output); err != nil {
+			return err
 		}
 		receipt = DesignReceipt{Output: output, PlanningJob: "planning-" + output, Offered: now()}
 		encoded, err := json.Marshal(receipt)
