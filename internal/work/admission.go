@@ -27,7 +27,7 @@ type Assignment struct {
 func active(tx *sql.Tx) (int, error) {
 	var slots int
 	var paused bool
-	err := tx.QueryRow(`SELECT slots,paused FROM authority`).Scan(&slots, &paused)
+	err := tx.QueryRow(`SELECT slots,project_control.paused FROM authority JOIN project_control USING(singleton)`).Scan(&slots, &paused)
 	if errors.Is(err, sql.ErrNoRows) {
 		return 0, ErrAuthority
 	}

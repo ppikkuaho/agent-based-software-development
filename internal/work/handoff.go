@@ -52,7 +52,8 @@ func (s *Store) Pause(manager project.Session, paused bool) error {
 	if manager != s.project.Manager {
 		return ErrAuthority
 	}
-	res, err := s.db.Exec(`UPDATE authority SET paused=?`, paused)
+	res, err := s.db.Exec(`UPDATE project_control SET paused=?
+ WHERE EXISTS(SELECT 1 FROM authority) OR EXISTS(SELECT 1 FROM production_entry)`, paused)
 	if err != nil {
 		return err
 	}

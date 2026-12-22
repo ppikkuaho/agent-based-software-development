@@ -53,8 +53,8 @@ func Inspect(p project.Project) (Inventory, error) {
 		return inv, err
 	}
 	defer tx.Rollback()
-	var hasEntry bool
-	if err = tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='production_entry')`).Scan(&hasEntry); err != nil {
+	var hasEntry, hasControl bool
+	if err = tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='production_entry'), EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='project_control')`).Scan(&hasEntry, &hasControl); err != nil {
 		return inv, err
 	}
 	if hasEntry {
@@ -63,14 +63,18 @@ func Inspect(p project.Project) (Inventory, error) {
 			return inv, err
 		}
 	}
-	err = tx.QueryRow(`SELECT paused,slots FROM authority`).Scan(&inv.Paused, &inv.Slots)
+	if hasControl {
+		err = tx.QueryRow(`SELECT project_control.paused,slots FROM project_control LEFT JOIN authority USING(singleton)`).Scan(&inv.Paused, &inv.Slots)
+	} else {
+		err = tx.QueryRow(`SELECT paused,slots FROM authority`).Scan(&inv.Paused, &inv.Slots)
+	}
 	if errors.Is(err, sql.ErrNoRows) {
 		return inv, nil
 	}
 	if err != nil {
 		return inv, err
 	}
-	inv.Authorized = true
+	inv.Authorized = inv.Slots != nil
 	// Inspection may precede the first writable open after an upgrade. Do
 	// not migrate an old database just to find its outstanding submission.
 	var hasLandings, hasQuestions bool

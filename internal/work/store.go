@@ -23,6 +23,14 @@ CREATE TABLE IF NOT EXISTS authority (
  singleton INTEGER PRIMARY KEY CHECK(singleton=1), manager_home TEXT NOT NULL, manager_id TEXT NOT NULL,
  decision TEXT NOT NULL, slots INTEGER NOT NULL CHECK(slots>=0), paused INTEGER NOT NULL DEFAULT 0
 );
+-- One pause per project, even without any prepared ticket allowance.
+-- The old authority.paused column is an upgrade input only. Never replace
+-- the current control when an existing store is reopened.
+CREATE TABLE IF NOT EXISTS project_control (
+ singleton INTEGER PRIMARY KEY CHECK(singleton=1), paused INTEGER NOT NULL DEFAULT 0
+);
+INSERT OR IGNORE INTO project_control(singleton,paused) SELECT singleton,paused FROM authority;
+INSERT OR IGNORE INTO project_control(singleton) VALUES(1);
 CREATE TABLE IF NOT EXISTS releases (
  stage TEXT NOT NULL, revision TEXT NOT NULL, review TEXT NOT NULL, previous TEXT NOT NULL,
  PRIMARY KEY(stage,revision), UNIQUE(stage,previous)

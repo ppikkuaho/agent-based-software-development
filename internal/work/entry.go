@@ -76,8 +76,8 @@ func (s *Store) Begin(manager project.Session, p Production) (Entry, error) {
 		}
 		var decision string
 		var paused bool
-		err = tx.QueryRow(`SELECT decision,paused FROM authority`).Scan(&decision, &paused)
-		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		err = tx.QueryRow(`SELECT coalesce(decision,''),project_control.paused FROM project_control LEFT JOIN authority USING(singleton)`).Scan(&decision, &paused)
+		if err != nil {
 			return err
 		}
 		if paused {

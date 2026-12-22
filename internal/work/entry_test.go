@@ -1,6 +1,7 @@
 package work_test
 
 import (
+	"database/sql"
 	"errors"
 	"path/filepath"
 	"testing"
@@ -103,5 +104,59 @@ func TestProductionEntry(t *testing.T) {
 	}
 	if _, err = independent.Take("T", "r1"); !errors.Is(err, work.ErrAuthority) {
 		t.Fatal("prepared start leaked through normal entry", err)
+	}
+	must(independent.Pause(normal.Manager, true))
+	if v := inspect(normal); !v.Paused || v.Authorized || v.Slots != nil {
+		t.Fatal("normal-only pause needs no implementation allowance", v)
+	}
+	reopened := open(normal)
+	must(reopened.AuthorizePrepared(normal.Manager, "separate trial", 1))
+	if _, err = reopened.Take("T", "r1"); !errors.Is(err, work.ErrPaused) {
+		t.Fatal("trial changed project pause", err)
+	}
+	must(independent.Pause(normal.Manager, false))
+	if v := inspect(normal); v.Paused || !v.Authorized || v.Entry == nil {
+		t.Fatal("resume lost authorization or entry", v)
+	}
+
+}
+
+// Older stores kept pause on the prepared trial grant. The first writable
+// open must preserve a hold, but a later open must not restore a spent one.
+func TestPreparedPauseUpgrade(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	manager := project.Session{Home: home, ID: "manager"}
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	p, err := project.Establish(manager, "test", filepath.Join(home, "old"))
+	must(err)
+	dir, err := p.Operations()
+	must(err)
+	db, err := sql.Open("sqlite3", filepath.Join(dir, "work.sqlite"))
+	must(err)
+	_, err = db.Exec(`CREATE TABLE authority(singleton INTEGER PRIMARY KEY,manager_home TEXT,manager_id TEXT,decision TEXT,slots INTEGER,paused INTEGER)`)
+	must(err)
+	_, err = db.Exec(`INSERT INTO authority VALUES(1,?,?,'trial',1,1)`, manager.Home, manager.ID)
+	must(err)
+	must(db.Close())
+	s, err := work.Open(p)
+	must(err)
+	if _, err = s.Take("T", "v"); !errors.Is(err, work.ErrPaused) {
+		t.Fatalf("upgrade lost pause: %v", err)
+	}
+	must(s.Pause(manager, false))
+	must(s.Close())
+	s, err = work.Open(p)
+	must(err)
+	must(s.Close())
+	v, err := work.Inspect(p)
+	must(err)
+	if v.Paused || !v.Authorized || v.Slots == nil || *v.Slots != 1 || v.Entry != nil {
+		t.Fatal(v)
 	}
 }
