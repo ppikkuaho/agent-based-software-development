@@ -16,7 +16,9 @@ type agentMessage struct {
 	Origin           string
 	SenderSession    string
 	RecipientSession string
-	ForRole          string
+	ForRole          string `json:",omitempty"`
+	Subject          string `json:",omitempty"`
+	ReplyToID        int64  `json:",omitempty"`
 	Body             string
 }
 
@@ -51,4 +53,13 @@ func Reply(relay, recipient project.Session, ref any, body string) (string, erro
 		ReplyTo any
 	}{agentMessage{Origin: "agent", SenderSession: relay.ID, RecipientSession: recipient.ID, ForRole: "implementer", Body: body}, ref})
 	return string(data), err
+}
+
+// Contact constructs the origin outside the supplied subject and body. A
+// normal consultation is not a request to resume an implementation wait.
+func Contact(sender project.Session, subject, body string, replyTo int64) (agentMessage, error) {
+	if strings.TrimSpace(body) == "" || (replyTo == 0 && strings.TrimSpace(subject) == "") {
+		return agentMessage{}, errors.New("message body and subject or reply reference required")
+	}
+	return agentMessage{Origin: "agent", SenderSession: sender.ID, Subject: subject, Body: body, ReplyToID: replyTo}, nil
 }

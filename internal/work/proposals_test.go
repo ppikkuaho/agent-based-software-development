@@ -1,6 +1,7 @@
 package work_test
 
 import (
+	"encoding/json"
 	"errors"
 	"path/filepath"
 	"testing"
@@ -77,7 +78,43 @@ func TestProposalPairUsesOneArchitectureJob(t *testing.T) {
 	if err = s.AttachInitial(r, actor); err == nil {
 		t.Fatal("delegate reused its parent session")
 	}
-	must(s.AttachInitial(r, project.Session{Home: home, ID: "delegate"}))
+	delegate := project.Session{Home: home, ID: "delegate"}
+	must(s.AttachInitial(r, delegate))
+	address := func(to project.Session) (json.RawMessage, error) { return json.Marshal(to.ID) }
+	if _, err = s.Send(actor, "check", work.Address{Job: pair.First}, address); !errors.Is(err, work.ErrAttempt) {
+		t.Fatal("sent to unconfirmed launch", err)
+	}
+	to := work.Address{Job: pair.Second}
+	id, err := s.Send(actor, "check", to, address)
+	must(err)
+	replay, err := s.Send(actor, "check", to, address)
+	must(err)
+	if id != replay {
+		t.Fatal("duplicate consultation")
+	}
+	if _, err = s.Send(actor, "check", work.Address{Job: "manager"}, address); !errors.Is(err, work.ErrChanged) {
+		t.Fatal("retargeted message", err)
+	}
+	inbox, err := s.Contacts(delegate, false)
+	must(err)
+	if len(inbox) != 1 || inbox[0].ID != id || string(inbox[0].Message) != `"delegate"` {
+		t.Fatal(inbox)
+	}
+	for _, wrong := range []project.Session{manager, actor, {Home: t.TempDir(), ID: delegate.ID}} {
+		if err = s.AnswerContact(wrong, id, address); !errors.Is(err, work.ErrAuthority) {
+			t.Fatal("answered for another role", err)
+		}
+	}
+	must(s.AnswerContact(delegate, id, address))
+	must(s.AnswerContact(delegate, id, address))
+	sent, err := s.Contacts(actor, true)
+	must(err)
+	if len(sent) != 1 || string(sent[0].Answer) != `"architect"` || sent[0].Answered == "" {
+		t.Fatal(sent)
+	}
+	if inbox, err = s.Contacts(delegate, false); err != nil || len(inbox) != 0 {
+		t.Fatal(inbox, err)
+	}
 	v, err := work.Inspect(p)
 	must(err)
 	if len(v.Proposals) != 1 || v.Proposals[0] != pair || v.Entry == nil || *v.Entry != entry || v.Authorized {

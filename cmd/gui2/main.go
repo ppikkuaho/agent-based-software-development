@@ -31,7 +31,8 @@ func run(args []string) error {
        gui2 architecture --help         private architecture offer, review and retrieval
        gui2 design --help               private functional design handoff
        gui2 plan --help                 private implementation planning
-       gui2 inbox WORKSPACE             open questions addressed to this session
+       gui2 contact --help              send or answer project agent messages without starting work
+       gui2 inbox WORKSPACE             implementation questions addressed to this session
        gui2 reply WORKSPACE             answer with Ticket, Number, Key, Answer on stdin
        gui2 investigate --help          record an integration failure cause
        gui2 coordinate --help           private coordinator correction and ticket completion
@@ -40,6 +41,9 @@ func run(args []string) error {
 	if len(args) == 0 || args[0] == "-h" || args[0] == "--help" {
 		fmt.Println(usage)
 		return nil
+	}
+	if args[0] == "contact" {
+		return contact(args[1:])
 	}
 	if args[0] == "pickup" {
 		return pickup(args[1:])
