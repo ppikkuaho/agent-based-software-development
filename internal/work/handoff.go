@@ -220,7 +220,7 @@ func (s *Store) Prepare(manager project.Session, o Order) error {
 		if err != nil {
 			return err
 		}
-		return planDependencies(tx)
+		return checkDependencies(tx, o.Ticket)
 	})
 }
 
