@@ -1,0 +1,108 @@
+package work_test
+
+import (
+	"errors"
+	"slices"
+	"testing"
+
+	"gui2/internal/project"
+	"gui2/internal/work"
+)
+
+func TestCoordinatorChecksAllPlannedWork(t *testing.T) {
+	p, s, read, edit := planningPair(t)
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	planner := project.Session{Home: p.Manager.Home, ID: "planner"}
+	actor := project.Session{Home: p.Manager.Home, ID: "coordinator"}
+	inv, err := work.Inspect(p)
+	must(err)
+	entry := *inv.Entry
+	start, err := s.ReserveInitial(entry, entry.CoordinatorJob, t.TempDir())
+	must(err)
+	must(s.AttachInitial(start, actor))
+	must(s.SetAllowance(p.Manager, entry, "fixture allowance", 1))
+	first, err := s.TakeFirstPlanning(read, t.TempDir())
+	must(err)
+	must(s.AttachInitial(first, planner))
+	reader := work.ImplementationPlan{PlanningRequest: read, Sequence: "read", Parallel: "index", Verification: "show text", Alignment: "checked", Tickets: []work.PlannedTicket{{Ticket: "T", Stage: "read", Title: "Load", Description: "Read text", Size: "small"}, {Ticket: "I", Stage: "read", Title: "Index", Description: "Index text", Size: "small"}}}
+	owner, err := s.RecordPlan(planner, reader)
+	must(err)
+	target, err := s.PlannerTarget()
+	must(err)
+	second, err := s.TakeNextPlanning(target, edit, t.TempDir())
+	must(err)
+	must(s.AttachInitial(second, planner))
+	editor := work.ImplementationPlan{PlanningRequest: edit, Sequence: "after display", Parallel: "none", Verification: "verify edit", Alignment: "checked editor", Tickets: []work.PlannedTicket{{Ticket: "E", Stage: "edit", Title: "Edit", Description: "retain conflict", Size: "medium", Requires: []string{"T"}}}}
+	other, err := s.RecordPlan(planner, editor)
+	must(err)
+	ref := work.StageRef{Stage: "read", Revision: read.Output}
+	d := work.TicketDetail{Ticket: "E", Plans: []string{other.Revision}, Goal: "preserve user edits", Boundaries: "editor only", Sources: "reader", Verification: "check conflict", RequiresStages: []work.StageRef{ref}}
+	dependent, err := s.Detail(planner, d)
+	must(err)
+	deliver := func(id string) {
+		t.Helper()
+		r, err := s.Detail(planner, work.TicketDetail{Ticket: id, Plans: []string{owner.Revision}, Goal: "show note", Boundaries: "reader", Sources: "notes", Verification: "show original"})
+		must(err)
+		a, err := s.Take(id, r.Revision)
+		must(err)
+		must(s.Attach(work.Target{Attempt: a.Attempt, Root: t.TempDir(), Base: "main", Session: project.Session{Home: p.Manager.Home, ID: "worker-" + id}}))
+		_, err = s.Record(work.Submission{Attempt: a.Attempt, Revision: id, Run: "run"}, "notes")
+		must(err)
+		_, _, err = s.BeginLanding(a.Attempt)
+		must(err)
+		must(s.Observe(a.Attempt, work.Observation{Base: "base", QueueID: "queue-" + id, Combined: "published-" + id, Evidence: "check"}))
+		must(s.Complete(p.Manager, a.Attempt, "read note"))
+	}
+	deliver("T")
+	assessment := work.StageAssessment{StageRef: ref, IntegratedVersion: "tip", Evidence: "checked CRLF and LF"}
+	covered := work.Coverage{Version: "tip", Publications: map[string]string{"T": "published-T"}}
+	before, err := work.Stage(p, ref.Stage, ref.Revision)
+	must(err)
+	if !slices.Equal(before.Unassigned, []string{"I"}) || before.Acceptance != nil || len(before.RequiredReviews) != 0 {
+		t.Fatal(before)
+	}
+	if _, err = s.Assess(actor, assessment, covered); err == nil {
+		t.Fatal("undetailed planned work disappeared")
+	}
+	deliver("I")
+	if _, err = s.Assess(actor, assessment, covered); err == nil {
+		t.Fatal("missing publication")
+	}
+	covered.Publications["I"] = "published-I"
+	if _, err = s.Assess(p.Manager, assessment, covered); !errors.Is(err, work.ErrAuthority) {
+		t.Fatal(err)
+	}
+	if _, err = s.Take("E", dependent.Revision); !errors.Is(err, work.ErrDependency) {
+		t.Fatal("ticket completion accepted stage", err)
+	}
+	must(s.Pause(p.Manager, true))
+	if _, err = s.Assess(actor, assessment, covered); !errors.Is(err, work.ErrPaused) {
+		t.Fatal(err)
+	}
+	must(s.Pause(p.Manager, false))
+	receipt, err := s.Assess(actor, assessment, covered)
+	must(err)
+	again, err := s.Assess(actor, assessment, covered)
+	must(err)
+	if again != receipt || receipt.Criteria != "preserve lines" || receipt.Assessor != actor.ID {
+		t.Fatal(receipt)
+	}
+	after, err := work.Stage(p, ref.Stage, ref.Revision)
+	must(err)
+	if len(after.Unassigned) != 0 || after.Acceptance == nil || *after.Acceptance != receipt || !slices.Equal(after.RequiredReviews, []string{"functional-qa", "code-review"}) {
+		t.Fatal(after)
+	}
+	_, err = s.Take("E", dependent.Revision)
+	must(err)
+	reader.Previous = owner.Revision
+	reader.Tickets = append(reader.Tickets, work.PlannedTicket{Ticket: "N", Stage: "read", Title: "New scope", Description: "more", Size: "small"})
+	if _, err = s.RecordPlan(planner, reader); err == nil {
+		t.Fatal("accepted stage gained new planned work")
+	}
+
+}

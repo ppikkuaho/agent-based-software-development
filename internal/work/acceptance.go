@@ -86,7 +86,7 @@ func (s *Store) AcceptPrepared(manager project.Session, a Assessment, covered Co
 		if covered.Version != a.IntegratedVersion {
 			return errors.New("different assessment version")
 		}
-		if err = checkCoverage(tx, a.StageRef, covered.Publications); err != nil {
+		if err = checkPublications(tx, a.StageRef, covered.Publications, false); err != nil {
 			return err
 		}
 		_, err = tx.Exec(`INSERT INTO acceptances(stage,revision,integrated,criteria,evidence,assessor,relay_home,relay_id,accepted) VALUES(?,?,?,?,?,?,?,?,?)`, a.Stage, a.Revision, a.IntegratedVersion, a.Criteria, a.Evidence, a.Assessor, manager.Home, manager.ID, now())
@@ -94,8 +94,12 @@ func (s *Store) AcceptPrepared(manager project.Session, a Assessment, covered Co
 	})
 }
 
-func checkCoverage(tx *sql.Tx, ref StageRef, covered map[string]string) error {
-	rows, err := tx.Query(`SELECT ticket,completed,(SELECT max(attempt) FROM attempts a WHERE a.ticket=t.ticket) FROM tickets t WHERE stage=? AND revision=?`, ref.Stage, ref.Revision)
+func checkPublications(tx *sql.Tx, ref StageRef, covered map[string]string, normal bool) error {
+	where := "t.stage=? AND t.revision=?"
+	if normal {
+		where = `EXISTS(SELECT 1 FROM normal_coverage c WHERE c.ticket=t.ticket AND c.stage=? AND c.revision=?)`
+	}
+	rows, err := tx.Query(`SELECT ticket,completed,(SELECT max(attempt) FROM attempts a WHERE a.ticket=t.ticket) FROM tickets t WHERE `+where, ref.Stage, ref.Revision)
 	if err != nil {
 		return err
 	}
@@ -124,7 +128,7 @@ func checkCoverage(tx *sql.Tx, ref StageRef, covered map[string]string) error {
 		return err
 	}
 	if n == 0 || n != len(covered) {
-		return errors.New("assessment does not cover the prepared stage")
+		return errors.New("assessment does not cover the stage")
 	}
 	return nil
 }

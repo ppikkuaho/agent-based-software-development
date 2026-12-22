@@ -198,7 +198,11 @@ func preserveClaims(tx *sql.Tx) error {
  ), added AS (
   SELECT * FROM coverage EXCEPT SELECT ticket,stage,revision FROM normal_coverage
  )
- SELECT ticket FROM lost UNION ALL SELECT ticket FROM added UNION ALL
+ SELECT w.ticket FROM plan_waits w JOIN effective_plans p ON p.revision=w.plan
+ JOIN normal_coverage c ON c.stage=w.stage AND c.revision=w.output
+ JOIN acceptances a ON a.stage=c.release_key AND a.revision=c.revision
+ WHERE NOT EXISTS(SELECT 1 FROM normal_coverage prior WHERE prior.ticket=w.ticket AND prior.stage=w.stage AND prior.revision=w.output)
+ UNION ALL SELECT ticket FROM lost UNION ALL SELECT ticket FROM added UNION ALL
  SELECT n.ticket FROM normal_claims n JOIN json_each(n.inputs,'$.Plans') source
  JOIN ticket_versions pinned ON pinned.ticket=n.ticket AND pinned.revision=source.value
  WHERE NOT EXISTS(SELECT 1 FROM ticket_versions v JOIN effective_plans p USING(revision)

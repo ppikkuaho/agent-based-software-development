@@ -11,6 +11,7 @@ import (
 // StageEvidence keeps implementation, landing and ticket acceptance separate.
 // This query makes no judgment about the capability or its stage dependencies.
 type StageEvidence struct {
+	Unassigned      []string `json:",omitempty"`
 	Release         Release
 	Current         bool
 	Tickets         []TicketEvidence
@@ -82,6 +83,22 @@ func Stage(p project.Project, stage, revision string) (StageEvidence, error) {
 		return view, err
 	}
 	if normal {
+		missing, e := tx.Query(`SELECT w.ticket FROM plan_waits w JOIN effective_plans p ON p.revision=w.plan
+ WHERE w.stage=? AND w.output=? AND NOT EXISTS(SELECT 1 FROM normal_coverage c WHERE c.ticket=w.ticket AND c.stage=w.stage AND c.revision=w.output) ORDER BY w.ticket`, stage, revision)
+		if e != nil {
+			return view, e
+		}
+		defer missing.Close()
+		for missing.Next() {
+			var ticket string
+			if e = missing.Scan(&ticket); e != nil {
+				return view, e
+			}
+			view.Unassigned = append(view.Unassigned, ticket)
+		}
+		if e = missing.Err(); e != nil {
+			return view, e
+		}
 		r, e := latestPlanning(tx, revision)
 		if e != nil {
 			return view, e
