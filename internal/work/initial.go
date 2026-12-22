@@ -102,6 +102,10 @@ func (s *Store) NotStarted(r Reservation, reason string) error {
 		} else if n != 1 {
 			return ErrAttempt
 		}
+		if r.job == Planner {
+			_, err = tx.Exec(`DELETE FROM planner_assignments WHERE evidence=?`, r.evidence)
+			return err
+		}
 		// Preserve the failed launch and its evidence. Only remove the charge
 		// that this reservation created; no designer process ever started.
 		if d := r.design; d != nil {

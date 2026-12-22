@@ -23,13 +23,14 @@ type Outstanding struct {
 }
 
 type Inventory struct {
-	DesignRevisions    []DesignRevision  `json:",omitempty"`
-	ReleasedPlanning   []PlanningHandoff `json:",omitempty"`
-	HeldPlanning       []PlanningHandoff `json:",omitempty"`
-	Proposals          []ProposalPair    `json:",omitempty"`
-	Architecture       *ArchitectureView `json:",omitempty"`
-	Launches           []Launch          `json:",omitempty"`
-	Entry              *Entry            `json:",omitempty"` // Separate from prepared-delivery authority below.
+	PlannerAssignments []PlannerAssignment `json:",omitempty"`
+	DesignRevisions    []DesignRevision    `json:",omitempty"`
+	ReleasedPlanning   []PlanningHandoff   `json:",omitempty"`
+	HeldPlanning       []PlanningHandoff   `json:",omitempty"`
+	Proposals          []ProposalPair      `json:",omitempty"`
+	Architecture       *ArchitectureView   `json:",omitempty"`
+	Launches           []Launch            `json:",omitempty"`
+	Entry              *Entry              `json:",omitempty"` // Separate from prepared-delivery authority below.
 	Authorized, Paused bool
 	Slots              *int
 	Attempts           []Outstanding
@@ -93,6 +94,12 @@ func Inspect(p project.Project) (Inventory, error) {
 					return inv, err
 				}
 				inv.Architecture = &v
+				if tables["planner_assignments"] {
+					inv.PlannerAssignments, err = plannerAssignments(tx, v)
+					if err != nil {
+						return inv, err
+					}
+				}
 				handoffs, err := planningHandoffs(tx, v, tables["planning_reviews"])
 				if err != nil {
 					return inv, err

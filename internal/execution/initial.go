@@ -91,6 +91,21 @@ func (r Runner) startDesign(revision, id, review string, role sessions.Role, eff
 	})
 }
 
+// The planner owns the session across jobs. A later assignment must not
+// fall back to another fresh start when the original cannot be reached.
+func (r Runner) startPlanner(request work.PlanningRequest, role sessions.Role, effort string) (sessions.Outcome, error) {
+	return r.startFresh(work.Planner, role, effort, func(s *work.Store, _ string) (string, error) {
+		input, err := s.PlannerInput(request)
+		if err != nil {
+			return "", err
+		}
+		data, err := json.Marshal(input)
+		return string(data), err
+	}, func(s *work.Store, evidence string) (work.Reservation, error) {
+		return s.TakeFirstPlanning(request, evidence)
+	})
+}
+
 func (r Runner) startFresh(job string, role sessions.Role, effort string, prepare func(*work.Store, string) (string, error), reserve func(*work.Store, string) (work.Reservation, error)) (sessions.Outcome, error) {
 	var out sessions.Outcome
 	if !filepath.IsAbs(r.Home) || !filepath.IsAbs(r.Bin) || strings.TrimSpace(role.Model) == "" || strings.TrimSpace(role.Instruction) == "" || strings.TrimSpace(effort) == "" || job == "" {

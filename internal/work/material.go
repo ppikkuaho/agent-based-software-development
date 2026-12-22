@@ -132,6 +132,10 @@ func (s *Store) DesignInput(revision, id, review string) (DesignInput, error) {
 	if started {
 		return DesignInput{}, ErrReserved
 	}
+	return s.designContent(revision, review, o, a)
+}
+
+func (s *Store) designContent(revision, review string, o ArchitectureOffer, a DesignAssignment) (DesignInput, error) {
 	text, err := s.project.Revision(o.Revision)
 	if err != nil {
 		return DesignInput{}, err
@@ -148,7 +152,7 @@ func (s *Store) DesignInput(revision, id, review string) (DesignInput, error) {
 	if err != nil {
 		return DesignInput{}, err
 	}
-	return DesignInput{revision, o.Revision, id, review, manifest.Architecture, basis}, nil
+	return DesignInput{revision, o.Revision, a.ID, review, manifest.Architecture, basis}, nil
 }
 
 // A current assignment can inherit eligibility but cannot inherit permission
