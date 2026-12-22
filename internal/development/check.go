@@ -313,6 +313,12 @@ func (c GoCheck) run(w Workspace, dir string, r *Result, key string) (err error)
 		return err
 	}
 	if runErr != nil && (cmd.ProcessState == nil || cmd.ProcessState.ExitCode() != 1) {
+		if cmd.Process != nil {
+			if receipt := req.receive(runErr); errors.Is(receipt, errPoolExit) {
+				disposable = true
+				return receipt
+			}
+		}
 		return runErr
 	}
 	jobs := filepath.Join(stage, "offload-jobs")

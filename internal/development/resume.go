@@ -75,15 +75,13 @@ func (c GoCheck) interrupted(key, revision string) (Result, bool, error) {
 	if pending == nil {
 		return Result{}, false, nil
 	}
-	if err = c.sameInputs(pending.Result); err != nil {
-		return pending.Result, true, err
-	}
-	if err = pending.reconnect(); err != nil {
+	err = pending.receive(c.sameInputs(pending.Result))
+	if err != nil && !errors.Is(err, errPoolExit) {
 		pending.Outcome = "unavailable"
 		return pending.Result, true, fmt.Errorf("inspect interrupted %s: %w", pending.Run, err)
 	}
 	pending.Recovered = true
-	r, err := finish(filepath.Dir(pending.Stage), pending.Result, nil)
+	r, err := finish(filepath.Dir(pending.Stage), pending.Result, err)
 	return r, true, err
 }
 
@@ -91,7 +89,12 @@ func (c GoCheck) interrupted(key, revision string) (Result, bool, error) {
 // an ID from a tool diagnostic or infer one from the last job on the pool.
 var issuedJob = regexp.MustCompile(`(?m)^offload: (dir-stage-[0-9]+-[0-9a-f]+-gui2-check-[0-9]+-[0-9]+-[0-9a-f]+) on `)
 
-func (r *request) reconnect() error {
+var errPoolExit = errors.New("pool job ended without a check verdict")
+
+// A fetched exit is a pool fact even when the SDK has since changed. Only
+// reconnect or reuse a product verdict with the original inputs. Never turn
+// the collecting client's own exit into evidence that the remote job ended.
+func (r *request) receive(blocked error) error {
 	log, err := os.ReadFile(r.Log)
 	if err != nil {
 		return err
@@ -107,14 +110,26 @@ func (r *request) reconnect() error {
 	job := filepath.Join(dir, id)
 	if _, err = os.Stat(job); errors.Is(err, os.ErrNotExist) {
 		fetched := filepath.Join(r.Stage, "offload-jobs", id)
-		if _, err = os.Stat(filepath.Join(fetched, "out", "check.exit")); err == nil {
+		// Offload writes exit before unpacking the output archive. For a
+		// possible product result, keep following a partially fetched job.
+		code, e := os.ReadFile(filepath.Join(fetched, "exit"))
+		if e == nil {
+			switch strings.TrimSpace(string(code)) {
+			case "0", "1":
+				_, e = os.Stat(filepath.Join(fetched, "out", "check.exit"))
+			}
+		}
+		if e == nil {
 			job = fetched
-		} else if errors.Is(err, os.ErrNotExist) {
+		} else if errors.Is(e, os.ErrNotExist) {
+			if blocked != nil {
+				return blocked
+			}
 			if err = r.follow(id, job); err != nil {
 				return err
 			}
 		} else {
-			return err
+			return e
 		}
 	} else if err != nil {
 		return err
@@ -142,11 +157,19 @@ func (r *request) reconnect() error {
 	if err != nil {
 		return err
 	}
-	if exit != 0 && exit != 1 {
-		return fmt.Errorf("inconclusive job exit %d", exit)
+	if exit < 0 {
+		return fmt.Errorf("invalid pool exit %d", exit)
 	}
-	if err = collect(job, exit, &r.Result); err != nil {
-		return err
+	var terminal error
+	if exit > 1 {
+		terminal = fmt.Errorf("%w: %s exit %d", errPoolExit, id, exit)
+	} else {
+		if blocked != nil {
+			return blocked
+		}
+		if err = collect(job, exit, &r.Result); err != nil {
+			return err
+		}
 	}
 	if job != filepath.Join(dir, id) {
 		if err = os.Rename(job, filepath.Join(dir, id)); err != nil {
@@ -171,7 +194,7 @@ func (r *request) reconnect() error {
 			return e
 		}
 	}
-	return nil
+	return terminal
 }
 
 func (r *request) follow(id, job string) error {
