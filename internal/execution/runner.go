@@ -133,8 +133,16 @@ func (r Runner) launch(s *work.Store, run *Run, effort string) error {
 		return err
 	}
 	defer log.Close()
-	h := sessions.Headless{Binary: filepath.Join(r.Bin, "gui2-freehand"), Home: r.Home, Directory: w.Root, Model: role.Model, Effort: effort,
-		Env: []string{"PATH=" + r.Bin + string(os.PathListSeparator) + os.Getenv("PATH"), "GUI2_PROJECT=" + r.Project.Workspace, "GUI2_TICKET=" + a.Ticket, "GUI2_ATTEMPT=" + strconv.Itoa(a.Number), "GUI2_GO_SDK=" + r.SDK, "GUI2_GO_MODULES=" + r.Modules}}
+	h := sessions.Headless{
+		Binary: filepath.Join(r.Bin, "gui2-freehand"), Home: r.Home, Directory: w.Root,
+		Model: role.Model, Effort: effort,
+		Env: []string{
+			"HOME=" + os.Getenv("HOME"), "USER=local", "LOGNAME=local", "TZ=Europe/Helsinki",
+			"PATH=" + r.Bin + string(os.PathListSeparator) + os.Getenv("PATH"),
+			"GUI2_PROJECT=" + r.Project.Workspace, "GUI2_TICKET=" + a.Ticket,
+			"GUI2_ATTEMPT=" + strconv.Itoa(a.Number), "GUI2_GO_SDK=" + r.SDK, "GUI2_GO_MODULES=" + r.Modules,
+		},
+	}
 	if err = s.MayRun(a.Attempt); err != nil {
 		return err
 	}

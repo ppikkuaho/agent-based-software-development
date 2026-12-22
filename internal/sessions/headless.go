@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"os"
 	"os/exec"
 	"path/filepath"
 	"reflect"
@@ -71,8 +70,9 @@ func (h Headless) identify(e event) (project.Session, error) {
 func (h Headless) Start(task string, log io.Writer, attach func(project.Session) error) (Outcome, error) {
 	cmd := exec.Command(h.Binary, "--model", h.Model, "--effort", h.Effort, "-p", "-", "--json")
 	cmd.Dir = h.Directory
-	cmd.Env = append(os.Environ(), h.Env...)
-	cmd.Env = append(cmd.Env, "FREEHAND_HOME="+h.Home)
+	// Freehand passes its environment on to tool shells. Start only with
+	// the explicit work environment, never the launching client’s credentials.
+	cmd.Env = append(h.Env, "FREEHAND_HOME="+h.Home)
 	cmd.Stdin = strings.NewReader(task)
 	cmd.Stderr = log
 	pipe, err := cmd.StdoutPipe()
