@@ -67,11 +67,11 @@ func Stage(p project.Project, stage, revision string) (StageEvidence, error) {
 	view.Current = err == nil
 	// Reading an older project must not create tables. Review duties share
 	// one acceptance identity and are not an execution or completion claim.
-	var hasAcceptances bool
-	if err = tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='acceptances')`).Scan(&hasAcceptances); err != nil {
+	tables, err := existingTables(tx)
+	if err != nil {
 		return view, err
 	}
-	if hasAcceptances {
+	if tables["acceptances"] {
 		view.Acceptance, err = acceptance(tx, StageRef{stage, revision})
 		if err != nil {
 			return view, err
@@ -80,9 +80,15 @@ func Stage(p project.Project, stage, revision string) (StageEvidence, error) {
 			view.RequiredReviews = []string{"functional-qa", "code-review"}
 		}
 	}
-	rows, err := tx.Query(`SELECT t.ticket,t.details,t.completed,a.attempt,a.started,x.session,l.observation,l.cause
+	// A pre-queue submission has no landing evidence. Do not invent a
+	// publication or require a writable upgrade to read its original receipt.
+	fields, join := "NULL,NULL", ""
+	if tables["landings"] {
+		fields, join = "l.observation,l.cause", "LEFT JOIN landings l USING(ticket,attempt)"
+	}
+	rows, err := tx.Query(`SELECT t.ticket,t.details,t.completed,a.attempt,a.started,x.session,`+fields+`
 	 FROM tickets t LEFT JOIN attempts a USING(ticket)
-	 LEFT JOIN targets x USING(ticket,attempt) LEFT JOIN landings l USING(ticket,attempt)
+	 LEFT JOIN targets x USING(ticket,attempt) `+join+`
 	 WHERE t.stage=? AND t.revision=? ORDER BY t.ticket,a.attempt`, stage, revision)
 	if err != nil {
 		return view, err
