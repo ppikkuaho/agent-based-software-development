@@ -14,6 +14,7 @@ import (
 const pickupUsage = `gui2 pickup ACTION WORKSPACE [--detach] (manager or coordinator, JSON on stdin)
   coordinate  bound manager only: Key, AssignmentRevision (retained operational assignment), Effort
               Reuse Key only for the same request. The text may recur. No new allowance.
+  architecture  Decision (returned architecture assignment), Effort; original architect
   design    Release (architecture review Ref), Effort
   revise    Decision (manager return reference), Effort; claims for the original designer
   plan      Release (planning review Ref), Effort; uses the project's original planner
@@ -102,14 +103,17 @@ func pickup(args []string) error {
 			return err
 		}
 		result, err = r.Review(req.Job, req.Effort, q.FetchPublished)
-	case "recheck", "revise":
+	case "recheck", "revise", "architecture":
 		var req struct{ Decision, Effort string }
 		if err = dispatchInput(mode, &req); err != nil {
 			return err
 		}
-		if args[0] == "revise" {
+		switch args[0] {
+		case "architecture":
+			result, err = r.ReturnArchitecture(s, req.Decision, req.Effort)
+		case "revise":
 			result, err = r.Revise(s, req.Decision, req.Effort)
-		} else {
+		case "recheck":
 			result, err = r.Recheck(s, req.Decision, req.Effort, q.FetchPublished)
 		}
 	case "deliver":

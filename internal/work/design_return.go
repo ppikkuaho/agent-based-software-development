@@ -64,11 +64,7 @@ func (s *Store) DesignReturnTarget(decision string) (DesignReturnCall, error) {
 	if err != nil {
 		return c, err
 	}
-	raw, err := s.project.Revision(decision)
-	if err != nil {
-		return c, err
-	}
-	err = json.Unmarshal([]byte(raw), &c.Comparison)
+	c.Comparison, err = s.comparison(decision)
 	return c, err
 }
 

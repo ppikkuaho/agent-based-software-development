@@ -193,6 +193,59 @@ func architect(q queryer, manager, actor project.Session, job string) error {
 	return nil
 }
 
+type ArchitectureReturn struct {
+	TurnTarget
+	Revision   string
+	Comparison Comparison
+}
+
+// A return can survive an unrelated change to the offer. Supply the
+// original comparison but use today's offer as the next revision's parent.
+func returnedArchitecture(q queryer, decision string) (job, revision string, err error) {
+	revision, err = currentArchitecture(q)
+	if err != nil {
+		return
+	}
+	err = q.QueryRow(`SELECT o.job FROM architecture_offers o JOIN design_state s USING(revision)
+ JOIN design_reviews r ON r.ref=s.review WHERE o.revision=? AND r.ref=? AND r.decision='return'`, revision, decision).Scan(&job)
+	if errors.Is(err, sql.ErrNoRows) {
+		err = ErrStale
+	}
+	return
+}
+
+func (s *Store) ArchitectureReturn(decision string) (ArchitectureReturn, error) {
+	var c ArchitectureReturn
+	job, revision, err := returnedArchitecture(s.db, decision)
+	if err != nil {
+		return c, err
+	}
+	c.Revision = revision
+	c.TurnTarget, err = turnTarget(s.db, job, decision)
+	if err != nil {
+		return c, err
+	}
+	c.Comparison, err = s.comparison(decision)
+	return c, err
+}
+
+func (s *Store) TakeArchitectureReturn(c ArchitectureReturn, evidence string) (Reservation, error) {
+	err := s.change(func(tx *sql.Tx) error {
+		job, revision, err := returnedArchitecture(tx, c.Request)
+		if err != nil {
+			return err
+		}
+		if job != c.Job || revision != c.Revision {
+			return ErrStale
+		}
+		return c.reserve(tx, evidence)
+	})
+	if err != nil {
+		return Reservation{}, err
+	}
+	return c.reservation(evidence), nil
+}
+
 // ReadArchitecture never creates operating state or migrates a project.
 func ReadArchitecture(p project.Project, revision string) (ArchitectureView, error) {
 	dir, err := p.ExistingOperations()
