@@ -24,6 +24,7 @@ var checkScript string
 type GoCheck struct{ SDK, Modules, Runs string }
 
 type Result struct {
+	Recovered                                                bool     `json:",omitempty"`
 	Storage                                                  *Storage `json:",omitempty"`
 	Run, Revision, Tree, Operation, Inputs, Environment, Log string
 	Started                                                  time.Time
@@ -46,7 +47,14 @@ func digest(path string) (string, error) {
 	return fmt.Sprintf("%x", h.Sum(nil)), nil
 }
 
-func (c GoCheck) Run(w Workspace) (Result, error) {
+// Run always obtains an independent check for a train candidate.
+func (c GoCheck) Run(w Workspace) (Result, error) { return c.start(w, false) }
+
+// Check is the worker operation. A shell timeout can leave the original
+// job on the pool; collect that operation before considering a new launch.
+func (c GoCheck) Check(w Workspace) (Result, error) { return c.start(w, true) }
+
+func (c GoCheck) start(w Workspace, worker bool) (Result, error) {
 	revision, err := w.Pin()
 	if err != nil {
 		return Result{}, err
@@ -57,12 +65,28 @@ func (c GoCheck) Run(w Workspace) (Result, error) {
 	if err = os.MkdirAll(c.Runs, 0700); err != nil {
 		return Result{}, err
 	}
+	key := ""
+	if worker {
+		key = fmt.Sprintf("check-%x", sha256.Sum256([]byte(w.Root+"\x00"+revision)))
+		lock, err := lockCheck(filepath.Join(c.Runs, key+".lock"))
+		if err != nil {
+			return Result{}, err
+		}
+		defer lock.Close()
+		if r, found, e := c.interrupted(key, revision); found || e != nil {
+			return r, e
+		}
+	}
 	dir, err := os.MkdirTemp(c.Runs, "run-")
 	if err != nil {
 		return Result{}, err
 	}
 	r := Result{Run: filepath.Base(dir), Revision: revision, Started: time.Now(), Operation: "Linux Go build, vet and test ./...", Outcome: "unavailable"}
-	err = c.run(w, dir, &r)
+	err = c.run(w, dir, &r, key)
+	return finish(dir, r, err)
+}
+
+func finish(dir string, r Result, err error) (Result, error) {
 	r.Duration = time.Since(r.Started)
 	if err != nil {
 		r.Outcome = "unavailable"
@@ -72,7 +96,19 @@ func (c GoCheck) Run(w Workspace) (Result, error) {
 	if encodeErr != nil {
 		return r, encodeErr
 	}
-	return r, errors.Join(err, os.WriteFile(filepath.Join(dir, "result.json"), data, 0600))
+	// Presence of result.json means the whole result can be read. A kill
+	// during the write must not hide an unfinished check from recovery.
+	f, e := os.CreateTemp(dir, ".result-*")
+	if e != nil {
+		return r, errors.Join(err, e)
+	}
+	defer os.Remove(f.Name())
+	_, e = f.Write(data)
+	e = errors.Join(e, f.Close())
+	if e == nil {
+		e = os.Link(f.Name(), filepath.Join(dir, "result.json"))
+	}
+	return r, errors.Join(err, e)
 }
 
 func (c GoCheck) Result(run string) (Result, error) {
@@ -103,7 +139,11 @@ func (c GoCheck) Passing(run, revision string) error {
 	if r.Outcome != "pass" || r.Revision != revision {
 		return fmt.Errorf("%s: %s for %s, expected a pass for %s", run, r.Outcome, r.Revision, revision)
 	}
-	script, err := os.ReadFile(filepath.Join(c.Runs, run, "check.sh"))
+	return c.sameInputs(r)
+}
+
+func (c GoCheck) sameInputs(r Result) error {
+	script, err := os.ReadFile(filepath.Join(c.Runs, r.Run, "check.sh"))
 	if err != nil {
 		return err
 	}
@@ -122,7 +162,11 @@ func (c GoCheck) Passing(run, revision string) error {
 	return nil
 }
 
-func (c GoCheck) run(w Workspace, dir string, r *Result) (err error) {
+func checkArgs(format, tree, disk string) []string {
+	return []string{"bash", "-ec", checkScript, "check", format, tree, disk}
+}
+
+func (c GoCheck) run(w Workspace, dir string, r *Result, key string) (err error) {
 	format, err := git(w.Root, "rev-parse", "--show-object-format")
 	if err != nil {
 		return err
@@ -181,11 +225,21 @@ func (c GoCheck) run(w Workspace, dir string, r *Result) (err error) {
 	}
 	r.Log = log.Name()
 	disk := strconv.FormatInt(storage.ScratchMiB, 10)
-	cmd := exec.Command("offload", "--project", "gui2", "--class", "verification", "-n", "gui2-check",
-		"--disk", disk, "--", "bash", "-ec", checkScript, "check", format, r.Tree, disk)
+	args := []string{"--project", "gui2", "--class", "verification", "-n", "gui2-check", "--disk", disk, "--"}
+	cmd := exec.Command("offload", append(args, checkArgs(format, r.Tree, disk)...)...)
 	cmd.Dir = stage
 	cmd.Stdout = log
 	cmd.Stderr = log
+	if key != "" {
+		data, e := json.Marshal(request{Result: *r, Stage: stage, Format: format})
+		if e == nil {
+			e = os.WriteFile(filepath.Join(dir, key), data, 0600)
+		}
+		if e != nil {
+			log.Close()
+			return e
+		}
+	}
 	runErr := cmd.Run()
 	disposable = cmd.Process == nil
 	if err = log.Close(); err != nil {

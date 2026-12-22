@@ -1,0 +1,189 @@
+package development
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+	"syscall"
+)
+
+// A check request is evidence in its own run, not a second job queue. The
+// pool owns execution. The local lock serializes recovery for this checkout
+// and revision only; it is not evidence that a remote command has stopped.
+type request struct {
+	Result
+	Stage, Format string
+}
+
+func lockCheck(path string) (*os.File, error) {
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0600)
+	if err != nil {
+		return nil, err
+	}
+	if err = syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+		f.Close()
+		return nil, fmt.Errorf("check already owned or lock unavailable: %w", err)
+	}
+	return f, nil
+}
+
+func (c GoCheck) interrupted(key, revision string) (Result, bool, error) {
+	entries, err := os.ReadDir(c.Runs)
+	if err != nil {
+		return Result{}, false, err
+	}
+	var pending *request
+	for _, entry := range entries {
+		if !entry.IsDir() || !strings.HasPrefix(entry.Name(), "run-") {
+			continue
+		}
+		dir := filepath.Join(c.Runs, entry.Name())
+		if _, e := os.Stat(filepath.Join(dir, "result.json")); e == nil {
+			continue
+		} else if !errors.Is(e, os.ErrNotExist) {
+			return Result{}, false, e
+		}
+		data, e := os.ReadFile(filepath.Join(dir, key))
+		if errors.Is(e, os.ErrNotExist) {
+			continue
+		}
+		if e != nil {
+			return Result{}, false, e
+		}
+		var req request
+		if e = json.Unmarshal(data, &req); e != nil {
+			return Result{}, false, e
+		}
+		if pending != nil || req.Run != entry.Name() || req.Revision != revision ||
+			filepath.Dir(req.Stage) != dir || !strings.HasPrefix(filepath.Base(req.Stage), "stage-") ||
+			req.Log != filepath.Join(dir, "transport.log") {
+			return Result{}, false, errors.New("ambiguous interrupted check; inspect the original runs")
+		}
+		pending = &req
+	}
+	if pending == nil {
+		return Result{}, false, nil
+	}
+	if err = c.sameInputs(pending.Result); err != nil {
+		return pending.Result, true, err
+	}
+	if err = pending.reconnect(); err != nil {
+		pending.Outcome = "unavailable"
+		return pending.Result, true, fmt.Errorf("inspect interrupted %s: %w", pending.Run, err)
+	}
+	pending.Recovered = true
+	r, err := finish(filepath.Dir(pending.Stage), pending.Result, nil)
+	return r, true, err
+}
+
+// offload prints the assigned ID before following job output. Never take
+// an ID from a tool diagnostic or infer one from the last job on the pool.
+var issuedJob = regexp.MustCompile(`(?m)^offload: (dir-stage-[0-9]+-[0-9a-f]+-gui2-check-[0-9]+-[0-9]+-[0-9a-f]+) on `)
+
+func (r *request) reconnect() error {
+	log, err := os.ReadFile(r.Log)
+	if err != nil {
+		return err
+	}
+	matches := issuedJob.FindAllSubmatch(log, -1)
+	if len(matches) != 1 || !strings.HasPrefix(string(matches[0][1]), "dir-"+filepath.Base(r.Stage)+"-") {
+		return errors.New("no unique pool job acknowledgement")
+	}
+	id := string(matches[0][1])
+	dir := filepath.Dir(r.Stage)
+	// The first process may have fetched already, even if it did not finish
+	// the local result. Do not fetch over an existing or partial receipt.
+	job := filepath.Join(dir, id)
+	if _, err = os.Stat(job); errors.Is(err, os.ErrNotExist) {
+		fetched := filepath.Join(r.Stage, "offload-jobs", id)
+		if _, err = os.Stat(fetched); err == nil {
+			job = fetched
+		} else if errors.Is(err, os.ErrNotExist) {
+			if err = r.follow(id, job); err != nil {
+				return err
+			}
+		} else {
+			return err
+		}
+	} else if err != nil {
+		return err
+	}
+	data, err := os.ReadFile(filepath.Join(job, "meta.json"))
+	if err != nil {
+		return err
+	}
+	var m struct {
+		ID, Repo string
+		Argv     []string
+	}
+	if err = json.Unmarshal(data, &m); err != nil {
+		return err
+	}
+	if m.ID != id || m.Repo != r.Stage || r.Storage == nil ||
+		!slices.Equal(m.Argv, checkArgs(r.Format, r.Tree, strconv.FormatInt(r.Storage.ScratchMiB, 10))) {
+		return errors.New("different pool operation")
+	}
+	code, err := os.ReadFile(filepath.Join(job, "exit"))
+	if err != nil {
+		return err
+	}
+	exit, err := strconv.Atoi(strings.TrimSpace(string(code)))
+	if err != nil {
+		return err
+	}
+	if exit != 0 && exit != 1 {
+		return fmt.Errorf("inconclusive job exit %d", exit)
+	}
+	if err = collect(job, exit, &r.Result); err != nil {
+		return err
+	}
+	if job != filepath.Join(dir, id) {
+		if err = os.Rename(job, filepath.Join(dir, id)); err != nil {
+			return err
+		}
+	}
+	// The original client may already have removed staging. Only discard
+	// reproducible files matching this exact request, never transport records.
+	for _, name := range []string{"go.tar.gz", "modules.tar.gz", "source.tar"} {
+		path := filepath.Join(r.Stage, name)
+		sum, e := digest(path)
+		if errors.Is(e, os.ErrNotExist) {
+			continue
+		}
+		if e != nil {
+			return e
+		}
+		if !strings.Contains(r.Inputs, sum+"  "+name+"\n") {
+			return errors.New("unexpected staged input; retain for inspection")
+		}
+		if e = os.Remove(path); e != nil {
+			return e
+		}
+	}
+	return nil
+}
+
+func (r *request) follow(id, job string) error {
+	f, err := os.CreateTemp(filepath.Dir(job), "reconnect-*.log")
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	for _, args := range [][]string{{"log", id, "-f"}, {"fetch", id, "--output", job}} {
+		cmd := exec.Command("offload", args...)
+		cmd.Dir = filepath.Dir(job)
+		cmd.Stdout = f
+		cmd.Stderr = f
+		if err = cmd.Run(); err != nil {
+			return fmt.Errorf("offload %s: %w (see %s)", args[0], err, f.Name())
+		}
+	}
+	return nil
+}

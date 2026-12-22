@@ -17,7 +17,7 @@ import (
 	"gui2/internal/work"
 )
 
-const usage = `dev check | dev result RUN | dev submit REVISION RUN
+const usage = `dev check | dev result RUN | dev submit REVISION RUN (full commit ID, not HEAD)
 dev ask KEY order|operations|intent    read a question from stdin (does not block)
 dev wait KEY                           retain this assignment for an answer
 Submit reads a JSON report on stdin: Changes, Verification, Tests (including prior rationale), Refactoring, Limits, OpenIssues.`
@@ -90,7 +90,7 @@ func run(args []string) error {
 		if err = store.MayRun(a); err != nil {
 			return err
 		}
-		r, err := checks.Run(w)
+		r, err := checks.Check(w)
 		if r.Run != "" {
 			if e := out.Encode(r); e != nil {
 				return e
