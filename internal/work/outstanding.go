@@ -23,7 +23,8 @@ type Outstanding struct {
 }
 
 type Inventory struct {
-	Entry              *Entry `json:",omitempty"` // Separate from prepared-delivery authority below.
+	Launches           []Launch `json:",omitempty"`
+	Entry              *Entry   `json:",omitempty"` // Separate from prepared-delivery authority below.
 	Authorized, Paused bool
 	Slots              *int
 	Attempts           []Outstanding
@@ -61,6 +62,18 @@ func Inspect(p project.Project) (Inventory, error) {
 		inv.Entry, err = entry(tx, p.Manager)
 		if err != nil {
 			return inv, err
+		}
+	}
+	if inv.Entry != nil {
+		var hasLaunches bool
+		if err = tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='initial_launches')`).Scan(&hasLaunches); err != nil {
+			return inv, err
+		}
+		if hasLaunches {
+			inv.Launches, err = launches(tx)
+			if err != nil {
+				return inv, err
+			}
 		}
 	}
 	if hasControl {

@@ -36,15 +36,15 @@ func lockPath(dir, ticket string) string {
 	return filepath.Join(dir, fmt.Sprintf("ticket-%x.lock", sha256.Sum256([]byte(ticket))))
 }
 
-func lockTicket(dir, ticket string) (*os.File, error) {
-	f, err := os.OpenFile(lockPath(dir, ticket), os.O_CREATE|os.O_RDWR, 0600)
+func lockJob(path string, occupied error) (*os.File, error) {
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0600)
 	if err != nil {
 		return nil, err
 	}
 	if err = syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
 		f.Close()
 		if errors.Is(err, syscall.EWOULDBLOCK) {
-			return nil, work.ErrOwned
+			return nil, occupied
 		}
 		return nil, err
 	}
@@ -82,7 +82,7 @@ func (r Runner) run(ticket, revision, base, effort string, next *followUp) (Run,
 	if err != nil {
 		return run, err
 	}
-	lock, err := lockTicket(dir, ticket)
+	lock, err := lockJob(lockPath(dir, ticket), work.ErrOwned)
 	if err != nil {
 		return run, err
 	}
@@ -170,12 +170,26 @@ func (r Runner) run(ticket, revision, base, effort string, next *followUp) (Run,
 	return run, errors.Join(err, run.save())
 }
 
-func (run Run) save() error {
-	data, err := json.MarshalIndent(run, "", "  ")
+func (run Run) save() error { return saveJSON(run.Evidence, "result.json", run) }
+
+func saveJSON(dir, name string, result any) error {
+	data, err := json.MarshalIndent(result, "", "  ")
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(filepath.Join(run.Evidence, "result.json"), data, 0600)
+	return os.WriteFile(filepath.Join(dir, name), data, 0600)
+}
+
+func (r Runner) headless(role sessions.Role, effort, root string) sessions.Headless {
+	return sessions.Headless{
+		Binary: filepath.Join(r.Bin, "gui2-freehand"), Home: r.Home, Directory: root,
+		Model: role.Model, Effort: effort,
+		Env: []string{
+			"HOME=" + os.Getenv("HOME"), "USER=local", "LOGNAME=local", "TZ=Europe/Helsinki",
+			"PATH=" + r.Bin + string(os.PathListSeparator) + os.Getenv("PATH"),
+			"GUI2_PROJECT=" + r.Project.Workspace,
+		},
+	}
 }
 
 func (r Runner) launch(s *work.Store, run *Run, effort string, prior *work.Landing, retained *project.Session) error {
@@ -186,16 +200,10 @@ func (r Runner) launch(s *work.Store, run *Run, effort string, prior *work.Landi
 		return err
 	}
 	defer log.Close()
-	h := sessions.Headless{
-		Binary: filepath.Join(r.Bin, "gui2-freehand"), Home: r.Home, Directory: w.Root,
-		Model: role.Model, Effort: effort, Resume: retained,
-		Env: []string{
-			"HOME=" + os.Getenv("HOME"), "USER=local", "LOGNAME=local", "TZ=Europe/Helsinki",
-			"PATH=" + r.Bin + string(os.PathListSeparator) + os.Getenv("PATH"),
-			"GUI2_PROJECT=" + r.Project.Workspace, "GUI2_TICKET=" + a.Ticket,
-			"GUI2_ATTEMPT=" + strconv.Itoa(a.Number), "GUI2_GO_SDK=" + r.SDK, "GUI2_GO_MODULES=" + r.Modules,
-		},
-	}
+	h := r.headless(role, effort, w.Root)
+	h.Resume = retained
+	h.Env = append(h.Env, "GUI2_TICKET="+a.Ticket,
+		"GUI2_ATTEMPT="+strconv.Itoa(a.Number), "GUI2_GO_SDK="+r.SDK, "GUI2_GO_MODULES="+r.Modules)
 	attach := func(ref project.Session) error {
 		return s.Attach(work.Target{Attempt: a.Attempt, Root: w.Root, Base: w.Base, Session: ref})
 	}

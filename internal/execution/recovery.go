@@ -28,7 +28,8 @@ type Recovery struct {
 }
 
 type Inspection struct {
-	Entry              *work.Entry `json:",omitempty"`
+	Initial            []InitialRecovery `json:",omitempty"`
+	Entry              *work.Entry       `json:",omitempty"`
 	Authorized, Paused bool
 	Slots              *int
 	Attempts           []Recovery
@@ -40,16 +41,19 @@ func Inspect(p project.Project) (Inspection, error) {
 		return Inspection{}, err
 	}
 	out := Inspection{Entry: inv.Entry, Authorized: inv.Authorized, Paused: inv.Paused, Slots: inv.Slots}
-	if len(inv.Attempts) == 0 {
+	if len(inv.Attempts) == 0 && len(inv.Launches) == 0 {
 		return out, nil
 	}
 	dir, err := p.ExistingOperations()
 	if err != nil {
 		return out, err
 	}
+	for _, launch := range inv.Launches {
+		out.Initial = append(out.Initial, inspectInitial(dir, p.Workspace, launch))
+	}
 	for _, item := range inv.Attempts {
 		r := Recovery{Outstanding: item, Worktree: development.TicketRoot(dir, item.Ticket)}
-		live, e := ownerLive(dir, item.Ticket)
+		live, e := ownerLive(lockPath(dir, item.Ticket))
 		r.OwnerLive = live
 		if e != nil {
 			r.Problems = append(r.Problems, e.Error())
@@ -96,8 +100,8 @@ func (r Runner) Startup() (Restart, error) {
 	return plan, nil
 }
 
-func ownerLive(dir, ticket string) (bool, error) {
-	f, err := os.Open(lockPath(dir, ticket))
+func ownerLive(path string) (bool, error) {
+	f, err := os.Open(path)
 	if err != nil {
 		return false, err
 	}

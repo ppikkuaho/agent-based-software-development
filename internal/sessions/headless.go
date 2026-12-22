@@ -67,6 +67,13 @@ func (h Headless) identify(e event) (project.Session, error) {
 	return project.Session{Home: h.Home, ID: e.ID}, nil
 }
 
+// StartFailure means cmd.Start itself failed, not that a running process
+// returned an error or failed to identify its session.
+type StartFailure struct{ cause error }
+
+func (e *StartFailure) Error() string { return e.cause.Error() }
+func (e *StartFailure) Unwrap() error { return e.cause }
+
 // Start reports the actual session as soon as the CLI identifies it. A bad
 // event stream never permits a replacement launch. Drain before waiting: a
 // broken stdout pipe is not a cancellation protocol for surviving tools.
@@ -103,7 +110,7 @@ func (h Headless) Start(task string, log io.Writer, authorize func() error, atta
 		return Outcome{}, err
 	}
 	if err = cmd.Start(); err != nil {
-		return Outcome{}, err
+		return Outcome{}, &StartFailure{err}
 	}
 	out, readErr := h.observe(json.NewDecoder(pipe), attach)
 	_, drainErr := io.Copy(io.Discard, pipe)

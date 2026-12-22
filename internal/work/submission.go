@@ -22,6 +22,13 @@ func (s *Store) Attach(t Target) error {
 		return ErrAttempt
 	}
 	return s.change(func(tx *sql.Tx) error {
+		var initial bool
+		if err := tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM initial_launches WHERE home=? AND session=?)`, t.Session.Home, t.Session.ID).Scan(&initial); err != nil {
+			return err
+		}
+		if initial || t.Session == s.project.Manager {
+			return ErrAttempt
+		}
 		_, err := tx.Exec(`INSERT INTO targets(ticket,attempt,root,base,home,session)
 		 SELECT ticket,attempt,?,?,?,? FROM attempts WHERE ticket=? AND attempt=? AND submission IS NULL
 		 ON CONFLICT(ticket,attempt) DO NOTHING`, t.Root, t.Base, t.Session.Home, t.Session.ID, t.Ticket, t.Number)

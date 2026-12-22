@@ -1,0 +1,138 @@
+package work
+
+import (
+	"database/sql"
+	"errors"
+	"path/filepath"
+	"strings"
+
+	"gui2/internal/project"
+)
+
+var ErrReserved = errors.New("initial job already reserved; inspect original launch")
+
+// The entry remains the source of pending jobs. Each execution has its own
+// evidence directory. Only a definite failure to start permits a new one.
+type Launch struct {
+	Job, Evidence, Reserved string
+	NotStarted              string           `json:",omitempty"`
+	Session                 *project.Session `json:",omitempty"`
+	Attached                string           `json:",omitempty"`
+}
+
+const launchSchema = `
+CREATE TABLE IF NOT EXISTS initial_launches (
+ job TEXT NOT NULL, evidence TEXT PRIMARY KEY NOT NULL, reserved TEXT NOT NULL,
+ not_started TEXT, home TEXT, session TEXT, attached TEXT,
+ CHECK((home IS NULL AND session IS NULL AND attached IS NULL) OR
+       (home IS NOT NULL AND session IS NOT NULL AND attached IS NOT NULL AND not_started IS NULL)),
+ UNIQUE(home,session)
+);
+CREATE UNIQUE INDEX IF NOT EXISTS one_initial_launch ON initial_launches(job) WHERE not_started IS NULL;`
+
+// Reservation is returned only to the caller that won the start. In
+// particular, reading the inventory does not grant the right to retry.
+type Reservation struct{ job, evidence string }
+
+func (s *Store) ReserveInitial(candidate Entry, job, evidence string) (Reservation, error) {
+	if !filepath.IsAbs(evidence) {
+		return Reservation{}, ErrAttempt
+	}
+	err := s.change(func(tx *sql.Tx) error {
+		e, err := entry(tx, s.project.Manager)
+		if err != nil {
+			return err
+		}
+		if e == nil {
+			return ErrAuthority
+		}
+		if *e != candidate || (job != e.CoordinatorJob && job != e.ArchitectureJob) {
+			return ErrAttempt
+		}
+		var paused bool
+		if err = tx.QueryRow(`SELECT paused FROM project_control`).Scan(&paused); err != nil {
+			return err
+		}
+		if paused {
+			return ErrPaused
+		}
+		res, err := tx.Exec(`INSERT INTO initial_launches(job,evidence,reserved) VALUES(?,?,?) ON CONFLICT DO NOTHING`, job, evidence, now())
+		if err != nil {
+			return err
+		}
+		n, err := res.RowsAffected()
+		if err == nil && n == 0 {
+			return ErrReserved
+		}
+		return err
+	})
+	if err != nil {
+		return Reservation{}, err
+	}
+	return Reservation{job, evidence}, nil
+}
+
+// NotStarted is only for a synchronous process creation failure. No exit
+// status, missing session event or loss of the owner qualifies.
+func (s *Store) NotStarted(r Reservation, reason string) error {
+	if strings.TrimSpace(reason) == "" {
+		return ErrAttempt
+	}
+	res, err := s.db.Exec(`UPDATE initial_launches SET not_started=? WHERE job=? AND evidence=? AND session IS NULL AND not_started IS NULL`, reason, r.job, r.evidence)
+	if err != nil {
+		return err
+	}
+	n, err := res.RowsAffected()
+	if err == nil && n == 0 {
+		return ErrAttempt
+	}
+	return err
+}
+
+// AttachInitial records the session observed by Sessions, even if a pause
+// has since taken effect. This is not permission to wake it or a sign-out.
+func (s *Store) AttachInitial(r Reservation, ref project.Session) error {
+	if !filepath.IsAbs(ref.Home) || strings.TrimSpace(ref.ID) == "" || ref == s.project.Manager {
+		return ErrAttempt
+	}
+	return s.change(func(tx *sql.Tx) error {
+		var taken bool
+		err := tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM targets WHERE home=? AND session=?) OR EXISTS(SELECT 1 FROM initial_launches WHERE home=? AND session=? AND evidence<>?)`, ref.Home, ref.ID, ref.Home, ref.ID, r.evidence).Scan(&taken)
+		if err != nil {
+			return err
+		}
+		if taken {
+			return ErrAttempt
+		}
+		res, err := tx.Exec(`UPDATE initial_launches SET home=?,session=?,attached=coalesce(attached,?) WHERE job=? AND evidence=? AND not_started IS NULL AND (session IS NULL OR (home=? AND session=?))`, ref.Home, ref.ID, now(), r.job, r.evidence, ref.Home, ref.ID)
+		if err != nil {
+			return err
+		}
+		n, err := res.RowsAffected()
+		if err == nil && n == 0 {
+			return ErrAttempt
+		}
+		return err
+	})
+}
+
+func launches(tx *sql.Tx) ([]Launch, error) {
+	rows, err := tx.Query(`SELECT job,evidence,reserved,coalesce(not_started,''),home,session,coalesce(attached,'') FROM initial_launches ORDER BY rowid`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var result []Launch
+	for rows.Next() {
+		var l Launch
+		var home, id sql.NullString
+		if err = rows.Scan(&l.Job, &l.Evidence, &l.Reserved, &l.NotStarted, &home, &id, &l.Attached); err != nil {
+			return nil, err
+		}
+		if id.Valid {
+			l.Session = &project.Session{Home: home.String, ID: id.String}
+		}
+		result = append(result, l)
+	}
+	return result, rows.Err()
+}
