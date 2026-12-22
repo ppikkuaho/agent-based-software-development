@@ -14,6 +14,10 @@ CREATE TABLE IF NOT EXISTS plan_waits (
  plan TEXT NOT NULL REFERENCES plans(revision), ticket TEXT NOT NULL,
  stage TEXT NOT NULL, output TEXT NOT NULL, prerequisites TEXT NOT NULL,
  PRIMARY KEY(plan,ticket,stage)
+);
+CREATE TABLE IF NOT EXISTS detail_waits (
+ revision TEXT PRIMARY KEY NOT NULL REFERENCES ticket_details(revision),
+ plans TEXT NOT NULL, bindings TEXT NOT NULL
 );`
 
 func indexPlanWaits(tx *sql.Tx, ref string, p ImplementationPlan, d FunctionalDesign) error {
@@ -55,7 +59,7 @@ func (s *Store) ensurePlanWaits() error {
 		var ref string
 		err := s.db.QueryRow(`SELECT revision FROM effective_plans WHERE NOT EXISTS(SELECT 1 FROM plan_waits WHERE plan=revision)`).Scan(&ref)
 		if errors.Is(err, sql.ErrNoRows) {
-			return nil
+			return s.ensureDetailWaits()
 		}
 		if err != nil {
 			return err
@@ -86,6 +90,74 @@ func (s *Store) ensurePlanWaits() error {
 			return err
 		}
 	}
+}
+
+// Distinguish identically named capabilities in different designs. Only
+// apply a binding while this exact set of plans still covers the ticket.
+func indexDetailWaits(tx *sql.Tx, ref string, d TicketDetail) error {
+	plans, err := json.Marshal(d.Plans)
+	if err != nil {
+		return err
+	}
+	bindings, err := json.Marshal(d.RequiresStages)
+	if err != nil {
+		return err
+	}
+	_, err = tx.Exec(`INSERT INTO detail_waits(revision,plans,bindings) VALUES(?,?,?) ON CONFLICT DO NOTHING`, ref, string(plans), string(bindings))
+	return err
+}
+
+func (s *Store) ensureDetailWaits() error {
+	for {
+		var ref, request string
+		err := s.db.QueryRow(`SELECT revision,request FROM ticket_details d
+   WHERE NOT EXISTS(SELECT 1 FROM detail_waits w WHERE w.revision=d.revision)
+   AND NOT EXISTS(SELECT 1 FROM ticket_details n WHERE n.ticket=d.ticket AND n.previous=d.revision)`).Scan(&ref, &request)
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		raw, err := s.project.Revision(request)
+		if err != nil {
+			return err
+		}
+		var d TicketDetail
+		if err = json.Unmarshal([]byte(raw), &d); err != nil {
+			return err
+		}
+		if err = s.change(func(tx *sql.Tx) error { return indexDetailWaits(tx, ref, d) }); err != nil {
+			return err
+		}
+	}
+}
+
+func boundStages(tx *sql.Tx) (map[string]map[string]string, error) {
+	rows, err := tx.Query(`SELECT d.ticket,w.bindings FROM ticket_details d JOIN detail_waits w USING(revision)
+ WHERE NOT EXISTS(SELECT 1 FROM ticket_details n WHERE n.ticket=d.ticket AND n.previous=d.revision)
+ AND w.plans=(SELECT json_group_array(plan) FROM (SELECT DISTINCT x.plan FROM plan_waits x
+ JOIN effective_plans p ON p.revision=x.plan WHERE x.ticket=d.ticket ORDER BY x.plan))`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	result := map[string]map[string]string{}
+	for rows.Next() {
+		var ticket, raw string
+		if err = rows.Scan(&ticket, &raw); err != nil {
+			return nil, err
+		}
+		var deps []StageRef
+		if err = json.Unmarshal([]byte(raw), &deps); err != nil {
+			return nil, err
+		}
+		result[ticket] = map[string]string{}
+		for _, dep := range deps {
+			result[ticket][dep.Stage] = dep.Revision
+		}
+	}
+	return result, rows.Err()
 }
 
 // Extend the ticket graph for cycle detection only. An edge through a
@@ -119,11 +191,17 @@ func addStageWaits(tx *sql.Tx, graph map[string][]string) error {
 	if err = rows.Err(); err != nil {
 		return err
 	}
+	bindings, err := boundStages(tx)
+	if err != nil {
+		return err
+	}
 	for ticket, refs := range needs {
 		for _, dep := range refs {
 			versions := providers[dep.Stage]
 			suppliers := versions[dep.Revision]
-			if len(suppliers) == 0 && len(versions) == 1 {
+			if version := bindings[ticket][dep.Stage]; version != "" {
+				suppliers = versions[version]
+			} else if len(suppliers) == 0 && len(versions) == 1 {
 				for _, ids := range versions {
 					suppliers = ids
 				}

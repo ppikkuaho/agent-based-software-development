@@ -101,9 +101,6 @@ func (s *Store) Detail(actor project.Session, d TicketDetail) (DetailReceipt, er
 		if err = checkOrderInputs(tx, actor, d.Ticket, d.Plans, inputs); err != nil {
 			return err
 		}
-		if err = planDependencies(tx); err != nil {
-			return err
-		}
 		var current string
 		err = tx.QueryRow(`SELECT revision FROM ticket_details WHERE ticket=? ORDER BY rowid DESC LIMIT 1`, d.Ticket).Scan(&current)
 		if err != nil && !errors.Is(err, sql.ErrNoRows) {
@@ -114,7 +111,14 @@ func (s *Store) Detail(actor project.Session, d TicketDetail) (DetailReceipt, er
 		}
 		receipt = DetailReceipt{d.Ticket, ref, d.Previous, now()}
 		_, err = tx.Exec(`INSERT INTO ticket_details(revision,ticket,previous,request,recorded) VALUES(?,?,?,?,?)`, ref, d.Ticket, d.Previous, request, receipt.Recorded)
-		return err
+		if err != nil {
+			return err
+		}
+		if err = indexDetailWaits(tx, ref, d); err != nil {
+			return err
+		}
+		return planDependencies(tx)
+
 	})
 	if err != nil {
 		return DetailReceipt{}, err

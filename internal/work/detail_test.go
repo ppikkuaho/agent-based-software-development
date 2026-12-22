@@ -30,7 +30,8 @@ func TestDetailPreservesReviewedWork(t *testing.T) {
 	second, err := s.TakeNextPlanning(target, edit, t.TempDir())
 	must(err)
 	must(s.AttachInitial(second, planner))
-	editor := work.ImplementationPlan{PlanningRequest: edit, Sequence: "after display", Parallel: "none", Verification: "verify edit", Alignment: "checked editor", Tickets: []work.PlannedTicket{{Ticket: "E", Stage: "edit", Title: "Edit", Description: "retain conflict", Size: "medium", Requires: []string{"T"}}}}
+	editor := work.ImplementationPlan{PlanningRequest: edit, Sequence: "after display", Parallel: "none", Verification: "verify edit", Alignment: "checked editor", Tickets: []work.PlannedTicket{{Ticket: "E", Stage: "edit", Title: "Edit", Description: "retain conflict", Size: "medium"}}}
+
 	initial, err := s.RecordPlan(planner, editor)
 	must(err)
 	// A ticket-only graph would accept T -> E, yet E already needs
@@ -42,6 +43,10 @@ func TestDetailPreservesReviewedWork(t *testing.T) {
 	if _, err = s.RecordPlan(planner, cycle); err == nil {
 		t.Fatal("mixed ticket and capability cycle")
 	}
+	editor.Previous = initial.Revision
+	editor.Tickets[0].Requires = []string{"T"}
+	initial, err = s.RecordPlan(planner, editor)
+	must(err)
 	d := work.TicketDetail{Ticket: "E", Plans: []string{initial.Revision}, Goal: "preserve user edits", Boundaries: "editor only", Sources: "current reader interface", Verification: "simulate conflict"}
 	if _, err = s.Detail(p.Manager, d); !errors.Is(err, work.ErrAuthority) {
 		t.Fatal(err)
