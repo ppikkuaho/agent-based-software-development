@@ -118,6 +118,13 @@ func (s *Store) DesignInput(revision, id, review string) (DesignInput, error) {
 	if err != nil {
 		return DesignInput{}, err
 	}
+	var started bool
+	if err = s.db.QueryRow(`SELECT EXISTS(SELECT 1 FROM design_starts WHERE review=?)`, review).Scan(&started); err != nil {
+		return DesignInput{}, err
+	}
+	if started {
+		return DesignInput{}, ErrReserved
+	}
 	text, err := s.project.Revision(o.Revision)
 	if err != nil {
 		return DesignInput{}, err

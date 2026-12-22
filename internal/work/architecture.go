@@ -45,13 +45,7 @@ CREATE TABLE IF NOT EXISTS design_reviews (
 CREATE VIEW IF NOT EXISTS design_state AS
  SELECT a.revision,a.assignment,a.basis,a.rowid AS position,
  coalesce((SELECT r.ref FROM design_reviews r WHERE r.revision=a.revision AND r.assignment=a.assignment ORDER BY r.rowid DESC LIMIT 1), a.inherited) AS review
- FROM design_assignments a;
-CREATE TABLE IF NOT EXISTS design_starts (
- revision TEXT NOT NULL, assignment TEXT NOT NULL, review TEXT NOT NULL REFERENCES design_reviews(ref),
- started TEXT NOT NULL, finished TEXT,
- PRIMARY KEY(revision,assignment), FOREIGN KEY(revision,assignment) REFERENCES design_assignments(revision,assignment)
-);
-CREATE UNIQUE INDEX IF NOT EXISTS one_active_designer ON design_starts((1)) WHERE finished IS NULL;`
+ FROM design_assignments a;`
 
 func currentArchitecture(tx *sql.Tx) (string, error) {
 	var revision string

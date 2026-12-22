@@ -117,7 +117,7 @@ func (s *Store) OfferFunctional(actor project.Session, d FunctionalDesign) (Desi
 	return receipt, nil
 }
 
-// PendingPlanning reports only the held assignments, never permission to
+// pendingPlanning reports only the held assignments, never permission to
 // start the planner. Compare the original review with today's applicable one
 // even after the active designer is gone.
 func pendingPlanning(tx *sql.Tx, current ArchitectureView) ([]PlanningHandoff, error) {

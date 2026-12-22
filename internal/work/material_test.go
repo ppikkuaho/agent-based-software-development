@@ -170,7 +170,7 @@ func TestDesignRequiresAvailableMaterial(t *testing.T) {
 		t.Fatal(held)
 	}
 	must(client.Pause(manager, false))
-	other, _, err := client.TakeDesign(next.Revision, "editor", approved.Ref, t.TempDir())
+	other, editorLaunch, err := client.TakeDesign(next.Revision, "editor", approved.Ref, t.TempDir())
 	must(err)
 	restarted, err := work.Open(p)
 	must(err)
@@ -189,4 +189,30 @@ func TestDesignRequiresAvailableMaterial(t *testing.T) {
 	if inv.Architecture.Active == nil || *inv.Architecture.Active != other || len(inv.HeldPlanning) != 1 || inv.HeldPlanning[0] != held {
 		t.Fatal("late offer disturbed the new designer", inv)
 	}
+
+	// A new release after a hold is not a replay, even on the same offer.
+	editor := project.Session{Home: home, ID: "editor"}
+	must(client.AttachInitial(editorLaunch, editor))
+	output := work.FunctionalDesign{Review: approved.Ref, Design: "edit", Trace: "map", Planning: "plan edit", Stages: []work.FunctionalStage{{Stage: "edit", Criteria: "retain conflict"}}}
+	prior, err := client.OfferFunctional(editor, output)
+	must(err)
+	if _, _, err = client.TakeDesign(next.Revision, "editor", approved.Ref, t.TempDir()); !errors.Is(err, work.ErrReserved) {
+		t.Fatal("finished release started twice", err)
+	}
+	c := work.Comparison{Revision: next.Revision, Assignment: "editor", Previous: approved.Ref, Decision: "hold", Reason: "clarify", Evidence: "missing example"}
+	hold, err := client.ReviewComparison(manager, c)
+	must(err)
+	c.Previous, c.Decision, c.Reason, c.Evidence = hold.Ref, "release", "resolved", "reviewed example"
+	released, err := client.ReviewComparison(manager, c)
+	must(err)
+	_, _, err = client.TakeDesign(next.Revision, "editor", released.Ref, t.TempDir())
+	must(err)
+	replay, err := client.OfferFunctional(editor, output)
+	must(err)
+	inv, err = work.Inspect(p)
+	must(err)
+	if replay != prior || inv.Architecture.Active == nil || inv.Architecture.Active.Review != released.Ref || len(inv.HeldPlanning) != 2 || !inv.HeldPlanning[1].NeedsImpactReview {
+		t.Fatal(inv)
+	}
+
 }

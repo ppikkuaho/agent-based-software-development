@@ -86,7 +86,14 @@ func openStore(p project.Project, dir string, create bool) (*Store, error) {
 		db.Close()
 		return nil, err
 	}
-	return &Store{db, p}, nil
+	store := &Store{db, p}
+	if create {
+		if err = store.change(ensureDesignStarts); err != nil {
+			db.Close()
+			return nil, err
+		}
+	}
+	return store, nil
 }
 
 func (s *Store) Workspace() string { return s.project.Workspace }
