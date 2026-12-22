@@ -21,6 +21,8 @@ From the bound manager during a locked turn:
   authorize  Decision, Slots (explicit separate prepared-delivery authority)
   release    Stage, Revision, Review, Previous (retained design and review references)
   prepare    Ticket, Stage, Revision, Title, Goal, Size, Boundaries, Sources, Acceptance, Verification, Requires
+  inbox      list open agent questions for assisted routing
+  reply      Ticket, Number, Key, Answer (record the actual manager relay)
   pause | resume
   correct    Ticket, Number, Cause, Effort (returns the failure to its original implementer)
   complete   Ticket, Number, Evidence (verification of the landed ticket, not stage acceptance)
@@ -59,7 +61,7 @@ func prepared(args []string) error {
 	}
 	var manager project.Session
 	switch action {
-	case "authorize", "release", "prepare", "pause", "resume", "complete", "correct":
+	case "authorize", "release", "prepare", "pause", "resume", "complete", "correct", "inbox", "reply":
 		manager, err = sessions.Current()
 		if err != nil {
 			return err
@@ -115,8 +117,25 @@ func prepared(args []string) error {
 			return err
 		}
 		return s.Prepare(manager, o)
-	case "pause", "resume":
-		return s.Pause(manager, action == "pause")
+	case "inbox":
+		pending, e := s.Inbox(manager)
+		if e != nil {
+			return e
+		}
+		return json.NewEncoder(os.Stdout).Encode(pending)
+	case "reply":
+		var req struct {
+			work.QuestionRef
+			Answer string
+		}
+		if err = input(&req); err != nil {
+			return err
+		}
+		return execution.Answer(p, s, manager, req.QuestionRef, req.Answer)
+	case "pause":
+		return s.Pause(manager, true)
+	case "resume":
+		return execution.Resume(p, s, manager)
 	case "complete":
 		var req struct {
 			work.Attempt

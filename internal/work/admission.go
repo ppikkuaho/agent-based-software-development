@@ -111,6 +111,13 @@ func (s *Store) MayRun(a Attempt) error {
 		if !open {
 			return ErrAttempt
 		}
+		q, e := waiting(tx, a)
+		if e != nil {
+			return e
+		}
+		if q != nil {
+			return ErrWaiting
+		}
 		return nil
 	})
 }

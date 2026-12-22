@@ -191,8 +191,12 @@ func (r Runner) launch(s *work.Store, run *Run, effort string, prior *work.Landi
 	if err = s.MayRun(a.Attempt); err != nil {
 		return err
 	}
-	run.Outcome, err = h.Start(task, log, func(ref project.Session) error {
+	attach := func(ref project.Session) error {
 		return s.Attach(work.Target{Attempt: a.Attempt, Root: w.Root, Base: w.Base, Session: ref})
-	})
-	return err
+	}
+	run.Outcome, err = h.Start(task, log, attach)
+	if err != nil {
+		return err
+	}
+	return r.continueWaiting(s, run, h, log, attach)
 }

@@ -120,6 +120,11 @@ func (s *Store) Record(sub Submission, files string) (*Receipt, error) {
 		if _, err = target(tx, sub.Attempt); err != nil {
 			return err
 		}
+		if pending, e := waiting(tx, sub.Attempt); e != nil {
+			return e
+		} else if pending != nil {
+			return ErrWaiting
+		}
 		r := Receipt{Submission: sub, Files: files}
 		data, err := json.Marshal(r)
 		if err != nil {

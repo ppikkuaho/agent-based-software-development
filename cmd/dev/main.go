@@ -18,6 +18,8 @@ import (
 )
 
 const usage = `dev check | dev result RUN | dev submit REVISION RUN
+dev ask KEY order|operations|intent    read a question from stdin (does not block)
+dev wait KEY                           retain this assignment for an answer
 Submit reads a JSON report on stdin: Changes, Verification, Tests (including prior rationale), Refactoring, Limits, OpenIssues.`
 
 func main() {
@@ -66,6 +68,24 @@ func run(args []string) error {
 	checks := development.GoCheck{SDK: os.Getenv("GUI2_GO_SDK"), Modules: os.Getenv("GUI2_GO_MODULES"), Runs: filepath.Join(dir, "runs")}
 	out := json.NewEncoder(os.Stdout)
 	switch {
+	case args[0] == "ask" && len(args) == 3:
+		data, err := io.ReadAll(os.Stdin)
+		if err != nil {
+			return err
+		}
+		msg, err := sessions.Question(session, p.Manager, args[2], string(data))
+		if err != nil {
+			return err
+		}
+		if err = store.Ask(t, args[1], msg); err != nil {
+			return err
+		}
+		return out.Encode(work.QuestionRef{Attempt: a, Key: args[1]})
+	case args[0] == "wait" && len(args) == 2:
+		if err = store.Wait(t, args[1]); err != nil {
+			return err
+		}
+		return out.Encode(struct{ WaitingFor string }{args[1]})
 	case args[0] == "check" && len(args) == 1:
 		if err = store.MayRun(a); err != nil {
 			return err

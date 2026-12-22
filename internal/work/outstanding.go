@@ -12,6 +12,8 @@ import (
 // Outstanding is a read of the latest attempt of each unfinished ticket,
 // never another mutable board. A missing target means a start is uncertain.
 type Outstanding struct {
+	WaitingFor  string   `json:",omitempty"`
+	Unconfirmed []string `json:",omitempty"`
 	Attempt
 	Started     string
 	Target      *Target      `json:",omitempty"`
@@ -60,8 +62,8 @@ func Inspect(p project.Project) (Inventory, error) {
 	inv.Authorized = true
 	// Inspection may precede the first writable open after an upgrade. Do
 	// not migrate an old database just to find its outstanding submission.
-	var hasLandings bool
-	if err = tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='landings')`).Scan(&hasLandings); err != nil {
+	var hasLandings, hasQuestions bool
+	if err = tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='landings'), EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='questions')`).Scan(&hasLandings, &hasQuestions); err != nil {
 		return inv, err
 	}
 	rows, err := tx.Query(`SELECT a.ticket,a.attempt,a.started,t.root,t.base,t.home,t.session
@@ -90,6 +92,30 @@ func Inspect(p project.Project) (Inventory, error) {
 				return inv, e
 			}
 			item.Stream, item.Observation = l.Stream, l.Observation
+		}
+		if hasQuestions {
+			pending, e := waiting(tx, item.Attempt)
+			if e != nil {
+				return inv, e
+			}
+			if pending != nil {
+				item.WaitingFor = pending.Key
+			}
+			unconfirmed, e := tx.Query(`SELECT key FROM questions WHERE ticket=? AND attempt=? AND issued IS NOT NULL AND delivered IS NULL`, item.Ticket, item.Number)
+			if e != nil {
+				return inv, e
+			}
+			for unconfirmed.Next() {
+				var key string
+				if e = unconfirmed.Scan(&key); e != nil {
+					unconfirmed.Close()
+					return inv, e
+				}
+				item.Unconfirmed = append(item.Unconfirmed, key)
+			}
+			if e = unconfirmed.Close(); e != nil {
+				return inv, e
+			}
 		}
 		inv.Attempts = append(inv.Attempts, item)
 	}
