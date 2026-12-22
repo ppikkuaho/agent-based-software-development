@@ -29,6 +29,9 @@ From the bound manager during a locked turn:
   correct    Ticket, Number, Cause, Effort (returns the failure to its original implementer)
   accept     Stage, Revision, IntegratedVersion, Criteria, Evidence, Assessor (assisted judgment)
   complete   Ticket, Number, Evidence (verification of the landed ticket, not stage acceptance)
+  For correct and recover-wait, append --detach after WORKSPACE to keep the manager
+  available for follow-up questions. Dispatch confirms command handoff only, not a
+  worker start. Read result.json and stderr.log there; inspect before any retry.
 For private local operation:
   stage      Stage, Revision (show reviewed ticket criteria and attempts and any recorded acceptance)
   inspect    show outstanding attempts and recovery evidence; do not start or repair work
@@ -55,10 +58,13 @@ func prepared(args []string) error {
 		fmt.Println(preparedUsage)
 		return nil
 	}
-	if len(args) != 2 {
+	action := args[0]
+	var mode string
+	if len(args) == 3 && (action == "correct" || action == "recover-wait") && (args[2] == "--detach" || args[2] == "--dispatch-child") {
+		mode = args[2]
+	} else if len(args) != 2 {
 		return errors.New(preparedUsage)
 	}
-	action := args[0]
 	p, err := project.Open(args[1])
 	if err != nil {
 		return err
@@ -72,6 +78,9 @@ func prepared(args []string) error {
 		}
 		if manager != p.Manager {
 			return work.ErrAuthority
+		}
+		if mode == "--detach" {
+			return dispatch(p, action)
 		}
 	case "stage":
 		var req struct{ Stage, Revision string }
@@ -164,6 +173,15 @@ func prepared(args []string) error {
 	if err != nil {
 		return err
 	}
+	followUp := func(req any) error {
+		if err := input(req); err != nil {
+			return err
+		}
+		if mode == "--dispatch-child" {
+			return acknowledgeDispatch()
+		}
+		return nil
+	}
 	var run execution.Run
 	out := json.NewEncoder(os.Stdout)
 	switch action {
@@ -209,7 +227,7 @@ func prepared(args []string) error {
 			work.Attempt
 			Cause, Effort string
 		}
-		if err = input(&req); err != nil {
+		if err = followUp(&req); err != nil {
 			return err
 		}
 		run, err = runner.Correct(manager, req.Attempt, req.Cause, req.Effort)
@@ -218,7 +236,7 @@ func prepared(args []string) error {
 			work.QuestionRef
 			Effort string
 		}
-		if err = input(&req); err != nil {
+		if err = followUp(&req); err != nil {
 			return err
 		}
 		run, err = runner.RecoverWait(manager, req.QuestionRef, req.Effort)
