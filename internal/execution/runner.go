@@ -177,8 +177,8 @@ func (r Runner) run(ticket, revision, base, effort string, next *followUp) (Run,
 	if err == nil && lookup == nil {
 		if run.Receipt == nil {
 			err = errors.New("no submission: review blocker or follow up with original session")
-		} else if !sessions.SignedOut(run.Outcome, run.Receipt) {
-			err = errors.New("submitted, but missing receipt sign-out; follow up with original session")
+		} else if !sessions.ReferencesCheck(run.Outcome, run.Receipt.Revision, run.Receipt.Run) {
+			err = errors.New("submitted, but could not confirm the checked revision in the final reply; follow up with original session")
 		}
 	}
 	err = errors.Join(err, lookup)
