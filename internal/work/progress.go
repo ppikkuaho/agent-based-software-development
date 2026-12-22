@@ -24,6 +24,7 @@ type StageEvidence struct {
 }
 
 type TicketEvidence struct {
+	FixImpactReview    string `json:",omitempty"`
 	Order              Order
 	Attempts           []AttemptEvidence
 	CompletionEvidence string `json:",omitempty"`
@@ -189,6 +190,11 @@ func Stage(p project.Project, stage, revision string) (StageEvidence, error) {
 			}
 			group := &view.Tickets
 			if evidence.Order.PostAcceptance != nil {
+				if normal && tables["fix_impacts"] {
+					if err = tx.QueryRow(`SELECT coalesce(impact,'') FROM fix_authority WHERE ticket=?`, id).Scan(&evidence.FixImpactReview); err != nil {
+						return view, err
+					}
+				}
 				group = &view.PostAcceptance
 			}
 			*group = append(*group, evidence)

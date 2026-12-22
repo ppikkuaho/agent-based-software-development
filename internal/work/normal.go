@@ -172,9 +172,8 @@ func activeTicket(tx *sql.Tx, ticket string) (int, error) {
 	if errors.Is(err, sql.ErrNoRows) {
 		// A coordinator-issued fix is scoped to the original accepted stage,
 		// not a planner claim or a grant for the prepared trial.
-		var ref StageRef
-		var decision string
-		err = tx.QueryRow(`SELECT f.decision,json_extract(t.details,'$.Stage'),t.revision FROM finding_fixes f JOIN tickets t USING(ticket) WHERE f.ticket=?`, ticket).Scan(&decision, &ref.Stage, &ref.Revision)
+		var decision, output, review string
+		err = tx.QueryRow(`SELECT decision,revision,review FROM fix_authority WHERE ticket=?`, ticket).Scan(&decision, &output, &review)
 		if errors.Is(err, sql.ErrNoRows) {
 			return active(tx)
 		}
@@ -184,7 +183,7 @@ func activeTicket(tx *sql.Tx, ticket string) (int, error) {
 		if err = currentFix(tx, decision); err != nil {
 			return 0, err
 		}
-		if _, err = acceptedStage(tx, ref); err != nil {
+		if err = currentNormalReview(tx, output, review); err != nil {
 			return 0, err
 		}
 		return productionRoom(tx)

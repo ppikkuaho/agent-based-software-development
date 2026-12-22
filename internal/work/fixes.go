@@ -19,7 +19,16 @@ const fixSchema = `
 CREATE TABLE IF NOT EXISTS finding_fixes (
  decision TEXT PRIMARY KEY NOT NULL REFERENCES finding_decisions(revision),
  ticket TEXT NOT NULL UNIQUE REFERENCES tickets(ticket), ordered TEXT NOT NULL
-);`
+);
+CREATE TABLE IF NOT EXISTS fix_impacts (
+ decision TEXT NOT NULL REFERENCES finding_fixes(decision),
+ ref TEXT NOT NULL REFERENCES claim_reviews(ref), PRIMARY KEY(decision,ref)
+);
+-- A fresh review can cover an existing fix, never the older acceptance.
+CREATE VIEW IF NOT EXISTS fix_authority AS
+ SELECT f.ticket,f.decision,t.revision,coalesce(c.review,r.review) AS review,c.ref AS impact
+ FROM finding_fixes f JOIN tickets t USING(ticket) JOIN releases r USING(stage,revision)
+ LEFT JOIN claim_reviews c ON c.ref=(SELECT ref FROM fix_impacts i WHERE i.decision=f.decision ORDER BY i.rowid DESC LIMIT 1);`
 
 // A superseded decision remains readable and its receipt replayable,
 // but cannot issue work or let an old, unstarted order into production.

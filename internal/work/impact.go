@@ -14,7 +14,7 @@ import (
 // a hold and recheck of the same functional output. It does not amend them.
 type ImpactReview struct {
 	Plan, Previous, Evidence string
-	Orders                   map[string]string // ticket -> immutable detail revision
+	Orders                   map[string]string // ticket -> immutable detail revision or linked fix decision
 }
 
 const impactSchema = `
@@ -92,20 +92,29 @@ func (s *Store) ConfirmImpact(actor project.Session, decision ImpactReview) (str
 		// neither candidates for renewal nor a veto on independent work.
 		rows, err := tx.Query(`SELECT c.ticket,n.detail,c.stage FROM normal_coverage c
     JOIN normal_claims n USING(ticket) JOIN releases r ON r.stage=c.release_key AND r.revision=c.revision
-    WHERE c.revision=? AND r.review=? AND NOT EXISTS
-     (SELECT 1 FROM acceptances a WHERE a.stage=r.stage AND a.revision=r.revision)`, plan.Output, decision.Previous)
+    WHERE c.revision=?1 AND r.review=?2 AND NOT EXISTS
+     (SELECT 1 FROM acceptances a WHERE a.stage=r.stage AND a.revision=r.revision)
+    UNION ALL SELECT f.ticket,f.decision,NULL FROM fix_authority f JOIN tickets t USING(ticket)
+    WHERE f.revision=?1 AND f.review=?2 AND t.completed IS NULL
+    AND EXISTS(SELECT 1 FROM attempts WHERE ticket=f.ticket)`, plan.Output, decision.Previous)
 		if err != nil {
 			return err
 		}
 		defer rows.Close()
 		affected := map[string]string{}
 		stages := map[string]bool{}
+		var fixes []string
 		for rows.Next() {
-			var ticket, detail, stage string
+			var ticket, detail string
+			var stage sql.NullString
 			if err = rows.Scan(&ticket, &detail, &stage); err != nil {
 				return err
 			}
-			stages[stage] = true
+			if stage.Valid {
+				stages[stage.String] = true
+			} else {
+				fixes = append(fixes, detail)
+			}
 			affected[ticket] = detail
 		}
 		if err = rows.Err(); err != nil {
@@ -120,6 +129,11 @@ func (s *Store) ConfirmImpact(actor project.Session, decision ImpactReview) (str
 		}
 		if _, err = tx.Exec(`INSERT INTO claim_reviews(ref,plan,previous,review,recorded,stages) VALUES(?,?,?,?,?,?)`, ref, decision.Plan, decision.Previous, plan.Release, now(), string(names)); err != nil {
 			return err
+		}
+		for _, fix := range fixes {
+			if _, err = tx.Exec(`INSERT INTO fix_impacts(decision,ref) VALUES(?,?)`, fix, ref); err != nil {
+				return err
+			}
 		}
 		// Use exactly the compared set, even if a completed ticket contributes
 		// to both an accepted stage and an unaccepted one.
