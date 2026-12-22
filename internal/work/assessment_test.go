@@ -100,6 +100,7 @@ func TestCoordinatorChecksAllPlannedWork(t *testing.T) {
 	if len(after.Unassigned) != 0 || after.Acceptance == nil || *after.Acceptance != receipt || !slices.Equal(after.RequiredReviews, []string{"functional-qa", "code-review"}) {
 		t.Fatal(after)
 	}
+	t.Run("independent review duties", func(t *testing.T) { checkIndependentReviews(t, p, s, receipt) })
 	deliver("E", dependent)
 	editAssessment := work.StageAssessment{StageRef: work.StageRef{Stage: "edit", Revision: edit.Output}, IntegratedVersion: "next", Evidence: "checked editing"}
 	editCoverage := work.Coverage{Version: "next", Publications: map[string]string{"E": "published-E"}}

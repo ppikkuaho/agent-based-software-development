@@ -41,15 +41,26 @@ func Checkout(p project.Project, ticket, base string) (Workspace, error) {
 	if ticket == "" || base == "" {
 		return Workspace{}, errors.New("ticket and base required")
 	}
-	full, err := git(p.Workspace, "rev-parse", "--verify", "--end-of-options", base+"^{commit}")
+	return checkoutAt(p.Workspace, TicketRoot(dir, ticket), base)
+}
+
+// Each review call owns a fresh detached checkout. Keep it with that
+// call's evidence, never in the implementer's or steering workspace.
+func ReviewRoot(evidence string) string { return filepath.Join(evidence, "checkout") }
+
+func ReviewCheckout(p project.Project, evidence, version string) (Workspace, error) {
+	return checkoutAt(p.Workspace, ReviewRoot(evidence), version)
+}
+
+func checkoutAt(repository, root, base string) (Workspace, error) {
+	full, err := git(repository, "rev-parse", "--verify", "--end-of-options", base+"^{commit}")
 	if err != nil {
 		return Workspace{}, err
 	}
 	if full != base {
 		return Workspace{}, errors.New("expected full base commit")
 	}
-	root := TicketRoot(dir, ticket)
-	if _, err = git(p.Workspace, "worktree", "add", "--detach", root, full); err != nil {
+	if _, err = git(repository, "worktree", "add", "--detach", root, full); err != nil {
 		return Workspace{}, err
 	}
 	return Workspace{root, full}, nil

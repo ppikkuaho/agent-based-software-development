@@ -116,7 +116,7 @@ func Stage(p project.Project, stage, revision string) (StageEvidence, error) {
 		}
 		if view.Acceptance != nil {
 			view.Acceptance.Stage = stage
-			view.RequiredReviews = []string{"functional-qa", "code-review"}
+			view.RequiredReviews = requiredReviews()
 		}
 	}
 	// A pre-queue submission has no landing evidence. Do not invent a

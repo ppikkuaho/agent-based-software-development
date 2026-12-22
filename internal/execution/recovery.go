@@ -28,6 +28,7 @@ type Recovery struct {
 }
 
 type Inspection struct {
+	Reviews            []work.ReviewStatus      `json:",omitempty"`
 	ProductionSlots    *int                     `json:",omitempty"`
 	Details            []work.DetailReceipt     `json:",omitempty"`
 	PlannerAssignments []work.PlannerAssignment `json:",omitempty"`
@@ -48,7 +49,7 @@ func Inspect(p project.Project) (Inspection, error) {
 	if err != nil {
 		return Inspection{}, err
 	}
-	out := Inspection{ProductionSlots: inv.ProductionSlots, Details: inv.Details, PlannerAssignments: inv.PlannerAssignments, DesignRevisions: inv.DesignRevisions, ReleasedPlanning: inv.ReleasedPlanning, HeldPlanning: inv.HeldPlanning, Proposals: inv.Proposals, Architecture: inv.Architecture, Entry: inv.Entry, Authorized: inv.Authorized, Paused: inv.Paused, Slots: inv.Slots}
+	out := Inspection{Reviews: inv.Reviews, ProductionSlots: inv.ProductionSlots, Details: inv.Details, PlannerAssignments: inv.PlannerAssignments, DesignRevisions: inv.DesignRevisions, ReleasedPlanning: inv.ReleasedPlanning, HeldPlanning: inv.HeldPlanning, Proposals: inv.Proposals, Architecture: inv.Architecture, Entry: inv.Entry, Authorized: inv.Authorized, Paused: inv.Paused, Slots: inv.Slots}
 	if len(inv.Attempts) == 0 && len(inv.Launches) == 0 {
 		return out, nil
 	}
@@ -56,8 +57,16 @@ func Inspect(p project.Project) (Inspection, error) {
 	if err != nil {
 		return out, err
 	}
+	reviews := map[string]bool{}
+	for _, review := range inv.Reviews {
+		reviews[review.Job] = true
+	}
 	for _, launch := range inv.Launches {
-		out.Initial = append(out.Initial, inspectInitial(dir, p.Workspace, launch))
+		root := p.Workspace
+		if reviews[launch.Job] {
+			root = development.ReviewRoot(launch.Evidence)
+		}
+		out.Initial = append(out.Initial, inspectInitial(dir, root, launch))
 	}
 	for _, item := range inv.Attempts {
 		r := Recovery{Outstanding: item, Worktree: development.TicketRoot(dir, item.Ticket)}

@@ -23,6 +23,7 @@ type Outstanding struct {
 }
 
 type Inventory struct {
+	Reviews            []ReviewStatus      `json:",omitempty"`
 	ProductionSlots    *int                `json:",omitempty"`
 	Details            []DetailReceipt     `json:",omitempty"`
 	PlannerAssignments []PlannerAssignment `json:",omitempty"`
@@ -73,6 +74,12 @@ func Inspect(p project.Project) (Inventory, error) {
 		}
 	}
 	if inv.Entry != nil {
+		if tables["normal_coverage"] {
+			inv.Reviews, err = reviewJobs(tx, tables["review_reports"])
+			if err != nil {
+				return inv, err
+			}
+		}
 		if tables["production_allowance"] {
 			if err = tx.QueryRow(`SELECT (SELECT slots FROM production_allowance)`).Scan(&inv.ProductionSlots); err != nil {
 				return inv, err

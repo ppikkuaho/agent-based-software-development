@@ -1,0 +1,91 @@
+package work_test
+
+import (
+	"errors"
+	"testing"
+
+	"gui2/internal/project"
+	"gui2/internal/work"
+)
+
+// Leave QA open when the parent goes on to deliver dependent work.
+func checkIndependentReviews(t *testing.T, p project.Project, s *work.Store, accepted work.Acceptance) {
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	jobs := func() map[string]work.ReviewStatus {
+		t.Helper()
+		inv, err := work.Inspect(p)
+		must(err)
+		if len(inv.Reviews) != 2 {
+			t.Fatal(inv.Reviews)
+		}
+		result := map[string]work.ReviewStatus{}
+		for _, job := range inv.Reviews {
+			if job.StageRef != accepted.StageRef || job.Accepted != accepted.Accepted || job.IntegratedVersion != accepted.IntegratedVersion {
+				t.Fatal(job)
+			}
+			result[job.Kind] = job
+		}
+		return result
+	}
+	pair := jobs()
+	qa, code := pair[work.FunctionalQA].ReviewJob, pair[work.CodeReview].ReviewJob
+	input, err := s.ReviewInput(qa)
+	must(err)
+	if input.Criteria != accepted.Criteria || input.Architecture != "" || len(input.Tickets) != 2 || input.Trace != "map" {
+		t.Fatal(input)
+	}
+	input, err = s.ReviewInput(code)
+	must(err)
+	if input.Architecture != "read notes" {
+		t.Fatal(input)
+	}
+	stale := code
+	stale.IntegratedVersion = "unreviewed"
+	if _, err = s.TakeReview(stale, t.TempDir()); !errors.Is(err, work.ErrStale) {
+		t.Fatal(err)
+	}
+	a, err := s.TakeReview(qa, t.TempDir())
+	must(err)
+	if _, err = s.TakeReview(qa, t.TempDir()); !errors.Is(err, work.ErrReserved) {
+		t.Fatal(err)
+	}
+	b, err := s.TakeReview(code, t.TempDir())
+	must(err)
+	qaActor := project.Session{Home: p.Manager.Home, ID: "qa"}
+	codeActor := project.Session{Home: p.Manager.Home, ID: "code"}
+	must(s.AttachInitial(a, qaActor))
+	if err = s.AttachInitial(b, qaActor); err == nil {
+		t.Fatal("same session took both reviews")
+	}
+	must(s.AttachInitial(b, codeActor))
+	report := work.ReviewReport{ReviewJob: code, Examined: "reader", Checks: "compared index and reader", Evidence: "two independent line scanners", Gaps: "large files", Conclusion: "discrepancy", Findings: []work.Finding{{Condition: "same line counts", Evidence: "index omits final unterminated line", Consequence: "cannot locate last line"}}}
+	if _, err = s.RecordReview(qaActor, report); !errors.Is(err, work.ErrAuthority) {
+		t.Fatal(err)
+	}
+	if _, err = s.RecordReview(codeActor, report); err == nil {
+		t.Fatal("code finding without proposed fix")
+	}
+	report.Findings[0].ProposedChange = "use the reader's scanner"
+	must(s.Pause(p.Manager, true))
+	receipt, err := s.RecordReview(codeActor, report)
+	must(err)
+	again, err := s.RecordReview(codeActor, report)
+	must(err)
+	if receipt != again {
+		t.Fatal("duplicate report")
+	}
+	report.Conclusion = "withdrawn"
+	if _, err = s.RecordReview(codeActor, report); !errors.Is(err, work.ErrChanged) {
+		t.Fatal(err)
+	}
+	must(s.Pause(p.Manager, false))
+	pair = jobs()
+	if pair[work.FunctionalQA].Report != nil || pair[work.FunctionalQA].Reviewer != qaActor.ID || pair[work.CodeReview].Report == nil || *pair[work.CodeReview].Report != receipt {
+		t.Fatal(pair)
+	}
+}

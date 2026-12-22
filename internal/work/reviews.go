@@ -1,0 +1,243 @@
+package work
+
+import (
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"slices"
+
+	"gui2/internal/project"
+)
+
+const (
+	FunctionalQA = "functional-qa"
+	CodeReview   = "code-review"
+)
+
+// The acceptance itself makes both jobs due. There is no separate enqueue
+// that a crash can lose and no review status that can block admission.
+type ReviewJob struct {
+	StageVersion
+	Job, Kind, Accepted string
+}
+
+type ReviewStatus struct {
+	ReviewJob
+	Reserved string         `json:",omitempty"`
+	Reviewer string         `json:",omitempty"`
+	Report   *ReviewReceipt `json:",omitempty"`
+}
+
+type ReviewReceipt struct{ Job, Revision, Recorded string }
+
+type Finding struct{ Condition, Evidence, Consequence, ProposedChange string }
+
+type ReviewReport struct {
+	ReviewJob
+	Examined, Checks, Evidence, Gaps, Conclusion string
+	Findings                                     []Finding `json:",omitempty"`
+}
+
+const reviewSchema = `
+CREATE TABLE IF NOT EXISTS review_reports (
+ job TEXT PRIMARY KEY NOT NULL, launch TEXT NOT NULL UNIQUE REFERENCES initial_launches(evidence),
+ revision TEXT NOT NULL UNIQUE, recorded TEXT NOT NULL
+);`
+
+func requiredReviews() []string { return []string{FunctionalQA, CodeReview} }
+
+func reviewJob(ref StageVersion, kind, accepted string) ReviewJob {
+	return ReviewJob{StageVersion: ref, Job: kind + ":" + stageKey(ref.StageRef), Kind: kind, Accepted: accepted}
+}
+
+func reviewJobs(tx *sql.Tx, haveReports bool) ([]ReviewStatus, error) {
+	rows, err := tx.Query(`SELECT DISTINCT c.stage,c.revision,a.integrated,a.accepted FROM normal_coverage c
+ JOIN acceptances a ON a.stage=c.release_key AND a.revision=c.revision ORDER BY c.stage,c.revision`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var result []ReviewStatus
+	for rows.Next() {
+		var v StageVersion
+		var accepted string
+		if err = rows.Scan(&v.Stage, &v.Revision, &v.IntegratedVersion, &accepted); err != nil {
+			return nil, err
+		}
+		for _, kind := range requiredReviews() {
+			status := ReviewStatus{ReviewJob: reviewJob(v, kind, accepted)}
+			err = tx.QueryRow(`SELECT reserved,coalesce(session,'') FROM initial_launches WHERE job=? AND not_started IS NULL`, status.Job).Scan(&status.Reserved, &status.Reviewer)
+			if err != nil && !errors.Is(err, sql.ErrNoRows) {
+				return nil, err
+			}
+			if haveReports && status.Reviewer != "" {
+				status.Report, err = reviewReceipt(tx, status.Job)
+				if err != nil {
+					return nil, err
+				}
+			}
+			result = append(result, status)
+		}
+	}
+	return result, rows.Err()
+}
+
+// Only the specific accepted normal stage and version can supply these jobs.
+func checkReviewJob(tx *sql.Tx, job ReviewJob) error {
+	if !slices.Contains(requiredReviews(), job.Kind) {
+		return ErrAuthority
+	}
+	if _, err := normalReview(tx, job.StageRef); err != nil {
+		return err
+	}
+	a, err := acceptance(tx, StageRef{stageKey(job.StageRef), job.Revision})
+	if err != nil {
+		return err
+	}
+	if a == nil || job != reviewJob(StageVersion{job.StageRef, a.IntegratedVersion}, job.Kind, a.Accepted) {
+		return ErrStale
+	}
+	return nil
+}
+
+type ReviewInput struct {
+	ReviewJob
+	Criteria, Design, Trace string
+	Tickets                 []string
+	Architecture            string `json:",omitempty"`
+}
+
+// Give reviewers original material before any implementation account. The
+// stage query supplies ticket, report and publication evidence separately.
+func (s *Store) ReviewInput(job ReviewJob) (ReviewInput, error) {
+	var in ReviewInput
+	if err := s.change(func(tx *sql.Tx) error {
+		if err := checkReviewJob(tx, job); err != nil {
+			return err
+		}
+		var reserved, paused bool
+		if err := tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM initial_launches WHERE job=? AND not_started IS NULL),paused FROM project_control`, job.Job).Scan(&reserved, &paused); err != nil {
+			return err
+		}
+		if reserved {
+			return ErrReserved
+		}
+		if paused {
+			return ErrPaused
+		}
+		return nil
+	}); err != nil {
+		return in, err
+	}
+	v, err := Stage(s.project, job.Stage, job.Revision)
+	if err != nil {
+		return in, err
+	}
+	raw, err := s.project.Revision(job.Revision)
+	if err != nil {
+		return in, err
+	}
+	var d FunctionalDesign
+	if err = json.Unmarshal([]byte(raw), &d); err != nil {
+		return in, err
+	}
+	in = ReviewInput{ReviewJob: job, Criteria: v.Acceptance.Criteria, Design: d.Design, Trace: d.Trace}
+	for _, ticket := range v.Tickets {
+		in.Tickets = append(in.Tickets, ticket.Order.Ticket)
+		if job.Kind == CodeReview && in.Architecture == "" {
+			stage, _, err := stageObligations(ticket.Order, job.StageRef)
+			if err != nil {
+				return ReviewInput{}, err
+			}
+			manifest, err := s.project.Revision(stage.Architecture)
+			if err != nil {
+				return ReviewInput{}, err
+			}
+			var draft ArchitectureDraft
+			if err = json.Unmarshal([]byte(manifest), &draft); err != nil {
+				return ReviewInput{}, err
+			}
+			in.Architecture = draft.Architecture
+		}
+	}
+	return in, nil
+}
+
+func (s *Store) TakeReview(job ReviewJob, evidence string) (Reservation, error) {
+	if _, err := s.ReviewInput(job); err != nil {
+		return Reservation{}, err
+	}
+	return s.reserveLaunch(job.Job, evidence, func(tx *sql.Tx) error { return checkReviewJob(tx, job) })
+}
+
+func reviewReceipt(q queryer, job string) (*ReviewReceipt, error) {
+	r := ReviewReceipt{Job: job}
+	err := q.QueryRow(`SELECT revision,recorded FROM review_reports WHERE job=?`, job).Scan(&r.Revision, &r.Recorded)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	return &r, err
+}
+
+func reviewer(q queryer, actor project.Session, job ReviewJob) (string, error) {
+	var evidence string
+	err := q.QueryRow(`SELECT evidence FROM initial_launches WHERE job=? AND home=? AND session=?`, job.Job, actor.Home, actor.ID).Scan(&evidence)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", ErrAuthority
+	}
+	return evidence, err
+}
+
+// Keep an in-flight report even during a pause. One immutable receipt per
+// reviewer job, not a finding disposition or evidence of a later recheck.
+func (s *Store) RecordReview(actor project.Session, report ReviewReport) (ReviewReceipt, error) {
+	job := report.ReviewJob
+	if _, err := reviewer(s.db, actor, job); err != nil {
+		return ReviewReceipt{}, err
+	}
+	if !completeRefs(report.Examined, report.Checks, report.Evidence, report.Gaps, report.Conclusion) {
+		return ReviewReceipt{}, errors.New("review scope, checks, evidence, gaps and conclusion required")
+	}
+	for i, f := range report.Findings {
+		if !completeRefs(f.Condition, f.Evidence, f.Consequence) || (job.Kind == CodeReview && !completeRefs(f.ProposedChange)) {
+			return ReviewReceipt{}, fmt.Errorf("incomplete finding %d", i+1)
+		}
+	}
+	data, err := json.Marshal(report)
+	if err != nil {
+		return ReviewReceipt{}, err
+	}
+	revision, err := s.project.Retain(string(data))
+	if err != nil {
+		return ReviewReceipt{}, err
+	}
+	var result ReviewReceipt
+	err = s.change(func(tx *sql.Tx) error {
+		if err := checkReviewJob(tx, job); err != nil {
+			return err
+		}
+		launch, err := reviewer(tx, actor, job)
+		if err != nil {
+			return err
+		}
+		prior, err := reviewReceipt(tx, job.Job)
+		if err != nil {
+			return err
+		}
+		if prior != nil {
+			if prior.Revision != revision {
+				return ErrChanged
+			}
+			result = *prior
+			return nil
+		}
+		result = ReviewReceipt{job.Job, revision, now()}
+		_, err = tx.Exec(`INSERT INTO review_reports(job,launch,revision,recorded) VALUES(?,?,?,?)`, job.Job, launch, revision, result.Recorded)
+		return err
+	})
+	if err != nil {
+		return ReviewReceipt{}, err
+	}
+	return result, nil
+}
