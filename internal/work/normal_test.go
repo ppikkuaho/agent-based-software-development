@@ -89,6 +89,18 @@ func TestPlannedOrderAdmission(t *testing.T) {
 	if !errors.Is(lose.err, work.ErrOwned) || win.a.Order.Goal != d.Goal || win.a.Order.Title != "Load" || len(win.a.Order.Planned.Coverage) != 2 {
 		t.Fatal(win, lose)
 	}
+	// A failed checkout must return a planned ticket to its prior state,
+	// without leaving coverage rows or letting a stale failure undo its retry.
+	must(s.WorkerNotStarted(win.a))
+	if _, err = work.Stage(p, "read", read.Output); !errors.Is(err, work.ErrStale) {
+		t.Fatal("stranded stage", err)
+	}
+	retry, err := other.Take("T", r.Revision)
+	must(err)
+	if err = s.WorkerNotStarted(win.a); !errors.Is(err, work.ErrAttempt) {
+		t.Fatal("withdrew later assignment", err)
+	}
+	win.a = retry
 	must(s.MayRun(win.a.Attempt))
 	if _, err = s.Take("I", i.Revision); !errors.Is(err, work.ErrCapacity) {
 		t.Fatal(err)

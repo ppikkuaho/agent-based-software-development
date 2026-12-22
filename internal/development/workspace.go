@@ -69,6 +69,14 @@ func checkoutAt(repository, root, base string) (Workspace, error) {
 // Pin refuses uncommitted inputs. All subsequent operations name the full
 // object, not HEAD. Verify the base is still part of the submitted history.
 func (w Workspace) Pin() (string, error) {
+	return w.head(true)
+}
+
+// DraftHead checks checkout identity and ancestry without demanding clean
+// inputs. A mid-edit wait is not a request to check or submit the draft.
+func (w Workspace) DraftHead() (string, error) { return w.head(false) }
+
+func (w Workspace) head(clean bool) (string, error) {
 	root, err := git(w.Root, "rev-parse", "--show-toplevel")
 	if err != nil {
 		return "", err
@@ -83,12 +91,14 @@ func (w Workspace) Pin() (string, error) {
 	if _, err = git(root, "merge-base", "--is-ancestor", w.Base, head); err != nil {
 		return "", fmt.Errorf("not based on %s: %w", w.Base, err)
 	}
-	status, err := git(root, "status", "--porcelain=v1", "--untracked-files=all")
-	if err != nil {
-		return "", err
-	}
-	if status != "" {
-		return "", fmt.Errorf("uncommitted inputs: %s", status)
+	if clean {
+		status, err := git(root, "status", "--porcelain=v1", "--untracked-files=all")
+		if err != nil {
+			return "", err
+		}
+		if status != "" {
+			return "", fmt.Errorf("uncommitted inputs: %s", status)
+		}
 	}
 	after, err := git(root, "rev-parse", "--verify", "HEAD")
 	if err != nil {
@@ -132,4 +142,25 @@ func (w Workspace) VerifyShell() error {
 		return fmt.Errorf("expected ticket shell in %s, got %s", w.Root, actual)
 	}
 	return nil
+}
+
+// DiscardUnused is only for a newly created checkout whose worker never
+// started. A changed head or even ignored local files require inspection.
+func (w Workspace) DiscardUnused() error {
+	head, err := w.Pin()
+	if err != nil {
+		return err
+	}
+	if head != w.Base {
+		return errors.New("unused checkout changed")
+	}
+	status, err := git(w.Root, "status", "--porcelain=v1", "--ignored", "--untracked-files=all")
+	if err != nil {
+		return err
+	}
+	if status != "" {
+		return errors.New("unused checkout contains local files")
+	}
+	_, err = git(w.Root, "worktree", "remove", w.Root)
+	return err
 }

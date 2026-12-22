@@ -111,7 +111,11 @@ func (r Runner) continueWaiting(s *work.Store, run *Run, h sessions.Headless, lo
 			if err != nil {
 				return err
 			}
-			next, err := h.Start(text, log, func() error { _, e := s.TakeReply(t); return e }, attach)
+			var issued *work.Question
+			next, err := h.Start(text, log, func() error { var e error; issued, e = s.TakeReply(t); return e }, attach)
+			if issued != nil && !next.ProcessStarted {
+				return errors.Join(err, s.ReplyNotStarted(issued))
+			}
 			if err == nil {
 				run.Outcome = next
 				if next.Status != "replied" {

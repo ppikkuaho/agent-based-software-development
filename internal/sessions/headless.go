@@ -21,6 +21,9 @@ type Headless struct {
 }
 
 type Outcome struct {
+	// ProcessStarted is a fact of this Start call only. Never infer a
+	// non-start by reloading a result or by missing the first session event.
+	ProcessStarted                 bool `json:"-"`
 	Session                        project.Session
 	Model, Effort, Status, Summary string
 	Usage                          json.RawMessage
@@ -113,6 +116,7 @@ func (h Headless) Start(task string, log io.Writer, authorize func() error, atta
 		return Outcome{}, &StartFailure{err}
 	}
 	out, readErr := h.observe(json.NewDecoder(pipe), attach)
+	out.ProcessStarted = true
 	_, drainErr := io.Copy(io.Discard, pipe)
 	return out, errors.Join(readErr, drainErr, cmd.Wait())
 }

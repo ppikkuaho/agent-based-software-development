@@ -19,6 +19,9 @@ type Attempt struct {
 	Number int
 }
 type Assignment struct {
+	// Only the original start caller receives this capability. Inspection or
+	// recovery of a previously attached assignment cannot recreate it.
+	launch *launchClaim
 	Attempt
 	Order   Order
 	Started string
@@ -123,6 +126,7 @@ func (s *Store) Take(ticket, revision string) (Assignment, error) {
 		}
 		a.Attempt = Attempt{ticket, 1}
 		a.Started = now()
+		a.launch = &launchClaim{a.Attempt, a.Started}
 		_, err = tx.Exec(`INSERT INTO attempts(ticket,attempt,started) VALUES(?,?,?)`, ticket, a.Number, a.Started)
 		return err
 	})

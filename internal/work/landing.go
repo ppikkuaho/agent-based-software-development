@@ -142,6 +142,29 @@ func (s *Store) Complete(manager project.Session, a Attempt, evidence string) er
 	})
 }
 
+// CorrectionInput supplies the immutable order and original target for
+// session preflight. It neither records cause nor charges a new attempt.
+func (s *Store) CorrectionInput(manager project.Session, failed Attempt) (Assignment, Target, error) {
+	if manager != s.project.Manager {
+		return Assignment{}, Target{}, ErrAuthority
+	}
+	return correctionInput(s.db, failed)
+}
+
+func correctionInput(q queryer, failed Attempt) (Assignment, Target, error) {
+	t, err := target(q, failed)
+	if err != nil {
+		return Assignment{}, Target{}, err
+	}
+	var details string
+	if err = q.QueryRow(`SELECT details FROM tickets WHERE ticket=? AND completed IS NULL`, failed.Ticket).Scan(&details); err != nil {
+		return Assignment{}, Target{}, err
+	}
+	a := Assignment{Attempt: Attempt{failed.Ticket, failed.Number + 1}}
+	err = json.Unmarshal([]byte(details), &a.Order)
+	return a, t, err
+}
+
 // Correct is called under the original ticket lock after an assisted
 // investigation. Require the actual manager for this handover, not a role
 // label. Charge another attempt even at capacity, leaving the allowance alone.
@@ -166,21 +189,22 @@ func (s *Store) Correct(manager project.Session, failed Attempt, cause string) (
 			if l.Cause != cause {
 				return ErrChanged
 			}
-			return ErrOwned
+			// An investigated cause survives a proven non-start. Only the same
+			// cause can be retried, and only if there is no successor attempt.
+			var successor bool
+			if err = tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM attempts WHERE ticket=? AND attempt>?)`, failed.Ticket, failed.Number).Scan(&successor); err != nil {
+				return err
+			}
+			if successor {
+				return ErrOwned
+			}
 		}
-		t, err = target(tx, failed)
+		a, t, err = correctionInput(tx, failed)
 		if err != nil {
 			return err
 		}
-		var details string
-		if err = tx.QueryRow(`SELECT details FROM tickets WHERE ticket=? AND completed IS NULL`, failed.Ticket).Scan(&details); err != nil {
-			return err
-		}
-		if err = json.Unmarshal([]byte(details), &a.Order); err != nil {
-			return err
-		}
-		a.Attempt = Attempt{failed.Ticket, failed.Number + 1}
 		a.Started = now()
+		a.launch = &launchClaim{a.Attempt, a.Started}
 		t.Attempt = a.Attempt
 		if _, err = tx.Exec(`UPDATE landings SET cause=? WHERE ticket=? AND attempt=?`, cause, failed.Ticket, failed.Number); err != nil {
 			return err

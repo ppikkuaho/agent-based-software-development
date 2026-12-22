@@ -17,6 +17,7 @@ type QuestionRef struct {
 }
 
 type Question struct {
+	issued string
 	QuestionRef
 	Message json.RawMessage
 	Answer  string           `json:",omitempty"`
@@ -199,7 +200,8 @@ func (s *Store) TakeReply(t Target) (*Question, error) {
 		if _, err = activeTicket(tx, t.Ticket); err != nil {
 			return err
 		}
-		_, err = tx.Exec(`UPDATE questions SET issued=? WHERE ticket=? AND attempt=? AND key=?`, now(), t.Ticket, t.Number, q.Key)
+		q.issued = now()
+		_, err = tx.Exec(`UPDATE questions SET issued=? WHERE ticket=? AND attempt=? AND key=?`, q.issued, t.Ticket, t.Number, q.Key)
 		chosen = q
 		return err
 	})
@@ -207,6 +209,23 @@ func (s *Store) TakeReply(t Target) (*Question, error) {
 		return nil, err
 	}
 	return chosen, nil
+}
+
+// A synchronous exec failure did not send the answer. Reopen only this
+// reservation, never a delivered reply or a later issue of the same key.
+func (s *Store) ReplyNotStarted(q *Question) error {
+	if q == nil || q.issued == "" {
+		return ErrAttempt
+	}
+	res, err := s.db.Exec(`UPDATE questions SET issued=NULL WHERE ticket=? AND attempt=? AND key=? AND issued=? AND delivered IS NULL`, q.Ticket, q.Number, q.Key, q.issued)
+	if err != nil {
+		return err
+	}
+	n, err := res.RowsAffected()
+	if err == nil && n != 1 {
+		return ErrAttempt
+	}
+	return err
 }
 
 func (s *Store) Delivered(ref QuestionRef, recipient project.Session) error {

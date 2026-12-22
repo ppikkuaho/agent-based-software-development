@@ -65,7 +65,7 @@ func Inspect(p project.Project) (Inspection, error) {
 			r.Problems = append(r.Problems, e.Error())
 		}
 		if !live {
-			r.inspect()
+			r.inspect(false)
 		}
 		out.Attempts = append(out.Attempts, r)
 	}
@@ -119,7 +119,7 @@ func ownerLive(path string) (bool, error) {
 	return false, err
 }
 
-func (r *Recovery) inspect() {
+func (r *Recovery) inspect(draft bool) {
 	var err error
 	if r.Target == nil {
 		r.Problems = append(r.Problems, "no confirmed session attachment; investigate original start")
@@ -133,7 +133,12 @@ func (r *Recovery) inspect() {
 		if r.Activity.Busy {
 			return
 		}
-		r.Head, err = (development.Workspace{Root: r.Worktree, Base: r.Target.Base}).Pin()
+		checkout := development.Workspace{Root: r.Worktree, Base: r.Target.Base}
+		if draft {
+			r.Head, err = checkout.DraftHead()
+		} else {
+			r.Head, err = checkout.Pin()
+		}
 		if err != nil {
 			r.Problems = append(r.Problems, err.Error())
 		}
@@ -174,7 +179,7 @@ func workingPIDs(root string) ([]int, error) {
 // or presume a lost owner has stopped just because the lock was free.
 func canRecall(dir string, t work.Target, revision string) error {
 	r := Recovery{Outstanding: work.Outstanding{Attempt: t.Attempt, Target: &t}, Worktree: development.TicketRoot(dir, t.Ticket)}
-	r.inspect()
+	r.inspect(revision == "")
 	return r.quietAt(revision)
 }
 

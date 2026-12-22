@@ -24,6 +24,7 @@ type Runner struct {
 }
 
 type Run struct {
+	NotStarted bool `json:",omitempty"`
 	Assignment work.Assignment
 	Workspace  development.Workspace
 	Outcome    sessions.Outcome
@@ -128,14 +129,14 @@ func (r Runner) run(ticket, revision, base, effort string, next *followUp) (Run,
 		if e != nil {
 			return run, e
 		}
-		t, e := s.Original(next.manager, next.previous)
+		var t work.Target
+		run.Assignment, t, e = s.CorrectionInput(next.manager, next.previous)
 		if e != nil {
 			return run, e
 		}
 		if e = canRecall(dir, t, l.Revision); e != nil {
 			return run, e
 		}
-		run.Assignment, t, err = s.Correct(next.manager, next.previous, next.cause)
 		run.Workspace = development.Workspace{Root: t.Root, Base: t.Base}
 		l.Cause = next.cause
 		prior, retained = &l, &t.Session
@@ -145,13 +146,30 @@ func (r Runner) run(ticket, revision, base, effort string, next *followUp) (Run,
 	}
 	run.Evidence, err = os.MkdirTemp(dir, "execution-")
 	if err != nil {
+		if next == nil {
+			run.NotStarted = true
+			err = errors.Join(err, s.WorkerNotStarted(run.Assignment))
+		}
 		return run, err
 	}
 	if retained == nil {
 		run.Workspace, err = development.Checkout(r.Project, ticket, base)
 	}
 	if err == nil {
-		err = r.launch(s, &run, effort, prior, retained)
+		err = r.launch(s, &run, effort, prior, retained, next)
+	}
+	// A setup error or synchronous exec failure is conclusive only in this
+	// call, while holding the ticket lock. A lost session event is not.
+	if err != nil && !run.Outcome.ProcessStarted && (next == nil || next.waitKey == "") {
+		run.NotStarted = true
+		if next == nil && run.Workspace.Root != "" {
+			err = errors.Join(err, run.Workspace.DiscardUnused())
+		}
+		if run.Assignment.Started != "" {
+			err = errors.Join(err, s.WorkerNotStarted(run.Assignment))
+		}
+		run.Issue = err.Error()
+		return run, errors.Join(err, run.save())
 	}
 	// A failed process or a lost result must not discard a committed receipt.
 	var lookup error
@@ -192,7 +210,7 @@ func (r Runner) headless(role sessions.Role, effort, root string) sessions.Headl
 	}
 }
 
-func (r Runner) launch(s *work.Store, run *Run, effort string, prior *work.Landing, retained *project.Session) error {
+func (r Runner) launch(s *work.Store, run *Run, effort string, prior *work.Landing, retained *project.Session, next *followUp) error {
 	a, w := run.Assignment, run.Workspace
 	role := Implementer()
 	log, err := os.Create(filepath.Join(run.Evidence, "stderr.log"))
@@ -223,7 +241,18 @@ func (r Runner) launch(s *work.Store, run *Run, effort string, prior *work.Landi
 	if err = os.WriteFile(filepath.Join(run.Evidence, "order.txt"), []byte(task), 0600); err != nil {
 		return err
 	}
-	run.Outcome, err = h.Start(task, log, func() error { return s.MayRun(a.Attempt) }, attach)
+	run.Outcome, err = h.Start(task, log, func() error {
+		if prior == nil {
+			return s.MayRun(a.Attempt)
+		}
+		// The target, order and history have been checked. Make the actual
+		// correction claim only at the process creation boundary.
+		assigned, _, e := s.Correct(next.manager, prior.Attempt, prior.Cause)
+		if e == nil {
+			run.Assignment = assigned
+		}
+		return e
+	}, attach)
 	if err != nil {
 		return err
 	}
