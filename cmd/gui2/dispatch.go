@@ -13,10 +13,10 @@ import (
 	"gui2/internal/project"
 )
 
-// A foreground manager shell cannot answer a question from the very worker
+// A foreground caller cannot answer a question from the very worker
 // it is waiting on. Detach the command, not the worker: the ordinary runner
 // still owns the ticket lock through every wait and checks Work before spawn.
-func dispatch(p project.Project, action string) error {
+func dispatch(p project.Project, scope, action string) error {
 	bin, err := os.Executable()
 	if err != nil {
 		return err
@@ -44,7 +44,7 @@ func dispatch(p project.Project, action string) error {
 		return err
 	}
 	defer read.Close()
-	cmd := exec.Command(bin, "prepared", action, p.Workspace, "--dispatch-child")
+	cmd := exec.Command(bin, scope, action, p.Workspace, "--dispatch-child")
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, result, log
 	cmd.ExtraFiles = []*os.File{write}
@@ -53,8 +53,8 @@ func dispatch(p project.Project, action string) error {
 	if err != nil {
 		return err
 	}
-	// Keep the interactive turn active until the independent command has
-	// checked the actual manager lock and consumed the request. This does
+	// Keep the calling turn active until the independent command has
+	// checked the actual caller lock and consumed the request. This does
 	// not assert that Work has admitted the operation or started a worker.
 	var ready [1]byte
 	_, err = io.ReadFull(read, ready[:])
@@ -68,7 +68,7 @@ func dispatch(p project.Project, action string) error {
 }
 
 // The pipe conveys readiness only. A child invoked directly must pass the
-// same locked manager, request and assignment checks as a foreground call.
+// same locked caller, request and assignment checks as a foreground call.
 func acknowledgeDispatch() error {
 	const fd = 3 // first ExtraFiles descriptor
 	var info syscall.Stat_t

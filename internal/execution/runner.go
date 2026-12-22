@@ -58,14 +58,14 @@ func (r Runner) Start(ticket, revision, base, effort string) (Run, error) {
 
 type followUp struct {
 	waitKey  string
-	manager  project.Session
+	actor    project.Session
 	previous work.Attempt
 	cause    string
 }
 
 // Correct is a direct return to the same ticket, not a fresh assignment.
-func (r Runner) Correct(manager project.Session, failed work.Attempt, cause, effort string) (Run, error) {
-	return r.run(failed.Ticket, "", "", effort, &followUp{manager: manager, previous: failed, cause: cause})
+func (r Runner) Correct(actor project.Session, failed work.Attempt, cause, effort string) (Run, error) {
+	return r.run(failed.Ticket, "", "", effort, &followUp{actor: actor, previous: failed, cause: cause})
 }
 
 // RecoverWait is an explicit manager action after checking the interrupted
@@ -74,7 +74,7 @@ func (r Runner) RecoverWait(manager project.Session, ref work.QuestionRef, effor
 	if ref.Key == "" {
 		return Run{}, work.ErrAttempt
 	}
-	return r.run(ref.Ticket, "", "", effort, &followUp{manager: manager, previous: ref.Attempt, waitKey: ref.Key})
+	return r.run(ref.Ticket, "", "", effort, &followUp{actor: manager, previous: ref.Attempt, waitKey: ref.Key})
 }
 
 func (r Runner) run(ticket, revision, base, effort string, next *followUp) (Run, error) {
@@ -115,7 +115,7 @@ func (r Runner) run(ticket, revision, base, effort string, next *followUp) (Run,
 		run.Assignment, err = s.Take(ticket, revision)
 	} else if next.waitKey != "" {
 		var t work.Target
-		run.Assignment, t, err = s.RecoverWait(next.manager, work.QuestionRef{Attempt: next.previous, Key: next.waitKey})
+		run.Assignment, t, err = s.RecoverWait(next.actor, work.QuestionRef{Attempt: next.previous, Key: next.waitKey})
 		if err != nil {
 			return run, err
 		}
@@ -130,7 +130,7 @@ func (r Runner) run(ticket, revision, base, effort string, next *followUp) (Run,
 			return run, e
 		}
 		var t work.Target
-		run.Assignment, t, e = s.CorrectionInput(next.manager, next.previous)
+		run.Assignment, t, e = s.CorrectionInput(next.actor, next.previous)
 		if e != nil {
 			return run, e
 		}
@@ -247,7 +247,7 @@ func (r Runner) launch(s *work.Store, run *Run, effort string, prior *work.Landi
 		}
 		// The target, order and history have been checked. Make the actual
 		// correction claim only at the process creation boundary.
-		assigned, _, e := s.Correct(next.manager, prior.Attempt, prior.Cause)
+		assigned, _, e := s.Correct(next.actor, prior.Attempt, prior.Cause)
 		if e == nil {
 			run.Assignment = assigned
 		}

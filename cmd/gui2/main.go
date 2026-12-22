@@ -30,6 +30,7 @@ func run(args []string) error {
        gui2 design --help               private functional design handoff
        gui2 plan --help                 private implementation planning
        gui2 investigate --help          record an integration failure cause
+       gui2 coordinate --help           private coordinator correction and ticket completion
        gui2 assess --help               private coordinator assessment
        gui2 review --help               private independent review jobs and reports`
 	if len(args) == 0 || args[0] == "-h" || args[0] == "--help" {
@@ -54,8 +55,8 @@ func run(args []string) error {
 	if args[0] == "architecture" {
 		return architecture(args[1:])
 	}
-	if args[0] == "prepared" {
-		return prepared(args[1:])
+	if args[0] == "prepared" || args[0] == "coordinate" {
+		return delivery(args[0], args[1:])
 	}
 	flags := flag.NewFlagSet(args[0], flag.ContinueOnError)
 	flags.Usage = func() { fmt.Fprintln(flags.Output(), usage) }

@@ -53,6 +53,10 @@ CREATE TABLE IF NOT EXISTS landings (
  started TEXT NOT NULL, observation TEXT, observed TEXT, cause TEXT,
  PRIMARY KEY(ticket,attempt), FOREIGN KEY(ticket,attempt) REFERENCES attempts(ticket,attempt)
 );
+CREATE TABLE IF NOT EXISTS completions (
+ ticket TEXT PRIMARY KEY NOT NULL, attempt INTEGER NOT NULL, home TEXT NOT NULL, session TEXT NOT NULL,
+ recorded TEXT NOT NULL, FOREIGN KEY(ticket,attempt) REFERENCES landings(ticket,attempt)
+);
 CREATE TABLE IF NOT EXISTS investigations (
  ticket TEXT NOT NULL, attempt INTEGER NOT NULL, home TEXT NOT NULL, session TEXT NOT NULL,
  recorded TEXT NOT NULL, PRIMARY KEY(ticket,attempt),

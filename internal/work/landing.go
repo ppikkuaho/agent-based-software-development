@@ -114,16 +114,35 @@ func (s *Store) Observe(a Attempt, o Observation) error {
 	})
 }
 
-// Complete records the separate judgment that the landed behavior meets
-// the ticket criteria. It never accepts a stage.
-func (s *Store) Complete(manager project.Session, a Attempt, evidence string) error {
-	if manager != s.project.Manager {
+// The bound manager can relay during assisted delivery. The actual
+// coordinator can act independently only on this project's normal work.
+func (s *Store) deliveryActor(q queryer, actor project.Session, ticket string) error {
+	if actor == s.project.Manager {
+		return nil
+	}
+	if err := coordinator(q, actor); err != nil {
+		return err
+	}
+	var normal bool
+	if err := q.QueryRow(`SELECT EXISTS(SELECT 1 FROM normal_claims WHERE ticket=?)`, ticket).Scan(&normal); err != nil {
+		return err
+	}
+	if !normal {
 		return ErrAuthority
 	}
-	if evidence == "" {
-		return errors.New("ticket acceptance evidence required")
-	}
+	return nil
+}
+
+// Complete records the separate judgment that the landed behavior meets
+// the ticket criteria. It never accepts a stage.
+func (s *Store) Complete(actor project.Session, a Attempt, evidence string) error {
 	return s.change(func(tx *sql.Tx) error {
+		if err := s.deliveryActor(tx, actor, a.Ticket); err != nil {
+			return err
+		}
+		if strings.TrimSpace(evidence) == "" {
+			return errors.New("ticket acceptance evidence required")
+		}
 		l, err := landing(tx, a)
 		if err != nil {
 			return err
@@ -131,23 +150,34 @@ func (s *Store) Complete(manager project.Session, a Attempt, evidence string) er
 		if l.Observation == nil || l.Observation.Failure != "" {
 			return ErrAttempt
 		}
-		res, err := tx.Exec(`UPDATE tickets SET completed=? WHERE ticket=? AND (completed IS NULL OR completed=?)`, evidence, a.Ticket, evidence)
-		if err != nil {
+		var old sql.NullString
+		if err = tx.QueryRow(`SELECT completed FROM tickets WHERE ticket=?`, a.Ticket).Scan(&old); err != nil {
 			return err
 		}
-		n, err := res.RowsAffected()
-		if err == nil && n == 0 {
-			return ErrChanged
+		if old.Valid {
+			if old.String != evidence {
+				return ErrChanged
+			}
+			return nil // No changing attribution or inventing it on a legacy receipt.
 		}
+		if actor != s.project.Manager {
+			if _, err = activeTicket(tx, a.Ticket); err != nil {
+				return err
+			}
+		}
+		if _, err = tx.Exec(`UPDATE tickets SET completed=? WHERE ticket=?`, evidence, a.Ticket); err != nil {
+			return err
+		}
+		_, err = tx.Exec(`INSERT INTO completions(ticket,attempt,home,session,recorded) VALUES(?,?,?,?,?)`, a.Ticket, a.Number, actor.Home, actor.ID, now())
 		return err
 	})
 }
 
 // CorrectionInput supplies the immutable order and original target for
 // session preflight. It neither records cause nor charges a new attempt.
-func (s *Store) CorrectionInput(manager project.Session, failed Attempt) (Assignment, Target, error) {
-	if manager != s.project.Manager {
-		return Assignment{}, Target{}, ErrAuthority
+func (s *Store) CorrectionInput(actor project.Session, failed Attempt) (Assignment, Target, error) {
+	if err := s.deliveryActor(s.db, actor, failed.Ticket); err != nil {
+		return Assignment{}, Target{}, err
 	}
 	return correctionInput(s.db, failed)
 }
@@ -171,17 +201,8 @@ func correctionInput(q queryer, failed Attempt) (Assignment, Target, error) {
 // during pause. It never gives permission to launch, submit or publish.
 func (s *Store) RecordCause(actor project.Session, failed Attempt, cause string) error {
 	return s.change(func(tx *sql.Tx) error {
-		if actor != s.project.Manager {
-			if err := coordinator(tx, actor); err != nil {
-				return err
-			}
-			var normal bool
-			if err := tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM normal_claims WHERE ticket=?)`, failed.Ticket).Scan(&normal); err != nil {
-				return err
-			}
-			if !normal {
-				return ErrAuthority
-			}
+		if err := s.deliveryActor(tx, actor, failed.Ticket); err != nil {
+			return err
 		}
 		return recordCause(tx, actor, failed, cause)
 	})
@@ -213,20 +234,22 @@ func recordCause(tx *sql.Tx, actor project.Session, failed Attempt, cause string
 	return err
 }
 
-// Correct is called under the original ticket lock after an assisted
-// investigation. Require the actual manager for this handover, not a role
-// label. Charge another attempt even at capacity, leaving the allowance alone.
-func (s *Store) Correct(manager project.Session, failed Attempt, cause string) (Assignment, Target, error) {
-	if manager != s.project.Manager || cause == "" {
+// Correct runs under the original ticket lock after investigation. Charge
+// another attempt even at capacity, leaving the allowance alone.
+func (s *Store) Correct(actor project.Session, failed Attempt, cause string) (Assignment, Target, error) {
+	if cause == "" {
 		return Assignment{}, Target{}, ErrAuthority
 	}
 	var a Assignment
 	var t Target
 	err := s.change(func(tx *sql.Tx) error {
+		if err := s.deliveryActor(tx, actor, failed.Ticket); err != nil {
+			return err
+		}
 		if _, err := activeTicket(tx, failed.Ticket); err != nil {
 			return err
 		}
-		if err := recordCause(tx, manager, failed, cause); err != nil {
+		if err := recordCause(tx, actor, failed, cause); err != nil {
 			return err
 		}
 		// A prior investigation does not imply a launch. A successor does.

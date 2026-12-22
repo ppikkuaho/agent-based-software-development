@@ -27,6 +27,8 @@ type TicketEvidence struct {
 	Order              Order
 	Attempts           []AttemptEvidence
 	CompletionEvidence string `json:",omitempty"`
+	CompletedBy        string `json:",omitempty"`
+	CompletedAt        string `json:",omitempty"`
 }
 
 type AttemptEvidence struct {
@@ -140,6 +142,12 @@ func Stage(p project.Project, stage, revision string) (StageEvidence, error) {
 	} else {
 		fields += ",NULL,NULL"
 	}
+	if tables["completions"] {
+		fields += ",done.session,done.recorded"
+		join += " LEFT JOIN completions done USING(ticket)"
+	} else {
+		fields += ",NULL,NULL"
+	}
 	rows, err := tx.Query(`SELECT t.ticket,t.details,t.completed,a.attempt,a.started,x.session,`+fields+`
 	 FROM tickets t LEFT JOIN attempts a USING(ticket)
 	 LEFT JOIN targets x USING(ticket,attempt) `+join+`
@@ -151,13 +159,13 @@ func Stage(p project.Project, stage, revision string) (StageEvidence, error) {
 	var ticket *TicketEvidence
 	for rows.Next() {
 		var id, details string
-		var completion, started, session, observation, cause, investigator, investigated sql.NullString
+		var completion, started, session, observation, cause, investigator, investigated, completedBy, completedAt sql.NullString
 		var number sql.NullInt64
-		if err = rows.Scan(&id, &details, &completion, &number, &started, &session, &observation, &cause, &investigator, &investigated); err != nil {
+		if err = rows.Scan(&id, &details, &completion, &number, &started, &session, &observation, &cause, &investigator, &investigated, &completedBy, &completedAt); err != nil {
 			return view, err
 		}
 		if ticket == nil || ticket.Order.Ticket != id {
-			evidence := TicketEvidence{CompletionEvidence: completion.String}
+			evidence := TicketEvidence{CompletionEvidence: completion.String, CompletedBy: completedBy.String, CompletedAt: completedAt.String}
 			if err = json.Unmarshal([]byte(details), &evidence.Order); err != nil {
 				return view, err
 			}

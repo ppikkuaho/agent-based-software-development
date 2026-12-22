@@ -53,8 +53,53 @@ func TestCoordinatorChecksAllPlannedWork(t *testing.T) {
 		must(err)
 		_, _, err = s.BeginLanding(a.Attempt)
 		must(err)
+		if id == "T" {
+			must(s.Observe(a.Attempt, work.Observation{Base: "base", QueueID: "rejected", Failure: "checks", Evidence: "failure"}))
+			if err = s.Complete(actor, a.Attempt, "failed"); !errors.Is(err, work.ErrAttempt) {
+				t.Fatal("expected rejection of failed publication", err)
+			}
+			wrong := project.Session{Home: t.TempDir(), ID: actor.ID}
+			if _, _, err = s.CorrectionInput(wrong, a.Attempt); !errors.Is(err, work.ErrAuthority) {
+				t.Fatal(err)
+			}
+			if _, _, err = s.Correct(planner, a.Attempt, "wrong actor"); !errors.Is(err, work.ErrAuthority) {
+				t.Fatal(err)
+			}
+			_, target, err := s.CorrectionInput(actor, a.Attempt)
+			must(err)
+			must(s.RecordCause(actor, a.Attempt, "missing final line"))
+			must(s.Pause(p.Manager, true))
+			if _, _, err = s.Correct(actor, a.Attempt, "missing final line"); !errors.Is(err, work.ErrPaused) {
+				t.Fatal(err)
+			}
+			must(s.Pause(p.Manager, false))
+			fix, retained, err := s.Correct(actor, a.Attempt, "missing final line")
+			must(err)
+			if fix.Number != 2 || retained.Session != target.Session || retained.Root != target.Root {
+				t.Fatal(fix, retained)
+			}
+			a = fix
+			_, err = s.Record(work.Submission{Attempt: a.Attempt, Revision: "fixed", Run: "new run"}, "notes")
+			must(err)
+			_, _, err = s.BeginLanding(a.Attempt)
+			must(err)
+		}
 		must(s.Observe(a.Attempt, work.Observation{Base: "base", QueueID: "queue-" + id, Combined: "published-" + id, Evidence: "check"}))
+		if err = s.Complete(planner, a.Attempt, "read note"); !errors.Is(err, work.ErrAuthority) {
+			t.Fatal(err)
+		}
+		if id == "T" {
+			must(s.Pause(p.Manager, true))
+			if err = s.Complete(actor, a.Attempt, "read note"); !errors.Is(err, work.ErrPaused) {
+				t.Fatal(err)
+			}
+			must(s.Pause(p.Manager, false))
+		}
+		must(s.Complete(actor, a.Attempt, "read note"))
 		must(s.Complete(p.Manager, a.Attempt, "read note"))
+		if err = s.Complete(p.Manager, a.Attempt, "different"); !errors.Is(err, work.ErrChanged) {
+			t.Fatal(err)
+		}
 	}
 	deliverReader := func(id string) {
 		r, err := s.Detail(planner, work.TicketDetail{Ticket: id, Plans: []string{owner.Revision}, Goal: "show note", Boundaries: "reader", Sources: "notes", Verification: "show original"})
@@ -66,6 +111,9 @@ func TestCoordinatorChecksAllPlannedWork(t *testing.T) {
 	covered := work.Coverage{Version: "tip", Publications: map[string]string{"T": "published-T"}}
 	before, err := work.Stage(p, ref.Stage, ref.Revision)
 	must(err)
+	if len(before.Tickets) != 1 || before.Tickets[0].CompletedBy != actor.ID || before.Tickets[0].CompletedAt == "" || len(before.Tickets[0].Attempts) != 2 || before.Tickets[0].Attempts[0].Investigator != actor.ID {
+		t.Fatal("wrong coordinator evidence", before)
+	}
 	if !slices.Equal(before.Unassigned, []string{"I"}) || before.Acceptance != nil || len(before.RequiredReviews) != 0 {
 		t.Fatal(before)
 	}
@@ -120,6 +168,23 @@ func TestCoordinatorChecksAllPlannedWork(t *testing.T) {
 	reader.Tickets = append(reader.Tickets, work.PlannedTicket{Ticket: "N", Stage: "read", Title: "New scope", Description: "more", Size: "small"})
 	if _, err = s.RecordPlan(planner, reader); err == nil {
 		t.Fatal("accepted stage gained new planned work")
+	}
+
+	// A project may also hold a separate prepared grant. The coordinator
+	// cannot use it, even with a real prepared attempt in the same store.
+	must(s.AuthorizePrepared(p.Manager, "trial only", 1))
+	must(s.Release(p.Manager, work.Release{Stage: "trial", Revision: "v", Review: "fixture"}))
+	must(s.Prepare(p.Manager, work.Order{Ticket: "P", Stage: "trial", Revision: "v", Title: "Trial", Goal: "sample", Size: "small", Boundaries: "fixture", Sources: "notes", Acceptance: "visible", Verification: "read"}))
+	prepared, err := s.Take("P", "v")
+	must(err)
+	if _, _, err = s.CorrectionInput(actor, prepared.Attempt); !errors.Is(err, work.ErrAuthority) {
+		t.Fatal(err)
+	}
+	if _, _, err = s.Correct(actor, prepared.Attempt, "no access"); !errors.Is(err, work.ErrAuthority) {
+		t.Fatal(err)
+	}
+	if err = s.Complete(actor, prepared.Attempt, "no access"); !errors.Is(err, work.ErrAuthority) {
+		t.Fatal(err)
 	}
 
 }

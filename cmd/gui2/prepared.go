@@ -53,34 +53,48 @@ func input(v any) error {
 	return nil
 }
 
-func prepared(args []string) error {
+const coordinateUsage = `gui2 coordinate ACTION WORKSPACE (JSON on stdin from the attached coordinator)
+  correct    Ticket, Number, Cause, Effort (observed failure on normal work only)
+  complete   Ticket, Number, Evidence (verification of the landed ticket, not stage acceptance)
+Append --detach to correct to return after handoff. Inspect the dispatch directory
+and original operation before retrying. Same private delivery paths as gui2 prepared.`
+
+func delivery(scope string, args []string) error {
+	usage := preparedUsage
+	if scope == "coordinate" {
+		usage = coordinateUsage
+	}
 	if len(args) == 0 || args[0] == "--help" {
-		fmt.Println(preparedUsage)
+		fmt.Println(usage)
 		return nil
 	}
 	action := args[0]
+	if scope == "coordinate" && action != "correct" && action != "complete" {
+		return errors.New(usage)
+	}
 	var mode string
 	if len(args) == 3 && (action == "correct" || action == "recover-wait") && (args[2] == "--detach" || args[2] == "--dispatch-child") {
 		mode = args[2]
 	} else if len(args) != 2 {
-		return errors.New(preparedUsage)
+		return errors.New(usage)
 	}
 	p, err := project.Open(args[1])
 	if err != nil {
 		return err
 	}
-	var manager project.Session
+	var actor project.Session
 	switch action {
 	case "authorize", "release", "prepare", "pause", "resume", "complete", "correct", "inbox", "reply", "recover-wait", "accept":
-		manager, err = sessions.Current()
+		if scope == "coordinate" {
+			actor, err = sessions.Worker()
+		} else {
+			actor, err = sessions.Current()
+			if err == nil && actor != p.Manager {
+				return work.ErrAuthority
+			}
+		}
 		if err != nil {
 			return err
-		}
-		if manager != p.Manager {
-			return work.ErrAuthority
-		}
-		if mode == "--detach" {
-			return dispatch(p, action)
 		}
 	case "stage":
 		var req struct{ Stage, Revision string }
@@ -115,6 +129,14 @@ func prepared(args []string) error {
 		return err
 	}
 	defer s.Close()
+	if scope == "coordinate" {
+		if err = s.CheckCoordinator(actor); err != nil {
+			return err
+		}
+	}
+	if mode == "--detach" {
+		return dispatch(p, scope, action)
+	}
 	switch action {
 	case "authorize":
 		var req struct {
@@ -127,21 +149,21 @@ func prepared(args []string) error {
 		if req.Slots == nil {
 			return errors.New("explicit ordinary capacity required")
 		}
-		return s.AuthorizePrepared(manager, req.Decision, *req.Slots)
+		return s.AuthorizePrepared(actor, req.Decision, *req.Slots)
 	case "release":
 		var r work.Release
 		if err = input(&r); err != nil {
 			return err
 		}
-		return s.Release(manager, r)
+		return s.Release(actor, r)
 	case "prepare":
 		var o work.Order
 		if err = input(&o); err != nil {
 			return err
 		}
-		return s.Prepare(manager, o)
+		return s.Prepare(actor, o)
 	case "inbox":
-		pending, e := s.Inbox(manager)
+		pending, e := s.Inbox(actor)
 		if e != nil {
 			return e
 		}
@@ -154,11 +176,11 @@ func prepared(args []string) error {
 		if err = input(&req); err != nil {
 			return err
 		}
-		return execution.Answer(p, s, manager, req.QuestionRef, req.Answer)
+		return execution.Answer(p, s, actor, req.QuestionRef, req.Answer)
 	case "pause":
-		return s.Pause(manager, true)
+		return s.Pause(actor, true)
 	case "resume":
-		return execution.Resume(p, s, manager)
+		return execution.Resume(p, s, actor)
 	case "complete":
 		var req struct {
 			work.Attempt
@@ -167,7 +189,7 @@ func prepared(args []string) error {
 		if err = input(&req); err != nil {
 			return err
 		}
-		return s.Complete(manager, req.Attempt, req.Evidence)
+		return s.Complete(actor, req.Attempt, req.Evidence)
 	}
 	runner, q, err := clients(p)
 	if err != nil {
@@ -198,7 +220,7 @@ func prepared(args []string) error {
 		if e != nil {
 			return e
 		}
-		return s.AcceptPrepared(manager, a, covered)
+		return s.AcceptPrepared(actor, a, covered)
 	case "deliver":
 		var req struct{ Ticket, Revision, Effort string }
 		if err = input(&req); err != nil {
@@ -230,7 +252,7 @@ func prepared(args []string) error {
 		if err = followUp(&req); err != nil {
 			return err
 		}
-		run, err = runner.Correct(manager, req.Attempt, req.Cause, req.Effort)
+		run, err = runner.Correct(actor, req.Attempt, req.Cause, req.Effort)
 	case "recover-wait":
 		var req struct {
 			work.QuestionRef
@@ -239,7 +261,7 @@ func prepared(args []string) error {
 		if err = followUp(&req); err != nil {
 			return err
 		}
-		run, err = runner.RecoverWait(manager, req.QuestionRef, req.Effort)
+		run, err = runner.RecoverWait(actor, req.QuestionRef, req.Effort)
 	case "reconcile":
 		var a work.Attempt
 		if err = input(&a); err != nil {
