@@ -46,9 +46,10 @@ func collect(job string, code int, r *Result) error {
 	return summarize(phase, code, string(log), r)
 }
 
-// Treat a source diagnostic or a named failing test as a check failure. A
-// command exit alone (missing compiler, full disk, killed tool) is inconclusive.
+// A command exit alone (missing compiler, full disk, killed tool) is
+// inconclusive. Require a diagnostic from the failing phase or a named test.
 var sourceDiagnostic = regexp.MustCompile(`(?m)^.*\.go:[0-9]+(:[0-9]+)?: .+$`)
+var packageDiagnostic = regexp.MustCompile(`^(panic: .+|exit status [1-9][0-9]*)$`)
 
 // Even a named failure is inconclusive when the worker reports a storage
 // error. Preserve the full diagnostic in the phase log for investigation.
@@ -70,6 +71,9 @@ func summarize(phase string, code int, log string, r *Result) error {
 	}
 	decoder := json.NewDecoder(strings.NewReader(log))
 	packages := 0
+	// Go interleaves packages. Keep an unnamed diagnostic only until its
+	// own package fails, and never count it as a named test.
+	pending := make(map[string]string)
 	for {
 		var e struct{ Action, Package, Test, Output string }
 		if err := decoder.Decode(&e); errors.Is(err, io.EOF) {
@@ -83,8 +87,31 @@ func summarize(phase string, code int, log string, r *Result) error {
 			}
 		}
 		if e.Test == "" {
-			if e.Action == "pass" {
-				packages++
+			switch e.Action {
+			case "start":
+				if e.Package != "" {
+					pending[e.Package] = ""
+				}
+			case "output":
+				line := strings.TrimSuffix(e.Output, "\n")
+				if strings.HasPrefix(line, "signal: ") {
+					delete(pending, e.Package)
+				} else if _, ok := pending[e.Package]; ok && packageDiagnostic.MatchString(line) {
+					pending[e.Package] = line
+				}
+			case "pass", "skip":
+				delete(pending, e.Package)
+				if e.Action == "pass" {
+					packages++
+				}
+			case "fail":
+				if code == 0 {
+					return errors.New("package failed despite successful test exit")
+				}
+				if d := pending[e.Package]; d != "" {
+					r.Failures = append(r.Failures, e.Package+": "+d)
+				}
+				delete(pending, e.Package)
 			}
 			continue
 		}
@@ -92,6 +119,7 @@ func summarize(phase string, code int, log string, r *Result) error {
 		case "pass":
 			r.Passed++
 		case "fail":
+			delete(pending, e.Package)
 			r.Failed++
 			r.Failures = append(r.Failures, e.Package+"."+e.Test)
 		}

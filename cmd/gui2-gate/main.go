@@ -4,6 +4,7 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -32,11 +33,14 @@ func check() int {
 	checks := development.GoCheck{SDK: os.Args[1], Modules: os.Args[2], Runs: os.Args[3]}
 	r, err := checks.Run(development.Workspace{Root: root, Base: base})
 	json.NewEncoder(os.Stdout).Encode(r)
-	if err != nil {
-		fmt.Fprintln(os.Stderr, err)
-		return 2
+	// The link identifies the check even when collection failed. It does
+	// not prove a verdict. A failure before allocation has no run to link.
+	if r.Run != "" {
+		err = errors.Join(err, integration.RecordGate(checks.Runs, junit, r.Run))
+	} else if err == nil {
+		err = errors.New("missing gate run")
 	}
-	if err = integration.RecordGate(checks.Runs, junit, r.Run); err != nil {
+	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		return 2
 	}

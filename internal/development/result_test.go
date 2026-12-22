@@ -2,6 +2,32 @@ package development
 
 import "testing"
 
+func TestPackageFailureBeforeNamedTests(t *testing.T) {
+	const start = `{"Action":"start","Package":"fixture"}`
+	const panicLine = `{"Action":"output","Package":"fixture","Output":"panic: package configuration failed\n"}`
+	const fail = `{"Action":"fail","Package":"fixture"}`
+	for _, tc := range []struct{ log, want string }{
+		{start + panicLine + fail, "fixture: panic: package configuration failed"},
+		{start + `{"Action":"output","Package":"fixture","Output":"exit status 1\n"}` + fail, "fixture: exit status 1"},
+		{start + `{"Action":"fail","Package":"fixture","Test":"TestBroken"}` + panicLine + fail, "fixture.TestBroken"},
+		{start + panicLine, ""},
+		{start + fail, ""},
+		{start + panicLine + `{"Action":"fail","Package":"other"}`, ""},
+		{start + `{"Action":"output","Package":"fixture","Output":"signal: killed\n"}` + fail, ""},
+		{start + `{"Action":"output","Package":"fixture","Output":"panic: write: disk quota exceeded\n"}` + fail, ""},
+	} {
+		r := Result{Outcome: "unavailable"}
+		err := summarize("test", 1, tc.log, &r)
+		if tc.want == "" {
+			if err == nil || r.Outcome != "unavailable" {
+				t.Errorf("unexpected verdict for %s: %+v", tc.log, r)
+			}
+		} else if err != nil || r.Outcome != "fail" || len(r.Failures) != 1 || r.Failures[0] != tc.want {
+			t.Errorf("want %q, got %+v, %v", tc.want, r, err)
+		}
+	}
+}
+
 func TestStorageFailureIsNotAProductVerdict(t *testing.T) {
 	for _, tc := range []struct {
 		phase, log  string
