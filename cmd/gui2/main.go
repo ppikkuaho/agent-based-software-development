@@ -35,6 +35,19 @@ func run(args []string) error {
 	} else if err != nil {
 		return err
 	}
+	// Private handoff from the selected Freehand request builder. Derive
+	// identity from the same locked session as establish, never an argument.
+	if args[0] == "manager-context" && flags.NArg() == 0 {
+		current, err := sessions.Current()
+		if err != nil {
+			return err
+		}
+		pair, err := project.ForRequest(current)
+		if err != nil {
+			return err
+		}
+		return json.NewEncoder(os.Stdout).Encode(pair)
+	}
 	if args[0] == "start" && flags.NArg() == 0 {
 		return sessions.Open(nil, execution.Manager())
 	}

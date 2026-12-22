@@ -46,16 +46,38 @@
 +        if not instruction:
 +            print("Missing manager instruction.", file=sys.stderr)
 +            return 1
-+        app.agent.gui2 = (bridge, instruction, exact)
-+        app.agent.prompt += "\n\n" + instruction
++        from .runtime.gui2 import Manager
++        app.agent.gui2 = Manager(bridge, instruction, exact)
      if resumed:
          bound = [k for k in ("provider", "api_base", "api_key_env") if k in overrides]
          if bound:                                    # the transcript is in the session's provider format
 --- a/src/freehand/runtime/agent.py
 +++ b/src/freehand/runtime/agent.py
-@@ -729,4 +729,5 @@
+@@ -46,1 +46,3 @@
+-from typing import Any, Callable, Iterator
++from typing import TYPE_CHECKING, Any, Callable, Iterator
++if TYPE_CHECKING:
++    from .gui2 import Manager
+@@ -729,4 +731,5 @@
          self.cfg: dict[str, Any] = dict(DEFAULT_CONFIG)
          self.prompt: str = ""
-+        self.gui2: tuple[str, str, bool] | None = None
++        self.gui2: Manager | None = None
          self.items: list[dict[str, Any]] = []
          self.transcript_sha: str = ""
+@@ -1198,5 +1201,9 @@
+         self._last_transport = "http"
+         try:
+-            out = self.provider.send(self._summary_request or self, token, kind)
++            if self.gui2 is not None and self._summary_request is None:
++                with self.gui2.request(self):
++                    out = self.provider.send(self, token, kind)
++            else:
++                out = self.provider.send(self._summary_request or self, token, kind)
+         except BaseException as exc:
+             self._outcome(False, latency_s=round(now() - t1, 3), error_type=type(exc).__name__,
+@@ -1573,3 +1580,5 @@
+         self.items = replacement
++        if self.gui2 is not None:
++            self.gui2.reset()
+         self.request_ends = []
+         self.meta.pop("compaction_usage", None)
