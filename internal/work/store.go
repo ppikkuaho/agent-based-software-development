@@ -51,14 +51,23 @@ func Open(p project.Project) (*Store, error) {
 	if err != nil {
 		return nil, err
 	}
+	return openStore(p, dir, true)
+}
+
+func openStore(p project.Project, dir string, create bool) (*Store, error) {
 	u := url.URL{Scheme: "file", Path: filepath.Join(dir, "work.sqlite"), RawQuery: "_txlock=immediate&_foreign_keys=on"}
+	if !create {
+		u.RawQuery = "mode=ro"
+	}
 	db, err := sql.Open("sqlite3", u.String())
 	if err != nil {
 		return nil, err
 	}
-	if _, err = db.Exec(schema); err != nil {
-		db.Close()
-		return nil, err
+	if create {
+		if _, err = db.Exec(schema); err != nil {
+			db.Close()
+			return nil, err
+		}
 	}
 	var home, id string
 	err = db.QueryRow(`SELECT manager_home,manager_id FROM authority`).Scan(&home, &id)

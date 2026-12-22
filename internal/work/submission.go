@@ -49,6 +49,16 @@ func target(q queryer, a Attempt) (Target, error) {
 	}
 	return t, err
 }
+
+// Original is for the assigned manager investigating a previous attempt.
+// A worker command must instead match its own session with Target.
+func (s *Store) Original(manager project.Session, a Attempt) (Target, error) {
+	if manager != s.project.Manager {
+		return Target{}, ErrAuthority
+	}
+	return target(s.db, a)
+}
+
 func (s *Store) Target(a Attempt, session project.Session) (Target, error) {
 	t, err := target(s.db, a)
 	if err != nil {

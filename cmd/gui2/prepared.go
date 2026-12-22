@@ -25,6 +25,7 @@ From the bound manager during a locked turn:
   correct    Ticket, Number, Cause, Effort (returns the failure to its original implementer)
   complete   Ticket, Number, Evidence (verification of the landed ticket, not stage acceptance)
 For private local operation:
+  inspect    show outstanding attempts and recovery evidence; do not start or repair work
   policy     print the required landing.toml; do not install or activate anything
   deliver    Ticket, Revision, Effort (one prepared order and checked integration)
   reconcile  Ticket, Number (recover an existing submission without starting another worker)
@@ -66,6 +67,12 @@ func prepared(args []string) error {
 		if manager != p.Manager {
 			return work.ErrAuthority
 		}
+	case "inspect":
+		state, e := execution.Inspect(p)
+		if e != nil {
+			return e
+		}
+		return json.NewEncoder(os.Stdout).Encode(state)
 	case "policy", "deliver", "reconcile":
 	default:
 		return errors.New(preparedUsage)

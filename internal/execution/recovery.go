@@ -1,0 +1,143 @@
+package execution
+
+import (
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"strconv"
+	"strings"
+	"syscall"
+
+	"gui2/internal/development"
+	"gui2/internal/project"
+	"gui2/internal/sessions"
+	"gui2/internal/work"
+)
+
+// Recovery is an observation, never a lease. An absent process or a quiet
+// journal cannot prove that a detached tool has no outstanding effects.
+type Recovery struct {
+	work.Outstanding
+	OwnerLive   bool
+	Activity    sessions.Activity
+	Worktree    string
+	Head        string
+	WorkingPIDs []int
+	Problems    []string `json:",omitempty"`
+}
+
+type Inspection struct {
+	Authorized, Paused bool
+	Slots              *int
+	Attempts           []Recovery
+}
+
+func Inspect(p project.Project) (Inspection, error) {
+	inv, err := work.Inspect(p)
+	if err != nil {
+		return Inspection{}, err
+	}
+	out := Inspection{Authorized: inv.Authorized, Paused: inv.Paused, Slots: inv.Slots}
+	if len(inv.Attempts) == 0 {
+		return out, nil
+	}
+	dir, err := p.ExistingOperations()
+	if err != nil {
+		return out, err
+	}
+	for _, item := range inv.Attempts {
+		r := Recovery{Outstanding: item, Worktree: development.TicketRoot(dir, item.Ticket)}
+		live, e := ownerLive(dir, item.Ticket)
+		r.OwnerLive = live
+		if e != nil {
+			r.Problems = append(r.Problems, e.Error())
+		}
+		if !live {
+			r.inspect()
+		}
+		out.Attempts = append(out.Attempts, r)
+	}
+	return out, nil
+}
+
+func ownerLive(dir, ticket string) (bool, error) {
+	f, err := os.Open(lockPath(dir, ticket))
+	if err != nil {
+		return false, err
+	}
+	defer f.Close()
+	err = syscall.Flock(int(f.Fd()), syscall.LOCK_SH|syscall.LOCK_NB)
+	if errors.Is(err, syscall.EWOULDBLOCK) {
+		return true, nil
+	}
+	return false, err
+}
+
+func (r *Recovery) inspect() {
+	var err error
+	if r.Target == nil {
+		r.Problems = append(r.Problems, "no confirmed session attachment; investigate original start")
+	} else if r.Target.Root != r.Worktree {
+		r.Problems = append(r.Problems, "unexpected ticket worktree")
+	} else {
+		r.Activity, err = sessions.Inspect(r.Target.Session, r.Worktree)
+		if err != nil {
+			r.Problems = append(r.Problems, err.Error())
+		}
+		if r.Activity.Busy {
+			return
+		}
+		r.Head, err = (development.Workspace{Root: r.Worktree, Base: r.Target.Base}).Pin()
+		if err != nil {
+			r.Problems = append(r.Problems, err.Error())
+		}
+	}
+	r.WorkingPIDs, err = workingPIDs(r.Worktree)
+	if err != nil {
+		r.Problems = append(r.Problems, err.Error())
+	}
+}
+
+// Only ask for process IDs with a cwd in this ticket. Do not copy command
+// lines or environments. lsof returns 1 for an empty selection on macOS.
+func workingPIDs(root string) ([]int, error) {
+	if _, err := os.Stat(root); err != nil {
+		return nil, err
+	}
+	cmd := exec.Command("lsof", "-nP", "-a", "-d", "cwd", "-Fp", "+D", root)
+	var stderr strings.Builder
+	cmd.Stderr = &stderr
+	data, err := cmd.Output()
+	if err != nil && (cmd.ProcessState == nil || cmd.ProcessState.ExitCode() != 1 || stderr.Len() != 0) {
+		return nil, fmt.Errorf("check remaining processes: %w: %s", err, stderr.String())
+	}
+	var ids []int
+	for _, line := range strings.Fields(string(data)) {
+		if strings.HasPrefix(line, "p") {
+			id, err := strconv.Atoi(line[1:])
+			if err != nil {
+				return nil, err
+			}
+			ids = append(ids, id)
+		}
+	}
+	return ids, nil
+}
+
+// The runner already holds the ticket lock here. Do not consume a correction
+// or presume a lost owner has stopped just because the lock was free.
+func canRecall(dir string, t work.Target, revision string) error {
+	r := Recovery{Outstanding: work.Outstanding{Attempt: t.Attempt, Target: &t}, Worktree: development.TicketRoot(dir, t.Ticket)}
+	r.inspect()
+	if len(r.Problems) > 0 {
+		return fmt.Errorf("investigate original assignment: %s", strings.Join(r.Problems, "; "))
+	}
+	if r.Activity.Busy || r.Activity.UnfinishedTools != 0 || len(r.WorkingPIDs) > 0 || (r.Activity.Status != "done" && r.Activity.Status != "idle") {
+		return fmt.Errorf("investigate original session %s before recall: %+v, ticket processes %v", t.Session.ID, r.Activity, r.WorkingPIDs)
+	}
+	if r.Head != revision {
+		return errors.New("retained checkout differs from failed submission; investigate before recall")
+	}
+	return nil
+}

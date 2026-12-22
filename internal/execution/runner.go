@@ -32,9 +32,12 @@ type Run struct {
 	Issue      string `json:",omitempty"`
 }
 
+func lockPath(dir, ticket string) string {
+	return filepath.Join(dir, fmt.Sprintf("ticket-%x.lock", sha256.Sum256([]byte(ticket))))
+}
+
 func lockTicket(dir, ticket string) (*os.File, error) {
-	name := fmt.Sprintf("ticket-%x.lock", sha256.Sum256([]byte(ticket)))
-	f, err := os.OpenFile(filepath.Join(dir, name), os.O_CREATE|os.O_RDWR, 0600)
+	f, err := os.OpenFile(lockPath(dir, ticket), os.O_CREATE|os.O_RDWR, 0600)
 	if err != nil {
 		return nil, err
 	}
@@ -104,7 +107,13 @@ func (r Runner) run(ticket, revision, base, effort string, fix *correction) (Run
 		if e != nil {
 			return run, e
 		}
-		var t work.Target
+		t, e := s.Original(fix.manager, fix.failed)
+		if e != nil {
+			return run, e
+		}
+		if e = canRecall(dir, t, l.Revision); e != nil {
+			return run, e
+		}
 		run.Assignment, t, err = s.Correct(fix.manager, fix.failed, fix.cause)
 		run.Workspace = development.Workspace{Root: t.Root, Base: t.Base}
 		l.Cause = fix.cause
@@ -119,12 +128,6 @@ func (r Runner) run(ticket, revision, base, effort string, fix *correction) (Run
 	}
 	if prior == nil {
 		run.Workspace, err = development.Checkout(r.Project, ticket, base)
-	} else {
-		var head string
-		head, err = run.Workspace.Pin()
-		if err == nil && head != prior.Revision {
-			err = errors.New("retained checkout differs from failed submission; investigate before recall")
-		}
 	}
 	if err == nil {
 		err = r.launch(s, &run, effort, prior, retained)

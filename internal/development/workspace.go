@@ -25,6 +25,12 @@ func git(dir string, args ...string) (string, error) {
 	return strings.TrimSuffix(string(out), "\n"), err
 }
 
+// TicketRoot is stable even if the runner died between checkout and
+// attaching its session. Looking it up does not create the worktree.
+func TicketRoot(dir, ticket string) string {
+	return filepath.Join(dir, "tickets", fmt.Sprintf("%x", sha256.Sum256([]byte(ticket))))
+}
+
 // Checkout uses a separate detached worktree for each ticket. An unexpected
 // existing directory is evidence to inspect, not permission to reset it.
 func Checkout(p project.Project, ticket, base string) (Workspace, error) {
@@ -42,7 +48,7 @@ func Checkout(p project.Project, ticket, base string) (Workspace, error) {
 	if full != base {
 		return Workspace{}, errors.New("expected full base commit")
 	}
-	root := filepath.Join(dir, "tickets", fmt.Sprintf("%x", sha256.Sum256([]byte(ticket))))
+	root := TicketRoot(dir, ticket)
 	if _, err = git(p.Workspace, "worktree", "add", "--detach", root, full); err != nil {
 		return Workspace{}, err
 	}
