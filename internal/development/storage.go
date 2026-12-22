@@ -84,10 +84,10 @@ func (s *Storage) measure(dir string, sizes ...int64) error {
 	return err
 }
 
-// Pool D418/D1067: keep 20 decimal GB available on the Mac. Staging a
-// Linux check is not an iCloud move. Physical room is a separate condition.
+// Pool D1119: keep 10 decimal GB available on the Mac after staging and
+// collection. Physical room is a separate condition.
 func (s Storage) room() error {
-	const macFloor = 20_000_000_000
+	const macFloor = 10_000_000_000
 	need := s.StageAllocationBytes + s.ReturnEstimateBytes
 	if s.LocalFreeBytes < need {
 		return fmt.Errorf("insufficient local check storage: %d bytes free, %d estimated", s.LocalFreeBytes, need)
