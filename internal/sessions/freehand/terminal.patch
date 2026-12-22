@@ -19,21 +19,16 @@
      if d is not None and getattr(args, "fork", False):   # --fork: go on in a copy; the session picked stays as it was
          before = d.name
          d = session.fork(d)
-@@ -706,7 +712,30 @@
+@@ -706,7 +712,26 @@
          if session.trust(cwd) is None and ask_trust(cwd) is None:
              return 0
          d = session.create(cwd, interactive=True, overrides=overrides)
 -    app = ui.Interactive(d, cwd, first=getattr(args, "first", None), overrides=overrides)
 +    if exact:
 +        try:
++            from .runtime.gui2 import resume_cwd
 +            with session.locked(d):
-+                info = session.info(d)
-+                if (info.get("id") != args.resume or not info.get("interactive")
-+                        or not all((d / f).is_file() for f in ("config.json", "prompt.md", "transcript.json"))):
-+                    raise ValueError("missing or mismatched manager session")
-+                cwd = Path(info["cwd"])
-+                if not cwd.is_absolute() or not cwd.is_dir():
-+                    raise ValueError("missing original working directory")
++                cwd = resume_cwd(d, args.resume)
 +                app = ui.Interactive(d, cwd, overrides=overrides)
 +                if not app.resumed or app.dir != d or not app.agent.items:
 +                    raise ValueError("manager conversation unavailable")
@@ -48,9 +43,63 @@
 +            return 1
 +        from .runtime.gui2 import Manager
 +        app.agent.gui2 = Manager(bridge, instruction, exact)
++        app.gui2 = (d, app.agent.gui2)
      if resumed:
          bound = [k for k in ("provider", "api_base", "api_key_env") if k in overrides]
          if bound:                                    # the transcript is in the session's provider format
+--- a/src/freehand/ui.py
++++ b/src/freehand/ui.py
+@@ -23,1 +23,3 @@
+-from typing import Any
++from typing import TYPE_CHECKING, Any
++if TYPE_CHECKING:
++    from .runtime.gui2 import Manager
+@@ -1326,2 +1328,3 @@
+         self.asking: str | None = None                    # the question on screen in place of the input, by its title
++        self.gui2: tuple[Path, Manager] | None = None
+         self.open(session_dir)
+@@ -1334,10 +1337,15 @@
+-    def open(self, session_dir: Path) -> None:
+-        self.dir = session_dir
+-        self.agent = Agent(session_dir)
+-        self.agent.log_to_stderr = False
+-        self.agent.login_hint = "/login"           # a failed sign-in is fixed from here, without leaving
+-        self.agent.observer = self.observe
+-        self.agent.steerable = True                # someone types here: a message can steer a running response
+-        hooks.attach(self.agent, session_dir, self.cwd)
+-        self.resumed = bool(self.agent.start())
++    def open(self, session_dir: Path, *, manager: Manager | None = None, cwd: Path | None = None) -> None:
++        agent = Agent(session_dir)
++        agent.log_to_stderr = False
++        agent.login_hint = "/login"           # a failed sign-in is fixed from here, without leaving
++        agent.observer = self.observe
++        agent.steerable = True                # someone types here: a message can steer a running response
++        hooks.attach(agent, session_dir, cwd or self.cwd)
++        agent.gui2 = manager
++        resumed = bool(agent.start())
++        if manager is not None and (not resumed or not agent.items):
++            raise ValueError("manager conversation unavailable")
++        if self.gui2 is not None and manager is None:
++            self.gui2[1].reset()  # Keep the original binding requirement, not the previous work text.
++        self.dir, self.agent, self.resumed = session_dir, agent, resumed
+         self.fresh = not self.resumed or not self.agent.items
+@@ -3013,4 +3021,15 @@
+             chosen = found[pick]
+-            self.open(chosen["path"])
++            if self.gui2 is not None and chosen["path"] == self.gui2[0]:
++                from .runtime.gui2 import resume_cwd
++                original, manager = self.gui2
++                try:
++                    with session.locked(original):
++                        chosen["cwd"] = resume_cwd(original, original.name)
++                        self.open(original, manager=manager, cwd=chosen["cwd"])
++                except (KeyError, OSError, RuntimeError, TypeError, ValueError) as exc:
++                    self.say(f"Cannot resume GUI 2 session {original.name}: {exc}", "err")
++                    return
++            else:
++                self.open(chosen["path"])
+             self.forget_inputs()
+             where = Path(str(chosen.get("cwd") or self.cwd))
 --- a/src/freehand/runtime/agent.py
 +++ b/src/freehand/runtime/agent.py
 @@ -46,1 +46,3 @@

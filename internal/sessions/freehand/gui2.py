@@ -5,12 +5,27 @@ import json
 import os
 import subprocess
 from contextlib import contextmanager
+from pathlib import Path
 from typing import TYPE_CHECKING, Iterator
 
 from . import compaction
 
 if TYPE_CHECKING:
     from .agent import Agent
+
+
+def resume_cwd(directory: Path, expected_id: str) -> Path:
+    """Validate the locked original session before Freehand can create any missing state."""
+    from freehand import session
+
+    info = session.info(directory)
+    if (directory.is_symlink() or info.get("id") != expected_id or not info.get("interactive")
+            or not all((directory / f).is_file() for f in ("config.json", "prompt.md", "transcript.json"))):
+        raise ValueError("missing or mismatched manager session")
+    cwd = Path(info["cwd"])
+    if not cwd.is_absolute() or not cwd.is_dir():
+        raise ValueError("missing original working directory")
+    return cwd
 
 
 class Manager:
