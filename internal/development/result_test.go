@@ -6,10 +6,15 @@ func TestPackageFailureBeforeNamedTests(t *testing.T) {
 	const start = `{"Action":"start","Package":"fixture"}`
 	const panicLine = `{"Action":"output","Package":"fixture","Output":"panic: package configuration failed\n"}`
 	const fail = `{"Action":"fail","Package":"fixture"}`
+	const frame = `{"Action":"output","Package":"fixture","OutputType":"frame","Output":"FAIL\tfixture\t0.005s\n"}`
 	for _, tc := range []struct{ log, want string }{
 		{start + panicLine + fail, "fixture: panic: package configuration failed"},
 		{start + `{"Action":"output","Package":"fixture","Output":"exit status 1\n"}` + fail, "fixture: exit status 1"},
 		{start + `{"Action":"fail","Package":"fixture","Test":"TestBroken"}` + panicLine + fail, "fixture.TestBroken"},
+		{start + `{"Action":"output","Package":"fixture","Output":"setup rejected\n"}` + frame + fail, "fixture: package test failed"},
+		{start + `{"Action":"pass","Package":"fixture","Test":"TestOK"}` + frame + fail, "fixture: package test failed"},
+		{start + `{"Action":"output","Package":"fixture","Output":"fork/exec /tmp/fixture.test: permission denied\n"}` + frame + fail, ""},
+		{start + panicLine + `{"Action":"output","Package":"fixture","Output":"signal: killed\n"}` + frame + fail, ""},
 		{start + panicLine, ""},
 		{start + fail, ""},
 		{start + panicLine + `{"Action":"fail","Package":"other"}`, ""},

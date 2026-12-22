@@ -75,7 +75,7 @@ func summarize(phase string, code int, log string, r *Result) error {
 	// own package fails, and never count it as a named test.
 	pending := make(map[string]string)
 	for {
-		var e struct{ Action, Package, Test, Output string }
+		var e struct{ Action, Package, Test, Output, OutputType string }
 		if err := decoder.Decode(&e); errors.Is(err, io.EOF) {
 			break
 		} else if err != nil {
@@ -93,11 +93,19 @@ func summarize(phase string, code int, log string, r *Result) error {
 					pending[e.Package] = ""
 				}
 			case "output":
+				prior, active := pending[e.Package]
+				if !active {
+					continue
+				}
 				line := strings.TrimSuffix(e.Output, "\n")
-				if strings.HasPrefix(line, "signal: ") {
+				switch {
+				case strings.HasPrefix(line, "signal: "), strings.HasPrefix(line, "fork/exec "), strings.HasPrefix(line, "*** Test "):
 					delete(pending, e.Package)
-				} else if _, ok := pending[e.Package]; ok && packageDiagnostic.MatchString(line) {
+				case packageDiagnostic.MatchString(line):
 					pending[e.Package] = line
+				case prior == "" && e.OutputType == "frame" && strings.HasPrefix(line, "FAIL\t"+e.Package+"\t"):
+					// Go omits the exit status if TestMain wrote output.
+					pending[e.Package] = "package test failed"
 				}
 			case "pass", "skip":
 				delete(pending, e.Package)
