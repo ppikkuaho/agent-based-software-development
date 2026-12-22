@@ -12,7 +12,7 @@ import (
 // Coverage checks publication and ancestry, never whether a capability is
 // satisfactory. A later main tip does not change the version assessed.
 func (q Queue) Coverage(view work.StageEvidence, version string) (work.Coverage, error) {
-	history, err := q.historyAt(version)
+	history, err := q.MainlineAt(version)
 	if err != nil {
 		return work.Coverage{}, err
 	}
@@ -38,7 +38,7 @@ func (q Queue) Coverage(view work.StageEvidence, version string) (work.Coverage,
 	return work.Coverage{Version: version, Publications: covered, Prerequisites: slices.Clone(view.Prerequisites)}, nil
 }
 
-func (q Queue) historyAt(version string) ([]string, error) {
+func (q Queue) MainlineAt(version string) ([]string, error) {
 	if err := q.preflight("HEAD"); err != nil {
 		return nil, err
 	}
@@ -56,20 +56,13 @@ func (q Queue) historyAt(version string) ([]string, error) {
 	return mainline[at:], nil
 }
 
-// CheckPublished validates the requested review object without fetching it.
-// The runner fetches the exact commit when the job is picked up.
-func (q Queue) CheckPublished(version string) error {
-	_, err := q.historyAt(version)
-	return err
-}
-
 // FetchPublished makes the actual assessed object available without
 // advancing the project's checkout or substituting a later main tip.
 func (q Queue) FetchPublished(checkout, version string) error {
 	if checkout != q.Checkout {
 		return work.ErrAuthority
 	}
-	if err := q.CheckPublished(version); err != nil {
+	if _, err := q.MainlineAt(version); err != nil {
 		return err
 	}
 	_, err := output(q.Checkout, "git", "fetch", "--no-tags", "--no-write-fetch-head", q.Authority, version)

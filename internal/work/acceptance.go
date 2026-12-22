@@ -102,15 +102,22 @@ func (s *Store) AcceptPrepared(manager project.Session, a Assessment, covered Co
 
 // The stage view and the transactional publication check must select
 // the same tickets, including coverage shared across designs.
-func stageTickets(normal bool) string {
+func stageTickets(normal, haveFixes bool) string {
 	if normal {
-		return `EXISTS(SELECT 1 FROM normal_coverage c WHERE (c.ticket=t.ticket OR (c.release_key=t.stage AND c.revision=t.revision)) AND c.stage=? AND c.revision=?)`
+		selection := `EXISTS(SELECT 1 FROM normal_coverage c WHERE (c.ticket=t.ticket OR (c.release_key=t.stage AND c.revision=t.revision)) AND c.stage=? AND c.revision=?)`
+		// A withdrawn, never started early fix is not a delivery obligation.
+		if haveFixes {
+			selection += ` AND NOT (json_type(t.details,'$.BeforeAcceptance') IS NOT NULL AND
+ NOT EXISTS(SELECT 1 FROM attempts WHERE ticket=t.ticket) AND EXISTS(
+ SELECT 1 FROM finding_fixes f JOIN finding_decisions d ON d.previous=f.decision WHERE f.ticket=t.ticket))`
+		}
+		return selection
 	}
 	return "t.stage=? AND t.revision=?"
 }
 
 func checkPublications(tx *sql.Tx, ref StageRef, covered map[string]string, normal bool) error {
-	rows, err := tx.Query(`SELECT ticket,completed,(SELECT max(attempt) FROM attempts a WHERE a.ticket=t.ticket) FROM tickets t WHERE `+stageTickets(normal), ref.Stage, ref.Revision)
+	rows, err := tx.Query(`SELECT ticket,completed,(SELECT max(attempt) FROM attempts a WHERE a.ticket=t.ticket) FROM tickets t WHERE `+stageTickets(normal, true), ref.Stage, ref.Revision)
 	if err != nil {
 		return err
 	}

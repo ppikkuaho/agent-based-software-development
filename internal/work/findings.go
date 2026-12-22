@@ -177,7 +177,7 @@ func (s *Store) DecideFinding(actor project.Session, d FindingDecision) (Finding
 			return err
 		}
 		if d.Disposition == "correct" {
-			if _, err = acceptedStage(tx, report.StageRef); err != nil {
+			if err = correctionAuthority(tx, report); err != nil {
 				return err
 			}
 		}

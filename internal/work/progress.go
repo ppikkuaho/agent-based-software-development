@@ -159,7 +159,7 @@ func Stage(p project.Project, stage, revision string) (StageEvidence, error) {
 	rows, err := tx.Query(`SELECT t.ticket,t.details,t.completed,a.attempt,a.started,x.session,`+fields+`
 	 FROM tickets t LEFT JOIN attempts a USING(ticket)
 	 LEFT JOIN targets x USING(ticket,attempt) `+join+`
-	 WHERE `+stageTickets(normal)+` ORDER BY t.ticket,a.attempt`, stage, revision)
+	 WHERE `+stageTickets(normal, tables["finding_fixes"])+` ORDER BY t.ticket,a.attempt`, stage, revision)
 	if err != nil {
 		return view, err
 	}
@@ -177,7 +177,7 @@ func Stage(p project.Project, stage, revision string) (StageEvidence, error) {
 			if err = json.Unmarshal([]byte(details), &evidence.Order); err != nil {
 				return view, err
 			}
-			if normal && evidence.Order.PostAcceptance == nil {
+			if normal && evidence.Order.Planned != nil {
 				_, deps, e := stageObligations(evidence.Order, StageRef{stage, revision})
 				if e != nil {
 					return view, e
@@ -196,13 +196,15 @@ func Stage(p project.Project, stage, revision string) (StageEvidence, error) {
 				}
 			}
 			group := &view.Tickets
-			if evidence.Order.PostAcceptance != nil {
+			if evidence.Order.PostAcceptance != nil || evidence.Order.BeforeAcceptance != nil {
 				if normal && tables["fix_impacts"] {
 					if err = tx.QueryRow(`SELECT coalesce(impact,'') FROM fix_authority WHERE ticket=?`, id).Scan(&evidence.FixImpactReview); err != nil {
 						return view, err
 					}
 				}
-				group = &view.PostAcceptance
+				if evidence.Order.PostAcceptance != nil {
+					group = &view.PostAcceptance
+				}
 			}
 			*group = append(*group, evidence)
 			ticket = &(*group)[len(*group)-1]

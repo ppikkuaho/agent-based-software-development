@@ -42,7 +42,7 @@ type ReviewReport struct {
 const reviewSchema = `
 CREATE TABLE IF NOT EXISTS code_requests (
  job TEXT PRIMARY KEY NOT NULL, stage TEXT NOT NULL, revision TEXT NOT NULL,
- integrated TEXT NOT NULL, assignment TEXT NOT NULL, requested TEXT NOT NULL
+ integrated TEXT NOT NULL, publication TEXT NOT NULL, assignment TEXT NOT NULL, requested TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS review_reports (
  job TEXT PRIMARY KEY NOT NULL, launch TEXT NOT NULL UNIQUE REFERENCES initial_launches(evidence),
@@ -62,7 +62,7 @@ type CodeRequest struct {
 	Key, Assignment string
 }
 
-func (s *Store) RequestCode(manager project.Session, request CodeRequest) (ReviewJob, error) {
+func (s *Store) RequestCode(manager project.Session, request CodeRequest, mainline []string) (ReviewJob, error) {
 	if manager != s.project.Manager {
 		return ReviewJob{}, ErrAuthority
 	}
@@ -78,7 +78,11 @@ func (s *Store) RequestCode(manager project.Session, request CodeRequest) (Revie
 		if _, err := normalReview(tx, job.StageRef); err != nil {
 			return err
 		}
-		_, err := tx.Exec(`INSERT INTO code_requests(job,stage,revision,integrated,assignment,requested) VALUES(?,?,?,?,?,?) ON CONFLICT(job) DO NOTHING`, job.Job, job.Stage, job.Revision, job.IntegratedVersion, ref, now())
+		publication, err := reviewPublication(tx, job.StageVersion, mainline)
+		if err != nil {
+			return err
+		}
+		_, err = tx.Exec(`INSERT INTO code_requests(job,stage,revision,integrated,publication,assignment,requested) VALUES(?,?,?,?,?,?,?) ON CONFLICT(job) DO NOTHING`, job.Job, job.Stage, job.Revision, job.IntegratedVersion, publication, ref, now())
 		if err != nil {
 			return err
 		}
@@ -92,6 +96,33 @@ func (s *Store) RequestCode(manager project.Session, request CodeRequest) (Revie
 		return ReviewJob{}, err
 	}
 	return job, nil
+}
+
+// Unlike acceptance, a requested review needs only some published work
+// of this stage on the verified mainline at the version under review.
+func reviewPublication(tx *sql.Tx, v StageVersion, mainline []string) (string, error) {
+	if len(mainline) == 0 || mainline[0] != v.IntegratedVersion {
+		return "", ErrStale
+	}
+	rows, err := tx.Query(`SELECT json_extract(l.observation,'$.Combined') FROM normal_coverage c JOIN landings l USING(ticket)
+ WHERE c.stage=? AND c.revision=? AND json_extract(l.observation,'$.Failure')='' ORDER BY l.rowid`, v.Stage, v.Revision)
+	if err != nil {
+		return "", err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var version string
+		if err = rows.Scan(&version); err != nil {
+			return "", err
+		}
+		if slices.Contains(mainline, version) {
+			return version, nil
+		}
+	}
+	if err = rows.Err(); err != nil {
+		return "", err
+	}
+	return "", fmt.Errorf("%w: no publication of this stage in requested version", ErrDependency)
 }
 
 func reviewRequest(q queryer, job ReviewJob) (string, error) {
@@ -242,6 +273,10 @@ func (s *Store) PrepareReview(job ReviewJob) (ReviewCall, error) {
 		return ReviewCall{}, err
 	}
 	for _, ticket := range v.Tickets {
+		if ticket.Order.BeforeAcceptance != nil {
+			in.Tickets = append(in.Tickets, ticket.Order.Ticket)
+			continue
+		}
 		stage, _, err := stageObligations(ticket.Order, job.StageRef)
 		if err != nil {
 			return ReviewCall{}, err

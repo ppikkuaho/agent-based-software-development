@@ -43,6 +43,23 @@ func currentFix(tx *sql.Tx, decision string) error {
 	return nil
 }
 
+// A requested review already has evidence of stage work on the published
+// line. It needs a current release, not approval of the defect it found.
+func correctionAuthority(tx *sql.Tx, report ReviewReport) error {
+	if report.Accepted != "" {
+		_, err := acceptedStage(tx, report.StageRef)
+		return err
+	}
+	if _, err := reviewRequest(tx, report.ReviewJob); err != nil {
+		return err
+	}
+	release, err := normalReview(tx, report.StageRef)
+	if err != nil {
+		return err
+	}
+	return currentNormalReview(tx, report.Revision, release)
+}
+
 func (s *Store) IssueFix(actor project.Session, req FixRequest) (Order, error) {
 	if err := s.CheckCoordinator(actor); err != nil {
 		return Order{}, err
@@ -83,20 +100,33 @@ func (s *Store) IssueFix(actor project.Session, req FixRequest) (Order, error) {
 		order = Order{Ticket: req.Ticket, Stage: report.Stage, Revision: report.Revision, Title: req.Title, Goal: req.Goal, Size: req.Size, Boundaries: req.Boundaries,
 			Sources: req.Sources + "\n" + finding.Condition + "\n" + finding.Evidence + "\n" + finding.Consequence, Acceptance: d.ClosingCondition, Verification: req.Verification,
 			PostAcceptance: &Correction{Finding: fmt.Sprintf("%s#%d", d.Report, d.Number), Reviewer: reviewer, ClosingCondition: d.ClosingCondition}}
+		// Keep the original kind of order on replay, even after acceptance.
+		var previous string
+		var early bool
+		err = tx.QueryRow(`SELECT t.details,json_type(t.details,'$.BeforeAcceptance') IS NOT NULL
+ FROM finding_fixes f JOIN tickets t USING(ticket) WHERE f.decision=?`, req.Decision).Scan(&previous, &early)
+		replay := err == nil
+		if errors.Is(err, sql.ErrNoRows) {
+			accepted, err := acceptance(tx, StageRef{stageKey(report.StageRef), report.Revision})
+			if err != nil {
+				return err
+			}
+			early = accepted == nil
+		} else if err != nil {
+			return err
+		}
+		if early {
+			order.BeforeAcceptance, order.PostAcceptance = order.PostAcceptance, nil
+		}
 		data, err := json.Marshal(order)
 		if err != nil {
 			return err
 		}
-		var previous string
-		err = tx.QueryRow(`SELECT t.details FROM finding_fixes f JOIN tickets t USING(ticket) WHERE f.decision=?`, req.Decision).Scan(&previous)
-		if err == nil {
+		if replay {
 			if previous != string(data) {
 				return ErrChanged
 			}
 			return nil
-		}
-		if !errors.Is(err, sql.ErrNoRows) {
-			return err
 		}
 		if err = currentFix(tx, req.Decision); err != nil {
 			return err
@@ -104,7 +134,7 @@ func (s *Store) IssueFix(actor project.Session, req FixRequest) (Order, error) {
 		if _, err = productionRoom(tx); err != nil {
 			return err
 		}
-		if _, err = acceptedStage(tx, report.StageRef); err != nil {
+		if err = correctionAuthority(tx, report); err != nil {
 			return err
 		}
 		var taken bool

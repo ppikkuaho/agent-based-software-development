@@ -9,7 +9,10 @@ import (
 	"gui2/internal/work"
 )
 
-func TestCoordinatorChecksAllPlannedWork(t *testing.T) {
+func TestCoordinatorChecksAllPlannedWork(t *testing.T) { checkAssessment(t, false) }
+func TestEarlyReviewCorrection(t *testing.T)           { checkAssessment(t, true) }
+
+func checkAssessment(t *testing.T, earlyReview bool) {
 	p, s, read, edit := planningPair(t)
 	must := func(err error) {
 		t.Helper()
@@ -50,7 +53,7 @@ func TestCoordinatorChecksAllPlannedWork(t *testing.T) {
 		must(err)
 		worker := work.Target{Attempt: a.Attempt, Root: t.TempDir(), Base: "main", Session: project.Session{Home: p.Manager.Home, ID: "worker-" + id}}
 		must(s.Attach(worker))
-		if id == "T" {
+		if id == "T" && !earlyReview {
 			t.Run("addressed questions", func(t *testing.T) { checkDirectQuestions(t, s, worker, p.Manager, planner, actor) })
 		}
 		_, err = s.Record(work.Submission{Attempt: a.Attempt, Revision: id, Run: "run"}, "notes")
@@ -124,38 +127,72 @@ func TestCoordinatorChecksAllPlannedWork(t *testing.T) {
 	if _, err = s.Assess(actor, assessment, covered); err == nil {
 		t.Fatal("undetailed planned work disappeared")
 	}
-	// The manager can request a code review of the published portion now.
-	// It is neither stage acceptance nor either of the later duties.
-	early := work.CodeRequest{StageVersion: work.StageVersion{StageRef: ref, IntegratedVersion: "published-T"}, Key: "first", Assignment: "check the reader boundary"}
-	if _, err = s.RequestCode(actor, early); !errors.Is(err, work.ErrAuthority) {
-		t.Fatal("wrong requester", err)
-	}
-	job, err := s.RequestCode(p.Manager, early)
-	must(err)
-	againJob, err := s.RequestCode(p.Manager, early)
-	must(err)
-	if againJob != job || job.Accepted != "" || job.Kind != work.CodeReview {
-		t.Fatal(job)
-	}
-	early.Assignment = "changed"
-	if _, err = s.RequestCode(p.Manager, early); !errors.Is(err, work.ErrChanged) {
-		t.Fatal("changed request", err)
-	}
-	call, err := s.PrepareReview(job)
-	must(err)
-	if input := call.Input(); input.Request != "check the reader boundary" || input.Criteria != "preserve lines" || input.Architecture != "read notes" {
-		t.Fatal(input)
-	}
-	startReview, err := s.TakeReview(call, t.TempDir())
-	must(err)
-	reviewer := project.Session{Home: p.Manager.Home, ID: "early-code"}
-	must(s.AttachInitial(startReview, reviewer))
-	_, err = s.RecordReview(reviewer, work.ReviewReport{ReviewJob: job, Evidence: "compared read paths"})
-	must(err)
-	snapshot, err := work.Inspect(p)
-	must(err)
-	if len(snapshot.Reviews) != 1 || snapshot.Reviews[0].Report == nil {
-		t.Fatal(snapshot.Reviews)
+	if earlyReview {
+		// The manager can request a code review of the published portion now.
+		// It is neither stage acceptance nor either of the later duties.
+		early := work.CodeRequest{StageVersion: work.StageVersion{StageRef: ref, IntegratedVersion: "published-T"}, Key: "first", Assignment: "check the reader boundary"}
+		if _, err = s.RequestCode(actor, early, []string{"published-T"}); !errors.Is(err, work.ErrAuthority) {
+			t.Fatal("wrong requester", err)
+		}
+		unrelated := early
+		unrelated.IntegratedVersion = "unrelated"
+		if _, err = s.RequestCode(p.Manager, unrelated, []string{"unrelated"}); !errors.Is(err, work.ErrDependency) {
+			t.Fatal("wrong stage publication", err)
+		}
+		job, err := s.RequestCode(p.Manager, early, []string{"published-T"})
+		must(err)
+		againJob, err := s.RequestCode(p.Manager, early, []string{"published-T"})
+		must(err)
+		if againJob != job || job.Accepted != "" || job.Kind != work.CodeReview {
+			t.Fatal(job)
+		}
+		early.Assignment = "changed"
+		if _, err = s.RequestCode(p.Manager, early, []string{"published-T"}); !errors.Is(err, work.ErrChanged) {
+			t.Fatal("changed request", err)
+		}
+		call, err := s.PrepareReview(job)
+		must(err)
+		if input := call.Input(); input.Request != "check the reader boundary" || input.Criteria != "preserve lines" || input.Architecture != "read notes" {
+			t.Fatal(input)
+		}
+		startReview, err := s.TakeReview(call, t.TempDir())
+		must(err)
+		reviewer := project.Session{Home: p.Manager.Home, ID: "early-code"}
+		must(s.AttachInitial(startReview, reviewer))
+		earlyReceipt, err := s.RecordReview(reviewer, work.ReviewReport{ReviewJob: job, Findings: []work.Finding{{Condition: "last line", Evidence: "missing", Consequence: "lost content"}}})
+		must(err)
+		decision, err := s.DecideFinding(actor, work.FindingDecision{FindingRef: work.FindingRef{Report: earlyReceipt.Revision, Number: 1}, Disposition: "correct", Reason: "data loss", ClosingCondition: "show last line"})
+		must(err)
+		snapshot, err := work.Inspect(p)
+		must(err)
+		if len(snapshot.Reviews) != 1 || snapshot.Reviews[0].Report == nil {
+			t.Fatal(snapshot.Reviews)
+		}
+		req := work.FixRequest{Decision: decision.Revision, Ticket: "repair", Title: "last line", Goal: "avoid loss", Boundaries: "reader", Sources: "notes", Verification: "check final line"}
+		fix, err := s.IssueFix(actor, req)
+		must(err)
+		deliverReader("I")
+		covered.Publications["I"] = "published-I"
+		if _, err = s.Assess(actor, assessment, covered); err == nil {
+			t.Fatal("accepted with pending correction")
+		}
+		deliver("repair", work.DetailReceipt{Revision: fix.Revision})
+		if _, err = s.Assess(actor, assessment, covered); err == nil {
+			t.Fatal("accepted without publication of fix")
+		}
+		covered.Publications["repair"] = "published-repair"
+		_, err = s.RecordRecheck(reviewer, work.Recheck{Decision: decision.Revision, IntegratedVersion: "published-repair", Result: "met", ConditionEvidence: "last line visible", AffectedBehavior: "original lines unchanged"})
+		must(err)
+		_, err = s.Assess(actor, assessment, covered)
+		must(err)
+		_, err = s.IssueFix(actor, req)
+		must(err)
+		snapshot, err = work.Inspect(p)
+		must(err)
+		if len(snapshot.Reviews) != 3 || snapshot.Reviews[0].Accepted == "" || snapshot.Reviews[1].Accepted == "" || snapshot.Reviews[2].Report == nil {
+			t.Fatal(snapshot.Reviews)
+		}
+		return
 	}
 	deliverReader("I")
 	if _, err = s.Assess(actor, assessment, covered); err == nil {

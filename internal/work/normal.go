@@ -194,7 +194,7 @@ func activeTicket(tx *sql.Tx, ticket string) (int, error) {
 	var raw string
 	err := tx.QueryRow(`SELECT inputs FROM normal_claims WHERE ticket=?`, ticket).Scan(&raw)
 	if errors.Is(err, sql.ErrNoRows) {
-		// A coordinator-issued fix is scoped to the original accepted stage,
+		// A coordinator-issued fix is scoped to the original published stage,
 		// not a planner claim or a grant for the prepared trial.
 		var decision, output, review string
 		err = tx.QueryRow(`SELECT decision,revision,review FROM fix_authority WHERE ticket=?`, ticket).Scan(&decision, &output, &review)

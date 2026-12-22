@@ -132,9 +132,9 @@ func current(tx *sql.Tx, stage, revision string) error {
 	return nil
 }
 
-// A post-acceptance correction uses a new ticket under the original
-// stage revision. The finding and its reviewer are references for assisted
-// recheck. Landing the fix does not close the finding.
+// A post-merge correction uses a new ticket under the original stage.
+// A fix ordered before acceptance belongs in the assessed version; a later
+// fix does not rewrite it. Landing alone does not close the finding.
 type Correction struct {
 	Finding, Reviewer, ClosingCondition string
 }
@@ -147,11 +147,12 @@ type Order struct {
 	Title, Goal, Size, Boundaries, Sources, Acceptance, Verification string
 	Requires                                                         []string
 	RequiresStages                                                   []StageRef  `json:",omitempty"`
+	BeforeAcceptance                                                 *Correction `json:",omitempty"`
 	PostAcceptance                                                   *Correction `json:",omitempty"`
 }
 
 func (s *Store) Prepare(manager project.Session, o Order) error {
-	if manager != s.project.Manager || o.Planned != nil {
+	if manager != s.project.Manager || o.Planned != nil || o.BeforeAcceptance != nil {
 		return ErrAuthority
 	}
 	if o.Ticket == "" || o.Stage == "" || o.Revision == "" || o.Title == "" || o.Goal == "" || o.Size == "" || o.Boundaries == "" || o.Sources == "" || o.Acceptance == "" || o.Verification == "" {
