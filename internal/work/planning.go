@@ -136,9 +136,8 @@ func (s *Store) ReviewPlanning(actor project.Session, c Comparison) (DesignRevie
 		if (prior == nil && r.Previous != "") || (prior != nil && prior.Ref != r.Previous) {
 			return ErrStale
 		}
-		if prior != nil && prior.Decision == "return" {
-			return errors.New("returned functional design requires a revised output")
-		}
+		// Until a return is claimed the manager can supersede it. A claim
+		// moves the output to history, so checkPlanningSource then refuses.
 		_, err = tx.Exec(`INSERT INTO planning_reviews(ref,output,job,source,previous,decision,reason,reviewed) VALUES(?,?,?,?,nullif(?,''),?,?,?)`, r.Ref, r.Revision, r.Assignment, source.Review, r.Previous, r.Decision, r.Reason, now())
 		return err
 	})

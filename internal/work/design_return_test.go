@@ -20,6 +20,17 @@ func TestDesignReturnKeepsOriginalAuthority(t *testing.T) {
 	returned, err := s.ReviewPlanning(manager, cmp)
 	must(err)
 	link := work.DesignReturn{Review: d.Review, Output: original.Output, Decision: returned.Ref}
+	withdraw := cmp
+	withdraw.Previous, withdraw.Decision, withdraw.Reason = returned.Ref, "release", "original example covers this case"
+	released, err := s.ReviewPlanning(manager, withdraw)
+	must(err)
+	if err = s.TakeDesignReturn(designer, link); !errors.Is(err, work.ErrStale) {
+		t.Fatal("claimed withdrawn return", err)
+	}
+	cmp.Previous = released.Ref
+	returned, err = s.ReviewPlanning(manager, cmp)
+	must(err)
+	link.Decision = returned.Ref
 	if s.TakeDesignReturn(actor, link) == nil {
 		t.Fatal("architect took the designer's correction")
 	}
@@ -65,13 +76,10 @@ func TestDesignReturnKeepsOriginalAuthority(t *testing.T) {
 	if _, err = retry.OfferFunctional(designer, changed); err == nil {
 		t.Fatal("unlinked correction")
 	}
-	same := d
-	same.Return = &link
-	if _, err = retry.OfferFunctional(designer, same); !errors.Is(err, work.ErrChanged) {
-		t.Fatal(err)
-	}
-	changed.Return = &link
-	fixed, err := retry.OfferFunctional(designer, changed)
+	// A response with no prose change is still a new, held handoff.
+	response := d
+	response.Return = &link
+	fixed, err := retry.OfferFunctional(designer, response)
 	must(err)
 	if fixed.Output == original.Output || fixed.PlanningJob == original.PlanningJob {
 		t.Fatal(fixed)
@@ -103,7 +111,7 @@ func TestDesignReturnKeepsOriginalAuthority(t *testing.T) {
 	if old != original {
 		t.Fatal(old)
 	}
-	again, err := s.OfferFunctional(designer, changed)
+	again, err := s.OfferFunctional(designer, response)
 	must(err)
 	if again != fixed {
 		t.Fatal(again)

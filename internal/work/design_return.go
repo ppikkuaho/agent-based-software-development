@@ -1,7 +1,6 @@
 package work
 
 import (
-	"bytes"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -135,38 +134,8 @@ func (s *Store) TakeDesignReturn(actor project.Session, ref DesignReturn) error 
 	})
 }
 
-// A changed link by itself is not a correction. Read content outside the
-// transaction. Exact replays are reconciled before consuming an open return.
-func (s *Store) revisedContent(d FunctionalDesign) error {
-	if d.Return == nil {
-		return nil
-	}
-	if d.Return.Review != d.Review || !completeRefs(d.Return.Output, d.Return.Decision) {
-		return ErrAttempt
-	}
-	text, err := s.project.Revision(d.Return.Output)
-	if err != nil {
-		return err
-	}
-	var previous FunctionalDesign
-	if err = json.Unmarshal([]byte(text), &previous); err != nil {
-		return err
-	}
-	d.Return, previous.Return = nil, nil
-	prior, err := json.Marshal(previous)
-	if err != nil {
-		return err
-	}
-	next, err := json.Marshal(d)
-	if err != nil {
-		return err
-	}
-	if previous.Review != d.Review || bytes.Equal(prior, next) {
-		return ErrChanged
-	}
-	return nil
-}
-
+// A linked response is held for the manager to judge. A change to the
+// wording is neither required nor proof that a finding was resolved.
 func finishReturn(tx *sql.Tx, d FunctionalDesign, output string) error {
 	var old, decision string
 	err := tx.QueryRow(`SELECT output,decision FROM design_returns WHERE review=? AND replacement IS NULL`, d.Review).Scan(&old, &decision)
