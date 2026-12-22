@@ -64,13 +64,13 @@ func (s *Store) Take(ticket, revision string) (Assignment, error) {
 			}
 			a.Order = normal.Order
 		} else {
-			slots, err = active(tx)
+			slots, err = activeTicket(tx, ticket)
 			if err != nil {
 				return err
 			}
-			var details string
+			var stage, details string
 			var taken bool
-			err = tx.QueryRow(`SELECT details, EXISTS(SELECT 1 FROM attempts WHERE ticket=?) FROM tickets WHERE ticket=?`, ticket, ticket).Scan(&details, &taken)
+			err = tx.QueryRow(`SELECT stage,details, EXISTS(SELECT 1 FROM attempts WHERE ticket=?) FROM tickets WHERE ticket=?`, ticket, ticket).Scan(&stage, &details, &taken)
 			if errors.Is(err, sql.ErrNoRows) {
 				return errors.New("no prepared order")
 			}
@@ -86,7 +86,7 @@ func (s *Store) Take(ticket, revision string) (Assignment, error) {
 			if revision != a.Order.Revision {
 				return ErrStale
 			}
-			if err = current(tx, a.Order.Stage, revision); err != nil {
+			if err = current(tx, stage, revision); err != nil {
 				return err
 			}
 		}

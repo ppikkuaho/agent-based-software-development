@@ -52,6 +52,31 @@ func ReviewCheckout(p project.Project, evidence, version string) (Workspace, err
 	return checkoutAt(p.Workspace, ReviewRoot(evidence), version)
 }
 
+// A reviewer may need the original and corrected versions side by side.
+// A repeat must not reset an edited checkout or silently show a newer tip.
+func RecheckCheckout(p project.Project, decision, version string) (Workspace, error) {
+	dir, err := p.ExistingOperations()
+	if err != nil {
+		return Workspace{}, err
+	}
+	evidence := filepath.Join(dir, fmt.Sprintf("recheck-%x", sha256.Sum256([]byte(decision))))
+	root := ReviewRoot(evidence)
+	if _, err = os.Lstat(root); errors.Is(err, os.ErrNotExist) {
+		return ReviewCheckout(p, evidence, version)
+	} else if err != nil {
+		return Workspace{}, err
+	}
+	w := Workspace{root, version}
+	head, err := w.Pin()
+	if err != nil {
+		return Workspace{}, err
+	}
+	if head != version {
+		return Workspace{}, errors.New("recheck checkout differs from the published fix")
+	}
+	return w, nil
+}
+
 func checkoutAt(repository, root, base string) (Workspace, error) {
 	full, err := git(repository, "rev-parse", "--verify", "--end-of-options", base+"^{commit}")
 	if err != nil {

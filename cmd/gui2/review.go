@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 
+	"gui2/internal/development"
 	"gui2/internal/project"
 	"gui2/internal/sessions"
 	"gui2/internal/work"
@@ -13,7 +14,17 @@ import (
 
 const reviewUsage = `gui2 review ACTION WORKSPACE [REVISION]
   show    independent jobs for normal stage acceptances, reservations and report receipts
-  read    retrieve a retained report by revision
+  read    retrieve a retained report or decision by revision
+  decisions  list finding decisions and their original report references
+  decide  attached coordinator; for referred matters, the bound interactive manager:
+          Report (revision), Number (one-based finding), Previous (prior decision or empty),
+          Disposition (investigate, defer, dismiss, refer, correct), Reason,
+          ClosingCondition (required for correct only)
+  fix     attached coordinator: Decision (correction revision), new Ticket, Title, Goal,
+          Size, Boundaries, Sources, Verification. Uses the original finding and closing condition.
+  checkout  original reviewer: Decision. Return the order and separate published fix checkout.
+  recheck   original reviewer: Decision, IntegratedVersion, Result (met or unresolved),
+            ConditionEvidence, AffectedBehavior. Check the returned checkout, not the original.
   record  attached reviewer only, one JSON object on stdin:
           Job, Kind, Accepted, Stage, Revision and IntegratedVersion from the assigned job;
           Examined, Checks, Evidence, Gaps, Conclusion and optional Findings
@@ -36,19 +47,21 @@ func review(args []string) error {
 	}
 	enc := json.NewEncoder(os.Stdout)
 	switch args[0] {
-	case "show":
+	case "show", "decisions":
 		inv, err := work.Inspect(p)
 		if err != nil {
 			return err
 		}
-		return enc.Encode(inv.Reviews)
-	case "record":
-		actor, err := sessions.Worker()
-		if err != nil {
-			return err
+		if args[0] == "decisions" {
+			return enc.Encode(inv.FindingDecisions)
 		}
-		var report work.ReviewReport
-		if err = input(&report); err != nil {
+		return enc.Encode(inv.Reviews)
+	case "decide", "fix", "record", "checkout", "recheck":
+		actor, err := sessions.Worker()
+		if err != nil && args[0] == "decide" {
+			actor, err = sessions.Current()
+		}
+		if err != nil {
 			return err
 		}
 		s, err := work.Open(p)
@@ -56,12 +69,53 @@ func review(args []string) error {
 			return err
 		}
 		defer s.Close()
-		receipt, err := s.RecordReview(actor, report)
-		if err != nil {
-			return err
+		switch args[0] {
+		case "checkout":
+			var req struct{ Decision string }
+			if err = input(&req); err != nil {
+				return err
+			}
+			order, version, err := s.ReviewFix(actor, req.Decision)
+			if err != nil {
+				return err
+			}
+			_, queue, err := clients(p)
+			if err != nil {
+				return err
+			}
+			if err = queue.FetchPublished(p.Workspace, version); err != nil {
+				return err
+			}
+			checkout, err := development.RecheckCheckout(p, req.Decision, version)
+			if err != nil {
+				return err
+			}
+			return enc.Encode(struct {
+				Order                       work.Order
+				IntegratedVersion, Checkout string
+			}{order, version, checkout.Root})
+		case "recheck":
+			return reviewAction(enc, actor, s.RecordRecheck)
+		case "decide":
+			return reviewAction(enc, actor, s.DecideFinding)
+		case "fix":
+			return reviewAction(enc, actor, s.IssueFix)
+		default:
+			return reviewAction(enc, actor, s.RecordReview)
 		}
-		return enc.Encode(receipt)
 	default:
 		return errors.New(reviewUsage)
 	}
+}
+
+func reviewAction[T, R any](enc *json.Encoder, actor project.Session, run func(project.Session, T) (R, error)) error {
+	var request T
+	if err := input(&request); err != nil {
+		return err
+	}
+	result, err := run(actor, request)
+	if err != nil {
+		return err
+	}
+	return enc.Encode(result)
 }

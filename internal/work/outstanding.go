@@ -25,6 +25,7 @@ type Outstanding struct {
 // ProjectState is shared by durable inspection and live recovery. Only
 // launches and ticket attempts need enrichment from the running processes.
 type ProjectState struct {
+	FindingDecisions   []FindingStatus     `json:",omitempty"`
 	Reviews            []ReviewStatus      `json:",omitempty"`
 	ProductionSlots    *int                `json:",omitempty"`
 	Details            []DetailReceipt     `json:",omitempty"`
@@ -80,6 +81,12 @@ func Inspect(p project.Project) (Inventory, error) {
 		}
 	}
 	if inv.Entry != nil {
+		if tables["finding_decisions"] {
+			inv.FindingDecisions, err = findingDecisions(tx)
+			if err != nil {
+				return inv, err
+			}
+		}
 		if tables["normal_coverage"] {
 			inv.Reviews, err = reviewJobs(tx, tables["review_reports"])
 			if err != nil {

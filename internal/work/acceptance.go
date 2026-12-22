@@ -104,7 +104,7 @@ func (s *Store) AcceptPrepared(manager project.Session, a Assessment, covered Co
 // the same tickets, including coverage shared across designs.
 func stageTickets(normal bool) string {
 	if normal {
-		return `EXISTS(SELECT 1 FROM normal_coverage c WHERE c.ticket=t.ticket AND c.stage=? AND c.revision=?)`
+		return `EXISTS(SELECT 1 FROM normal_coverage c WHERE (c.ticket=t.ticket OR (c.release_key=t.stage AND c.revision=t.revision)) AND c.stage=? AND c.revision=?)`
 	}
 	return "t.stage=? AND t.revision=?"
 }

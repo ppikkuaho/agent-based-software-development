@@ -169,7 +169,7 @@ func Stage(p project.Project, stage, revision string) (StageEvidence, error) {
 			if err = json.Unmarshal([]byte(details), &evidence.Order); err != nil {
 				return view, err
 			}
-			if normal {
+			if normal && evidence.Order.PostAcceptance == nil {
 				_, deps, e := stageObligations(evidence.Order, StageRef{stage, revision})
 				if e != nil {
 					return view, e

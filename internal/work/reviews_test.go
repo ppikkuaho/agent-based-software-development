@@ -86,6 +86,7 @@ func checkIndependentReviews(t *testing.T, p project.Project, s *work.Store, acc
 	}
 	report.Findings[0].ProposedChange = "use the reader's scanner"
 	must(s.Pause(p.Manager, true))
+	report.Findings = append(report.Findings, work.Finding{Condition: "reader behavior matches approved design", Evidence: "ambiguous encoding", Consequence: "lost accents", ProposedChange: "clarify requirement"})
 	receipt, err := s.RecordReview(codeActor, report)
 	must(err)
 	again, err := s.RecordReview(codeActor, report)
@@ -102,4 +103,5 @@ func checkIndependentReviews(t *testing.T, p project.Project, s *work.Store, acc
 	if pair[work.FunctionalQA].Report != nil || pair[work.FunctionalQA].Reviewer != qaActor.ID || pair[work.CodeReview].Report == nil || *pair[work.CodeReview].Report != receipt {
 		t.Fatal(pair)
 	}
+	t.Run("finding decisions", func(t *testing.T) { checkFindingDecisions(t, p, s, receipt) })
 }

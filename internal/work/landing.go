@@ -124,7 +124,7 @@ func (s *Store) deliveryActor(q queryer, actor project.Session, ticket string) e
 		return err
 	}
 	var normal bool
-	if err := q.QueryRow(`SELECT EXISTS(SELECT 1 FROM normal_claims WHERE ticket=?)`, ticket).Scan(&normal); err != nil {
+	if err := q.QueryRow(`SELECT EXISTS(SELECT 1 FROM normal_claims WHERE ticket=?1 UNION ALL SELECT 1 FROM finding_fixes WHERE ticket=?1)`, ticket).Scan(&normal); err != nil {
 		return err
 	}
 	if !normal {
