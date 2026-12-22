@@ -21,6 +21,7 @@ import (
 type Runner struct {
 	Project                 project.Project
 	Bin, Home, SDK, Modules string
+	Authority, QueueState   string
 }
 
 type Run struct {

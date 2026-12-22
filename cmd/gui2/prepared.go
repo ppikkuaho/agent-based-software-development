@@ -301,8 +301,11 @@ func clients(p project.Project) (execution.Runner, integration.Queue, error) {
 	if err != nil {
 		return r, q, err
 	}
-	r = execution.Runner{Project: p, Bin: filepath.Dir(bin), Home: os.Getenv("FREEHAND_HOME"), SDK: os.Getenv("GUI2_GO_SDK"), Modules: os.Getenv("GUI2_GO_MODULES")}
-	q = integration.Queue{Checkout: p.Workspace, Authority: os.Getenv("GUI2_AUTHORITY"), State: os.Getenv("GUI2_QUEUE_STATE"), Gate: filepath.Join(r.Bin, "gui2-gate"), Checks: development.GoCheck{SDK: r.SDK, Modules: r.Modules, Runs: filepath.Join(dir, "runs")}}
+	r = execution.Runner{Project: p, Bin: filepath.Dir(bin), Home: os.Getenv("FREEHAND_HOME"),
+		SDK: os.Getenv("GUI2_GO_SDK"), Modules: os.Getenv("GUI2_GO_MODULES"),
+		Authority: os.Getenv("GUI2_AUTHORITY"), QueueState: os.Getenv("GUI2_QUEUE_STATE")}
+	q = integration.Queue{Checkout: p.Workspace, Authority: r.Authority, State: r.QueueState,
+		Gate: filepath.Join(r.Bin, "gui2-gate"), Checks: development.GoCheck{SDK: r.SDK, Modules: r.Modules, Runs: filepath.Join(dir, "runs")}}
 	for _, v := range []string{q.Authority, q.State, r.SDK, r.Modules} {
 		if !filepath.IsAbs(v) {
 			return r, q, errors.New("absolute private queue and check paths required; see gui2 prepared --help")
