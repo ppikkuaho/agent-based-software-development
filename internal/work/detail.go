@@ -219,6 +219,11 @@ func (s *Store) buildOrder(d TicketDetail) (Order, []PlanningRequest, error) {
 		if bound, needed := required[dep.Stage]; !needed || !completeRefs(dep.Revision) || (bound != "" && dep.Revision != bound) {
 			return Order{}, nil, ErrDependency
 		}
+		if required[dep.Stage] != "" {
+			delete(required, dep.Stage)
+			o.RequiresStages = append(o.RequiresStages, dep)
+			continue
+		}
 		r, err := latestPlanning(s.db, dep.Revision)
 		if err != nil {
 			return Order{}, nil, err
@@ -238,8 +243,18 @@ func (s *Store) buildOrder(d TicketDetail) (Order, []PlanningRequest, error) {
 		delete(required, dep.Stage)
 		o.RequiresStages = append(o.RequiresStages, dep)
 	}
-	if len(required) != 0 {
-		return Order{}, nil, ErrDependency
+	// A prerequisite from the same design already has an exact revision.
+	// Keep the order reproducible and preserve any explicit historical order.
+	var inferred []string
+	for name, revision := range required {
+		if revision == "" {
+			return Order{}, nil, ErrDependency
+		}
+		inferred = append(inferred, name)
+	}
+	slices.Sort(inferred)
+	for _, name := range inferred {
+		o.RequiresStages = append(o.RequiresStages, StageRef{name, required[name]})
 	}
 	return o, inputs, nil
 }

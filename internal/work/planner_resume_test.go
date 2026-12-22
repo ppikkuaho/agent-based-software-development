@@ -216,6 +216,21 @@ func TestPlannerRechecksReapprovedOutput(t *testing.T) {
 	pending, err = s.TakeDetailTurn(ready, call, t.TempDir())
 	must(err)
 	must(s.AttachInitial(pending, planner))
+	// A narrative edit while preparing the requested order must not lose
+	// the need or permit a second recall for the same outstanding work.
+	checked.Previous, checked.Parallel = current.Revision, "None."
+	current, err = s.RecordPlan(planner, checked)
+	must(err)
+	ready, err = s.PlannerTarget()
+	must(err)
+	againNeed := need
+	againNeed.Key, againNeed.Plan = "duplicate", current.Revision
+	duplicate, err := s.PrepareDetailTurn(againNeed)
+	must(err)
+	if _, err = s.TakeDetailTurn(ready, duplicate, t.TempDir()); !errors.Is(err, work.ErrReserved) {
+		t.Fatal("repeated outstanding need", err)
+	}
+	detail.Plans = []string{current.Revision}
 	order, err := s.Detail(planner, detail)
 	must(err)
 	inv, err = work.Inspect(p)

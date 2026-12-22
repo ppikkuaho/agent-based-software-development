@@ -168,7 +168,7 @@ func plannerAssignments(tx *sql.Tx, current ArchitectureView, tables map[string]
 			if err == nil {
 				a.Plan = &r
 				if tables["detail_turns"] {
-					a.DetailTurn, err = latestDetailTurn(tx, r.Revision)
+					a.DetailTurn, err = latestDetailTurn(tx, r.Revision, tables["plan_continuity"])
 					if err != nil {
 						return nil, err
 					}

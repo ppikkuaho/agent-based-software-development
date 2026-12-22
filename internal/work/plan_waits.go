@@ -136,7 +136,8 @@ func (s *Store) ensureDetailWaits() error {
 // A stale detail must neither bind dependencies nor count as prepared work.
 const currentDetails = `SELECT d.ticket,w.bindings FROM ticket_details d JOIN detail_waits w USING(revision)
  WHERE NOT EXISTS(SELECT 1 FROM ticket_details n WHERE n.ticket=d.ticket AND n.previous=d.revision)
- AND w.plans=(SELECT json_group_array(plan) FROM (SELECT DISTINCT x.plan FROM plan_waits x
+ AND (SELECT json_group_array(current) FROM (SELECT p.current FROM json_each(w.plans) j
+ LEFT JOIN order_plans p ON p.pinned=j.value ORDER BY p.current))=(SELECT json_group_array(plan) FROM (SELECT DISTINCT x.plan FROM plan_waits x
  JOIN effective_plans p ON p.revision=x.plan WHERE x.ticket=d.ticket ORDER BY x.plan))`
 
 func boundStages(tx *sql.Tx) (map[string]map[string]string, error) {

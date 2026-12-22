@@ -106,7 +106,7 @@ func (s *Store) TakeDetailTurn(target PlannerTarget, c DetailCall, evidence stri
 		}
 		res, err := tx.Exec(`INSERT INTO detail_turns(evidence,request,plan,amount,reason,candidates)
    SELECT ?,?,?,?,?,? WHERE NOT EXISTS(SELECT 1 FROM detail_turns d JOIN planner_recalls r USING(evidence)
-   WHERE r.not_started IS NULL AND (d.request=? OR (d.plan=? AND d.detail IS NULL AND d.exhausted IS NULL)))`, evidence, c.need.Key, c.need.Plan, c.need.Amount, c.need.Reason, string(candidates), c.need.Key, c.need.Plan)
+   WHERE r.not_started IS NULL AND (d.request=? OR (d.plan IN (SELECT pinned FROM order_plans WHERE current=?) AND d.detail IS NULL AND d.exhausted IS NULL)))`, evidence, c.need.Key, c.need.Plan, c.need.Amount, c.need.Reason, string(candidates), c.need.Key, c.need.Plan)
 		if err != nil {
 			return err
 		}
@@ -125,7 +125,7 @@ func answerDetailNeed(tx *sql.Tx, ticket, revision string) error {
 	// not answer a need for more work unless that order was stale or missing.
 	_, err := tx.Exec(`UPDATE detail_turns SET detail=? WHERE detail IS NULL AND exhausted IS NULL
   AND ? IN (SELECT value FROM json_each(candidates))
-  AND plan IN (SELECT value FROM detail_waits,json_each(plans) WHERE revision=?)
+  AND plan IN (SELECT pinned FROM detail_waits,json_each(plans) JOIN order_plans ON current=value WHERE revision=?)
   AND evidence IN (SELECT evidence FROM planner_recalls WHERE confirmed IS NOT NULL)`, revision, ticket, revision)
 	return err
 }
@@ -155,10 +155,14 @@ func (s *Store) Exhausted(actor project.Session, key, reason string) error {
 	})
 }
 
-func latestDetailTurn(tx *sql.Tx, plan string) (*DetailTurn, error) {
+func latestDetailTurn(tx *sql.Tx, plan string, continuity bool) (*DetailTurn, error) {
+	match := "plan=?1"
+	if continuity {
+		match = "(plan=?1 OR plan IN (SELECT pinned FROM order_plans WHERE current=?1))"
+	}
 	var d DetailTurn
 	err := tx.QueryRow(`SELECT request,plan,amount,reason,evidence,reserved,coalesce(confirmed,''),coalesce(detail,''),coalesce(exhausted,'')
- FROM detail_turns d JOIN planner_recalls r USING(evidence) WHERE plan=? AND not_started IS NULL ORDER BY r.rowid DESC LIMIT 1`, plan).Scan(&d.Key, &d.Plan, &d.Amount, &d.Reason, &d.Evidence, &d.Reserved, &d.Confirmed, &d.Detail, &d.Exhausted)
+ FROM detail_turns d JOIN planner_recalls r USING(evidence) WHERE `+match+` AND not_started IS NULL ORDER BY r.rowid DESC LIMIT 1`, plan).Scan(&d.Key, &d.Plan, &d.Amount, &d.Reason, &d.Evidence, &d.Reserved, &d.Confirmed, &d.Detail, &d.Exhausted)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}

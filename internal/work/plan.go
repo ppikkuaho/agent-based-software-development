@@ -45,7 +45,18 @@ CREATE VIEW IF NOT EXISTS current_plans AS SELECT p.* FROM plans p
 -- current_plans keeps the final revision of each job for recovery. A design
 -- correction creates a different job under the same design release. Only
 -- retire the older graph once a later assignment has recorded its plan.
-CREATE VIEW IF NOT EXISTS effective_plans AS ` + effectivePlans + `;`
+CREATE VIEW IF NOT EXISTS effective_plans AS ` + effectivePlans + `;
+-- Consecutive narrative edits keep the same executable orders. Never
+-- substitute a new release, ticket definition or sharing relationship.
+CREATE TABLE IF NOT EXISTS plan_continuity (
+ revision TEXT PRIMARY KEY NOT NULL REFERENCES plans(revision), basis TEXT NOT NULL REFERENCES plans(revision)
+);
+CREATE VIEW IF NOT EXISTS order_plans AS
+ SELECT old.revision AS pinned, cur.revision AS current FROM plans old
+ JOIN effective_plans cur USING(job)
+ LEFT JOIN plan_continuity a ON a.revision=old.revision
+ LEFT JOIN plan_continuity b ON b.revision=cur.revision
+ WHERE coalesce(a.basis,old.revision)=coalesce(b.basis,cur.revision);`
 
 // Read-only inspection must also work before a writable schema upgrade.
 const effectivePlans = `
@@ -153,7 +164,7 @@ func (s *Store) RecordPlan(actor project.Session, p ImplementationPlan) (PlanRec
 	if err = p.validate(d); err != nil {
 		return PlanReceipt{}, err
 	}
-	unchanged, err := s.unchangedTickets(p)
+	unchanged, sameOrders, err := s.unchangedTickets(p)
 	if err != nil {
 		return PlanReceipt{}, err
 	}
@@ -225,6 +236,11 @@ func (s *Store) RecordPlan(actor project.Session, p ImplementationPlan) (PlanRec
 				return err
 			}
 			if _, err = tx.Exec(`INSERT INTO plan_tickets(revision,ticket,stage,requires) VALUES(?,?,?,?)`, ref, item.Ticket, item.Stage, string(deps)); err != nil {
+				return err
+			}
+		}
+		if sameOrders {
+			if _, err = tx.Exec(`INSERT INTO plan_continuity(revision,basis) VALUES(?,coalesce((SELECT basis FROM plan_continuity WHERE revision=?2),?2))`, ref, p.Previous); err != nil {
 				return err
 			}
 		}

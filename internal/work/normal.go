@@ -106,7 +106,18 @@ func (in orderInputs) current(tx *sql.Tx, ticket, detail string) error {
 	if detail != latest {
 		return ErrStale
 	}
-	return checkOrderInputs(tx, in.Planner, ticket, in.Plans, in.Requests)
+	// Only the membership comparison follows narrative revisions. Keep
+	// the original plan references on the immutable order and claim.
+	refs := make([]string, len(in.Plans))
+	for i, pinned := range in.Plans {
+		if err := tx.QueryRow(`SELECT current FROM order_plans WHERE pinned=?`, pinned).Scan(&refs[i]); errors.Is(err, sql.ErrNoRows) {
+			return ErrStale
+		} else if err != nil {
+			return err
+		}
+	}
+	slices.Sort(refs)
+	return checkOrderInputs(tx, in.Planner, ticket, refs, in.Requests)
 }
 
 // A capability name may occur in multiple designs. Qualify its internal

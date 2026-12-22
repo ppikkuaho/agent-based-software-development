@@ -32,20 +32,20 @@ CREATE TABLE IF NOT EXISTS shared_coverage (
 // A change elsewhere in a plan must not invalidate an unchanged ticket.
 // Compare adjacent snapshots, so removing and later restoring a ticket
 // does not revive earlier links. Read the prior document outside the tx.
-func (s *Store) unchangedTickets(p ImplementationPlan) ([]string, error) {
+func (s *Store) unchangedTickets(p ImplementationPlan) ([]string, bool, error) {
 	if p.Previous == "" {
-		return nil, nil
+		return nil, false, nil
 	}
 	raw, err := s.project.Revision(p.Previous)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	var old ImplementationPlan
 	if err = json.Unmarshal([]byte(raw), &old); err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	if old.Job != p.Job {
-		return nil, ErrStale
+		return nil, false, ErrStale
 	}
 	prior := map[string]PlannedTicket{}
 	for _, item := range old.Tickets {
@@ -58,7 +58,8 @@ func (s *Store) unchangedTickets(p ImplementationPlan) ([]string, error) {
 			ids = append(ids, item.Ticket)
 		}
 	}
-	return ids, nil
+	sameOrders := old.PlanningRequest == p.PlanningRequest && len(ids) == len(old.Tickets) && len(ids) == len(p.Tickets) && slices.Equal(old.Shared, p.Shared)
+	return ids, sameOrders, nil
 }
 
 // Check the actual referenced version before the short transaction. The

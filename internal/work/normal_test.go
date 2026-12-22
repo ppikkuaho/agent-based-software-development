@@ -41,6 +41,19 @@ func TestPlannedOrderAdmission(t *testing.T) {
 	independent := work.TicketDetail{Ticket: "I", Plans: []string{owner.Revision}, Goal: "index", Boundaries: "index only", Sources: "reader", Verification: "check index"}
 	i, err := s.Detail(planner, independent)
 	must(err)
+	// Prose-only amendments to either plan don't require another order.
+	reader.Previous, reader.Parallel = owner.Revision, "None."
+	owner, err = s.RecordPlan(planner, reader)
+	must(err)
+	editor.Previous, editor.Alignment = shared.Revision, "Checked editor."
+	shared, err = s.RecordPlan(planner, editor)
+	must(err)
+	for _, revision := range []string{owner.Revision, shared.Revision} {
+		need := work.DetailNeed{Key: "more", Plan: revision, Amount: "one", Reason: "capacity"}
+		if _, err = s.PrepareDetailTurn(need); !errors.Is(err, work.ErrStale) {
+			t.Fatal("already detailed after prose edit", err)
+		}
+	}
 	inspect := func() work.Inventory { v, err := work.Inspect(p); must(err); return v }
 	e := *inspect().Entry
 	must(s.AuthorizePrepared(p.Manager, "trial only", 1))
