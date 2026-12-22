@@ -36,19 +36,23 @@ func ForRequest(manager Session) (*Steering, error) {
 	return &pair, nil
 }
 
-func (p Project) ReadSteering() (Steering, error) {
+func (p Project) lockSteering() (*os.File, error) {
 	root, err := canonical(p.Workspace)
 	if err != nil {
-		return Steering{}, err
+		return nil, err
 	}
 	if root != p.Workspace {
-		return Steering{}, fmt.Errorf("project workspace changed: %s", p.Workspace)
+		return nil, fmt.Errorf("project workspace changed: %s", p.Workspace)
 	}
 	dir := recordDir(root)
 	if err := checkDir(dir); err != nil {
-		return Steering{}, err
+		return nil, err
 	}
-	lock, err := exclusive(dir)
+	return exclusive(dir)
+}
+
+func (p Project) ReadSteering() (Steering, error) {
+	lock, err := p.lockSteering()
 	if err != nil {
 		return Steering{}, err
 	}
@@ -92,6 +96,10 @@ func readDocument(path string) (Document, error) {
 	if err != nil {
 		return Document{}, err
 	}
+	return document(path, data)
+}
+
+func document(path string, data []byte) (Document, error) {
 	if !utf8.Valid(data) {
 		return Document{}, fmt.Errorf("invalid UTF-8 in %s", path)
 	}
