@@ -74,10 +74,7 @@ func (s *Store) Detail(actor project.Session, d TicketDetail) (DetailReceipt, er
 	if err != nil {
 		return DetailReceipt{}, err
 	}
-	data, err = json.Marshal(struct {
-		Order
-		Previous string `json:",omitempty"`
-	}{order, d.Previous})
+	data, err = marshalOrder(order, d.Previous)
 	if err != nil {
 		return DetailReceipt{}, err
 	}
@@ -105,6 +102,13 @@ func (s *Store) Detail(actor project.Session, d TicketDetail) (DetailReceipt, er
 		err = tx.QueryRow(`SELECT revision FROM ticket_details WHERE ticket=? ORDER BY rowid DESC LIMIT 1`, d.Ticket).Scan(&current)
 		if err != nil && !errors.Is(err, sql.ErrNoRows) {
 			return err
+		}
+		var started bool
+		if err = tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM normal_claims WHERE ticket=?)`, d.Ticket).Scan(&started); err != nil {
+			return err
+		}
+		if started {
+			return ErrOwned
 		}
 		if d.Previous != current {
 			return ErrStale
@@ -259,8 +263,13 @@ func checkOrderInputs(tx *sql.Tx, actor project.Session, ticket string, plans []
 	if !slices.Equal(refs, plans) {
 		return ErrStale
 	}
+	return checkOrderReleases(tx, actor, len(plans), inputs)
+}
+
+func checkOrderReleases(tx *sql.Tx, actor project.Session, count int, inputs []PlanningRequest) error {
+	var err error
 	for i, req := range inputs {
-		if i < len(plans) {
+		if i < count {
 			if err = plannerFor(tx, actor, req); err != nil {
 				return err
 			}
@@ -296,4 +305,11 @@ func details(tx *sql.Tx) ([]DetailReceipt, error) {
 		records = append(records, r)
 	}
 	return records, rows.Err()
+}
+
+func marshalOrder(order Order, previous string) ([]byte, error) {
+	return json.Marshal(struct {
+		Order
+		Previous string `json:",omitempty"`
+	}{order, previous})
 }

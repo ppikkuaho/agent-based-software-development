@@ -66,7 +66,7 @@ func (s *Store) BeginLanding(a Attempt) (Landing, bool, error) {
 		if !errors.Is(err, sql.ErrNoRows) {
 			return err
 		}
-		if _, err = active(tx); err != nil {
+		if _, err = activeTicket(tx, a.Ticket); err != nil {
 			return err
 		}
 		var id [16]byte
@@ -152,7 +152,7 @@ func (s *Store) Correct(manager project.Session, failed Attempt, cause string) (
 	var a Assignment
 	var t Target
 	err := s.change(func(tx *sql.Tx) error {
-		if _, err := active(tx); err != nil {
+		if _, err := activeTicket(tx, failed.Ticket); err != nil {
 			return err
 		}
 		l, err := landing(tx, failed)

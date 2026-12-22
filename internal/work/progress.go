@@ -52,31 +52,64 @@ func Stage(p project.Project, stage, revision string) (StageEvidence, error) {
 		return view, err
 	}
 	defer tx.Rollback()
+	// A single planned ticket may deliver multiple independently assessed
+	// capabilities. Resolve the visible pair without exposing its storage key.
+	tables, err := existingTables(tx)
+	if err != nil {
+		return view, err
+	}
 	view.Release = Release{Stage: stage, Revision: revision}
-	err = tx.QueryRow(`SELECT review,previous FROM releases WHERE stage=? AND revision=?`, stage, revision).Scan(&view.Release.Review, &view.Release.Previous)
+	key := stage
+	normal := false
+	if tables["normal_coverage"] {
+		err = tx.QueryRow(`SELECT release_key FROM normal_coverage WHERE stage=? AND revision=?`, stage, revision).Scan(&key)
+		if err == nil {
+			normal = true
+		} else if !errors.Is(err, sql.ErrNoRows) {
+			return view, err
+		}
+		if !normal {
+			if err = preparedStage(tx, stage); err != nil {
+				return view, err
+			}
+		}
+	}
+	err = tx.QueryRow(`SELECT review,previous FROM releases WHERE stage=? AND revision=?`, key, revision).Scan(&view.Release.Review, &view.Release.Previous)
 	if errors.Is(err, sql.ErrNoRows) {
 		return view, ErrStale
 	}
 	if err != nil {
 		return view, err
 	}
-	err = current(tx, stage, revision)
-	if err != nil && !errors.Is(err, ErrStale) {
-		return view, err
-	}
-	view.Current = err == nil
-	// Reading an older project must not create tables. Review duties share
-	// one acceptance identity and are not an execution or completion claim.
-	tables, err := existingTables(tx)
-	if err != nil {
-		return view, err
+	if normal {
+		r, e := latestPlanning(tx, revision)
+		if e != nil {
+			return view, e
+		}
+		if r != nil && r.Decision == "release" {
+			source, err := planningSource(tx, *r)
+			if err == nil {
+				err = checkDesignRelease(tx, source)
+			}
+			if err != nil && !errors.Is(err, ErrStale) {
+				return view, err
+			}
+			view.Current = err == nil
+		}
+	} else {
+		err = current(tx, stage, revision)
+		if err != nil && !errors.Is(err, ErrStale) {
+			return view, err
+		}
+		view.Current = err == nil
 	}
 	if tables["acceptances"] {
-		view.Acceptance, err = acceptance(tx, StageRef{stage, revision})
+		view.Acceptance, err = acceptance(tx, StageRef{key, revision})
 		if err != nil {
 			return view, err
 		}
 		if view.Acceptance != nil {
+			view.Acceptance.Stage = stage
 			view.RequiredReviews = []string{"functional-qa", "code-review"}
 		}
 	}
@@ -86,10 +119,14 @@ func Stage(p project.Project, stage, revision string) (StageEvidence, error) {
 	if tables["landings"] {
 		fields, join = "l.observation,l.cause", "LEFT JOIN landings l USING(ticket,attempt)"
 	}
+	where := "t.stage=? AND t.revision=?"
+	if normal {
+		where = `EXISTS(SELECT 1 FROM normal_coverage c WHERE c.ticket=t.ticket AND c.stage=? AND c.revision=?)`
+	}
 	rows, err := tx.Query(`SELECT t.ticket,t.details,t.completed,a.attempt,a.started,x.session,`+fields+`
 	 FROM tickets t LEFT JOIN attempts a USING(ticket)
 	 LEFT JOIN targets x USING(ticket,attempt) `+join+`
-	 WHERE t.stage=? AND t.revision=? ORDER BY t.ticket,a.attempt`, stage, revision)
+	 WHERE `+where+` ORDER BY t.ticket,a.attempt`, stage, revision)
 	if err != nil {
 		return view, err
 	}

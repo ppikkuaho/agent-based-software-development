@@ -1,0 +1,134 @@
+package work_test
+
+import (
+	"errors"
+	"testing"
+
+	"gui2/internal/project"
+	"gui2/internal/work"
+)
+
+func TestPlannedOrderAdmission(t *testing.T) {
+	p, s, read, edit := planningPair(t)
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	planner := project.Session{Home: p.Manager.Home, ID: "planner"}
+	first, err := s.TakeFirstPlanning(read, t.TempDir())
+	must(err)
+	must(s.AttachInitial(first, planner))
+	reader := work.ImplementationPlan{PlanningRequest: read, Sequence: "read", Parallel: "none", Verification: "show text", Alignment: "checked", Tickets: []work.PlannedTicket{{Ticket: "T", Stage: "read", Title: "Load", Description: "Read text", Size: "small"}, {Ticket: "I", Stage: "read", Title: "Index", Description: "Index text", Size: "small"}}}
+	owner, err := s.RecordPlan(planner, reader)
+	must(err)
+	target, err := s.PlannerTarget()
+	must(err)
+	second, err := s.TakeNextPlanning(target, edit, t.TempDir())
+	must(err)
+	must(s.AttachInitial(second, planner))
+	editor := work.ImplementationPlan{PlanningRequest: edit, Sequence: "same delivery", Parallel: "none", Verification: "verify edit", Alignment: "checked editor", Shared: []work.SharedCoverage{{Stage: "edit", Ticket: "T", Plan: owner.Revision}}}
+	shared, err := s.RecordPlan(planner, editor)
+	must(err)
+	d := work.TicketDetail{Ticket: "T", Plans: []string{owner.Revision, shared.Revision}, Goal: "preserve user edits", Boundaries: "notes only", Sources: "current reader interface", Verification: "simulate conflict"}
+	previous, err := s.Detail(planner, d)
+	must(err)
+	d.Previous = previous.Revision
+	d.Goal = "preserve line breaks and edits"
+	r, err := s.Detail(planner, d)
+	must(err)
+	independent := work.TicketDetail{Ticket: "I", Plans: []string{owner.Revision}, Goal: "index", Boundaries: "index only", Sources: "reader", Verification: "check index"}
+	i, err := s.Detail(planner, independent)
+	must(err)
+	inspect := func() work.Inventory { v, err := work.Inspect(p); must(err); return v }
+	e := *inspect().Entry
+	must(s.AuthorizePrepared(p.Manager, "trial only", 1))
+	if _, err = s.Take("T", r.Revision); !errors.Is(err, work.ErrAuthority) {
+		t.Fatal("borrowed trial allowance", err)
+	}
+	if err = s.SetAllowance(p.Manager, e, "trial only", 1); !errors.Is(err, work.ErrAuthority) {
+		t.Fatal(err)
+	}
+	if err = s.SetAllowance(planner, e, "normal allowance", 1); !errors.Is(err, work.ErrAuthority) {
+		t.Fatal(err)
+	}
+	must(s.SetAllowance(p.Manager, e, "normal allowance", 1))
+	if err = s.SetAllowance(p.Manager, e, "normal allowance", 2); !errors.Is(err, work.ErrChanged) {
+		t.Fatal(err)
+	}
+	if _, err = s.Take("T", previous.Revision); !errors.Is(err, work.ErrStale) {
+		t.Fatal(err)
+	}
+	must(s.Pause(p.Manager, true))
+	if _, err = s.Take("T", r.Revision); !errors.Is(err, work.ErrPaused) {
+		t.Fatal(err)
+	}
+	if len(inspect().Attempts) != 0 {
+		t.Fatal("failed take recorded work")
+	}
+	must(s.Pause(p.Manager, false))
+	other, err := work.Open(p)
+	must(err)
+	defer other.Close()
+	type result struct {
+		a   work.Assignment
+		err error
+	}
+	ready := make(chan struct{})
+	results := make(chan result, 2)
+	for _, client := range []*work.Store{s, other} {
+		go func() { <-ready; a, err := client.Take("T", r.Revision); results <- result{a, err} }()
+	}
+	close(ready)
+	win, lose := <-results, <-results
+	if win.err != nil {
+		win, lose = lose, win
+	}
+	must(win.err)
+	if !errors.Is(lose.err, work.ErrOwned) || win.a.Order.Goal != d.Goal || win.a.Order.Title != "Load" || len(win.a.Order.Planned.Coverage) != 2 {
+		t.Fatal(win, lose)
+	}
+	must(s.MayRun(win.a.Attempt))
+	if _, err = s.Take("I", i.Revision); !errors.Is(err, work.ErrCapacity) {
+		t.Fatal(err)
+	}
+	for _, ref := range []work.StageRef{{Stage: "read", Revision: read.Output}, {Stage: "edit", Revision: edit.Output}} {
+		v, err := work.Stage(p, ref.Stage, ref.Revision)
+		must(err)
+		if !v.Current || len(v.Tickets) != 1 || v.Tickets[0].Order.Ticket != "T" || len(v.Tickets[0].Attempts) != 1 || v.Acceptance != nil {
+			t.Fatal(v)
+		}
+	}
+	reader.Previous = owner.Revision
+	reader.Tickets[0].Description = "replace started work"
+	if _, err = s.RecordPlan(planner, reader); err == nil {
+		t.Fatal("changed started work")
+	}
+	reader.Tickets[0].Description = "Read text"
+	reader.Tickets[1].Description = "Index another field"
+	updated, err := s.RecordPlan(planner, reader)
+	must(err)
+	must(s.MayRun(win.a.Attempt))
+	if _, err = s.Take("I", i.Revision); !errors.Is(err, work.ErrStale) {
+		t.Fatal("stale detail", err)
+	}
+	independent.Previous = i.Revision
+	independent.Plans = []string{updated.Revision}
+	_, err = s.Detail(planner, independent)
+	must(err)
+	d.Plans = []string{updated.Revision, shared.Revision}
+	d.Previous = r.Revision
+	d.Goal = "change started work"
+	if _, err = s.Detail(planner, d); !errors.Is(err, work.ErrOwned) {
+		t.Fatal(err)
+	}
+	_, err = s.ReviewPlanning(p.Manager, work.Comparison{Revision: edit.Output, Assignment: edit.Job, Previous: edit.Release, Decision: "hold", Reason: "new example", Evidence: "clarify"})
+	must(err)
+	if err = s.MayRun(win.a.Attempt); !errors.Is(err, work.ErrStale) {
+		t.Fatal("held assignment runnable", err)
+	}
+	if len(inspect().Attempts) != 1 {
+		t.Fatal("lost claim")
+	}
+}

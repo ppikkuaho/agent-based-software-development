@@ -196,7 +196,7 @@ func (s *Store) TakeReply(t Target) (*Question, error) {
 		if q.Relay == nil {
 			return ErrWaiting
 		}
-		if _, err = active(tx); err != nil {
+		if _, err = activeTicket(tx, t.Ticket); err != nil {
 			return err
 		}
 		_, err = tx.Exec(`UPDATE questions SET issued=? WHERE ticket=? AND attempt=? AND key=?`, now(), t.Ticket, t.Number, q.Key)
@@ -233,7 +233,7 @@ func (s *Store) RecoverWait(manager project.Session, ref QuestionRef) (Assignmen
 	var a Assignment
 	var t Target
 	err := s.change(func(tx *sql.Tx) error {
-		if _, err := active(tx); err != nil {
+		if _, err := activeTicket(tx, ref.Ticket); err != nil {
 			return err
 		}
 		q, err := waiting(tx, ref.Attempt)

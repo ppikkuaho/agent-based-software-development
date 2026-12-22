@@ -44,31 +44,48 @@ func active(tx *sql.Tx) (int, error) {
 // assignment is itself the charge, including during waits and after crashes.
 func (s *Store) Take(ticket, revision string) (Assignment, error) {
 	var a Assignment
-	err := s.change(func(tx *sql.Tx) error {
-		slots, err := active(tx)
-		if err != nil {
-			return err
-		}
-		var details string
-		var taken bool
-		err = tx.QueryRow(`SELECT details, EXISTS(SELECT 1 FROM attempts WHERE ticket=?) FROM tickets WHERE ticket=?`, ticket, ticket).Scan(&details, &taken)
-		if errors.Is(err, sql.ErrNoRows) {
-			return errors.New("no prepared order")
-		}
-		if err != nil {
-			return err
-		}
-		if taken {
-			return ErrOwned
-		}
-		if err = json.Unmarshal([]byte(details), &a.Order); err != nil {
-			return err
-		}
-		if revision != a.Order.Revision {
-			return ErrStale
-		}
-		if err = current(tx, a.Order.Stage, revision); err != nil {
-			return err
+	normal, err := s.normalOrder(ticket, revision)
+	if err != nil {
+		return a, err
+	}
+	err = s.change(func(tx *sql.Tx) error {
+		var slots int
+		var err error
+		if normal != nil {
+			slots, err = productionRoom(tx)
+			if err != nil {
+				return err
+			}
+			if err = normal.bind(tx); err != nil {
+				return err
+			}
+			a.Order = normal.Order
+		} else {
+			slots, err = active(tx)
+			if err != nil {
+				return err
+			}
+			var details string
+			var taken bool
+			err = tx.QueryRow(`SELECT details, EXISTS(SELECT 1 FROM attempts WHERE ticket=?) FROM tickets WHERE ticket=?`, ticket, ticket).Scan(&details, &taken)
+			if errors.Is(err, sql.ErrNoRows) {
+				return errors.New("no prepared order")
+			}
+			if err != nil {
+				return err
+			}
+			if taken {
+				return ErrOwned
+			}
+			if err = json.Unmarshal([]byte(details), &a.Order); err != nil {
+				return err
+			}
+			if revision != a.Order.Revision {
+				return ErrStale
+			}
+			if err = current(tx, a.Order.Stage, revision); err != nil {
+				return err
+			}
 		}
 		for _, dep := range a.Order.Requires {
 			var ready bool
@@ -80,7 +97,16 @@ func (s *Store) Take(ticket, revision string) (Assignment, error) {
 			}
 		}
 		for _, ref := range a.Order.RequiresStages {
-			if err = current(tx, ref.Stage, ref.Revision); err != nil {
+			if normal != nil {
+				var covered bool
+				if err = tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM normal_coverage WHERE stage=? AND revision=?)`, ref.Stage, ref.Revision).Scan(&covered); err != nil {
+					return err
+				}
+				if !covered {
+					return fmt.Errorf("%w: stage %s at %s has no delivery", ErrDependency, ref.Stage, ref.Revision)
+				}
+				ref.Stage = stageKey(ref)
+			} else if err = current(tx, ref.Stage, ref.Revision); err != nil {
 				return err
 			}
 			accepted, e := acceptance(tx, ref)
@@ -112,7 +138,7 @@ func (s *Store) Take(ticket, revision string) (Assignment, error) {
 // MayRun rechecks an existing assignment immediately before launch or wake.
 func (s *Store) MayRun(a Attempt) error {
 	return s.change(func(tx *sql.Tx) error {
-		if _, err := active(tx); err != nil {
+		if _, err := activeTicket(tx, a.Ticket); err != nil {
 			return err
 		}
 		var open bool

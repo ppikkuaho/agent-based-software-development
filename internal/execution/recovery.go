@@ -28,6 +28,8 @@ type Recovery struct {
 }
 
 type Inspection struct {
+	ProductionSlots    *int                     `json:",omitempty"`
+	Details            []work.DetailReceipt     `json:",omitempty"`
 	PlannerAssignments []work.PlannerAssignment `json:",omitempty"`
 	DesignRevisions    []work.DesignRevision    `json:",omitempty"`
 	ReleasedPlanning   []work.PlanningHandoff   `json:",omitempty"`
@@ -46,7 +48,7 @@ func Inspect(p project.Project) (Inspection, error) {
 	if err != nil {
 		return Inspection{}, err
 	}
-	out := Inspection{PlannerAssignments: inv.PlannerAssignments, DesignRevisions: inv.DesignRevisions, ReleasedPlanning: inv.ReleasedPlanning, HeldPlanning: inv.HeldPlanning, Proposals: inv.Proposals, Architecture: inv.Architecture, Entry: inv.Entry, Authorized: inv.Authorized, Paused: inv.Paused, Slots: inv.Slots}
+	out := Inspection{ProductionSlots: inv.ProductionSlots, Details: inv.Details, PlannerAssignments: inv.PlannerAssignments, DesignRevisions: inv.DesignRevisions, ReleasedPlanning: inv.ReleasedPlanning, HeldPlanning: inv.HeldPlanning, Proposals: inv.Proposals, Architecture: inv.Architecture, Entry: inv.Entry, Authorized: inv.Authorized, Paused: inv.Paused, Slots: inv.Slots}
 	if len(inv.Attempts) == 0 && len(inv.Launches) == 0 {
 		return out, nil
 	}
@@ -87,7 +89,7 @@ func (r Runner) Startup() (Restart, error) {
 	if err != nil {
 		return plan, err
 	}
-	if !state.Authorized {
+	if !state.Authorized && state.ProductionSlots == nil {
 		return plan, work.ErrAuthority
 	}
 	if state.Paused {

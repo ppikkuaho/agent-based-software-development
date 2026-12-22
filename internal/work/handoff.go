@@ -32,6 +32,13 @@ func (s *Store) AuthorizePrepared(manager project.Session, decision string, slot
 		if normal != nil && strings.TrimSpace(normal.AuthorizationRef) == strings.TrimSpace(decision) {
 			return ErrAuthority
 		}
+		var used bool
+		if err = tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM production_allowance WHERE decision=?)`, strings.TrimSpace(decision)).Scan(&used); err != nil {
+			return err
+		}
+		if used {
+			return ErrAuthority
+		}
 		_, err = tx.Exec(`INSERT INTO authority(singleton,manager_home,manager_id,decision,slots)
 		 VALUES(1,?,?,?,?) ON CONFLICT(singleton) DO NOTHING`, manager.Home, manager.ID, decision, slots)
 		if err != nil {
@@ -74,6 +81,9 @@ func (s *Store) Release(manager project.Session, r Release) error {
 	}
 	return s.change(func(tx *sql.Tx) error {
 		if _, err := active(tx); err != nil {
+			return err
+		}
+		if err := preparedStage(tx, r.Stage); err != nil {
 			return err
 		}
 		var review, previous string
@@ -157,6 +167,9 @@ func (s *Store) Prepare(manager project.Session, o Order) error {
 		return err
 	}
 	return s.change(func(tx *sql.Tx) error {
+		if err := preparedStage(tx, o.Stage); err != nil {
+			return err
+		}
 		var planned bool
 		if err := tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM plan_tickets WHERE ticket=?)`, o.Ticket).Scan(&planned); err != nil {
 			return err
@@ -209,4 +222,13 @@ func (s *Store) Prepare(manager project.Session, o Order) error {
 		}
 		return planDependencies(tx)
 	})
+}
+
+func preparedStage(tx *sql.Tx, stage string) error {
+	var normal bool
+	err := tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM normal_coverage WHERE release_key=?)`, stage).Scan(&normal)
+	if err == nil && normal {
+		return ErrAuthority
+	}
+	return err
 }
