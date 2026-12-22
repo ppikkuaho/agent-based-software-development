@@ -136,7 +136,7 @@ func canRecall(dir string, t work.Target, revision string) error {
 	if r.Activity.Busy || r.Activity.UnfinishedTools != 0 || len(r.WorkingPIDs) > 0 || (r.Activity.Status != "done" && r.Activity.Status != "idle") {
 		return fmt.Errorf("investigate original session %s before recall: %+v, ticket processes %v", t.Session.ID, r.Activity, r.WorkingPIDs)
 	}
-	if r.Head != revision {
+	if revision != "" && r.Head != revision {
 		return errors.New("retained checkout differs from failed submission; investigate before recall")
 	}
 	return nil

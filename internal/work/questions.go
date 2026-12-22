@@ -223,3 +223,42 @@ func (s *Store) Delivered(ref QuestionRef, recipient project.Session) error {
 	}
 	return err
 }
+
+// RecoverWait can only return an existing answered, unissued wait. It
+// grants no new capacity and does not infer a reply from an old receipt.
+func (s *Store) RecoverWait(manager project.Session, ref QuestionRef) (Assignment, Target, error) {
+	if manager != s.project.Manager {
+		return Assignment{}, Target{}, ErrAuthority
+	}
+	var a Assignment
+	var t Target
+	err := s.change(func(tx *sql.Tx) error {
+		if _, err := active(tx); err != nil {
+			return err
+		}
+		q, err := waiting(tx, ref.Attempt)
+		if err != nil {
+			return err
+		}
+		if q == nil || q.QuestionRef != ref {
+			return ErrAttempt
+		}
+		if q.Relay == nil {
+			return ErrWaiting
+		}
+		t, err = target(tx, ref.Attempt)
+		if err != nil {
+			return err
+		}
+		var details string
+		if err = tx.QueryRow(`SELECT started,details FROM attempts JOIN tickets USING(ticket) WHERE ticket=? AND attempt=? AND submission IS NULL`, ref.Ticket, ref.Number).Scan(&a.Started, &details); err != nil {
+			return err
+		}
+		a.Attempt = ref.Attempt
+		return json.Unmarshal([]byte(details), &a.Order)
+	})
+	if err != nil {
+		return Assignment{}, Target{}, err
+	}
+	return a, t, nil
+}

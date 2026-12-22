@@ -55,18 +55,28 @@ func (r Runner) Start(ticket, revision, base, effort string) (Run, error) {
 	return r.run(ticket, revision, base, effort, nil)
 }
 
-type correction struct {
-	manager project.Session
-	failed  work.Attempt
-	cause   string
+type followUp struct {
+	waitKey  string
+	manager  project.Session
+	previous work.Attempt
+	cause    string
 }
 
 // Correct is a direct return to the same ticket, not a fresh assignment.
 func (r Runner) Correct(manager project.Session, failed work.Attempt, cause, effort string) (Run, error) {
-	return r.run(failed.Ticket, "", "", effort, &correction{manager, failed, cause})
+	return r.run(failed.Ticket, "", "", effort, &followUp{manager: manager, previous: failed, cause: cause})
 }
 
-func (r Runner) run(ticket, revision, base, effort string, fix *correction) (Run, error) {
+// RecoverWait is an explicit manager action after checking the interrupted
+// worker. It cannot issue a reply already reserved for delivery.
+func (r Runner) RecoverWait(manager project.Session, ref work.QuestionRef, effort string) (Run, error) {
+	if ref.Key == "" {
+		return Run{}, work.ErrAttempt
+	}
+	return r.run(ref.Ticket, "", "", effort, &followUp{manager: manager, previous: ref.Attempt, waitKey: ref.Key})
+}
+
+func (r Runner) run(ticket, revision, base, effort string, next *followUp) (Run, error) {
 	var run Run
 	dir, err := r.Project.Operations()
 	if err != nil {
@@ -100,23 +110,34 @@ func (r Runner) run(ticket, revision, base, effort string, fix *correction) (Run
 	defer s.Close()
 	var prior *work.Landing
 	var retained *project.Session
-	if fix == nil {
+	if next == nil {
 		run.Assignment, err = s.Take(ticket, revision)
+	} else if next.waitKey != "" {
+		var t work.Target
+		run.Assignment, t, err = s.RecoverWait(next.manager, work.QuestionRef{Attempt: next.previous, Key: next.waitKey})
+		if err != nil {
+			return run, err
+		}
+		if e := canRecall(dir, t, ""); e != nil {
+			return run, e
+		}
+		run.Workspace = development.Workspace{Root: t.Root, Base: t.Base}
+		retained = &t.Session
 	} else {
-		l, e := s.Landing(fix.failed)
+		l, e := s.Landing(next.previous)
 		if e != nil {
 			return run, e
 		}
-		t, e := s.Original(fix.manager, fix.failed)
+		t, e := s.Original(next.manager, next.previous)
 		if e != nil {
 			return run, e
 		}
 		if e = canRecall(dir, t, l.Revision); e != nil {
 			return run, e
 		}
-		run.Assignment, t, err = s.Correct(fix.manager, fix.failed, fix.cause)
+		run.Assignment, t, err = s.Correct(next.manager, next.previous, next.cause)
 		run.Workspace = development.Workspace{Root: t.Root, Base: t.Base}
-		l.Cause = fix.cause
+		l.Cause = next.cause
 		prior, retained = &l, &t.Session
 	}
 	if err != nil {
@@ -126,7 +147,7 @@ func (r Runner) run(ticket, revision, base, effort string, fix *correction) (Run
 	if err != nil {
 		return run, err
 	}
-	if prior == nil {
+	if retained == nil {
 		run.Workspace, err = development.Checkout(r.Project, ticket, base)
 	}
 	if err == nil {
@@ -160,19 +181,6 @@ func (run Run) save() error {
 func (r Runner) launch(s *work.Store, run *Run, effort string, prior *work.Landing, retained *project.Session) error {
 	a, w := run.Assignment, run.Workspace
 	role := Implementer()
-	input := struct {
-		work.Order
-		Attempt int
-		Prior   *work.Landing `json:",omitempty"`
-	}{a.Order, a.Number, prior}
-	order, err := json.MarshalIndent(input, "", "  ")
-	if err != nil {
-		return err
-	}
-	task := role.Instruction + "\n\n" + string(order)
-	if err = os.WriteFile(filepath.Join(run.Evidence, "order.txt"), []byte(task), 0600); err != nil {
-		return err
-	}
 	log, err := os.Create(filepath.Join(run.Evidence, "stderr.log"))
 	if err != nil {
 		return err
@@ -188,15 +196,31 @@ func (r Runner) launch(s *work.Store, run *Run, effort string, prior *work.Landi
 			"GUI2_ATTEMPT=" + strconv.Itoa(a.Number), "GUI2_GO_SDK=" + r.SDK, "GUI2_GO_MODULES=" + r.Modules,
 		},
 	}
-	if err = s.MayRun(a.Attempt); err != nil {
-		return err
-	}
 	attach := func(ref project.Session) error {
 		return s.Attach(work.Target{Attempt: a.Attempt, Root: w.Root, Base: w.Base, Session: ref})
 	}
-	run.Outcome, err = h.Start(task, log, attach)
+	if retained != nil && prior == nil {
+		return r.continueWaiting(s, run, h, log, attach, *retained)
+	}
+	input := struct {
+		work.Order
+		Attempt int
+		Prior   *work.Landing `json:",omitempty"`
+	}{a.Order, a.Number, prior}
+	order, err := json.MarshalIndent(input, "", "  ")
 	if err != nil {
 		return err
 	}
-	return r.continueWaiting(s, run, h, log, attach)
+	task := role.Instruction + "\n\n" + string(order)
+	if err = os.WriteFile(filepath.Join(run.Evidence, "order.txt"), []byte(task), 0600); err != nil {
+		return err
+	}
+	run.Outcome, err = h.Start(task, log, func() error { return s.MayRun(a.Attempt) }, attach)
+	if err != nil {
+		return err
+	}
+	if run.Outcome.Status != "done" && run.Outcome.Status != "replied" {
+		return errors.New("uncertain worker exit; investigate original session")
+	}
+	return r.continueWaiting(s, run, h, log, attach, run.Outcome.Session)
 }

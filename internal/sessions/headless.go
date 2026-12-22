@@ -71,7 +71,7 @@ func (h Headless) identify(e event) (project.Session, error) {
 // Start reports the actual session as soon as the CLI identifies it. A bad
 // event stream never permits a replacement launch. Drain before waiting: a
 // broken stdout pipe is not a cancellation protocol for surviving tools.
-func (h Headless) Start(task string, log io.Writer, attach func(project.Session) error) (Outcome, error) {
+func (h Headless) Start(task string, log io.Writer, authorize func() error, attach func(project.Session) error) (Outcome, error) {
 	args := []string{"--model", h.Model, "--effort", h.Effort, "-p", "-", "--json"}
 	if h.Resume != nil {
 		path := filepath.Join(h.Home, "sessions", h.Resume.ID)
@@ -96,6 +96,11 @@ func (h Headless) Start(task string, log io.Writer, attach func(project.Session)
 	cmd.Stderr = log
 	pipe, err := cmd.StdoutPipe()
 	if err != nil {
+		return Outcome{}, err
+	}
+	// Do all session and command preparation before the final Work decision.
+	if err = authorize(); err != nil {
+		pipe.Close()
 		return Outcome{}, err
 	}
 	if err = cmd.Start(); err != nil {

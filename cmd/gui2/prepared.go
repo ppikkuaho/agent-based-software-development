@@ -21,6 +21,7 @@ From the bound manager during a locked turn:
   authorize  Decision, Slots (explicit separate prepared-delivery authority)
   release    Stage, Revision, Review, Previous (retained design and review references)
   prepare    Ticket, Stage, Revision, Title, Goal, Size, Boundaries, Sources, Acceptance, Verification, Requires
+  recover-wait Ticket, Number, Key, Effort (after investigation of an interrupted wait)
   inbox      list open agent questions for assisted routing
   reply      Ticket, Number, Key, Answer (record the actual manager relay)
   pause | resume
@@ -61,7 +62,7 @@ func prepared(args []string) error {
 	}
 	var manager project.Session
 	switch action {
-	case "authorize", "release", "prepare", "pause", "resume", "complete", "correct", "inbox", "reply":
+	case "authorize", "release", "prepare", "pause", "resume", "complete", "correct", "inbox", "reply", "recover-wait":
 		manager, err = sessions.Current()
 		if err != nil {
 			return err
@@ -172,6 +173,15 @@ func prepared(args []string) error {
 			return err
 		}
 		run, err = runner.Correct(manager, req.Attempt, req.Cause, req.Effort)
+	case "recover-wait":
+		var req struct {
+			work.QuestionRef
+			Effort string
+		}
+		if err = input(&req); err != nil {
+			return err
+		}
+		run, err = runner.RecoverWait(manager, req.QuestionRef, req.Effort)
 	case "reconcile":
 		var a work.Attempt
 		if err = input(&a); err != nil {
