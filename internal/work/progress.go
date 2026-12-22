@@ -12,6 +12,7 @@ import (
 // StageEvidence keeps implementation, landing and ticket acceptance separate.
 // This query makes no judgment about the capability or its stage dependencies.
 type StageEvidence struct {
+	ImpactReview    string         `json:",omitempty"`
 	Prerequisites   []StageVersion `json:",omitempty"`
 	Unassigned      []string       `json:",omitempty"`
 	Release         Release
@@ -102,6 +103,12 @@ func Stage(p project.Project, stage, revision string) (StageEvidence, error) {
 		}
 		if e = missing.Err(); e != nil {
 			return view, e
+		}
+		if tables["claim_reviews"] {
+			err = tx.QueryRow(`SELECT ref FROM claim_reviews, json_each(stages) st WHERE review=? AND st.value=?`, view.Release.Review, stage).Scan(&view.ImpactReview)
+			if err != nil && !errors.Is(err, sql.ErrNoRows) {
+				return view, err
+			}
 		}
 		err = currentNormalReview(tx, revision, view.Release.Review)
 	} else {

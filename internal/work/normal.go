@@ -12,7 +12,7 @@ import (
 
 // Tickets, attempts, capacity charges, submissions and landings have one
 // home. The normal claim adds the exact planner inputs for later rechecks.
-const normalSchema = `
+const normalSchema = impactSchema + `
 CREATE TABLE IF NOT EXISTS normal_claims (
  ticket TEXT PRIMARY KEY NOT NULL REFERENCES tickets(ticket),
  detail TEXT NOT NULL REFERENCES ticket_details(revision), inputs TEXT NOT NULL
@@ -182,6 +182,15 @@ func activeTicket(tx *sql.Tx, ticket string) (int, error) {
 	var in orderInputs
 	if err = json.Unmarshal([]byte(raw), &in); err != nil {
 		return 0, err
+	}
+	// The claimed detail stays pinned. Only an explicit impact review can
+	// advance the release for a covered output. Do not renew external waits.
+	for i := range in.Plans {
+		req := &in.Requests[i]
+		if err = tx.QueryRow(`SELECT DISTINCT r.review FROM normal_coverage c JOIN releases r
+   ON r.stage=c.release_key AND r.revision=c.revision WHERE c.ticket=? AND c.revision=?`, ticket, req.Output).Scan(&req.Release); err != nil {
+			return 0, err
+		}
 	}
 	return slots, checkOrderReleases(tx, in.Planner, len(in.Plans), in.Requests)
 }

@@ -22,6 +22,9 @@ const planUsage = `gui2 plan ACTION WORKSPACE [REVISION]
   detail   from the attached planner: Ticket, Plans (all current covering plan revisions), Goal,
            Boundaries, Sources, Verification, optional Previous (order revision) and RequiresStages
            (Stage, Revision pairs for external functional prerequisites only; Revision is the design output).
+  confirm  from the bound manager after rechecking the same output: Plan (current plan revision),
+           Previous (prior planning release), Orders (affected ticket IDs mapped to detail revisions),
+           Evidence (why these orders still apply). Does not renew an accepted stage.
   orders   latest detail receipts, not proof of current eligibility
   show     list assignments, current plan receipts and any release impact
   read     retrieve the retained plan at a revision`
@@ -52,6 +55,25 @@ func plan(args []string) error {
 			return enc.Encode(inv.Details)
 		}
 		return enc.Encode(inv.PlannerAssignments)
+	case "confirm":
+		manager, err := sessions.Current()
+		if err != nil {
+			return err
+		}
+		var decision work.ImpactReview
+		if err = input(&decision); err != nil {
+			return err
+		}
+		s, err := work.Open(p)
+		if err != nil {
+			return err
+		}
+		defer s.Close()
+		ref, err := s.ConfirmImpact(manager, decision)
+		if err != nil {
+			return err
+		}
+		return enc.Encode(struct{ Revision string }{ref})
 	case "record", "detail":
 		actor, err := sessions.Worker()
 		if err != nil {
