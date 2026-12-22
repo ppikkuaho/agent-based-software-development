@@ -86,7 +86,7 @@ func DesignJob(review string) string { return "design-" + review }
 // TakeDesign joins the active-designer charge and the launch reservation.
 // A superseding offer cannot silently retarget an active designer.
 func (s *Store) TakeDesign(revision, id, review, evidence string) (DesignStart, Reservation, error) {
-	if err := s.checkDesignMaterial(revision, id, review); err != nil {
+	if _, _, err := s.releasedDesign(revision, id, review); err != nil {
 		return DesignStart{}, Reservation{}, err
 	}
 	var result DesignStart

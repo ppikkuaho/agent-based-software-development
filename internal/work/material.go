@@ -105,22 +105,20 @@ func (s *Store) ReviewComparison(actor project.Session, c Comparison) (DesignRev
 	return r, nil
 }
 
-// DesignInput contains the selected assignment and reviewed architecture, not
-// the other assignments or the manager's private comparison evidence.
+// Revision identifies the current offer used for admission. ReviewedRevision
+// identifies the architecture that actually accompanied this release. They
+// differ when an independent assignment survived a later offer unchanged.
 type DesignInput struct {
-	Revision, Assignment, Review string
-	Architecture, Basis          string
+	Revision, ReviewedRevision, Assignment, Review string
+	Architecture, Basis                            string
 }
 
 func (s *Store) DesignInput(revision, id, review string) (DesignInput, error) {
-	v, err := s.Architecture(revision)
+	o, a, err := s.releasedDesign(revision, id, review)
 	if err != nil {
 		return DesignInput{}, err
 	}
-	if !v.Current || v.Reviews[id].Ref != review || v.Reviews[id].Decision != "release" {
-		return DesignInput{}, ErrStale
-	}
-	text, err := s.project.Revision(revision)
+	text, err := s.project.Revision(o.Revision)
 	if err != nil {
 		return DesignInput{}, err
 	}
@@ -128,27 +126,52 @@ func (s *Store) DesignInput(revision, id, review string) (DesignInput, error) {
 	if err = json.Unmarshal([]byte(text), &manifest); err != nil {
 		return DesignInput{}, err
 	}
-	if manifest.Job != v.Offer.Job || manifest.Previous != v.Offer.Previous ||
-		manifest.Trace != v.Offer.Trace || manifest.Rationale != v.Offer.Rationale ||
-		!completeRefs(manifest.Architecture) || !slices.Equal(manifest.Assignments, v.Offer.Assignments) {
+	if manifest.Job != o.Job || manifest.Previous != o.Previous || manifest.Trace != o.Trace || manifest.Rationale != o.Rationale ||
+		!completeRefs(manifest.Architecture) || !slices.Equal(manifest.Assignments, o.Assignments) {
 		return DesignInput{}, ErrChanged
 	}
-	for _, a := range manifest.Assignments {
-		if a.ID != id {
-			continue
-		}
-		basis, err := s.project.Revision(a.Basis)
-		if err != nil {
-			return DesignInput{}, err
-		}
-		return DesignInput{revision, id, review, manifest.Architecture, basis}, nil
+	basis, err := s.project.Revision(a.Basis)
+	if err != nil {
+		return DesignInput{}, err
 	}
-	return DesignInput{}, ErrChanged
+	return DesignInput{revision, o.Revision, id, review, manifest.Architecture, basis}, nil
+}
+
+// A current assignment can inherit eligibility but cannot inherit permission
+// to send new content. Resolve the original release even when it predates the
+// current offer, and refuse a missing original rather than substituting it.
+func (s *Store) releasedDesign(revision, id, review string) (ArchitectureOffer, DesignAssignment, error) {
+	v, err := s.Architecture(revision)
+	if err != nil {
+		return ArchitectureOffer{}, DesignAssignment{}, err
+	}
+	r := v.Reviews[id]
+	if !v.Current || r.Ref != review || r.Decision != "release" {
+		return ArchitectureOffer{}, DesignAssignment{}, ErrStale
+	}
+	a, err := s.requireMaterial(v.Offer, id, review)
+	if err != nil {
+		return ArchitectureOffer{}, DesignAssignment{}, err
+	}
+	if r.Revision == revision {
+		return v.Offer, a, nil
+	}
+	original, err := s.Architecture(r.Revision)
+	if err != nil {
+		return ArchitectureOffer{}, DesignAssignment{}, err
+	}
+	if original.Reviews[id] != r || !slices.Contains(original.Offer.Assignments, a) {
+		return ArchitectureOffer{}, DesignAssignment{}, ErrChanged
+	}
+	_, err = s.requireMaterial(original.Offer, id, review)
+	if err != nil {
+		return ArchitectureOffer{}, DesignAssignment{}, err
+	}
+	return original.Offer, a, nil
 }
 
 // Resolve the exact references outside a write transaction. The caller must
 // still recheck the current revision and decision when committing the change.
-// Loss of another assignment's material must not strand independent work.
 func (s *Store) checkDesignMaterial(revision, id, review string) error {
 	v, err := s.Architecture(revision)
 	if err != nil {
@@ -157,20 +180,26 @@ func (s *Store) checkDesignMaterial(revision, id, review string) error {
 	if !v.Current || v.Reviews[id].Ref != review {
 		return ErrStale
 	}
-	for _, a := range v.Offer.Assignments {
+	_, err = s.requireMaterial(v.Offer, id, review)
+	return err
+}
+
+// Loss of another assignment's material must not strand independent work.
+func (s *Store) requireMaterial(o ArchitectureOffer, id, review string) (DesignAssignment, error) {
+	for _, a := range o.Assignments {
 		if a.ID != id {
 			continue
 		}
-		refs := []string{revision, v.Offer.Trace, v.Offer.Rationale, a.Basis}
+		refs := []string{o.Revision, o.Trace, o.Rationale, a.Basis}
 		if review != "" {
 			refs = append(refs, review)
 		}
 		for _, ref := range refs {
-			if _, err = s.project.Revision(ref); err != nil {
-				return err
+			if _, err := s.project.Revision(ref); err != nil {
+				return DesignAssignment{}, err
 			}
 		}
-		return nil
+		return a, nil
 	}
-	return ErrStale
+	return DesignAssignment{}, ErrStale
 }

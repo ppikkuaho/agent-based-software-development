@@ -100,6 +100,19 @@ func TestDesignRequiresAvailableMaterial(t *testing.T) {
 	draft.Architecture = "revised architecture"
 	current, err := client.OfferDraft(actor, draft)
 	must(err)
+	inherited, err := client.DesignInput(current.Revision, "reader", input.Review)
+	must(err)
+	if inherited.Architecture != input.Architecture || inherited.Basis != input.Basis {
+		t.Fatal("inherited release substituted unreviewed material", inherited)
+	}
+	approved, err := client.ReviewComparison(manager, work.Comparison{Revision: current.Revision, Assignment: "editor", Previous: refs["editor review"], Decision: "release", Reason: "checked change", Evidence: "compared revised editor"})
+	must(err)
+	refs["editor review"] = approved.Ref
+	updated, err := client.DesignInput(current.Revision, "editor", approved.Ref)
+	must(err)
+	if updated.Architecture != draft.Architecture {
+		t.Fatal("ignored explicit re-review", updated)
+	}
 	if _, _, err = client.TakeDesign(input.Revision, input.Assignment, input.Review, t.TempDir()); !errors.Is(err, work.ErrStale) {
 		t.Fatal(err)
 	}
