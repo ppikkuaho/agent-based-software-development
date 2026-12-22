@@ -166,6 +166,69 @@ func TestPlannerRechecksReapprovedOutput(t *testing.T) {
 	if _, err = s.TakeNextPlanning(ready, next, t.TempDir()); !errors.Is(err, work.ErrReserved) {
 		t.Fatal(err)
 	}
+	// A later detail request uses the new approval but cannot masquerade
+	// as another planning assignment or displace the completed recheck.
+	need := work.DetailNeed{Key: "reader-supply", Plan: current.Revision, Amount: "one independent change", Reason: "new capacity"}
+	call, err := s.PrepareDetailTurn(need)
+	must(err)
+	_, ids := call.Input()
+	if len(ids) != 1 || ids[0] != "T" {
+		t.Fatal(ids)
+	}
+	must(s.Pause(p.Manager, true))
+	if _, err = s.TakeDetailTurn(ready, call, t.TempDir()); !errors.Is(err, work.ErrPaused) {
+		t.Fatal(err)
+	}
+	must(s.Pause(p.Manager, false))
+	pending, err := s.TakeDetailTurn(ready, call, t.TempDir())
+	must(err)
+	if _, err = s.PlannerTarget(); !errors.Is(err, work.ErrReserved) {
+		t.Fatal("unknown detail recall", err)
+	}
+	detail := work.TicketDetail{Ticket: "T", Plans: []string{current.Revision}, Goal: "show note", Boundaries: "reader", Sources: "interface", Verification: "show original"}
+	if _, err = s.Detail(planner, detail); !errors.Is(err, work.ErrReserved) {
+		t.Fatal("answered before confirming the planner", err)
+	}
+	must(s.NotStarted(pending, "failed exec"))
+	pending, err = s.TakeDetailTurn(ready, call, t.TempDir())
+	must(err)
+	if err = s.AttachInitial(pending, p.Manager); !errors.Is(err, work.ErrAttempt) {
+		t.Fatal(err)
+	}
+	must(s.AttachInitial(pending, planner))
+	ready, err = s.PlannerTarget()
+	must(err)
+	if _, err = s.TakeDetailTurn(ready, call, t.TempDir()); !errors.Is(err, work.ErrReserved) {
+		t.Fatal("duplicate need", err)
+	}
+	if err = s.Exhausted(p.Manager, need.Key, "none"); !errors.Is(err, work.ErrAuthority) {
+		t.Fatal(err)
+	}
+	must(s.Exhausted(planner, need.Key, "awaiting file interface"))
+	must(s.Exhausted(planner, need.Key, "awaiting file interface"))
+	if _, err = s.TakeDetailTurn(ready, call, t.TempDir()); !errors.Is(err, work.ErrReserved) {
+		t.Fatal("repeated resolved need", err)
+	}
+	need.Key = "reader-interface-ready"
+	need.Reason = "file interface available"
+	call, err = s.PrepareDetailTurn(need)
+	must(err)
+	pending, err = s.TakeDetailTurn(ready, call, t.TempDir())
+	must(err)
+	must(s.AttachInitial(pending, planner))
+	order, err := s.Detail(planner, detail)
+	must(err)
+	inv, err = work.Inspect(p)
+	must(err)
+	assignment := inv.PlannerAssignments[0]
+	if len(inv.PlannerAssignments) != 1 || *assignment.Plan != current || assignment.Release != next.Release || assignment.DetailTurn == nil || assignment.DetailTurn.Detail != order.Revision || assignment.DetailTurn.Key != need.Key || len(inv.Attempts) != 0 {
+		t.Fatal(assignment)
+	}
+	if _, err = s.PrepareDetailTurn(need); !errors.Is(err, work.ErrStale) {
+		t.Fatal("detailed order still requested", err)
+	}
+	ready, err = s.PlannerTarget()
+	must(err)
 	_, err = s.TakeNextPlanning(ready, edit, t.TempDir())
 	must(err)
 }

@@ -141,14 +141,7 @@ func (r Runner) runPlanning(request work.PlanningRequest, role sessions.Role, ef
 	}
 	return r.runRole(work.Planner, role, effort, resume, func(s *work.Store, _ string) (roleInput, error) {
 		if target != nil {
-			current, err := s.PlannerTarget()
-			if err != nil {
-				return roleInput{}, err
-			}
-			if current != *target {
-				return roleInput{}, work.ErrStale
-			}
-			if err := quietPlanner(*target, r.Project.Workspace); err != nil {
+			if err := r.checkPlanner(s, *target); err != nil {
 				return roleInput{}, err
 			}
 		}
@@ -163,6 +156,41 @@ func (r Runner) runPlanning(request work.PlanningRequest, role sessions.Role, ef
 			return s.TakeNextPlanning(*target, request, evidence)
 		}
 		return s.TakeFirstPlanning(request, evidence)
+	})
+}
+
+func (r Runner) checkPlanner(s *work.Store, target work.PlannerTarget) error {
+	current, err := s.PlannerTarget()
+	if err != nil {
+		return err
+	}
+	if current != target {
+		return work.ErrStale
+	}
+	return quietPlanner(target, r.Project.Workspace)
+}
+
+// A later request for executable detail keeps the same plan and planner.
+// This is an internal transport, not an automatic replenishment policy.
+func (r Runner) resumeForDetail(target work.PlannerTarget, need work.DetailNeed, role sessions.Role, effort string) (sessions.Outcome, error) {
+	var call work.DetailCall
+	return r.runRole(work.Planner, role, effort, &target.Session, func(s *work.Store, _ string) (roleInput, error) {
+		if err := r.checkPlanner(s, target); err != nil {
+			return roleInput{}, err
+		}
+		var err error
+		call, err = s.PrepareDetailTurn(need)
+		if err != nil {
+			return roleInput{}, err
+		}
+		request, tickets := call.Input()
+		data, err := json.Marshal(struct {
+			work.DetailNeed
+			Candidates []string
+		}{request, tickets})
+		return roleInput{text: string(data)}, err
+	}, func(s *work.Store, evidence string) (work.Reservation, error) {
+		return s.TakeDetailTurn(target, call, evidence)
 	})
 }
 

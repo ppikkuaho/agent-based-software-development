@@ -25,6 +25,7 @@ type PlannerInput struct {
 }
 
 type PlannerAssignment struct {
+	DetailTurn *DetailTurn `json:",omitempty"`
 	PlanningRequest
 	Evidence, Started string
 	NeedsImpactReview bool
@@ -166,6 +167,12 @@ func plannerAssignments(tx *sql.Tx, current ArchitectureView, tables map[string]
 			err = tx.QueryRow(inspectPlans+`SELECT job,revision,previous,recorded,NOT EXISTS(SELECT 1 FROM effective_plans e WHERE e.revision=p.revision) FROM current_plans p WHERE job=?`, a.Job).Scan(&r.Job, &r.Revision, &r.Previous, &r.Recorded, &a.Superseded)
 			if err == nil {
 				a.Plan = &r
+				if tables["detail_turns"] {
+					a.DetailTurn, err = latestDetailTurn(tx, r.Revision)
+					if err != nil {
+						return nil, err
+					}
+				}
 				a.RecheckPending = r.Revision == previous
 				a.NeedsImpactReview = a.NeedsImpactReview || a.RecheckPending
 

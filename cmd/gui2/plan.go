@@ -22,6 +22,7 @@ const planUsage = `gui2 plan ACTION WORKSPACE [REVISION]
   detail   from the attached planner: Ticket, Plans (all current covering plan revisions), Goal,
            Boundaries, Sources, Verification, optional Previous (order revision) and RequiresStages
            (Stage, Revision pairs for external functional prerequisites only; Revision is the design output).
+  exhausted  from the attached planner: Key (detail request), Reason (no more independent work)
   confirm  from the bound manager after rechecking the same output: Plan (current plan revision),
            Previous (prior planning release), Orders (affected ticket IDs mapped to detail revisions),
            Evidence (why these orders still apply). Include all orders covering unaccepted stages
@@ -75,7 +76,7 @@ func plan(args []string) error {
 			return err
 		}
 		return enc.Encode(struct{ Revision string }{ref})
-	case "record", "detail":
+	case "record", "detail", "exhausted":
 		actor, err := sessions.Worker()
 		if err != nil {
 			return err
@@ -85,6 +86,13 @@ func plan(args []string) error {
 			return err
 		}
 		defer s.Close()
+		if args[0] == "exhausted" {
+			var report struct{ Key, Reason string }
+			if err = input(&report); err != nil {
+				return err
+			}
+			return s.Exhausted(actor, report.Key, report.Reason)
+		}
 		if args[0] == "detail" {
 			var d work.TicketDetail
 			if err = input(&d); err != nil {

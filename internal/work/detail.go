@@ -95,6 +95,15 @@ func (s *Store) Detail(actor project.Session, d TicketDetail) (DetailReceipt, er
 		if !errors.Is(err, sql.ErrNoRows) {
 			return err
 		}
+		// A known session alone cannot confirm a new physical planner turn.
+		// Replaying an older receipt above is still safe during recovery.
+		var uncertain bool
+		if err = tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM planner_recalls WHERE not_started IS NULL AND confirmed IS NULL)`).Scan(&uncertain); err != nil {
+			return err
+		}
+		if uncertain {
+			return ErrReserved
+		}
 		if err = checkOrderInputs(tx, actor, d.Ticket, d.Plans, inputs); err != nil {
 			return err
 		}
@@ -121,8 +130,10 @@ func (s *Store) Detail(actor project.Session, d TicketDetail) (DetailReceipt, er
 		if err = indexDetailWaits(tx, ref, d); err != nil {
 			return err
 		}
-		return planDependencies(tx)
-
+		if err = planDependencies(tx); err != nil {
+			return err
+		}
+		return answerDetailNeed(tx, d.Ticket, ref)
 	})
 	if err != nil {
 		return DetailReceipt{}, err

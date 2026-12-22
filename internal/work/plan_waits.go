@@ -133,11 +133,14 @@ func (s *Store) ensureDetailWaits() error {
 	}
 }
 
-func boundStages(tx *sql.Tx) (map[string]map[string]string, error) {
-	rows, err := tx.Query(`SELECT d.ticket,w.bindings FROM ticket_details d JOIN detail_waits w USING(revision)
+// A stale detail must neither bind dependencies nor count as prepared work.
+const currentDetails = `SELECT d.ticket,w.bindings FROM ticket_details d JOIN detail_waits w USING(revision)
  WHERE NOT EXISTS(SELECT 1 FROM ticket_details n WHERE n.ticket=d.ticket AND n.previous=d.revision)
  AND w.plans=(SELECT json_group_array(plan) FROM (SELECT DISTINCT x.plan FROM plan_waits x
- JOIN effective_plans p ON p.revision=x.plan WHERE x.ticket=d.ticket ORDER BY x.plan))`)
+ JOIN effective_plans p ON p.revision=x.plan WHERE x.ticket=d.ticket ORDER BY x.plan))`
+
+func boundStages(tx *sql.Tx) (map[string]map[string]string, error) {
+	rows, err := tx.Query(currentDetails)
 	if err != nil {
 		return nil, err
 	}

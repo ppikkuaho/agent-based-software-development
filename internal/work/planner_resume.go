@@ -20,6 +20,12 @@ CREATE TABLE IF NOT EXISTS planner_recalls (
  evidence TEXT PRIMARY KEY NOT NULL, job TEXT NOT NULL, reserved TEXT NOT NULL,
  confirmed TEXT, not_started TEXT, CHECK(confirmed IS NULL OR not_started IS NULL)
 );
+CREATE TABLE IF NOT EXISTS detail_turns (
+ evidence TEXT PRIMARY KEY NOT NULL REFERENCES planner_recalls(evidence),
+ request TEXT NOT NULL, plan TEXT NOT NULL REFERENCES plans(revision), amount TEXT NOT NULL, reason TEXT NOT NULL,
+ candidates TEXT NOT NULL, detail TEXT REFERENCES ticket_details(revision), exhausted TEXT,
+ CHECK(detail IS NULL OR exhausted IS NULL)
+);
 CREATE TABLE IF NOT EXISTS planner_rechecks (
  evidence TEXT PRIMARY KEY NOT NULL REFERENCES planner_recalls(evidence),
  release TEXT NOT NULL REFERENCES planning_reviews(ref), previous TEXT NOT NULL REFERENCES plans(revision)
@@ -39,11 +45,12 @@ func plannerTarget(q queryer) (PlannerTarget, error) {
 	// investigated. A quiet process alone is not professional completion.
 	err := q.QueryRow(`SELECT l.home,l.session,coalesce((SELECT evidence FROM planner_recalls
  WHERE not_started IS NULL ORDER BY rowid DESC LIMIT 1),l.evidence)
- FROM initial_launches l WHERE l.job=? AND l.session IS NOT NULL AND NOT EXISTS (
- SELECT 1 FROM planner_turns p LEFT JOIN planner_recalls r USING(evidence)
+ FROM initial_launches l WHERE l.job=? AND l.session IS NOT NULL
+ AND NOT EXISTS(SELECT 1 FROM planner_recalls WHERE not_started IS NULL AND confirmed IS NULL)
+ AND NOT EXISTS (
+ SELECT 1 FROM planner_turns p
  LEFT JOIN current_plans c ON c.job=p.job
- WHERE (p.evidence<>l.evidence AND r.confirmed IS NULL)
- OR c.revision IS NULL OR c.revision=p.previous)`, Planner).Scan(&target.Session.Home, &target.Session.ID, &target.Evidence)
+ WHERE c.revision IS NULL OR c.revision=p.previous)`, Planner).Scan(&target.Session.Home, &target.Session.ID, &target.Evidence)
 	if errors.Is(err, sql.ErrNoRows) {
 		return PlannerTarget{}, ErrReserved
 	}
@@ -55,14 +62,39 @@ func (s *Store) PlannerTarget() (PlannerTarget, error) { return plannerTarget(s.
 // TakeNextPlanning compares the actual target and previous turn again at
 // the final start boundary. Reserve the wake and assignment together.
 func (s *Store) TakeNextPlanning(target PlannerTarget, request PlanningRequest, evidence string) (Reservation, error) {
-	if !filepath.IsAbs(evidence) {
-		return Reservation{}, ErrAttempt
-	}
 	_, start, err := s.preparePlanning(request)
 	if err != nil {
 		return Reservation{}, err
 	}
-	err = s.change(func(tx *sql.Tx) error {
+	return s.reservePlanner(target, request.Job, evidence, func(tx *sql.Tx) error {
+		if err := s.assignPlanning(tx, request, start, evidence); !errors.Is(err, ErrReserved) {
+			return err
+		}
+		// One job per output. A later explicit release of that same output
+		// permits a fresh comparison, not another job or a silent endorsement.
+		res, err := tx.Exec(`INSERT INTO planner_rechecks(evidence,release,previous)
+ SELECT ?,?,p.revision FROM current_plans p JOIN planner_assignments a USING(job)
+ WHERE p.job=? AND a.release<>? AND NOT EXISTS(
+ SELECT 1 FROM planner_rechecks x JOIN planner_recalls r USING(evidence)
+ WHERE x.release=? AND r.not_started IS NULL)`, evidence, request.Release, request.Job, request.Release, request.Release)
+		if err != nil {
+			return err
+		}
+		n, err := res.RowsAffected()
+		if err == nil && n != 1 {
+			return ErrReserved
+		}
+		return err
+	})
+}
+
+// Initial jobs, rechecks and additional detail share the same session and
+// last-turn comparison. Only the work reserved by the recall differs.
+func (s *Store) reservePlanner(target PlannerTarget, job, evidence string, assign func(*sql.Tx) error) (Reservation, error) {
+	if !filepath.IsAbs(evidence) {
+		return Reservation{}, ErrAttempt
+	}
+	err := s.change(func(tx *sql.Tx) error {
 		actual, err := plannerTarget(tx)
 		if err != nil {
 			return err
@@ -84,27 +116,10 @@ func (s *Store) TakeNextPlanning(target PlannerTarget, request PlanningRequest, 
 		if reused {
 			return ErrReserved
 		}
-		if _, err = tx.Exec(`INSERT INTO planner_recalls(evidence,job,reserved) VALUES(?,?,?)`, evidence, request.Job, now()); err != nil {
+		if _, err = tx.Exec(`INSERT INTO planner_recalls(evidence,job,reserved) VALUES(?,?,?)`, evidence, job, now()); err != nil {
 			return err
 		}
-		if err = s.assignPlanning(tx, request, start, evidence); !errors.Is(err, ErrReserved) {
-			return err
-		}
-		// One job per output. A later explicit release of that same output
-		// permits a fresh comparison, not another job or a silent endorsement.
-		res, err := tx.Exec(`INSERT INTO planner_rechecks(evidence,release,previous)
- SELECT ?,?,p.revision FROM current_plans p JOIN planner_assignments a USING(job)
- WHERE p.job=? AND a.release<>? AND NOT EXISTS(
- SELECT 1 FROM planner_rechecks x JOIN planner_recalls r USING(evidence)
- WHERE x.release=? AND r.not_started IS NULL)`, evidence, request.Release, request.Job, request.Release, request.Release)
-		if err != nil {
-			return err
-		}
-		n, err := res.RowsAffected()
-		if err == nil && n != 1 {
-			return ErrReserved
-		}
-		return err
+		return assign(tx)
 	})
 	if err != nil {
 		return Reservation{}, err
