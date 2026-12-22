@@ -136,4 +136,57 @@ func TestDesignRequiresAvailableMaterial(t *testing.T) {
 	if client.NotStarted(live, "late") == nil {
 		t.Fatal("a confirmed start was cleared")
 	}
+
+	// Supersede only the active reader while its result is in flight.
+	designer := project.Session{Home: home, ID: "designer"}
+	draft.Previous = current.Revision
+	draft.Assignments[0].Basis = "changed reader requirements"
+	next, err := client.OfferDraft(actor, draft)
+	must(err)
+	must(client.Pause(manager, true))
+	d := work.FunctionalDesign{Review: input.Review, Design: "reader design", Trace: "read mapping", Planning: "plan reading", Stages: []work.FunctionalStage{{Stage: "read", Criteria: "preserve line breaks", Requires: []string{"open"}}}}
+	if _, err = client.OfferFunctional(actor, d); !errors.Is(err, work.ErrAuthority) {
+		t.Fatal("wrong designer", err)
+	}
+	bad := d
+	bad.Stages = []work.FunctionalStage{{Stage: "read"}}
+	if _, err = client.OfferFunctional(designer, bad); err == nil {
+		t.Fatal("missing acceptance criteria")
+	}
+	inv, err = work.Inspect(p)
+	must(err)
+	if inv.Architecture.Active == nil || len(inv.HeldPlanning) != 0 {
+		t.Fatal(inv)
+	}
+	receipt, err := client.OfferFunctional(designer, d)
+	must(err)
+	inv, err = work.Inspect(p)
+	must(err)
+	if !inv.Paused || inv.Architecture.Active != nil || len(inv.HeldPlanning) != 1 {
+		t.Fatal(inv)
+	}
+	held := inv.HeldPlanning[0]
+	if held.DesignReceipt != receipt || held.DesignStart != start || !held.NeedsImpactReview || held.ReviewedRevision != input.Revision || held.PlanningJob == "" {
+		t.Fatal(held)
+	}
+	must(client.Pause(manager, false))
+	other, _, err := client.TakeDesign(next.Revision, "editor", approved.Ref, t.TempDir())
+	must(err)
+	restarted, err := work.Open(p)
+	must(err)
+	defer restarted.Close()
+	old, err := restarted.OfferFunctional(designer, d)
+	must(err)
+	if old != receipt {
+		t.Fatal("replay changed receipt")
+	}
+	d.Trace = "changed trace"
+	if _, err = restarted.OfferFunctional(designer, d); !errors.Is(err, work.ErrChanged) {
+		t.Fatal(err)
+	}
+	inv, err = work.Inspect(p)
+	must(err)
+	if inv.Architecture.Active == nil || *inv.Architecture.Active != other || len(inv.HeldPlanning) != 1 || inv.HeldPlanning[0] != held {
+		t.Fatal("late offer disturbed the new designer", inv)
+	}
 }

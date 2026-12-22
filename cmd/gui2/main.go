@@ -26,10 +26,14 @@ func run(args []string) error {
        gui2 establish [--] WORKSPACE   bind this Freehand conversation and prepare drafts
        gui2 open [--] WORKSPACE        show the association and record paths without starting a session
        gui2 prepared --help             private assisted handover operations
-       gui2 architecture --help         private architecture offer, review and retrieval`
+       gui2 architecture --help         private architecture offer, review and retrieval
+       gui2 design --help               private functional design handoff`
 	if len(args) == 0 || args[0] == "-h" || args[0] == "--help" {
 		fmt.Println(usage)
 		return nil
+	}
+	if args[0] == "design" {
+		return design(args[1:])
 	}
 	if args[0] == "architecture" {
 		return architecture(args[1:])
@@ -114,4 +118,13 @@ func managerSave(current project.Session) error {
 		return err
 	}
 	return json.NewEncoder(os.Stdout).Encode(saved)
+}
+
+func printRevision(p project.Project, ref string) error {
+	text, err := p.Revision(ref)
+	if err != nil {
+		return err
+	}
+	_, err = fmt.Print(text)
+	return err
 }

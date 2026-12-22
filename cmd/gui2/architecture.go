@@ -39,12 +39,7 @@ func architecture(args []string) error {
 	if len(args) == 3 {
 		switch args[0] {
 		case "read":
-			text, err := p.Revision(args[2])
-			if err != nil {
-				return err
-			}
-			_, err = fmt.Print(text)
-			return err
+			return printRevision(p, args[2])
 		case "show":
 			view, err := work.ReadArchitecture(p, args[2])
 			if err != nil {

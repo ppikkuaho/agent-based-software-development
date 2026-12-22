@@ -23,6 +23,7 @@ type Outstanding struct {
 }
 
 type Inventory struct {
+	HeldPlanning       []PlanningHandoff `json:",omitempty"`
 	Proposals          []ProposalPair    `json:",omitempty"`
 	Architecture       *ArchitectureView `json:",omitempty"`
 	Launches           []Launch          `json:",omitempty"`
@@ -84,6 +85,10 @@ func Inspect(p project.Project) (Inventory, error) {
 					return inv, err
 				}
 				inv.Architecture = &v
+				inv.HeldPlanning, err = pendingPlanning(tx, v)
+				if err != nil {
+					return inv, err
+				}
 			}
 		}
 		if tables["initial_launches"] {
