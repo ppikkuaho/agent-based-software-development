@@ -14,6 +14,7 @@ import (
 // against available space. Another process can still consume it after preflight.
 type Storage struct {
 	LocalFreeBytes, StageBytes, ReturnEstimateBytes int64
+	StageAllocationBytes                            int64  `json:",omitempty"`
 	ImportantFreeBytes                              *int64 `json:",omitempty"`
 	ScratchMiB                                      int64  `json:",omitempty"`
 }
@@ -21,10 +22,21 @@ type Storage struct {
 // 6d48036, Go 1.27.3 Linux/amd64, 2026-12-22 (roadmap 1.2.3): retain
 // all three phases' work directories for sizing only. Subtract the initial
 // input tree and the known tar streams so different inputs are counted below.
-const (
-	localReceiptBytes = 68 * 1024
-	buildBytes        = (618424-72376)*1024 - 256933888 - 3185664 - 2*256000
-)
+const buildBytes = (618424-72376)*1024 - 256933888 - 3185664 - 2*256000
+
+// run-1659737431, e0c4fbf: full allocated receipt including transport log,
+// plus space for the overlapping fetch archive estimated from its unpacked
+// tar. Output depends on the check; this is a measured baseline, not a bound.
+func (s *Storage) estimateLocal(block int64, sizes ...int64) {
+	rounded := func(n int64) int64 { return ((n + block - 1) / block) * block }
+	s.StageBytes = 0
+	s.StageAllocationBytes = 2 * block // inputs.sha256 and the resumable worker request
+	for _, size := range sizes {
+		s.StageBytes += size
+		s.StageAllocationBytes += rounded(size)
+	}
+	s.ReturnEstimateBytes = rounded(151552) + rounded(51200)
+}
 
 type byteCount int64
 
@@ -42,7 +54,7 @@ func (s *Storage) preflight(root, revision, dir string, inputs map[string]string
 	if err := cmd.Run(); err != nil {
 		return fmt.Errorf("size pinned source: %w", err)
 	}
-	s.StageBytes = int64(source)
+	sizes := []int64{int64(source)}
 	for _, path := range inputs {
 		info, err := os.Stat(path)
 		if err != nil {
@@ -51,13 +63,13 @@ func (s *Storage) preflight(root, revision, dir string, inputs map[string]string
 		if !info.Mode().IsRegular() {
 			return fmt.Errorf("not a regular check input: %s", path)
 		}
-		s.StageBytes += info.Size()
+		sizes = append(sizes, info.Size())
 	}
-	s.ReturnEstimateBytes = localReceiptBytes
 	var disk syscall.Statfs_t
 	if err := syscall.Statfs(dir, &disk); err != nil {
 		return err
 	}
+	s.estimateLocal(int64(disk.Bsize), sizes...)
 	s.LocalFreeBytes = int64(disk.Bavail) * int64(disk.Bsize)
 	var err error
 	s.ImportantFreeBytes, err = importantSpace(dir)
@@ -68,7 +80,7 @@ func (s *Storage) preflight(root, revision, dir string, inputs map[string]string
 // Linux check is not an iCloud move. Physical room is a separate condition.
 func (s Storage) room() error {
 	const macFloor = 20_000_000_000
-	need := s.StageBytes + s.ReturnEstimateBytes
+	need := s.StageAllocationBytes + s.ReturnEstimateBytes
 	if s.LocalFreeBytes < need {
 		return fmt.Errorf("insufficient local check storage: %d bytes free, %d estimated", s.LocalFreeBytes, need)
 	}
