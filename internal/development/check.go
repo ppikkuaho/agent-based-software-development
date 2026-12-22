@@ -167,8 +167,25 @@ func (c GoCheck) sameInputs(r Result) error {
 	return nil
 }
 
-func checkArgs(format, tree, disk string) []string {
-	return []string{"bash", "-ec", checkScript, "check", format, tree, disk}
+// A fresh offload repository gets a persistent snapshot. Send the large
+// archives as job-only inputs, not repository files. Preserve the same
+// check script, names and digest verification after the transport step.
+var checkArchives = [...]string{"go.tar.gz", "modules.tar.gz", "source.tar"}
+
+func (r request) archives() string {
+	if r.JobInputs {
+		return filepath.Join(filepath.Dir(r.Stage), "inputs")
+	}
+	return r.Stage // receipt created before job-only staging
+}
+
+func (r request) checkArgs() []string {
+	script := checkScript
+	if r.JobInputs {
+		script = `mv -- "$OFFLOAD_INPUTS"/{go.tar.gz,modules.tar.gz,source.tar} .
+` + script
+	}
+	return []string{"bash", "-ec", script, "check", r.Format, r.Tree, strconv.FormatInt(r.Storage.ScratchMiB, 10)}
 }
 
 func (c GoCheck) run(w Workspace, dir string, r *Result, key string) (err error) {
@@ -184,13 +201,18 @@ func (c GoCheck) run(w Workspace, dir string, r *Result, key string) (err error)
 	if err != nil {
 		return err
 	}
+	req := request{Stage: stage, Format: format, JobInputs: true}
+	archives := req.archives()
+	if err = os.Mkdir(archives, 0700); err != nil {
+		return errors.Join(err, os.Remove(stage))
+	}
 	inputs := map[string]string{"go.tar.gz": c.SDK, "modules.tar.gz": c.Modules}
 	// Only the copied inputs are disposable. Keep the original directory on
 	// an uncertain transport so offload can recover any receipt in place.
 	disposable := true
 	defer func() {
 		if disposable {
-			err = errors.Join(err, os.RemoveAll(stage))
+			err = errors.Join(err, os.RemoveAll(stage), os.RemoveAll(archives))
 		} else if key != "" && err != nil {
 			// An interrupted admission can lose the reply before offload
 			// prints an ID. Only a terminal collection or a known failure
@@ -206,12 +228,12 @@ func (c GoCheck) run(w Workspace, dir string, r *Result, key string) (err error)
 	if err = storage.room(); err != nil {
 		return err
 	}
-	archive := filepath.Join(stage, "source.tar")
+	archive := filepath.Join(archives, "source.tar")
 	if _, err = git(w.Root, "archive", "--format=tar", "--output="+archive, r.Revision); err != nil {
 		return err
 	}
-	for _, name := range []string{"go.tar.gz", "modules.tar.gz", "source.tar"} {
-		path := filepath.Join(stage, name)
+	for _, name := range checkArchives {
+		path := filepath.Join(archives, name)
 		if src, ok := inputs[name]; ok {
 			if err = copyInput(src, path); err != nil {
 				return err
@@ -229,7 +251,7 @@ func (c GoCheck) run(w Workspace, dir string, r *Result, key string) (err error)
 	if err = os.WriteFile(filepath.Join(dir, "check.sh"), []byte(checkScript), 0600); err != nil {
 		return err
 	}
-	if err = storage.request(stage, inputs); err != nil {
+	if err = storage.request(archives, inputs); err != nil {
 		return err
 	}
 	log, err := os.Create(filepath.Join(dir, "transport.log"))
@@ -237,14 +259,18 @@ func (c GoCheck) run(w Workspace, dir string, r *Result, key string) (err error)
 		return err
 	}
 	r.Log = log.Name()
-	disk := strconv.FormatInt(storage.ScratchMiB, 10)
-	args := []string{"--project", "gui2", "--class", "verification", "-n", "gui2-check", "--disk", disk, "--"}
-	cmd := exec.Command("offload", append(args, checkArgs(format, r.Tree, disk)...)...)
+	req.Result = *r
+	args := []string{"--project", "gui2", "--class", "verification", "-n", "gui2-check", "--disk", strconv.FormatInt(storage.ScratchMiB, 10)}
+	for _, name := range checkArchives {
+		args = append(args, "-i", filepath.Join(archives, name))
+	}
+	args = append(args, "--")
+	cmd := exec.Command("offload", append(args, req.checkArgs()...)...)
 	cmd.Dir = stage
 	cmd.Stdout = log
 	cmd.Stderr = log
 	if key != "" {
-		data, e := json.Marshal(request{Result: *r, Stage: stage, Format: format})
+		data, e := json.Marshal(req)
 		if e == nil {
 			e = os.WriteFile(filepath.Join(dir, key), data, 0600)
 		}

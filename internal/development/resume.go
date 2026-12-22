@@ -22,6 +22,7 @@ var errUncollected = errors.New("pool delivery unresolved; repeat dev check to i
 type request struct {
 	Result
 	Stage, Format string
+	JobInputs     bool `json:",omitempty"`
 }
 
 func lockCheck(path string) (*os.File, error) {
@@ -129,7 +130,7 @@ func (r *request) reconnect() error {
 		return err
 	}
 	if m.ID != id || m.Repo != r.Stage || r.Storage == nil ||
-		!slices.Equal(m.Argv, checkArgs(r.Format, r.Tree, strconv.FormatInt(r.Storage.ScratchMiB, 10))) {
+		!slices.Equal(m.Argv, r.checkArgs()) {
 		return errors.New("different pool operation")
 	}
 	code, err := os.ReadFile(filepath.Join(job, "exit"))
@@ -153,8 +154,8 @@ func (r *request) reconnect() error {
 	}
 	// The original client may already have removed staging. Only discard
 	// reproducible files matching this exact request, never transport records.
-	for _, name := range []string{"go.tar.gz", "modules.tar.gz", "source.tar"} {
-		path := filepath.Join(r.Stage, name)
+	for _, name := range checkArchives {
+		path := filepath.Join(r.archives(), name)
 		sum, e := digest(path)
 		if errors.Is(e, os.ErrNotExist) {
 			continue
