@@ -19,8 +19,9 @@ type PlanningRequest struct{ Job, Output, Release string }
 
 type PlannerInput struct {
 	PlanningRequest
-	Source     DesignInput
-	Functional FunctionalDesign
+	Source       DesignInput
+	Functional   FunctionalDesign
+	PreviousPlan string `json:",omitempty"`
 }
 
 type PlannerAssignment struct {
@@ -28,6 +29,7 @@ type PlannerAssignment struct {
 	Evidence, Started string
 	NeedsImpactReview bool
 	Superseded        bool         `json:",omitempty"`
+	RecheckPending    bool         `json:",omitempty"`
 	RecallPending     bool         `json:",omitempty"`
 	Plan              *PlanReceipt `json:",omitempty"`
 }
@@ -64,6 +66,15 @@ func (s *Store) preparePlanning(request PlanningRequest) (PlannerInput, DesignSt
 		return input, DesignStart{}, err
 	}
 	input, err = s.planningMaterial(r, start)
+	if err == nil {
+		err = s.db.QueryRow(`SELECT revision FROM current_plans WHERE job=?`, request.Job).Scan(&input.PreviousPlan)
+		if errors.Is(err, sql.ErrNoRows) {
+			err = nil
+		}
+		if err == nil && input.PreviousPlan != "" {
+			_, err = s.project.Revision(input.PreviousPlan)
+		}
+	}
 	return input, start, err
 }
 
@@ -107,10 +118,14 @@ func (s *Store) assignPlanning(tx *sql.Tx, request PlanningRequest, start Design
 
 // Inspect from the assignment side too: a return can move the original
 // output into history. Its started work must still be visible for review.
-func plannerAssignments(tx *sql.Tx, current ArchitectureView, plans, recalls bool) ([]PlannerAssignment, error) {
-	rows, err := tx.Query(`SELECT p.job,r.output,p.release,p.evidence,p.started,r.source,d.assignment
- FROM planner_assignments p JOIN planning_reviews r ON r.ref=p.release
- JOIN design_reviews d ON d.ref=r.source ORDER BY p.rowid`)
+func plannerAssignments(tx *sql.Tx, current ArchitectureView, tables map[string]bool) ([]PlannerAssignment, error) {
+	turns := `SELECT job,release,evidence,started,NULL AS previous FROM planner_assignments`
+	if tables["planner_rechecks"] {
+		turns = `SELECT * FROM planner_turns`
+	}
+	rows, err := tx.Query(`SELECT p.job,r.output,p.release,p.evidence,p.started,r.source,d.assignment,coalesce(p.previous,'')
+ FROM (` + turns + `) p JOIN planner_assignments a USING(job) JOIN planning_reviews r ON r.ref=p.release
+ JOIN design_reviews d ON d.ref=r.source ORDER BY a.rowid`)
 	if err != nil {
 		return nil, err
 	}
@@ -118,8 +133,8 @@ func plannerAssignments(tx *sql.Tx, current ArchitectureView, plans, recalls boo
 	var result []PlannerAssignment
 	for rows.Next() {
 		var a PlannerAssignment
-		var source, id string
-		if err = rows.Scan(&a.Job, &a.Output, &a.Release, &a.Evidence, &a.Started, &source, &id); err != nil {
+		var source, id, previous string
+		if err = rows.Scan(&a.Job, &a.Output, &a.Release, &a.Evidence, &a.Started, &source, &id, &previous); err != nil {
 			return nil, err
 		}
 		_, err = planningRelease(tx, a.PlanningRequest)
@@ -127,16 +142,18 @@ func plannerAssignments(tx *sql.Tx, current ArchitectureView, plans, recalls boo
 			return nil, err
 		}
 		a.NeedsImpactReview = err != nil || current.Reviews[id].Ref != source
-		if recalls {
+		if tables["planner_recalls"] {
 			if err = tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM planner_recalls WHERE evidence=? AND confirmed IS NULL AND not_started IS NULL)`, a.Evidence).Scan(&a.RecallPending); err != nil {
 				return nil, err
 			}
 		}
-		if plans {
+		if tables["plans"] {
 			var r PlanReceipt
 			err = tx.QueryRow(inspectPlans+`SELECT job,revision,previous,recorded,NOT EXISTS(SELECT 1 FROM effective_plans e WHERE e.revision=p.revision) FROM current_plans p WHERE job=?`, a.Job).Scan(&r.Job, &r.Revision, &r.Previous, &r.Recorded, &a.Superseded)
 			if err == nil {
 				a.Plan = &r
+				a.RecheckPending = r.Revision == previous
+				a.NeedsImpactReview = a.NeedsImpactReview || a.RecheckPending
 
 			} else if !errors.Is(err, sql.ErrNoRows) {
 				return nil, err

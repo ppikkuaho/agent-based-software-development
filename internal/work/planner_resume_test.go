@@ -82,3 +82,84 @@ func TestPlannerContinuesOnlyOnConfirmedSession(t *testing.T) {
 		t.Fatal(inv)
 	}
 }
+
+func TestPlannerRechecksReapprovedOutput(t *testing.T) {
+	p, s, read, edit := planningPair(t)
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	planner := project.Session{Home: p.Manager.Home, ID: "planner"}
+	first, err := s.TakeFirstPlanning(read, t.TempDir())
+	must(err)
+	must(s.AttachInitial(first, planner))
+	old := work.ImplementationPlan{PlanningRequest: read, Sequence: "read", Parallel: "none", Verification: "show text", Alignment: "checked", Tickets: []work.PlannedTicket{{Ticket: "T", Stage: "read", Title: "Load", Description: "Read text", Size: "small"}}}
+	receipt, err := s.RecordPlan(planner, old)
+	must(err)
+	target, err := s.PlannerTarget()
+	must(err)
+	hold, err := s.ReviewPlanning(p.Manager, work.Comparison{Revision: read.Output, Assignment: read.Job, Previous: read.Release, Decision: "hold", Reason: "clarify", Evidence: "line breaks"})
+	must(err)
+	if _, err = s.TakeNextPlanning(target, read, t.TempDir()); !errors.Is(err, work.ErrStale) {
+		t.Fatal(err)
+	}
+	release, err := s.ReviewPlanning(p.Manager, work.Comparison{Revision: read.Output, Assignment: read.Job, Previous: hold.Ref, Decision: "release", Reason: "resolved", Evidence: "CRLF"})
+	must(err)
+	next := read
+	next.Release = release.Ref
+	input, err := s.PlannerInput(next)
+	must(err)
+	if input.PreviousPlan != receipt.Revision {
+		t.Fatal(input)
+	}
+	if _, err = s.TakeNextPlanning(target, next, target.Evidence); !errors.Is(err, work.ErrReserved) {
+		t.Fatal(err)
+	}
+	failed, err := s.TakeNextPlanning(target, next, t.TempDir())
+	must(err)
+	must(s.NotStarted(failed, "exec failed"))
+	wake, err := s.TakeNextPlanning(target, next, t.TempDir())
+	must(err)
+	checked := old
+	checked.PlanningRequest = next
+	checked.Previous = receipt.Revision
+	checked.Alignment = "checked CRLF"
+	if _, err = s.RecordPlan(planner, checked); !errors.Is(err, work.ErrAuthority) {
+		t.Fatal(err)
+	}
+	must(s.AttachInitial(wake, planner))
+	again, err := s.RecordPlan(planner, old)
+	must(err)
+	if again != receipt {
+		t.Fatal(again)
+	}
+	if _, err = s.PlannerTarget(); !errors.Is(err, work.ErrReserved) {
+		t.Fatal("old plan cleared recheck", err)
+	}
+	wrong := checked
+	wrong.Release = read.Release
+	if _, err = s.RecordPlan(planner, wrong); !errors.Is(err, work.ErrAuthority) {
+		t.Fatal(err)
+	}
+	inv, err := work.Inspect(p)
+	must(err)
+	if len(inv.PlannerAssignments) != 1 || !inv.PlannerAssignments[0].RecheckPending || !inv.PlannerAssignments[0].NeedsImpactReview {
+		t.Fatal(inv)
+	}
+	current, err := s.RecordPlan(planner, checked)
+	must(err)
+	inv, err = work.Inspect(p)
+	must(err)
+	if len(inv.PlannerAssignments) != 1 || inv.PlannerAssignments[0].NeedsImpactReview || inv.PlannerAssignments[0].RecheckPending || *inv.PlannerAssignments[0].Plan != current {
+		t.Fatal(inv)
+	}
+	ready, err := s.PlannerTarget()
+	must(err)
+	if _, err = s.TakeNextPlanning(ready, next, t.TempDir()); !errors.Is(err, work.ErrReserved) {
+		t.Fatal(err)
+	}
+	_, err = s.TakeNextPlanning(ready, edit, t.TempDir())
+	must(err)
+}

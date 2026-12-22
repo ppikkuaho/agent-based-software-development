@@ -57,7 +57,7 @@ const inspectPlans = `WITH effective_plans AS (` + effectivePlans + `) `
 
 func plannerFor(q queryer, actor project.Session, request PlanningRequest) error {
 	var ok bool
-	err := q.QueryRow(`SELECT EXISTS(SELECT 1 FROM planner_assignments a
+	err := q.QueryRow(`SELECT EXISTS(SELECT 1 FROM planner_turns a
  JOIN planning_reviews r ON a.release=r.ref JOIN initial_launches l ON l.job=?
  WHERE l.home=? AND l.session=? AND a.job=? AND a.release=? AND r.output=?
  AND (l.evidence=a.evidence OR EXISTS(SELECT 1 FROM planner_recalls c WHERE c.evidence=a.evidence AND c.confirmed IS NOT NULL)))`, Planner, actor.Home, actor.ID, request.Job, request.Release, request.Output).Scan(&ok)
@@ -122,8 +122,14 @@ func planReceipt(q queryer, revision string) (PlanReceipt, error) {
 // change. The assignment keeps its impact flag. No review or implementation
 // permission follows from a recorded professional check.
 func (s *Store) RecordPlan(actor project.Session, p ImplementationPlan) (PlanReceipt, error) {
-	if err := plannerFor(s.db, actor, p.PlanningRequest); err != nil {
+	// A later recheck must not hide an earlier receipt from this session.
+	var assigned bool
+	if err := s.db.QueryRow(`SELECT EXISTS(SELECT 1 FROM planner_assignments a JOIN initial_launches l ON l.job=?
+ WHERE l.home=? AND l.session=? AND a.job=?)`, Planner, actor.Home, actor.ID, p.Job).Scan(&assigned); err != nil {
 		return PlanReceipt{}, err
+	}
+	if !assigned {
+		return PlanReceipt{}, ErrAuthority
 	}
 	data, err := json.Marshal(p)
 	if err != nil {
@@ -135,6 +141,9 @@ func (s *Store) RecordPlan(actor project.Session, p ImplementationPlan) (PlanRec
 	}
 	if prior, err := planReceipt(s.db, ref); !errors.Is(err, sql.ErrNoRows) {
 		return prior, err
+	}
+	if err := plannerFor(s.db, actor, p.PlanningRequest); err != nil {
+		return PlanReceipt{}, err
 	}
 	text, err := s.project.Revision(p.Output)
 	if err != nil {
