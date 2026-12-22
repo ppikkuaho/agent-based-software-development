@@ -126,18 +126,3 @@ func (s *Store) reservePlanner(target PlannerTarget, job, evidence string, assig
 	}
 	return Reservation{job: Planner, evidence: evidence, resume: target.Session}, nil
 }
-
-func confirmPlanner(tx *sql.Tx, r Reservation, ref project.Session) error {
-	if r.resume != ref {
-		return ErrAttempt
-	}
-	res, err := tx.Exec(`UPDATE planner_recalls SET confirmed=coalesce(confirmed,?) WHERE evidence=? AND not_started IS NULL`, now(), r.evidence)
-	if err != nil {
-		return err
-	}
-	n, err := res.RowsAffected()
-	if err == nil && n != 1 {
-		return ErrAttempt
-	}
-	return err
-}

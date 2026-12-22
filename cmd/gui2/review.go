@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"os"
 
-	"gui2/internal/development"
 	"gui2/internal/project"
 	"gui2/internal/sessions"
 	"gui2/internal/work"
@@ -75,25 +74,15 @@ func review(args []string) error {
 			if err = input(&req); err != nil {
 				return err
 			}
-			order, version, err := s.ReviewFix(actor, req.Decision)
+			runner, queue, err := clients(p)
 			if err != nil {
 				return err
 			}
-			_, queue, err := clients(p)
+			checkout, err := runner.RecheckInput(s, actor, req.Decision, queue.FetchPublished)
 			if err != nil {
 				return err
 			}
-			if err = queue.FetchPublished(p.Workspace, version); err != nil {
-				return err
-			}
-			checkout, err := development.RecheckCheckout(p, req.Decision, version)
-			if err != nil {
-				return err
-			}
-			return enc.Encode(struct {
-				Order                       work.Order
-				IntegratedVersion, Checkout string
-			}{order, version, checkout.Root})
+			return enc.Encode(checkout)
 		case "recheck":
 			return reviewAction(enc, actor, s.RecordRecheck)
 		case "decide":

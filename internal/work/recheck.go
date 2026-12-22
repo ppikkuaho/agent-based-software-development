@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"strings"
 
 	"gui2/internal/project"
 )
@@ -69,6 +70,44 @@ func recheckTarget(q queryer, actor project.Session, decision string) (FixStatus
 		return FixStatus{}, ErrDependency
 	}
 	return *f, nil
+}
+
+// Only a completed linked fix whose original report still needs a recheck
+// supplies a new assignment. An active reviewer can still report directly.
+func reviewerTurn(q queryer, decision string) (TurnTarget, error) {
+	var job string
+	err := q.QueryRow(`SELECT r.job FROM finding_decisions d JOIN review_reports r ON r.revision=d.report
+ WHERE d.revision=?`, decision).Scan(&job)
+	if errors.Is(err, sql.ErrNoRows) {
+		return TurnTarget{}, ErrStale
+	}
+	if err != nil {
+		return TurnTarget{}, err
+	}
+	f, err := fixStatus(q, decision)
+	if err != nil {
+		return TurnTarget{}, err
+	}
+	if f == nil || f.IntegratedVersion == "" {
+		return TurnTarget{}, ErrDependency
+	}
+	if f.Recheck != nil {
+		return TurnTarget{}, ErrReserved
+	}
+	return turnTarget(q, job, decision)
+}
+
+func (t TurnTarget) ReviewKind() string {
+	kind, _, _ := strings.Cut(t.Job, ":")
+	return kind
+}
+
+func (s *Store) RecheckTarget(decision string) (TurnTarget, error) {
+	return reviewerTurn(s.db, decision)
+}
+
+func (s *Store) TakeRecheck(t TurnTarget, evidence string) (Reservation, error) {
+	return s.reserveTurn(t, evidence, reviewerTurn)
 }
 
 // ReviewFix supplies the linked order, including the condition agreed before

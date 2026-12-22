@@ -17,6 +17,7 @@ const pickupUsage = `gui2 pickup ACTION WORKSPACE [--detach] (manager or coordin
   detail    Key, Plan, Amount, Reason, Effort; request further detail from that planner
   deliver   Ticket, Effort; current planned order or direct correction, through checked integration
   review    Job (accepted stage's functional-qa or code-review job ID), Effort
+  recheck   Decision (completed linked fix), Effort; returns to the original reviewer
 Use gui2 prepared inspect for the current references. Each action picks up existing work,
 not approval or a grant. With --detach the command returns a Dispatch directory; read
 result.json and stderr.log there and inspect original work before retrying. A role's
@@ -89,6 +90,12 @@ func pickup(args []string) error {
 			return err
 		}
 		result, err = r.Review(req.Job, req.Effort, q.FetchPublished)
+	case "recheck":
+		var req struct{ Decision, Effort string }
+		if err = dispatchInput(mode, &req); err != nil {
+			return err
+		}
+		result, err = r.Recheck(s, req.Decision, req.Effort, q.FetchPublished)
 	case "deliver":
 		var req struct{ Ticket, Effort string }
 		if err = dispatchInput(mode, &req); err != nil {

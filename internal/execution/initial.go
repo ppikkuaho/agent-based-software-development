@@ -189,7 +189,7 @@ func (r Runner) checkPlanner(s *work.Store, target work.PlannerTarget) error {
 	if current != target {
 		return work.ErrStale
 	}
-	return quietPlanner(target, r.Project.Workspace)
+	return quietRole(target.Session, target.Evidence, r.Project.Workspace)
 }
 
 // A later request for executable detail keeps the same plan and planner.
@@ -221,8 +221,8 @@ type roleResult struct {
 	Outcome sessions.Outcome
 }
 
-func quietPlanner(target work.PlannerTarget, root string) error {
-	data, err := os.ReadFile(filepath.Join(target.Evidence, "result.json"))
+func quietRole(session project.Session, evidence, root string) error {
+	data, err := os.ReadFile(filepath.Join(evidence, "result.json"))
 	if err != nil {
 		return err
 	}
@@ -230,15 +230,15 @@ func quietPlanner(target work.PlannerTarget, root string) error {
 	if err = json.Unmarshal(data, &last); err != nil {
 		return err
 	}
-	if last.Issue != "" || last.Outcome.Session != target.Session || (last.Outcome.Status != "done" && last.Outcome.Status != "replied") {
-		return errors.New("inspect previous planner result before resuming")
+	if last.Issue != "" || last.Outcome.Session != session || (last.Outcome.Status != "done" && last.Outcome.Status != "replied") {
+		return errors.New("inspect previous role result before resuming")
 	}
-	activity, err := sessions.Inspect(target.Session, root)
+	activity, err := sessions.Inspect(session, root)
 	if err != nil {
 		return err
 	}
 	if activity.Busy || activity.UnfinishedTools != 0 || (activity.Status != "done" && activity.Status != "idle") {
-		return errors.New("planner activity unresolved")
+		return errors.New("role activity unresolved")
 	}
 	return nil
 }

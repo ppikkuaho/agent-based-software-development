@@ -133,6 +133,31 @@ func checkFindingDecisions(t *testing.T, p project.Project, s *work.Store, recei
 	if version != "published-F" || original.Acceptance != order.Acceptance {
 		t.Fatal(original, version)
 	}
+	turn, err := s.RecheckTarget(correction.Revision)
+	must(err)
+	if turn.Session != reviewer || turn.Job != receipt.Job || turn.Previous != turn.Launch {
+		t.Fatal(turn)
+	}
+	must(s.Pause(p.Manager, true))
+	if _, err = s.TakeRecheck(turn, t.TempDir()); !errors.Is(err, work.ErrPaused) {
+		t.Fatal("paused recall", err)
+	}
+	must(s.Pause(p.Manager, false))
+	start, err := s.TakeRecheck(turn, t.TempDir())
+	must(err)
+	if _, err = s.TakeRecheck(turn, t.TempDir()); !errors.Is(err, work.ErrReserved) {
+		t.Fatal("uncertain recall repeated", err)
+	}
+	must(s.NotStarted(start, "exec failed"))
+	start, err = s.TakeRecheck(turn, t.TempDir())
+	must(err)
+	if err = s.AttachInitial(start, coordinator); !errors.Is(err, work.ErrAttempt) {
+		t.Fatal("replaced original reviewer", err)
+	}
+	must(s.AttachInitial(start, reviewer))
+	if _, err = s.RecheckTarget(correction.Revision); !errors.Is(err, work.ErrReserved) {
+		t.Fatal("reissued assigned recheck", err)
+	}
 	check := work.Recheck{Decision: correction.Revision, IntegratedVersion: "tip", Result: "met", ConditionEvidence: "last line reachable", AffectedBehavior: "empty and terminated lines intact"}
 	if _, err = s.RecordRecheck(reviewer, check); !errors.Is(err, work.ErrStale) {
 		t.Fatal("previous version", err)
