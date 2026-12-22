@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"slices"
 
 	"gui2/internal/project"
 )
@@ -102,6 +103,47 @@ func (s *Store) ReviewComparison(actor project.Session, c Comparison) (DesignRev
 		return DesignReview{}, err
 	}
 	return r, nil
+}
+
+// DesignInput contains the selected assignment and reviewed architecture, not
+// the other assignments or the manager's private comparison evidence.
+type DesignInput struct {
+	Revision, Assignment, Review string
+	Architecture, Basis          string
+}
+
+func (s *Store) DesignInput(revision, id, review string) (DesignInput, error) {
+	v, err := s.Architecture(revision)
+	if err != nil {
+		return DesignInput{}, err
+	}
+	if !v.Current || v.Reviews[id].Ref != review || v.Reviews[id].Decision != "release" {
+		return DesignInput{}, ErrStale
+	}
+	text, err := s.project.Revision(revision)
+	if err != nil {
+		return DesignInput{}, err
+	}
+	var manifest ArchitectureDraft
+	if err = json.Unmarshal([]byte(text), &manifest); err != nil {
+		return DesignInput{}, err
+	}
+	if manifest.Job != v.Offer.Job || manifest.Previous != v.Offer.Previous ||
+		manifest.Trace != v.Offer.Trace || manifest.Rationale != v.Offer.Rationale ||
+		!completeRefs(manifest.Architecture) || !slices.Equal(manifest.Assignments, v.Offer.Assignments) {
+		return DesignInput{}, ErrChanged
+	}
+	for _, a := range manifest.Assignments {
+		if a.ID != id {
+			continue
+		}
+		basis, err := s.project.Revision(a.Basis)
+		if err != nil {
+			return DesignInput{}, err
+		}
+		return DesignInput{revision, id, review, manifest.Architecture, basis}, nil
+	}
+	return DesignInput{}, ErrChanged
 }
 
 // Resolve the exact references outside a write transaction. The caller must

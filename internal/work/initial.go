@@ -32,7 +32,10 @@ CREATE UNIQUE INDEX IF NOT EXISTS one_initial_launch ON initial_launches(job) WH
 
 // Reservation is returned only to the caller that won the start. In
 // particular, reading the inventory does not grant the right to retry.
-type Reservation struct{ job, evidence string }
+type Reservation struct {
+	job, evidence string
+	design        *DesignStart
+}
 
 func (s *Store) ReserveInitial(candidate Entry, job, evidence string) (Reservation, error) {
 	return s.reserveLaunch(job, evidence, func(tx *sql.Tx) error {
@@ -80,7 +83,7 @@ func (s *Store) reserveLaunch(job, evidence string, eligible func(*sql.Tx) error
 	if err != nil {
 		return Reservation{}, err
 	}
-	return Reservation{job, evidence}, nil
+	return Reservation{job: job, evidence: evidence}, nil
 }
 
 // NotStarted is only for a synchronous process creation failure. No exit
@@ -89,15 +92,31 @@ func (s *Store) NotStarted(r Reservation, reason string) error {
 	if strings.TrimSpace(reason) == "" {
 		return ErrAttempt
 	}
-	res, err := s.db.Exec(`UPDATE initial_launches SET not_started=? WHERE job=? AND evidence=? AND session IS NULL AND not_started IS NULL`, reason, r.job, r.evidence)
-	if err != nil {
-		return err
-	}
-	n, err := res.RowsAffected()
-	if err == nil && n == 0 {
-		return ErrAttempt
-	}
-	return err
+	return s.change(func(tx *sql.Tx) error {
+		res, err := tx.Exec(`UPDATE initial_launches SET not_started=? WHERE job=? AND evidence=? AND session IS NULL AND not_started IS NULL`, reason, r.job, r.evidence)
+		if err != nil {
+			return err
+		}
+		if n, err := res.RowsAffected(); err != nil {
+			return err
+		} else if n != 1 {
+			return ErrAttempt
+		}
+		// Preserve the failed launch and its evidence. Only remove the charge
+		// that this reservation created; no designer process ever started.
+		if d := r.design; d != nil {
+			res, err = tx.Exec(`DELETE FROM design_starts WHERE revision=? AND assignment=? AND review=? AND started=? AND finished IS NULL`, d.Revision, d.ID, d.Review, d.Started)
+			if err != nil {
+				return err
+			}
+			if n, err := res.RowsAffected(); err != nil {
+				return err
+			} else if n != 1 {
+				return ErrAttempt
+			}
+		}
+		return nil
+	})
 }
 
 // AttachInitial records the session observed by Sessions, even if a pause

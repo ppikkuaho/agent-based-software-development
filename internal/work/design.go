@@ -79,27 +79,24 @@ type DesignStart struct {
 	Revision, Review, Started string
 }
 
-// TakeDesign is the shared runner's durable admission point. A superseding
-// offer cannot replace an active designer, even if it drops the assignment.
-func (s *Store) TakeDesign(revision, id, review string) (DesignStart, error) {
+// A review is specific to one assignment and survives only an unchanged
+// basis. Use it to address the one process responsible for that release.
+func DesignJob(review string) string { return "design-" + review }
+
+// TakeDesign joins the active-designer charge and the launch reservation.
+// A superseding offer cannot silently retarget an active designer.
+func (s *Store) TakeDesign(revision, id, review, evidence string) (DesignStart, Reservation, error) {
 	if err := s.checkDesignMaterial(revision, id, review); err != nil {
-		return DesignStart{}, err
+		return DesignStart{}, Reservation{}, err
 	}
 	var result DesignStart
-	err := s.change(func(tx *sql.Tx) error {
+	reservation, err := s.reserveLaunch(DesignJob(review), evidence, func(tx *sql.Tx) error {
 		e, err := entry(tx, s.project.Manager)
 		if err != nil {
 			return err
 		}
 		if e == nil {
 			return ErrAuthority
-		}
-		var paused, occupied bool
-		if err = tx.QueryRow(`SELECT paused,EXISTS(SELECT 1 FROM design_starts WHERE finished IS NULL) FROM project_control`).Scan(&paused, &occupied); err != nil {
-			return err
-		}
-		if paused {
-			return ErrPaused
 		}
 		basis, decision, err := reviewedBasis(tx, revision, id, review)
 		if err != nil {
@@ -108,7 +105,11 @@ func (s *Store) TakeDesign(revision, id, review string) (DesignStart, error) {
 		if decision != "release" {
 			return errors.New("functional design not released")
 		}
-		if occupied {
+		active, err := activeDesign(tx)
+		if err != nil {
+			return err
+		}
+		if active != nil {
 			return ErrDesignerBusy
 		}
 		result = DesignStart{DesignAssignment: DesignAssignment{id, basis}, Revision: revision, Review: review, Started: now()}
@@ -116,9 +117,10 @@ func (s *Store) TakeDesign(revision, id, review string) (DesignStart, error) {
 		return err
 	})
 	if err != nil {
-		return DesignStart{}, err
+		return DesignStart{}, Reservation{}, err
 	}
-	return result, nil
+	reservation.design = &result
+	return result, reservation, nil
 }
 
 func activeDesign(tx *sql.Tx) (*DesignStart, error) {

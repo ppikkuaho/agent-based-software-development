@@ -44,7 +44,7 @@ func TestArchitectureReview(t *testing.T) {
 	bad := o
 	bad.Trace = "different"
 	want(s.offerArchitecture(architect, bad), ErrChanged)
-	if _, err = s.TakeDesign(v1ref, "read", ""); err == nil {
+	if _, _, err = s.TakeDesign(v1ref, "read", "", t.TempDir()); err == nil {
 		t.Fatal("started before review")
 	}
 	read := DesignReview{Revision: v1ref, Assignment: "read", Ref: pin("checked"), Decision: "release", Reason: "matches original reading requirement"}
@@ -52,7 +52,7 @@ func TestArchitectureReview(t *testing.T) {
 	must(s.reviewDesign(manager, read))
 	edit := DesignReview{Revision: v1ref, Assignment: "edit", Ref: "question", Decision: "hold", Reason: "missing conflict example"}
 	must(s.reviewDesign(manager, edit))
-	if _, err = s.TakeDesign(v1ref, "edit", edit.Ref); err == nil {
+	if _, _, err = s.TakeDesign(v1ref, "edit", edit.Ref, t.TempDir()); err == nil {
 		t.Fatal("started held assignment")
 	}
 	returned := edit
@@ -107,11 +107,11 @@ func TestArchitectureReview(t *testing.T) {
 	want(s.reviewDesign(manager, fixed), ErrStale)
 	fixed.Revision = v2ref
 	must(s.reviewDesign(manager, fixed))
-	if _, err = s.TakeDesign(v1ref, "read", read.Ref); !errors.Is(err, ErrStale) {
+	if _, _, err = s.TakeDesign(v1ref, "read", read.Ref, t.TempDir()); !errors.Is(err, ErrStale) {
 		t.Fatal(err)
 	}
 	must(s.Pause(manager, true))
-	_, err = s.TakeDesign(v2ref, "edit", fixed.Ref)
+	_, _, err = s.TakeDesign(v2ref, "edit", fixed.Ref, t.TempDir())
 	want(err, ErrPaused)
 	must(s.Pause(manager, false))
 	type result struct {
@@ -122,7 +122,7 @@ func TestArchitectureReview(t *testing.T) {
 	other := open()
 	for _, review := range []DesignReview{read, fixed} {
 		go func() {
-			start, err := other.TakeDesign(v2ref, review.Assignment, review.Ref)
+			start, _, err := other.TakeDesign(v2ref, review.Assignment, review.Ref, t.TempDir())
 			results <- result{start, err}
 		}()
 	}

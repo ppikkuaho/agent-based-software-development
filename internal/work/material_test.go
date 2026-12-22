@@ -66,7 +66,7 @@ func TestDesignRequiresAvailableMaterial(t *testing.T) {
 				t.Fatal(err)
 			}
 			defer client.Close()
-			_, err = client.TakeDesign(o.Revision, "editor", refs["editor review"])
+			_, _, err = client.TakeDesign(o.Revision, "editor", refs["editor review"], t.TempDir())
 			if name == "reader" || name == "reader review" {
 				if err != nil {
 					t.Fatal("unrelated loss blocked editor", err)
@@ -76,7 +76,7 @@ func TestDesignRequiresAvailableMaterial(t *testing.T) {
 			if !errors.Is(err, fs.ErrNotExist) {
 				t.Fatal("missing material did not block editor", err)
 			}
-			_, err = client.TakeDesign(o.Revision, "reader", refs["reader review"])
+			_, _, err = client.TakeDesign(o.Revision, "reader", refs["reader review"], t.TempDir())
 			if name == "editor" || name == "editor review" {
 				if err != nil {
 					t.Fatal("failed editor start blocked reader", err)
@@ -85,5 +85,42 @@ func TestDesignRequiresAvailableMaterial(t *testing.T) {
 				t.Fatal("missing common material did not block reader", err)
 			}
 		})
+	}
+
+	client, err := work.Open(p)
+	must(err)
+	defer client.Close()
+	input, err := client.DesignInput(o.Revision, "reader", refs["reader review"])
+	must(err)
+	if input.Basis != "reader input" || input.Architecture != draft.Architecture {
+		t.Fatal(input)
+	}
+	// The architecture changes after preparation but before the final start.
+	draft.Previous = o.Revision
+	draft.Architecture = "revised architecture"
+	current, err := client.OfferDraft(actor, draft)
+	must(err)
+	if _, _, err = client.TakeDesign(input.Revision, input.Assignment, input.Review, t.TempDir()); !errors.Is(err, work.ErrStale) {
+		t.Fatal(err)
+	}
+	_, failed, err := client.TakeDesign(current.Revision, "reader", input.Review, t.TempDir())
+	must(err)
+	must(client.NotStarted(failed, "exec failed"))
+	start, live, err := client.TakeDesign(current.Revision, "reader", input.Review, t.TempDir())
+	must(err)
+	if client.NotStarted(failed, "late failure") == nil {
+		t.Fatal("stale failure cleared the new reservation")
+	}
+	if _, _, err = client.TakeDesign(current.Revision, "editor", refs["editor review"], t.TempDir()); !errors.Is(err, work.ErrDesignerBusy) {
+		t.Fatal(err)
+	}
+	inv, err := work.Inspect(p)
+	must(err)
+	if len(inv.Launches) != 3 || inv.Launches[1].NotStarted != "exec failed" || inv.Launches[2].Session != nil || inv.Architecture.Active == nil || *inv.Architecture.Active != start {
+		t.Fatal(inv)
+	}
+	must(client.AttachInitial(live, project.Session{Home: home, ID: "designer"}))
+	if client.NotStarted(live, "late") == nil {
+		t.Fatal("a confirmed start was cleared")
 	}
 }

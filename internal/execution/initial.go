@@ -76,6 +76,21 @@ func (r Runner) startProposal(actor project.Session, parent, key, ref string, ro
 	}, func(s *work.Store, evidence string) (work.Reservation, error) { return s.ReserveProposal(c, evidence) })
 }
 
+// Like the other first starts, this stays internal until the role is approved.
+func (r Runner) startDesign(revision, id, review string, role sessions.Role, effort string) (sessions.Outcome, error) {
+	return r.startFresh(work.DesignJob(review), role, effort, func(s *work.Store, _ string) (string, error) {
+		input, err := s.DesignInput(revision, id, review)
+		if err != nil {
+			return "", err
+		}
+		data, err := json.Marshal(input)
+		return string(data), err
+	}, func(s *work.Store, evidence string) (work.Reservation, error) {
+		_, reservation, err := s.TakeDesign(revision, id, review, evidence)
+		return reservation, err
+	})
+}
+
 func (r Runner) startFresh(job string, role sessions.Role, effort string, prepare func(*work.Store, string) (string, error), reserve func(*work.Store, string) (work.Reservation, error)) (sessions.Outcome, error) {
 	var out sessions.Outcome
 	if !filepath.IsAbs(r.Home) || !filepath.IsAbs(r.Bin) || strings.TrimSpace(role.Model) == "" || strings.TrimSpace(role.Instruction) == "" || strings.TrimSpace(effort) == "" || job == "" {
