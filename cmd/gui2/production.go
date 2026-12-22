@@ -16,7 +16,7 @@ import (
 )
 
 const productionUsage = `gui2 production ACTION WORKSPACE (bound manager only)
-  assignment   retain the architecture assignment from stdin as text; no start
+  assignment   retain an architecture or operational assignment from stdin as text; no start
   begin        after verification and user authorization, JSON: AssignmentRevision,
                VerificationRef, AuthorizationRef, ArchitectEffort, CoordinatorEffort
                Returns the recorded entry and detached dispatch, not proof of launch.

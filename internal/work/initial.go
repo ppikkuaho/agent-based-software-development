@@ -9,7 +9,7 @@ import (
 	"gui2/internal/project"
 )
 
-var ErrReserved = errors.New("initial launch already reserved; inspect original launch")
+var ErrReserved = errors.New("role turn already reserved; inspect the original execution")
 
 // The entry remains the source of pending jobs. Each execution has its own
 // evidence directory. Only a definite failure to start permits a new one.

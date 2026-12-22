@@ -97,4 +97,27 @@ func TestIndependentLaunches(t *testing.T) {
 	if !v.Paused || len(v.Launches) != 3 || v.Launches[0].Session == nil || *v.Launches[0].Session != coordinator || v.Launches[1].NotStarted != "exec failed" || v.Launches[2].Session == nil || *v.Launches[2].Session != architect || v.Launches[2].Attached == "" {
 		t.Fatal(v.Launches)
 	}
+	must(s.Pause(manager, false))
+	assignment, err := p.Retain("check current delivery")
+	must(err)
+	if _, err = s.CoordinatorTarget(architect, assignment); !errors.Is(err, work.ErrAuthority) {
+		t.Fatal("wrong sender", err)
+	}
+	c, err := restart.CoordinatorTarget(manager, assignment)
+	must(err)
+	if c.Session != coordinator || c.Job != e.CoordinatorJob || c.Previous != v.Launches[0].Evidence {
+		t.Fatal(c)
+	}
+	next, err := s.TakeCoordination(manager, c, t.TempDir())
+	must(err)
+	if _, err = restart.TakeCoordination(manager, c, t.TempDir()); !errors.Is(err, work.ErrReserved) {
+		t.Fatal("duplicate", err)
+	}
+	must(s.AttachInitial(next, coordinator))
+	v, err = work.Inspect(p)
+	must(err)
+	if v.ProductionSlots != nil || len(v.Turns) != 1 || v.Turns[0].Request != assignment || v.Turns[0].Confirmed == "" {
+		t.Fatal(v)
+	}
+
 }
