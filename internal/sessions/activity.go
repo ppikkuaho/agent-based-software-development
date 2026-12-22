@@ -69,34 +69,51 @@ func (a Activity) withJournal(dir string, prior error) (Activity, error) {
 		return a, errors.Join(prior, err)
 	}
 	defer journal.Close()
+	// Freehand 5415e45 journals requests before validation. Only dispatch
+	// opens log/outputs/tNNN_cK.txt, before Popen. A subsequent model call
+	// in the same uninterrupted turn sequence accounts for rejected requests
+	// with no dispatch file. Never infer completion from an absent file alone.
 	d := json.NewDecoder(journal)
+	pending := map[string]bool{}
+	position := 0
 	for {
-		var e struct{ Kind, Tool, Args string }
+		var e struct {
+			Kind, Tool, Output string
+			Turn               int
+		}
 		if err = d.Decode(&e); errors.Is(err, io.EOF) {
+			a.UnfinishedTools += len(pending)
 			return a, prior
 		} else if err != nil {
 			return a, errors.Join(prior, fmt.Errorf("invalid tool journal: %w", err))
 		}
-		if e.Tool != "bash" {
-			continue
-		}
 		switch e.Kind {
-		case "tool_call":
-			// Stock journals even invalid calls, before dispatch. A parsed
-			// argument object without a string command cannot start bash.
-			// An unreadable record is not proof of a rejected call.
-			var args map[string]any
-			if json.Unmarshal([]byte(e.Args), &args) == nil {
-				if _, ok := args["command"].(string); !ok {
-					continue
+		case "model_call":
+			for name := range pending {
+				_, err := os.Stat(filepath.Join(dir, "log", "outputs", name))
+				if !errors.Is(err, os.ErrNotExist) {
+					a.UnfinishedTools++
 				}
 			}
-			a.UnfinishedTools++
+			clear(pending)
+			position = 0
+		case "tool_call":
+			position++
+			if e.Tool == "bash" {
+				pending[fmt.Sprintf("t%03d_c%d.txt", e.Turn, position)] = true
+			}
 		case "tool_result":
-			a.UnfinishedTools--
-		}
-		if a.UnfinishedTools < 0 {
-			return a, errors.New("unmatched tool result")
+			if e.Tool != "bash" {
+				continue
+			}
+			name := filepath.Base(e.Output)
+			if !pending[name] {
+				return a, errors.Join(prior, errors.New("unmatched tool result"))
+			}
+			delete(pending, name)
+		case "user", "interrupt", "tool_result_repair", "finish":
+			a.UnfinishedTools += len(pending)
+			clear(pending)
 		}
 	}
 }
