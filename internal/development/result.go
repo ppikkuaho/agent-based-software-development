@@ -1,0 +1,101 @@
+package development
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strconv"
+	"strings"
+)
+
+func collect(job string, code int, r *Result) error {
+	out := filepath.Join(job, "out")
+	for path, want := range map[string]string{filepath.Join(job, "exit"): strconv.Itoa(code), filepath.Join(out, "check.exit"): strconv.Itoa(code), filepath.Join(out, "inputs.sha256"): r.Inputs} {
+		data, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		if strings.TrimSpace(string(data)) != strings.TrimSpace(want) {
+			return fmt.Errorf("mismatched receipt: %s", path)
+		}
+	}
+	env, err := os.ReadFile(filepath.Join(out, "environment"))
+	if err != nil {
+		return err
+	}
+	r.Environment = strings.TrimSpace(string(env))
+	if !strings.HasPrefix(r.Environment, filepath.Base(job)+"\n") {
+		return errors.New("wrong worker receipt")
+	}
+	phaseBytes, err := os.ReadFile(filepath.Join(out, "phase"))
+	if err != nil {
+		return err
+	}
+	phase := strings.TrimSpace(string(phaseBytes))
+	if phase != "build" && phase != "vet" && phase != "test" {
+		return errors.New("unknown check phase")
+	}
+	log, err := os.ReadFile(filepath.Join(out, phase+".log"))
+	if err != nil {
+		return err
+	}
+	return summarize(phase, code, string(log), r)
+}
+
+// Treat a source diagnostic or a named failing test as a check failure. A
+// command exit alone (missing compiler, full disk, killed tool) is inconclusive.
+var sourceDiagnostic = regexp.MustCompile(`(?m)^.*\.go:[0-9]+(:[0-9]+)?: .+$`)
+
+func summarize(phase string, code int, log string, r *Result) error {
+	if code != 0 && phase != "test" {
+		if diagnostic := sourceDiagnostic.FindString(log); diagnostic != "" {
+			r.Outcome = "fail"
+			r.Failures = []string{phase + ": " + diagnostic}
+			return nil
+		}
+	}
+	if phase != "test" {
+		return fmt.Errorf("%s did not complete with a source diagnostic", phase)
+	}
+	decoder := json.NewDecoder(strings.NewReader(log))
+	packages := 0
+	for {
+		var e struct{ Action, Package, Test, Output string }
+		if err := decoder.Decode(&e); errors.Is(err, io.EOF) {
+			break
+		} else if err != nil {
+			return err
+		}
+		if e.Action == "build-output" && code != 0 {
+			if d := sourceDiagnostic.FindString(e.Output); d != "" {
+				r.Failures = append(r.Failures, "test compile: "+d)
+			}
+		}
+		if e.Test == "" {
+			if e.Action == "pass" {
+				packages++
+			}
+			continue
+		}
+		switch e.Action {
+		case "pass":
+			r.Passed++
+		case "fail":
+			r.Failed++
+			r.Failures = append(r.Failures, e.Package+"."+e.Test)
+		}
+	}
+	switch {
+	case code == 0 && packages > 0 && r.Failed == 0:
+		r.Outcome = "pass"
+	case code == 1 && len(r.Failures) > 0:
+		r.Outcome = "fail"
+	default:
+		return errors.New("no conclusive Go test result")
+	}
+	return nil
+}

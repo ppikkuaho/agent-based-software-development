@@ -26,5 +26,8 @@ func (p Project) Operations() (string, error) {
 	if err := os.MkdirAll(root, 0700); err != nil {
 		return "", err
 	}
-	return root, checkDir(root)
+	if err := checkDir(root); err != nil {
+		return "", err
+	}
+	return canonical(root)
 }

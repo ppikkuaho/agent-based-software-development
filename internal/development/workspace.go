@@ -1,0 +1,118 @@
+// Package development owns checkout identity, pinned inputs and check evidence.
+package development
+
+import (
+	"crypto/sha256"
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+
+	"gui2/internal/project"
+)
+
+type Workspace struct{ Root, Base string }
+
+func git(dir string, args ...string) (string, error) {
+	cmd := exec.Command("git", args...)
+	cmd.Dir = dir
+	out, err := cmd.Output()
+	if exit, ok := err.(*exec.ExitError); ok {
+		return "", fmt.Errorf("git %s: %s", args[0], strings.TrimSpace(string(exit.Stderr)))
+	}
+	return strings.TrimSuffix(string(out), "\n"), err
+}
+
+// Checkout uses a separate detached worktree for each ticket. An unexpected
+// existing directory is evidence to inspect, not permission to reset it.
+func Checkout(p project.Project, ticket, base string) (Workspace, error) {
+	dir, err := p.Operations()
+	if err != nil {
+		return Workspace{}, err
+	}
+	if ticket == "" || base == "" {
+		return Workspace{}, errors.New("ticket and base required")
+	}
+	full, err := git(p.Workspace, "rev-parse", "--verify", "--end-of-options", base+"^{commit}")
+	if err != nil {
+		return Workspace{}, err
+	}
+	if full != base {
+		return Workspace{}, errors.New("expected full base commit")
+	}
+	root := filepath.Join(dir, "tickets", fmt.Sprintf("%x", sha256.Sum256([]byte(ticket))))
+	if _, err = git(p.Workspace, "worktree", "add", "--detach", root, full); err != nil {
+		return Workspace{}, err
+	}
+	return Workspace{root, full}, nil
+}
+
+// Pin refuses uncommitted inputs. All subsequent operations name the full
+// object, not HEAD. Verify the base is still part of the submitted history.
+func (w Workspace) Pin() (string, error) {
+	root, err := git(w.Root, "rev-parse", "--show-toplevel")
+	if err != nil {
+		return "", err
+	}
+	if root != w.Root {
+		return "", errors.New("wrong worktree")
+	}
+	head, err := git(root, "rev-parse", "--verify", "HEAD")
+	if err != nil {
+		return "", err
+	}
+	if _, err = git(root, "merge-base", "--is-ancestor", w.Base, head); err != nil {
+		return "", fmt.Errorf("not based on %s: %w", w.Base, err)
+	}
+	status, err := git(root, "status", "--porcelain=v1", "--untracked-files=all")
+	if err != nil {
+		return "", err
+	}
+	if status != "" {
+		return "", fmt.Errorf("uncommitted inputs: %s", status)
+	}
+	after, err := git(root, "rev-parse", "--verify", "HEAD")
+	if err != nil {
+		return "", err
+	}
+	if after != head {
+		return "", errors.New("revision changed during capture")
+	}
+	return head, nil
+}
+
+func (w Workspace) Changes(expected string) (string, error) {
+	head, err := w.Pin()
+	if err != nil {
+		return "", err
+	}
+	if head != expected || head == w.Base {
+		return "", fmt.Errorf("expected a change at %s, have %s on %s", expected, head, w.Base)
+	}
+	diff, err := git(w.Root, "diff", "--no-ext-diff", "--no-textconv", "--name-status", "-z", w.Base, head, "--")
+	if err != nil {
+		return "", err
+	}
+	if diff == "" {
+		return "", errors.New("no changes")
+	}
+	return diff, nil
+}
+
+// Resolve the shell physically; macOS can have two spellings of a temp dir.
+func (w Workspace) VerifyShell() error {
+	cwd, err := os.Getwd()
+	if err != nil {
+		return err
+	}
+	actual, err := filepath.EvalSymlinks(cwd)
+	if err != nil {
+		return err
+	}
+	if actual != w.Root {
+		return fmt.Errorf("expected ticket shell in %s, got %s", w.Root, actual)
+	}
+	return nil
+}
