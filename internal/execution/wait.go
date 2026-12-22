@@ -26,8 +26,8 @@ func signal(dir, ticket string) error {
 	return err
 }
 
-func Answer(p project.Project, s *work.Store, manager project.Session, ref work.QuestionRef, body string) error {
-	if err := s.Answer(manager, ref, body); err != nil {
+func Answer(p project.Project, s *work.Store, actor project.Session, ref work.QuestionRef, body string) error {
+	if err := s.Answer(actor, ref, body); err != nil {
 		return err
 	}
 	dir, err := p.ExistingOperations()

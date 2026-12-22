@@ -48,7 +48,11 @@ func TestCoordinatorChecksAllPlannedWork(t *testing.T) {
 		t.Helper()
 		a, err := s.Take(id, r.Revision)
 		must(err)
-		must(s.Attach(work.Target{Attempt: a.Attempt, Root: t.TempDir(), Base: "main", Session: project.Session{Home: p.Manager.Home, ID: "worker-" + id}}))
+		worker := work.Target{Attempt: a.Attempt, Root: t.TempDir(), Base: "main", Session: project.Session{Home: p.Manager.Home, ID: "worker-" + id}}
+		must(s.Attach(worker))
+		if id == "T" {
+			t.Run("addressed questions", func(t *testing.T) { checkDirectQuestions(t, s, worker, p.Manager, planner, actor) })
+		}
 		_, err = s.Record(work.Submission{Attempt: a.Attempt, Revision: id, Run: "run"}, "notes")
 		must(err)
 		_, _, err = s.BeginLanding(a.Attempt)

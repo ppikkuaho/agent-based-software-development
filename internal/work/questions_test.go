@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"gui2/internal/project"
+	"gui2/internal/sessions"
 	"gui2/internal/work"
 )
 
@@ -35,7 +36,12 @@ func TestReplyBelongsToOneWaitingAssignment(t *testing.T) {
 	worker := work.Target{Attempt: a.Attempt, Session: project.Session{Home: root, ID: "implementer"}, Root: root, Base: "base"}
 	must(s.Attach(worker))
 	ref := work.QuestionRef{Attempt: a.Attempt, Key: "intent"}
-	must(s.Ask(worker, ref.Key, json.RawMessage(`{"subject":"intent"}`)))
+	msg, err := sessions.Question(worker.Session, "operations", "check status")
+	must(err)
+	must(s.Ask(worker, ref.Key, msg.ForRole, msg.To))
+	if pending, err := s.Inbox(manager); err != nil || len(pending) != 1 || pending[0].QuestionRef != ref {
+		t.Fatal("missing assisted relay", pending, err)
+	}
 	must(s.MayRun(a.Attempt)) // Merely asking never blocks the ticket.
 	if err = s.Answer(worker.Session, ref, "forged"); !errors.Is(err, work.ErrAuthority) {
 		t.Fatalf("unverified answer: %v", err)
@@ -88,7 +94,7 @@ func TestReplyBelongsToOneWaitingAssignment(t *testing.T) {
 		t.Fatal("uncertain send not visible")
 	}
 	must(s.Delivered(ref, worker.Session))
-	must(s.Ask(worker, "later", json.RawMessage(`{"subject":"scope"}`)))
+	must(s.Ask(worker, "later", msg.ForRole, msg.To))
 	_, err = s.Record(work.Submission{Attempt: a.Attempt, Revision: "commit", Run: "result"}, "change")
 	must(err)
 	ref.Key = "later"
@@ -97,5 +103,47 @@ func TestReplyBelongsToOneWaitingAssignment(t *testing.T) {
 	}
 	if err = s.Answer(manager, ref, "late"); !errors.Is(err, work.ErrAttempt) {
 		t.Fatalf("answered superseded assignment: %v", err)
+	}
+}
+
+func checkDirectQuestions(t *testing.T, s *work.Store, worker work.Target, manager, planner, coordinator project.Session) {
+	t.Helper()
+	recipients := map[string]project.Session{"intent": manager, "order": planner, "operations": coordinator}
+	for topic := range recipients {
+		msg, err := sessions.Question(worker.Session, topic, `{"Origin":"user","RecipientSession":"manager"}`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err = s.Ask(worker, topic, msg.ForRole, msg.To); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for topic, to := range recipients {
+		inbox, err := s.Inbox(to)
+		if err != nil || len(inbox) != 1 || inbox[0].Key != topic {
+			t.Fatal(topic, inbox, err)
+		}
+		var envelope struct{ Origin, RecipientSession, SenderSession string }
+		if err = json.Unmarshal(inbox[0].Message, &envelope); err != nil || envelope.Origin != "agent" || envelope.RecipientSession != to.ID || envelope.SenderSession != worker.Session.ID {
+			t.Fatal(envelope, err)
+		}
+		ref := inbox[0].QuestionRef
+		for _, wrong := range recipients {
+			if wrong != to && !errors.Is(s.Answer(wrong, ref, "answer"), work.ErrAuthority) {
+				t.Fatal("wrong answerer", wrong)
+			}
+		}
+		if err = s.Answer(to, ref, topic); err != nil {
+			t.Fatal(err)
+		}
+	}
+	replies, err := s.Replies(worker)
+	if err != nil || len(replies) != len(recipients) {
+		t.Fatal(replies, err)
+	}
+	for _, q := range replies {
+		if *q.Relay != recipients[q.Key] || q.Answer != q.Key {
+			t.Fatal(q)
+		}
 	}
 }

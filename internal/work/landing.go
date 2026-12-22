@@ -123,14 +123,20 @@ func (s *Store) deliveryActor(q queryer, actor project.Session, ticket string) e
 	if err := coordinator(q, actor); err != nil {
 		return err
 	}
-	var normal bool
-	if err := q.QueryRow(`SELECT EXISTS(SELECT 1 FROM normal_claims WHERE ticket=?1 UNION ALL SELECT 1 FROM finding_fixes WHERE ticket=?1)`, ticket).Scan(&normal); err != nil {
+	normal, err := normalTicket(q, ticket)
+	if err != nil {
 		return err
 	}
 	if !normal {
 		return ErrAuthority
 	}
 	return nil
+}
+
+func normalTicket(q queryer, ticket string) (bool, error) {
+	var normal bool
+	err := q.QueryRow(`SELECT EXISTS(SELECT 1 FROM normal_claims WHERE ticket=?1 UNION ALL SELECT 1 FROM finding_fixes WHERE ticket=?1)`, ticket).Scan(&normal)
+	return normal, err
 }
 
 // Complete records the separate judgment that the landed behavior meets

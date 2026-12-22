@@ -85,8 +85,11 @@ func delivery(scope string, args []string) error {
 	var actor project.Session
 	switch action {
 	case "authorize", "release", "prepare", "pause", "resume", "complete", "correct", "inbox", "reply", "recover-wait", "accept":
-		if scope == "coordinate" {
+		if scope == "coordinate" || scope == "contact" {
 			actor, err = sessions.Worker()
+			if err != nil && scope == "contact" {
+				actor, err = sessions.Current()
+			}
 		} else {
 			actor, err = sessions.Current()
 			if err == nil && actor != p.Manager {

@@ -20,7 +20,7 @@ type agentMessage struct {
 	Body             string
 }
 
-func Question(sender, relay project.Session, topic, body string) (json.RawMessage, error) {
+func Question(sender project.Session, topic, body string) (agentMessage, error) {
 	var role string
 	switch topic {
 	case "order":
@@ -30,12 +30,17 @@ func Question(sender, relay project.Session, topic, body string) (json.RawMessag
 	case "intent":
 		role = "manager"
 	default:
-		return nil, errors.New("question topic must be order, operations or intent")
+		return agentMessage{}, errors.New("question topic must be order, operations or intent")
 	}
 	if strings.TrimSpace(body) == "" {
-		return nil, errors.New("empty question")
+		return agentMessage{}, errors.New("empty question")
 	}
-	return json.Marshal(agentMessage{Origin: "agent", SenderSession: sender.ID, RecipientSession: relay.ID, ForRole: role, Body: body})
+	return agentMessage{Origin: "agent", SenderSession: sender.ID, ForRole: role, Body: body}, nil
+}
+
+func (m agentMessage) To(recipient project.Session) (json.RawMessage, error) {
+	m.RecipientSession = recipient.ID
+	return json.Marshal(m)
 }
 
 // Reply includes the original question reference. Delivery of a reply is

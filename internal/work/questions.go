@@ -35,7 +35,16 @@ CREATE TABLE IF NOT EXISTS questions (
  FOREIGN KEY(ticket,attempt) REFERENCES targets(ticket,attempt)
 );
 CREATE UNIQUE INDEX IF NOT EXISTS one_wait ON questions(ticket,attempt)
- WHERE waited IS NOT NULL AND issued IS NULL;`
+ WHERE waited IS NOT NULL AND issued IS NULL;
+-- Existing questions and prepared relays belong to the bound manager.
+-- A direct address names the unique launch, not merely a session ID.
+CREATE TABLE IF NOT EXISTS question_recipients (
+ ticket TEXT NOT NULL, attempt INTEGER NOT NULL, key TEXT NOT NULL,
+ launch TEXT NOT NULL REFERENCES initial_launches(evidence),
+ PRIMARY KEY(ticket,attempt,key), FOREIGN KEY(ticket,attempt,key) REFERENCES questions(ticket,attempt,key)
+);
+CREATE VIEW IF NOT EXISTS addressed_questions AS SELECT q.*,coalesce(r.launch,'') AS recipient
+ FROM questions q LEFT JOIN question_recipients r USING(ticket,attempt,key);`
 
 func currentWorker(tx *sql.Tx, t Target) error {
 	actual, err := target(tx, t.Attempt)
@@ -55,31 +64,65 @@ func currentWorker(tx *sql.Tx, t Target) error {
 	return nil
 }
 
-func (s *Store) Ask(t Target, key string, msg json.RawMessage) error {
-	if strings.TrimSpace(key) == "" || !json.Valid(msg) {
-		return errors.New("question key and message required")
+// The address is fixed at send time. An unattached production role cannot
+// silently become an assisted manager relay.
+func (s *Store) destination(tx *sql.Tx, ticket, role string) (project.Session, string, error) {
+	normal, err := normalTicket(tx, ticket)
+	if err != nil {
+		return project.Session{}, "", err
+	}
+	if !normal || role == "manager" {
+		return s.project.Manager, "", nil
+	}
+	var to project.Session
+	var launch string
+	err = tx.QueryRow(`SELECT home,session,evidence FROM initial_launches
+ WHERE session IS NOT NULL AND job=CASE ? WHEN 'planner' THEN ? WHEN 'coordinator' THEN (SELECT coordinator FROM production_entry) END`, role, Planner).Scan(&to.Home, &to.ID, &launch)
+	if errors.Is(err, sql.ErrNoRows) {
+		err = errors.New("no attached recipient for " + role)
+	}
+	return to, launch, err
+}
+
+// Address only builds the Sessions envelope. No transport takes place here.
+func (s *Store) Ask(t Target, key, role string, address func(project.Session) (json.RawMessage, error)) error {
+	if strings.TrimSpace(key) == "" {
+		return errors.New("question key required")
 	}
 	return s.change(func(tx *sql.Tx) error {
 		if err := currentWorker(tx, t); err != nil {
 			return err
 		}
-		res, err := tx.Exec(`INSERT INTO questions(ticket,attempt,key,message,asked) VALUES(?,?,?,?,?)
-		 ON CONFLICT(ticket,attempt,key) DO NOTHING`, t.Ticket, t.Number, key, string(msg), now())
+		// Reconcile against the original address before resolving today's
+		// roles. A manager may have relayed an earlier normal question.
+		var existing string
+		var to project.Session
+		err := tx.QueryRow(`SELECT q.message,coalesce(l.home,?),coalesce(l.session,?)
+ FROM addressed_questions q LEFT JOIN initial_launches l ON l.evidence=q.recipient
+ WHERE q.ticket=? AND q.attempt=? AND q.key=?`, s.project.Manager.Home, s.project.Manager.ID, t.Ticket, t.Number, key).Scan(&existing, &to.Home, &to.ID)
+		if err == nil {
+			msg, err := address(to)
+			if err == nil && existing != string(msg) {
+				return ErrChanged
+			}
+			return err
+		}
+		if !errors.Is(err, sql.ErrNoRows) {
+			return err
+		}
+		to, launch, err := s.destination(tx, t.Ticket, role)
 		if err != nil {
 			return err
 		}
-		n, err := res.RowsAffected()
-		if err != nil || n == 1 {
+		msg, err := address(to)
+		if err != nil {
 			return err
 		}
-		var existing string
-		if err = tx.QueryRow(`SELECT message FROM questions WHERE ticket=? AND attempt=? AND key=?`, t.Ticket, t.Number, key).Scan(&existing); err != nil {
-			return err
+		_, err = tx.Exec(`INSERT INTO questions(ticket,attempt,key,message,asked) VALUES(?,?,?,?,?)`, t.Ticket, t.Number, key, string(msg), now())
+		if err == nil && launch != "" {
+			_, err = tx.Exec(`INSERT INTO question_recipients(ticket,attempt,key,launch) VALUES(?,?,?,?)`, t.Ticket, t.Number, key, launch)
 		}
-		if existing != string(msg) {
-			return ErrChanged
-		}
-		return nil
+		return err
 	})
 }
 
@@ -100,23 +143,38 @@ func (s *Store) Wait(t Target, key string) error {
 	})
 }
 
-// Only the bound manager can relay during the assisted handover. The sender
-// and the subject come from stored facts, not fields in the answer text.
-func (s *Store) Answer(manager project.Session, ref QuestionRef, text string) error {
-	if s.project.Manager != manager {
-		return ErrAuthority
+func (s *Store) mailbox(q queryer, actor project.Session) (string, error) {
+	if actor == s.project.Manager {
+		return "", nil
 	}
+	var launch string
+	err := q.QueryRow(`SELECT evidence FROM initial_launches WHERE home=? AND session=? AND job IN (?,(SELECT coordinator FROM production_entry))`, actor.Home, actor.ID, Planner).Scan(&launch)
+	if errors.Is(err, sql.ErrNoRows) {
+		err = ErrAuthority
+	}
+	return launch, err
+}
+
+func (s *Store) Answer(actor project.Session, ref QuestionRef, text string) error {
 	if strings.TrimSpace(text) == "" {
 		return errors.New("empty answer")
 	}
 	return s.change(func(tx *sql.Tx) error {
+		launch, err := s.mailbox(tx, actor)
+		if err != nil {
+			return err
+		}
+		var recipient string
 		var old sql.NullString
-		err := tx.QueryRow(`SELECT answer FROM questions WHERE ticket=? AND attempt=? AND key=?`, ref.Ticket, ref.Number, ref.Key).Scan(&old)
+		err = tx.QueryRow(`SELECT answer,recipient FROM addressed_questions WHERE ticket=? AND attempt=? AND key=?`, ref.Ticket, ref.Number, ref.Key).Scan(&old, &recipient)
 		if errors.Is(err, sql.ErrNoRows) {
 			return ErrAttempt
 		}
 		if err != nil {
 			return err
+		}
+		if recipient != launch {
+			return ErrAuthority
 		}
 		if old.Valid {
 			if old.String != text {
@@ -131,16 +189,17 @@ func (s *Store) Answer(manager project.Session, ref QuestionRef, text string) er
 		if r != nil {
 			return ErrAttempt
 		}
-		_, err = tx.Exec(`UPDATE questions SET answer=?,answered=?,relay_home=?,relay_id=? WHERE ticket=? AND attempt=? AND key=?`, text, now(), manager.Home, manager.ID, ref.Ticket, ref.Number, ref.Key)
+		_, err = tx.Exec(`UPDATE questions SET answer=?,answered=?,relay_home=?,relay_id=? WHERE ticket=? AND attempt=? AND key=?`, text, now(), actor.Home, actor.ID, ref.Ticket, ref.Number, ref.Key)
 		return err
 	})
 }
 
-func (s *Store) Inbox(manager project.Session) ([]Question, error) {
-	if manager != s.project.Manager {
-		return nil, ErrAuthority
+func (s *Store) Inbox(actor project.Session) ([]Question, error) {
+	launch, err := s.mailbox(s.db, actor)
+	if err != nil {
+		return nil, err
 	}
-	rows, err := s.db.Query(`SELECT ticket,attempt,key,message,waited IS NOT NULL FROM questions JOIN attempts USING(ticket,attempt) WHERE answer IS NULL AND submission IS NULL ORDER BY asked`)
+	rows, err := s.db.Query(`SELECT ticket,attempt,key,message,waited IS NOT NULL FROM addressed_questions JOIN attempts USING(ticket,attempt) WHERE recipient=? AND answer IS NULL AND submission IS NULL ORDER BY asked`, launch)
 	if err != nil {
 		return nil, err
 	}

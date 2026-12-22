@@ -74,11 +74,11 @@ func run(args []string) error {
 		if err != nil {
 			return err
 		}
-		msg, err := sessions.Question(session, p.Manager, args[2], string(data))
+		msg, err := sessions.Question(session, args[2], string(data))
 		if err != nil {
 			return err
 		}
-		if err = store.Ask(t, args[1], msg); err != nil {
+		if err = store.Ask(t, args[1], msg.ForRole, msg.To); err != nil {
 			return err
 		}
 		return out.Encode(work.QuestionRef{Attempt: a, Key: args[1]})
