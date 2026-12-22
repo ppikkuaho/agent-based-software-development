@@ -95,7 +95,7 @@ func Inspect(p project.Project) (Inventory, error) {
 				}
 				inv.Architecture = &v
 				if tables["planner_assignments"] {
-					inv.PlannerAssignments, err = plannerAssignments(tx, v, tables["plans"], tables["planner_recalls"])
+					inv.PlannerAssignments, err = plannerAssignments(tx, v, tables["plans"], tables["planner_recalls"], tables["shared_coverage"])
 					if err == nil && tables["shared_coverage"] {
 						err = sharedImpact(tx, inv.PlannerAssignments)
 					}

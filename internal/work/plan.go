@@ -41,7 +41,15 @@ CREATE TABLE IF NOT EXISTS plan_tickets (
  stage TEXT NOT NULL, requires TEXT NOT NULL, PRIMARY KEY(revision,ticket)
 );
 CREATE VIEW IF NOT EXISTS current_plans AS SELECT p.* FROM plans p
- WHERE NOT EXISTS (SELECT 1 FROM plans n WHERE n.previous=p.revision AND n.job=p.job);`
+ WHERE NOT EXISTS (SELECT 1 FROM plans n WHERE n.previous=p.revision AND n.job=p.job);
+-- current_plans keeps the final revision of each job for recovery. A design
+-- correction creates a different job under the same design release. Only
+-- retire the older graph once a later assignment has recorded its plan.
+CREATE VIEW IF NOT EXISTS effective_plans AS
+ SELECT p.*,r.source FROM current_plans p JOIN planner_assignments a USING(job)
+ JOIN planning_reviews r ON a.release=r.ref
+ WHERE NOT EXISTS (SELECT 1 FROM planner_assignments n JOIN planning_reviews nr ON nr.ref=n.release
+ JOIN current_plans np ON np.job=n.job WHERE nr.source=r.source AND n.rowid>a.rowid);`
 
 func plannerFor(q queryer, actor project.Session, request PlanningRequest) error {
 	var ok bool
@@ -168,10 +176,17 @@ func (s *Store) RecordPlan(actor project.Session, p ImplementationPlan) (PlanRec
 		if _, err = tx.Exec(`INSERT INTO plans(job,revision,previous,recorded) VALUES(?,?,?,?)`, p.Job, ref, p.Previous, receipt.Recorded); err != nil {
 			return err
 		}
+		var source string
+		if err = tx.QueryRow(`SELECT source FROM effective_plans WHERE revision=?`, ref).Scan(&source); errors.Is(err, sql.ErrNoRows) {
+			return ErrStale
+		} else if err != nil {
+			return err
+		}
 		for _, item := range p.Tickets {
 			var conflict bool
 			err = tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM plan_tickets t JOIN plans p USING(revision)
-    WHERE t.ticket=? AND (p.job<>? OR t.stage<>?)) OR EXISTS(SELECT 1 FROM tickets WHERE ticket=?)`, item.Ticket, p.Job, item.Stage, item.Ticket).Scan(&conflict)
+    JOIN planner_assignments a ON a.job=p.job JOIN planning_reviews r ON r.ref=a.release
+    WHERE t.ticket=? AND (r.source<>? OR t.stage<>?)) OR EXISTS(SELECT 1 FROM tickets WHERE ticket=?)`, item.Ticket, source, item.Stage, item.Ticket).Scan(&conflict)
 			if err != nil {
 				return err
 			}
@@ -211,14 +226,14 @@ func planDependencies(tx *sql.Tx) error {
 	var missing string
 	err := tx.QueryRow(`SELECT dep.value FROM tickets t, json_each(t.details,'$.Requires') dep
  WHERE EXISTS(SELECT 1 FROM plan_tickets WHERE ticket=dep.value)
- AND NOT EXISTS(SELECT 1 FROM plan_tickets JOIN current_plans USING(revision) WHERE ticket=dep.value)`).Scan(&missing)
+ AND NOT EXISTS(SELECT 1 FROM plan_tickets JOIN effective_plans USING(revision) WHERE ticket=dep.value)`).Scan(&missing)
 	if err == nil {
 		return fmt.Errorf("prepared order requires removed planned ticket: %s", missing)
 	}
 	if !errors.Is(err, sql.ErrNoRows) {
 		return err
 	}
-	rows, err := tx.Query(`SELECT ticket,requires,1 FROM plan_tickets JOIN current_plans USING(revision)
+	rows, err := tx.Query(`SELECT ticket,requires,1 FROM plan_tickets JOIN effective_plans USING(revision)
  UNION ALL SELECT ticket,coalesce(json_extract(details,'$.Requires'),'[]'),0 FROM tickets WHERE EXISTS(SELECT 1 FROM plans)`)
 	if err != nil {
 		return err

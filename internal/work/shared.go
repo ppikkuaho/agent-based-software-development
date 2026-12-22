@@ -104,7 +104,7 @@ func recordSharing(tx *sql.Tx, revision string, links []SharedCoverage, sources 
 	for _, link := range links {
 		var current bool
 		err := tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM ticket_versions linked JOIN plans p USING(revision)
- JOIN current_plans current ON current.job=p.job
+ JOIN effective_plans current ON current.job=p.job
  JOIN ticket_versions cur ON cur.revision=current.revision AND cur.ticket=linked.ticket
  WHERE linked.revision=? AND linked.ticket=? AND linked.basis=cur.basis)`, link.Plan, link.Ticket).Scan(&current)
 		if err != nil {
@@ -120,8 +120,8 @@ func recordSharing(tx *sql.Tx, revision string, links []SharedCoverage, sources 
 	// An owner can revise the ticket, but cannot quietly remove the only
 	// implementation of a still-current capability in another plan.
 	var missing string
-	err := tx.QueryRow(`SELECT s.ticket FROM shared_coverage s JOIN current_plans USING(revision)
- WHERE NOT EXISTS(SELECT 1 FROM plan_tickets t JOIN current_plans USING(revision) WHERE t.ticket=s.ticket)`).Scan(&missing)
+	err := tx.QueryRow(`SELECT s.ticket FROM shared_coverage s JOIN effective_plans USING(revision)
+ WHERE NOT EXISTS(SELECT 1 FROM plan_tickets t JOIN effective_plans USING(revision) WHERE t.ticket=s.ticket)`).Scan(&missing)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil
 	}
@@ -140,11 +140,10 @@ func sharedImpact(tx *sql.Tx, assignments []PlannerAssignment) error {
 		byJob[assignments[i].Job] = &assignments[i]
 	}
 	rows, err := tx.Query(`SELECT borrower.job,owner.job,linked.basis=cur.basis FROM shared_coverage s
- JOIN current_plans borrower ON borrower.revision=s.revision
+ JOIN effective_plans borrower ON borrower.revision=s.revision
  JOIN ticket_versions linked ON linked.revision=s.owner_plan AND linked.ticket=s.ticket
- JOIN plans original ON original.revision=s.owner_plan
- JOIN current_plans owner ON owner.job=original.job
- JOIN ticket_versions cur ON cur.revision=owner.revision AND cur.ticket=s.ticket`)
+ JOIN ticket_versions cur ON cur.ticket=s.ticket
+ JOIN effective_plans owner ON owner.revision=cur.revision`)
 	if err != nil {
 		return err
 	}
