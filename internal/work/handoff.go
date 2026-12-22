@@ -156,6 +156,13 @@ func (s *Store) Prepare(manager project.Session, o Order) error {
 		return err
 	}
 	return s.change(func(tx *sql.Tx) error {
+		var planned bool
+		if err := tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM plan_tickets WHERE ticket=?)`, o.Ticket).Scan(&planned); err != nil {
+			return err
+		}
+		if planned {
+			return fmt.Errorf("%w: cannot replace a planner ticket with a prepared order", ErrChanged)
+		}
 		var old, revision string
 		err := tx.QueryRow(`SELECT details,revision FROM tickets WHERE ticket=?`, o.Ticket).Scan(&old, &revision)
 		if err == nil {
@@ -196,6 +203,9 @@ func (s *Store) Prepare(manager project.Session, o Order) error {
 		if err == nil && n == 0 {
 			return ErrChanged
 		}
-		return err
+		if err != nil {
+			return err
+		}
+		return planDependencies(tx)
 	})
 }

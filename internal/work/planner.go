@@ -27,6 +27,7 @@ type PlannerAssignment struct {
 	PlanningRequest
 	Evidence, Started string
 	NeedsImpactReview bool
+	Plan              *PlanReceipt `json:",omitempty"`
 }
 
 // The release is permission to plan the specific handoff, not authority to
@@ -100,7 +101,7 @@ func (s *Store) TakeFirstPlanning(request PlanningRequest, evidence string) (Res
 
 // Inspect from the assignment side too: a return can move the original
 // output into history. Its started work must still be visible for review.
-func plannerAssignments(tx *sql.Tx, current ArchitectureView) ([]PlannerAssignment, error) {
+func plannerAssignments(tx *sql.Tx, current ArchitectureView, plans bool) ([]PlannerAssignment, error) {
 	rows, err := tx.Query(`SELECT p.job,r.output,p.release,p.evidence,p.started,r.source,d.assignment
  FROM planner_assignments p JOIN planning_reviews r ON r.ref=p.release
  JOIN design_reviews d ON d.ref=r.source ORDER BY p.rowid`)
@@ -120,6 +121,15 @@ func plannerAssignments(tx *sql.Tx, current ArchitectureView) ([]PlannerAssignme
 			return nil, err
 		}
 		a.NeedsImpactReview = err != nil || current.Reviews[id].Ref != source
+		if plans {
+			var r PlanReceipt
+			err = tx.QueryRow(`SELECT job,revision,previous,recorded FROM current_plans WHERE job=?`, a.Job).Scan(&r.Job, &r.Revision, &r.Previous, &r.Recorded)
+			if err == nil {
+				a.Plan = &r
+			} else if !errors.Is(err, sql.ErrNoRows) {
+				return nil, err
+			}
+		}
 		result = append(result, a)
 	}
 	return result, rows.Err()
