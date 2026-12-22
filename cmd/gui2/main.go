@@ -24,10 +24,14 @@ func run(args []string) error {
 	const usage = `usage: gui2 start                      explore in a new Freehand terminal
        gui2 resume [--] WORKSPACE      return to the project's manager
        gui2 establish [--] WORKSPACE   bind this Freehand conversation and prepare drafts
-       gui2 open [--] WORKSPACE        show the association and record paths without starting a session`
+       gui2 open [--] WORKSPACE        show the association and record paths without starting a session
+       gui2 prepared --help             private assisted handover operations`
 	if len(args) == 0 || args[0] == "-h" || args[0] == "--help" {
 		fmt.Println(usage)
 		return nil
+	}
+	if args[0] == "prepared" {
+		return prepared(args[1:])
 	}
 	flags := flag.NewFlagSet(args[0], flag.ContinueOnError)
 	flags.Usage = func() { fmt.Fprintln(flags.Output(), usage) }
