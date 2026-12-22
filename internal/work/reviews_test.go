@@ -81,10 +81,9 @@ func checkIndependentReviews(t *testing.T, p project.Project, s *work.Store, acc
 	if _, err = s.RecordReview(qaActor, report); !errors.Is(err, work.ErrAuthority) {
 		t.Fatal(err)
 	}
-	if _, err = s.RecordReview(codeActor, report); err == nil {
-		t.Fatal("code finding without proposed fix")
+	if _, err = s.RecordReview(codeActor, work.ReviewReport{ReviewJob: code}); err == nil {
+		t.Fatal("review job alone counted as evidence")
 	}
-	report.Findings[0].ProposedChange = "use the reader's scanner"
 	must(s.Pause(p.Manager, true))
 	report.Findings = append(report.Findings, work.Finding{Condition: "reader behavior matches approved design", Evidence: "ambiguous encoding", Consequence: "lost accents", ProposedChange: "clarify requirement"})
 	receipt, err := s.RecordReview(codeActor, report)

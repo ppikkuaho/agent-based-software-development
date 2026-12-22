@@ -68,9 +68,6 @@ func plannerFor(q queryer, actor project.Session, request PlanningRequest) error
 }
 
 func (p ImplementationPlan) validate(design FunctionalDesign) error {
-	if !completeRefs(p.Sequence, p.Parallel, p.Verification, p.Alignment) {
-		return errors.New("sequence, parallel work, verification coverage and alignment check required")
-	}
 	covered := make(map[string]bool)
 	for _, stage := range design.Stages {
 		covered[stage.Stage] = false

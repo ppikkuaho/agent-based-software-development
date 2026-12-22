@@ -219,11 +219,13 @@ func (s *Store) RecordReview(actor project.Session, report ReviewReport) (Review
 	if _, err := reviewer(s.db, actor, job); err != nil {
 		return ReviewReceipt{}, err
 	}
-	if !completeRefs(report.Examined, report.Checks, report.Evidence, report.Gaps, report.Conclusion) {
-		return ReviewReceipt{}, errors.New("review scope, checks, evidence, gaps and conclusion required")
+	if len(report.Findings) == 0 && !completeRefs(report.Evidence) {
+		return ReviewReceipt{}, errors.New("review evidence required")
 	}
+	// These supply the sources of a linked correction. The proposed
+	// implementation is advice, not a prerequisite for reporting the issue.
 	for i, f := range report.Findings {
-		if !completeRefs(f.Condition, f.Evidence, f.Consequence) || (job.Kind == CodeReview && !completeRefs(f.ProposedChange)) {
+		if !completeRefs(f.Condition, f.Evidence, f.Consequence) {
 			return ReviewReceipt{}, fmt.Errorf("incomplete finding %d", i+1)
 		}
 	}

@@ -31,10 +31,8 @@ func Submit(store *work.Store, target work.Target, checks development.GoCheck, s
 		return prior, nil
 	}
 	r := sub.Report
-	for _, field := range []string{r.Changes, r.Verification, r.Tests, r.Refactoring, r.Limits, r.OpenIssues} {
-		if strings.TrimSpace(field) == "" {
-			return nil, errors.New("report needs changes, verification, permanent test rationale, refactoring, limits and open issues")
-		}
+	if strings.TrimSpace(r.Changes+r.Verification+r.Tests+r.Refactoring+r.Limits+r.OpenIssues) == "" {
+		return nil, errors.New("submission report required")
 	}
 	if err = checks.Passing(sub.Run, sub.Revision); err != nil {
 		return nil, err

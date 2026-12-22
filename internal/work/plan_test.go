@@ -21,7 +21,7 @@ func TestRecordedPlanIsNotAnOrder(t *testing.T) {
 	planner := project.Session{Home: p.Manager.Home, ID: "planner"}
 	first := work.PlannedTicket{Ticket: "load", Stage: "read", Title: "Load", Description: "Read stored text", Size: "small"}
 	second := work.PlannedTicket{Ticket: "view", Stage: "read", Title: "Show", Description: "Show all lines", Size: "medium", Requires: []string{"load"}}
-	plan := work.ImplementationPlan{PlanningRequest: read, Sequence: "load then view", Parallel: "none", Verification: "load fixture; view it on main", Alignment: "both reader requirements checked", Tickets: []work.PlannedTicket{first, second}}
+	plan := work.ImplementationPlan{PlanningRequest: read, Sequence: "load then view", Verification: "load fixture; view it on main", Alignment: "both reader requirements checked", Tickets: []work.PlannedTicket{first, second}}
 	if _, err = s.RecordPlan(planner, plan); !errors.Is(err, work.ErrAuthority) {
 		t.Fatal(err)
 	}
@@ -37,7 +37,6 @@ func TestRecordedPlanIsNotAnOrder(t *testing.T) {
 	for name, change := range map[string]func(*work.ImplementationPlan){
 		"no coverage":          func(p *work.ImplementationPlan) { p.Tickets = nil },
 		"outside scope":        func(p *work.ImplementationPlan) { p.Tickets[0].Stage = "edit" },
-		"no verification":      func(p *work.ImplementationPlan) { p.Verification = "" },
 		"collision":            func(p *work.ImplementationPlan) { p.Tickets[1].Ticket = "load" },
 		"cycle":                func(p *work.ImplementationPlan) { p.Tickets[0].Requires = []string{"view"} },
 		"missing prerequisite": func(p *work.ImplementationPlan) { p.Tickets[1].Requires = []string{"missing"} },
