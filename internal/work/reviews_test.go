@@ -46,6 +46,13 @@ func checkIndependentReviews(t *testing.T, p project.Project, s *work.Store, acc
 	if input.Architecture != "read notes" {
 		t.Fatal(input)
 	}
+	for _, source := range []work.ReviewInput{qaCall.Input(), codeCall.Input()} {
+		original, err := p.Revision(source.AssignmentRevision)
+		must(err)
+		if original != "Preserve every line, including a final line without a newline. Example: a\nb" || source.Assignment != original || source.DesignBasis != "reader input" || source.Design != "reader design" {
+			t.Fatal("wrong source for independent comparison", source)
+		}
+	}
 	stale := code
 	stale.IntegratedVersion = "unreviewed"
 	if _, err = s.PrepareReview(stale); !errors.Is(err, work.ErrStale) {

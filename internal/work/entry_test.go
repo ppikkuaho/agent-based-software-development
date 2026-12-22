@@ -38,7 +38,9 @@ func TestProductionEntry(t *testing.T) {
 	if inspect(p).Entry != nil {
 		t.Fatal("trial started normal production")
 	}
-	req := work.Production{AssignmentRevision: "r1", VerificationRef: "comparison", AuthorizationRef: "normal"}
+	brief, err := p.Retain("project assignment")
+	must(err)
+	req := work.Production{AssignmentRevision: brief, VerificationRef: "comparison", AuthorizationRef: "normal"}
 	for _, ref := range []string{"", "trial", " trial "} {
 		bad := req
 		bad.AuthorizationRef = ref
@@ -94,6 +96,13 @@ func TestProductionEntry(t *testing.T) {
 	normal, err := project.Establish(project.Session{Home: home, ID: "second"}, "test", filepath.Join(home, "normal"))
 	must(err)
 	independent := open(normal)
+	if _, err = independent.Begin(normal.Manager, req); err == nil || inspect(normal).Entry != nil {
+		t.Fatal("began without the actual assignment in this project")
+	}
+	text, err := p.Revision(brief)
+	must(err)
+	req.AssignmentRevision, err = normal.Retain(text)
+	must(err)
 	_, err = independent.Begin(normal.Manager, req)
 	must(err)
 	if v := inspect(normal); v.Entry == nil || v.Authorized || v.Slots != nil {

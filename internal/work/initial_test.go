@@ -33,7 +33,9 @@ func TestIndependentLaunches(t *testing.T) {
 	if _, err = s.ReserveInitial(work.Entry{}, "other", home); !errors.Is(err, work.ErrAuthority) {
 		t.Fatal(err)
 	}
-	e, err := s.Begin(manager, work.Production{AssignmentRevision: "r1", VerificationRef: "comparison", AuthorizationRef: "normal"})
+	brief, err := p.Retain("project assignment")
+	must(err)
+	e, err := s.Begin(manager, work.Production{AssignmentRevision: brief, VerificationRef: "comparison", AuthorizationRef: "normal"})
 	must(err)
 	stale := e
 	stale.AssignmentRevision = "other"

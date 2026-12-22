@@ -29,7 +29,9 @@ func TestArchitectureReview(t *testing.T) {
 	must(err)
 	open := func() *Store { s, err := Open(p); must(err); t.Cleanup(func() { s.Close() }); return s }
 	s := open()
-	e, err := s.Begin(manager, Production{AssignmentRevision: "brief", VerificationRef: "comparison", AuthorizationRef: "normal"})
+	brief, err := p.Retain("project assignment")
+	must(err)
+	e, err := s.Begin(manager, Production{AssignmentRevision: brief, VerificationRef: "comparison", AuthorizationRef: "normal"})
 	must(err)
 	pin := func(text string) string { t.Helper(); ref, err := p.Retain(text); must(err); return ref }
 	v1ref, v2ref := pin("v1"), pin("v2")

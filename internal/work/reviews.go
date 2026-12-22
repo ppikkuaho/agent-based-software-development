@@ -103,9 +103,10 @@ func checkReviewJob(tx *sql.Tx, job ReviewJob) error {
 
 type ReviewInput struct {
 	ReviewJob
-	Criteria, Design, Trace string
-	Tickets                 []string
-	Architecture            string `json:",omitempty"`
+	AssignmentRevision, Assignment, DesignBasis string
+	Criteria, Design, Trace                     string
+	Tickets                                     []string
+	Architecture                                string `json:",omitempty"`
 }
 
 // Like a proposal call, the runner receives the verified input and the
@@ -147,24 +148,43 @@ func (s *Store) PrepareReview(job ReviewJob) (ReviewCall, error) {
 	if err = json.Unmarshal([]byte(raw), &d); err != nil {
 		return ReviewCall{}, err
 	}
+	// Follow the accepted output back to the release the designer saw.
+	// A later offer or hold must not substitute today's assignment or design.
 	in := ReviewInput{ReviewJob: job, Criteria: v.Acceptance.Criteria, Design: d.Design, Trace: d.Trace}
+	var architecture, basis string
+	err = s.db.QueryRow(`SELECT e.assignment,r.revision,a.basis FROM design_reviews r
+ JOIN design_assignments a USING(revision,assignment)
+ JOIN architecture_offers o USING(revision) JOIN production_entry e ON e.architecture=o.job
+ WHERE r.ref=? AND r.decision='release'`, d.Review).Scan(&in.AssignmentRevision, &architecture, &basis)
+	if err != nil {
+		return ReviewCall{}, err
+	}
 	for _, ticket := range v.Tickets {
-		in.Tickets = append(in.Tickets, ticket.Order.Ticket)
-		if job.Kind == CodeReview && in.Architecture == "" {
-			stage, _, err := stageObligations(ticket.Order, job.StageRef)
-			if err != nil {
-				return ReviewCall{}, err
-			}
-			manifest, err := s.project.Revision(stage.Architecture)
-			if err != nil {
-				return ReviewCall{}, err
-			}
-			var draft ArchitectureDraft
-			if err = json.Unmarshal([]byte(manifest), &draft); err != nil {
-				return ReviewCall{}, err
-			}
-			in.Architecture = draft.Architecture
+		stage, _, err := stageObligations(ticket.Order, job.StageRef)
+		if err != nil {
+			return ReviewCall{}, err
 		}
+		if stage.Architecture != architecture {
+			return ReviewCall{}, ErrChanged
+		}
+		in.Tickets = append(in.Tickets, ticket.Order.Ticket)
+	}
+	if in.Assignment, err = s.project.Revision(in.AssignmentRevision); err != nil {
+		return ReviewCall{}, fmt.Errorf("review project assignment: %w", err)
+	}
+	if in.DesignBasis, err = s.project.Revision(basis); err != nil {
+		return ReviewCall{}, fmt.Errorf("review design assignment: %w", err)
+	}
+	if job.Kind == CodeReview {
+		manifest, err := s.project.Revision(architecture)
+		if err != nil {
+			return ReviewCall{}, err
+		}
+		var draft ArchitectureDraft
+		if err = json.Unmarshal([]byte(manifest), &draft); err != nil {
+			return ReviewCall{}, err
+		}
+		in.Architecture = draft.Architecture
 	}
 	return ReviewCall{in}, nil
 }

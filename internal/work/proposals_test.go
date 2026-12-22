@@ -25,7 +25,9 @@ func TestProposalPairUsesOneArchitectureJob(t *testing.T) {
 	s, err := work.Open(p)
 	must(err)
 	defer s.Close()
-	entry, err := s.Begin(manager, work.Production{AssignmentRevision: "brief", VerificationRef: "comparison", AuthorizationRef: "normal"})
+	brief, err := p.Retain("project assignment")
+	must(err)
+	entry, err := s.Begin(manager, work.Production{AssignmentRevision: brief, VerificationRef: "comparison", AuthorizationRef: "normal"})
 	must(err)
 	parent := entry.ArchitectureJob
 	r, err := s.ReserveInitial(entry, parent, t.TempDir())

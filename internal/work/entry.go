@@ -61,6 +61,9 @@ func (s *Store) Begin(manager project.Session, p Production) (Entry, error) {
 	if strings.TrimSpace(p.AssignmentRevision) == "" || strings.TrimSpace(p.VerificationRef) == "" {
 		return Entry{}, errors.New("reviewed assignment revision and verification reference required")
 	}
+	// Do not let a label stand in for the reviewed assignment. Read outside
+	// the transaction, but honor a prior receipt even if the material was lost.
+	_, assignmentErr := s.project.Revision(p.AssignmentRevision)
 	var result Entry
 	err := s.change(func(tx *sql.Tx) error {
 		old, err := entry(tx, manager)
@@ -85,6 +88,9 @@ func (s *Store) Begin(manager project.Session, p Production) (Entry, error) {
 		}
 		if strings.TrimSpace(decision) == strings.TrimSpace(p.AuthorizationRef) {
 			return ErrAuthority
+		}
+		if assignmentErr != nil {
+			return fmt.Errorf("production assignment: %w", assignmentErr)
 		}
 		var id [16]byte
 		if _, err = rand.Read(id[:]); err != nil {
