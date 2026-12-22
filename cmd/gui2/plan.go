@@ -15,7 +15,8 @@ const planUsage = `gui2 plan ACTION WORKSPACE [REVISION]
   record   from the attached planner, one JSON object on stdin:
            Job, Output, Release (as assigned), Previous (prior plan revision or empty),
            Sequence, Parallel, Verification, Alignment (checks against design and architecture),
-           Tickets (array of Ticket, Stage, Title, Description, Size and optional Requires: ticket IDs).
+           Tickets (array of Ticket, Stage, Title, Description, Size, optional Also: other covered stages,
+           and optional Requires: implementation ticket IDs).
            A plan is not an executable order or approval.
   show     list assignments, current plan receipts and any release impact
   read     retrieve the retained plan at a revision`

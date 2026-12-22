@@ -109,4 +109,18 @@ func TestRecordedPlanIsNotAnOrder(t *testing.T) {
 	order.Requires = nil
 	must(s.Prepare(p.Manager, order))
 
+	// Only the prepared order still points at view. The reverse edge has
+	// to survive plan revision, but an independent forward reference is fine.
+	isolated := order
+	isolated.Ticket = "future-client"
+	isolated.Requires = []string{"not-yet-prepared"}
+	must(s.Prepare(p.Manager, isolated))
+	inv, err = work.Inspect(p)
+	must(err)
+	next.Previous = inv.PlannerAssignments[0].Plan.Revision
+	next.Tickets = next.Tickets[:1]
+	if _, err = s.RecordPlan(planner, next); err == nil {
+		t.Fatal("orphaned prepared dependency")
+	}
+
 }

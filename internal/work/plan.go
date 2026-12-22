@@ -13,7 +13,10 @@ import (
 // the suggested sequence. The designer's stage prerequisites remain separate.
 type PlannedTicket struct {
 	Ticket, Stage, Title, Description, Size string
-	Requires                                []string `json:",omitempty"`
+	// Also covers the other named stages of this design with the same
+	// implementation. Each stage retains its own acceptance criteria.
+	Also     []string `json:",omitempty"`
+	Requires []string `json:",omitempty"`
 }
 
 type ImplementationPlan struct {
@@ -63,11 +66,15 @@ func (p ImplementationPlan) validate(design FunctionalDesign) error {
 		if !completeRefs(t.Ticket, t.Stage, t.Title, t.Description, t.Size) || seen[t.Ticket] {
 			return errors.New("distinct, complete planned tickets required")
 		}
-		if _, ok := covered[t.Stage]; !ok {
-			return fmt.Errorf("stage outside design: %s", t.Stage)
-		}
 		seen[t.Ticket] = true
-		covered[t.Stage] = true
+		stages := map[string]bool{}
+		for _, stage := range append([]string{t.Stage}, t.Also...) {
+			if _, ok := covered[stage]; !ok || stages[stage] {
+				return fmt.Errorf("unknown or repeated stage: %s", stage)
+			}
+			stages[stage] = true
+			covered[stage] = true
+		}
 		for _, dep := range t.Requires {
 			if !completeRefs(dep) || dep == t.Ticket {
 				return fmt.Errorf("invalid ticket prerequisite for %s", t.Ticket)
@@ -171,6 +178,18 @@ func (s *Store) RecordPlan(actor project.Session, p ImplementationPlan) (PlanRec
 // Check the resulting graph, including edges from another job into this
 // revision. A valid prerequisite need not be detailed or completed yet.
 func planDependencies(tx *sql.Tx) error {
+	// Prepared orders may refer forward to work not yet entered. Once
+	// an ID belongs to a plan, however, only a plan may supply it.
+	var missing string
+	err := tx.QueryRow(`SELECT dep.value FROM tickets t, json_each(t.details,'$.Requires') dep
+ WHERE EXISTS(SELECT 1 FROM plan_tickets WHERE ticket=dep.value)
+ AND NOT EXISTS(SELECT 1 FROM plan_tickets JOIN current_plans USING(revision) WHERE ticket=dep.value)`).Scan(&missing)
+	if err == nil {
+		return fmt.Errorf("prepared order requires removed planned ticket: %s", missing)
+	}
+	if !errors.Is(err, sql.ErrNoRows) {
+		return err
+	}
 	rows, err := tx.Query(`SELECT ticket,requires,1 FROM plan_tickets JOIN current_plans USING(revision)
  UNION ALL SELECT ticket,coalesce(json_extract(details,'$.Requires'),'[]'),0 FROM tickets WHERE EXISTS(SELECT 1 FROM plans)`)
 	if err != nil {
