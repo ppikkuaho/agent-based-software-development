@@ -23,6 +23,7 @@ type Outstanding struct {
 }
 
 type Inventory struct {
+	Proposals          []ProposalPair    `json:",omitempty"`
 	Architecture       *ArchitectureView `json:",omitempty"`
 	Launches           []Launch          `json:",omitempty"`
 	Entry              *Entry            `json:",omitempty"` // Separate from prepared-delivery authority below.
@@ -55,22 +56,24 @@ func Inspect(p project.Project) (Inventory, error) {
 		return inv, err
 	}
 	defer tx.Rollback()
-	var hasEntry, hasControl bool
-	if err = tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='production_entry'), EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='project_control')`).Scan(&hasEntry, &hasControl); err != nil {
+	tables, err := existingTables(tx)
+	if err != nil {
 		return inv, err
 	}
-	if hasEntry {
+	if tables["production_entry"] {
 		inv.Entry, err = entry(tx, p.Manager)
 		if err != nil {
 			return inv, err
 		}
 	}
 	if inv.Entry != nil {
-		var hasLaunches, hasArchitecture bool
-		if err = tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='initial_launches'), EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='architecture_offers')`).Scan(&hasLaunches, &hasArchitecture); err != nil {
-			return inv, err
+		if tables["interface_comparisons"] {
+			inv.Proposals, err = proposalPairs(tx)
+			if err != nil {
+				return inv, err
+			}
 		}
-		if hasArchitecture {
+		if tables["architecture_offers"] {
 			revision, err := currentArchitecture(tx)
 			if err != nil {
 				return inv, err
@@ -83,14 +86,14 @@ func Inspect(p project.Project) (Inventory, error) {
 				inv.Architecture = &v
 			}
 		}
-		if hasLaunches {
+		if tables["initial_launches"] {
 			inv.Launches, err = launches(tx)
 			if err != nil {
 				return inv, err
 			}
 		}
 	}
-	if hasControl {
+	if tables["project_control"] {
 		err = tx.QueryRow(`SELECT project_control.paused,slots FROM project_control LEFT JOIN authority USING(singleton)`).Scan(&inv.Paused, &inv.Slots)
 	} else {
 		err = tx.QueryRow(`SELECT paused,slots FROM authority`).Scan(&inv.Paused, &inv.Slots)
@@ -104,10 +107,6 @@ func Inspect(p project.Project) (Inventory, error) {
 	inv.Authorized = inv.Slots != nil
 	// Inspection may precede the first writable open after an upgrade. Do
 	// not migrate an old database just to find its outstanding submission.
-	var hasLandings, hasQuestions bool
-	if err = tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='landings'), EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='questions')`).Scan(&hasLandings, &hasQuestions); err != nil {
-		return inv, err
-	}
 	rows, err := tx.Query(`SELECT a.ticket,a.attempt,a.started,t.root,t.base,t.home,t.session
 	FROM attempts a JOIN tickets USING(ticket) LEFT JOIN targets t USING(ticket,attempt)
 	WHERE completed IS NULL AND a.attempt=(SELECT MAX(attempt) FROM attempts WHERE ticket=a.ticket) ORDER BY a.ticket`)
@@ -128,14 +127,14 @@ func Inspect(p project.Project) (Inventory, error) {
 		if err != nil {
 			return inv, err
 		}
-		if item.Receipt != nil && hasLandings {
+		if item.Receipt != nil && tables["landings"] {
 			l, e := landing(tx, item.Attempt)
 			if e != nil && !errors.Is(e, sql.ErrNoRows) {
 				return inv, e
 			}
 			item.Stream, item.Observation = l.Stream, l.Observation
 		}
-		if hasQuestions {
+		if tables["questions"] {
 			pending, e := waiting(tx, item.Attempt)
 			if e != nil {
 				return inv, e
@@ -162,4 +161,21 @@ func Inspect(p project.Project) (Inventory, error) {
 		inv.Attempts = append(inv.Attempts, item)
 	}
 	return inv, rows.Err()
+}
+
+func existingTables(tx *sql.Tx) (map[string]bool, error) {
+	rows, err := tx.Query(`SELECT name FROM sqlite_master WHERE type='table'`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	tables := make(map[string]bool)
+	for rows.Next() {
+		var name string
+		if err = rows.Scan(&name); err != nil {
+			return nil, err
+		}
+		tables[name] = true
+	}
+	return tables, rows.Err()
 }

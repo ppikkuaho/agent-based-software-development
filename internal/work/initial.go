@@ -9,7 +9,7 @@ import (
 	"gui2/internal/project"
 )
 
-var ErrReserved = errors.New("initial job already reserved; inspect original launch")
+var ErrReserved = errors.New("initial launch already reserved; inspect original launch")
 
 // The entry remains the source of pending jobs. Each execution has its own
 // evidence directory. Only a definite failure to start permits a new one.
@@ -35,10 +35,7 @@ CREATE UNIQUE INDEX IF NOT EXISTS one_initial_launch ON initial_launches(job) WH
 type Reservation struct{ job, evidence string }
 
 func (s *Store) ReserveInitial(candidate Entry, job, evidence string) (Reservation, error) {
-	if !filepath.IsAbs(evidence) {
-		return Reservation{}, ErrAttempt
-	}
-	err := s.change(func(tx *sql.Tx) error {
+	return s.reserveLaunch(job, evidence, func(tx *sql.Tx) error {
 		e, err := entry(tx, s.project.Manager)
 		if err != nil {
 			return err
@@ -49,8 +46,22 @@ func (s *Store) ReserveInitial(candidate Entry, job, evidence string) (Reservati
 		if *e != candidate || (job != e.CoordinatorJob && job != e.ArchitectureJob) {
 			return ErrAttempt
 		}
+		return nil
+	})
+}
+
+// The first process for each role or delegation uses the same durable
+// reservation. Check the source of the assignment in the same transaction.
+func (s *Store) reserveLaunch(job, evidence string, eligible func(*sql.Tx) error) (Reservation, error) {
+	if !filepath.IsAbs(evidence) {
+		return Reservation{}, ErrAttempt
+	}
+	err := s.change(func(tx *sql.Tx) error {
+		if err := eligible(tx); err != nil {
+			return err
+		}
 		var paused bool
-		if err = tx.QueryRow(`SELECT paused FROM project_control`).Scan(&paused); err != nil {
+		if err := tx.QueryRow(`SELECT paused FROM project_control`).Scan(&paused); err != nil {
 			return err
 		}
 		if paused {
