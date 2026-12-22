@@ -19,6 +19,7 @@ import (
 
 const usage = `dev check | dev result RUN | dev submit REVISION RUN (full commit ID, not HEAD)
 dev ask KEY order|operations|intent    read a question from stdin (does not block)
+dev replies                            read answers to nonblocking questions
 dev wait KEY                           retain this assignment for an answer
 Submit reads a JSON report on stdin: Changes, Verification, Tests (including prior rationale), Refactoring, Limits, OpenIssues.`
 
@@ -81,6 +82,20 @@ func run(args []string) error {
 			return err
 		}
 		return out.Encode(work.QuestionRef{Attempt: a, Key: args[1]})
+	case args[0] == "replies" && len(args) == 1:
+		replies, err := store.Replies(t)
+		if err != nil {
+			return err
+		}
+		messages := make([]json.RawMessage, 0, len(replies))
+		for _, q := range replies {
+			msg, err := sessions.Reply(*q.Relay, session, q.QuestionRef, q.Answer)
+			if err != nil {
+				return err
+			}
+			messages = append(messages, json.RawMessage(msg))
+		}
+		return out.Encode(messages)
 	case args[0] == "wait" && len(args) == 2:
 		if err = store.Wait(t, args[1]); err != nil {
 			return err

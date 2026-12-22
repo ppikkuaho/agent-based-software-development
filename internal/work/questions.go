@@ -177,6 +177,34 @@ func waiting(q queryer, a Attempt) (*Question, error) {
 	return &question, nil
 }
 
+// Replies reads answers for a working implementer. This is not a wake,
+// an issue reservation or confirmation that the caller saw the response.
+func (s *Store) Replies(t Target) ([]Question, error) {
+	tx, err := s.db.Begin()
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback()
+	if err = currentWorker(tx, t); err != nil {
+		return nil, err
+	}
+	rows, err := tx.Query(`SELECT key,answer,relay_home,relay_id FROM questions
+ WHERE ticket=? AND attempt=? AND answer IS NOT NULL AND waited IS NULL ORDER BY answered,key`, t.Ticket, t.Number)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var replies []Question
+	for rows.Next() {
+		q := Question{QuestionRef: QuestionRef{Attempt: t.Attempt}, Relay: &project.Session{}}
+		if err = rows.Scan(&q.Key, &q.Answer, &q.Relay.Home, &q.Relay.ID); err != nil {
+			return nil, err
+		}
+		replies = append(replies, q)
+	}
+	return replies, rows.Err()
+}
+
 func (s *Store) Waiting(a Attempt) (*Question, error) { return waiting(s.db, a) }
 
 // Reserve before transport. A crash or uncertain send after this point

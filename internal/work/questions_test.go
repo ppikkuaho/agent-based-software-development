@@ -41,7 +41,21 @@ func TestReplyBelongsToOneWaitingAssignment(t *testing.T) {
 		t.Fatalf("unverified answer: %v", err)
 	}
 	must(s.Answer(manager, ref, "reply before wait"))
+	other := worker
+	other.Session.ID = "unrelated"
+	if _, err = s.Replies(other); !errors.Is(err, work.ErrAttempt) {
+		t.Fatal("reply disclosed to another session", err)
+	}
+	replies, err := s.Replies(worker)
+	must(err)
+	if len(replies) != 1 || replies[0].QuestionRef != ref || replies[0].Answer != "reply before wait" || *replies[0].Relay != manager {
+		t.Fatal(replies)
+	}
+	must(s.MayRun(a.Attempt))
 	must(s.Wait(worker, ref.Key))
+	if replies, err = s.Replies(worker); err != nil || len(replies) != 0 {
+		t.Fatal("wait response also exposed as nonblocking", err)
+	}
 	must(s.Pause(manager, true))
 	if _, err = s.TakeReply(worker); !errors.Is(err, work.ErrPaused) {
 		t.Fatalf("paused wake: %v", err)
@@ -53,8 +67,6 @@ func TestReplyBelongsToOneWaitingAssignment(t *testing.T) {
 	if _, err = s.Record(work.Submission{Attempt: a.Attempt}, "change"); !errors.Is(err, work.ErrWaiting) {
 		t.Fatalf("submitted while waiting: %v", err)
 	}
-	other := worker
-	other.Session.ID = "other"
 	if _, err = s.TakeReply(other); !errors.Is(err, work.ErrAttempt) {
 		t.Fatalf("other worker took answer: %v", err)
 	}
@@ -80,6 +92,9 @@ func TestReplyBelongsToOneWaitingAssignment(t *testing.T) {
 	_, err = s.Record(work.Submission{Attempt: a.Attempt, Revision: "commit", Run: "result"}, "change")
 	must(err)
 	ref.Key = "later"
+	if _, err = s.Replies(worker); !errors.Is(err, work.ErrAttempt) {
+		t.Fatal("past assignment", err)
+	}
 	if err = s.Answer(manager, ref, "late"); !errors.Is(err, work.ErrAttempt) {
 		t.Fatalf("answered superseded assignment: %v", err)
 	}
