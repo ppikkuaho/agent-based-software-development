@@ -5,13 +5,18 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 
+	"gui2/internal/execution"
 	"gui2/internal/project"
 	"gui2/internal/sessions"
 	"gui2/internal/work"
 )
 
 const architectureUsage = `gui2 architecture ACTION WORKSPACE [REVISION]
+  delegate  attached architect: Job, Key, Brief, Inputs, Effort on stdin. Two independent proposals
+            on the same assignment. Append --detach after WORKSPACE to return after handoff.
+  results   append the comparison Key after WORKSPACE for both calls, replies and output paths.
   offer   from the attached architect; one JSON object on stdin:
           Job, Previous (prior output revision or empty), Architecture, Trace, Rationale,
           Assignments (array of ID and Basis, the complete assignment including applicable interfaces).
@@ -36,8 +41,13 @@ func architecture(args []string) error {
 		return err
 	}
 	enc := json.NewEncoder(os.Stdout)
+	if args[0] == "delegate" {
+		return delegate(p, args[2:])
+	}
 	if len(args) == 3 {
 		switch args[0] {
+		case "results":
+			return showProposals(p, args[2])
 		case "read":
 			return printRevision(p, args[2])
 		case "show":
@@ -93,4 +103,56 @@ func architecture(args []string) error {
 		return err
 	}
 	return enc.Encode(r)
+}
+
+func delegate(p project.Project, mode []string) error {
+	actor, err := sessions.Worker()
+	if err != nil {
+		return err
+	}
+	if len(mode) != 0 {
+		switch mode[0] {
+		case "--detach":
+			return dispatch(p, "architecture", "delegate")
+		case "--dispatch-child":
+		default:
+			return errors.New(architectureUsage)
+		}
+	}
+	var req struct {
+		Job, Key, Effort string
+		work.ProposalInputs
+	}
+	if err = input(&req); err != nil {
+		return err
+	}
+	bin, err := os.Executable()
+	if err != nil {
+		return err
+	}
+	s, err := work.Open(p)
+	if err != nil {
+		return err
+	}
+	defer s.Close()
+	pair, err := s.PrepareProposals(actor, req.Job, req.Key, req.ProposalInputs)
+	if err != nil {
+		return err
+	}
+	if len(mode) != 0 {
+		if err = acknowledgeDispatch(); err != nil {
+			return err
+		}
+	}
+	r := execution.Runner{Project: p, Home: actor.Home, Bin: filepath.Dir(bin)}
+	err = r.Delegate(actor, pair, req.Effort)
+	return errors.Join(err, showProposals(p, req.Key))
+}
+
+func showProposals(p project.Project, key string) error {
+	calls, err := execution.ProposalResults(p, key)
+	if err != nil {
+		return err
+	}
+	return json.NewEncoder(os.Stdout).Encode(calls)
 }

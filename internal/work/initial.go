@@ -160,8 +160,21 @@ func (s *Store) AttachInitial(r Reservation, ref project.Session) error {
 	})
 }
 
+const launchQuery = `SELECT job,evidence,reserved,coalesce(not_started,''),home,session,coalesce(attached,'') FROM initial_launches`
+
+func scanLaunch(row interface{ Scan(...any) error }, l *Launch) error {
+	var home, id sql.NullString
+	if err := row.Scan(&l.Job, &l.Evidence, &l.Reserved, &l.NotStarted, &home, &id, &l.Attached); err != nil {
+		return err
+	}
+	if id.Valid {
+		l.Session = &project.Session{Home: home.String, ID: id.String}
+	}
+	return nil
+}
+
 func launches(tx *sql.Tx) ([]Launch, error) {
-	rows, err := tx.Query(`SELECT job,evidence,reserved,coalesce(not_started,''),home,session,coalesce(attached,'') FROM initial_launches ORDER BY rowid`)
+	rows, err := tx.Query(launchQuery + ` ORDER BY rowid`)
 	if err != nil {
 		return nil, err
 	}
@@ -169,12 +182,8 @@ func launches(tx *sql.Tx) ([]Launch, error) {
 	var result []Launch
 	for rows.Next() {
 		var l Launch
-		var home, id sql.NullString
-		if err = rows.Scan(&l.Job, &l.Evidence, &l.Reserved, &l.NotStarted, &home, &id, &l.Attached); err != nil {
+		if err = scanLaunch(rows, &l); err != nil {
 			return nil, err
-		}
-		if id.Valid {
-			l.Session = &project.Session{Home: home.String, ID: id.String}
 		}
 		result = append(result, l)
 	}

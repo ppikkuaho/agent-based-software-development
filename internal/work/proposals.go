@@ -134,3 +134,38 @@ func proposalPairs(tx *sql.Tx) ([]ProposalPair, error) {
 	}
 	return pairs, rows.Err()
 }
+
+// ProposalLaunches returns the latest reservation of each call, including
+// definite non-starts. An unclaimed call has only its job identity.
+func ProposalLaunches(p project.Project, key string) ([2]Launch, error) {
+	var calls [2]Launch
+	dir, err := p.ExistingOperations()
+	if err != nil {
+		return calls, err
+	}
+	s, err := openStore(p, dir, false)
+	if err != nil {
+		return calls, err
+	}
+	defer s.Close()
+	tx, err := s.db.Begin()
+	if err != nil {
+		return calls, err
+	}
+	defer tx.Rollback()
+	err = tx.QueryRow(`SELECT first_call,second_call FROM interface_comparisons c JOIN production_entry e ON c.parent=e.architecture WHERE c.name=?`, key).Scan(&calls[0].Job, &calls[1].Job)
+	if errors.Is(err, sql.ErrNoRows) {
+		return calls, errors.New("unknown interface comparison")
+	}
+	if err != nil {
+		return calls, err
+	}
+	for i := range calls {
+		l := &calls[i]
+		err = scanLaunch(tx.QueryRow(launchQuery+` WHERE job=? ORDER BY rowid DESC LIMIT 1`, l.Job), l)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return calls, err
+		}
+	}
+	return calls, nil
+}
