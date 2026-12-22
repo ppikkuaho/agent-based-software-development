@@ -139,7 +139,7 @@ func sharedImpact(tx *sql.Tx, assignments []PlannerAssignment) error {
 	for i := range assignments {
 		byJob[assignments[i].Job] = &assignments[i]
 	}
-	rows, err := tx.Query(`SELECT borrower.job,owner.job,linked.basis=cur.basis FROM shared_coverage s
+	rows, err := tx.Query(inspectPlans + `SELECT borrower.job,owner.job,linked.basis=cur.basis FROM shared_coverage s
  JOIN effective_plans borrower ON borrower.revision=s.revision
  JOIN ticket_versions linked ON linked.revision=s.owner_plan AND linked.ticket=s.ticket
  JOIN ticket_versions cur ON cur.ticket=s.ticket

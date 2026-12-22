@@ -107,7 +107,7 @@ func (s *Store) assignPlanning(tx *sql.Tx, request PlanningRequest, start Design
 
 // Inspect from the assignment side too: a return can move the original
 // output into history. Its started work must still be visible for review.
-func plannerAssignments(tx *sql.Tx, current ArchitectureView, plans, recalls, effective bool) ([]PlannerAssignment, error) {
+func plannerAssignments(tx *sql.Tx, current ArchitectureView, plans, recalls bool) ([]PlannerAssignment, error) {
 	rows, err := tx.Query(`SELECT p.job,r.output,p.release,p.evidence,p.started,r.source,d.assignment
  FROM planner_assignments p JOIN planning_reviews r ON r.ref=p.release
  JOIN design_reviews d ON d.ref=r.source ORDER BY p.rowid`)
@@ -134,14 +134,10 @@ func plannerAssignments(tx *sql.Tx, current ArchitectureView, plans, recalls, ef
 		}
 		if plans {
 			var r PlanReceipt
-			err = tx.QueryRow(`SELECT job,revision,previous,recorded FROM current_plans WHERE job=?`, a.Job).Scan(&r.Job, &r.Revision, &r.Previous, &r.Recorded)
+			err = tx.QueryRow(inspectPlans+`SELECT job,revision,previous,recorded,NOT EXISTS(SELECT 1 FROM effective_plans e WHERE e.revision=p.revision) FROM current_plans p WHERE job=?`, a.Job).Scan(&r.Job, &r.Revision, &r.Previous, &r.Recorded, &a.Superseded)
 			if err == nil {
 				a.Plan = &r
-				if effective {
-					if err = tx.QueryRow(`SELECT NOT EXISTS(SELECT 1 FROM effective_plans WHERE revision=?)`, r.Revision).Scan(&a.Superseded); err != nil {
-						return nil, err
-					}
-				}
+
 			} else if !errors.Is(err, sql.ErrNoRows) {
 				return nil, err
 			}

@@ -45,11 +45,15 @@ CREATE VIEW IF NOT EXISTS current_plans AS SELECT p.* FROM plans p
 -- current_plans keeps the final revision of each job for recovery. A design
 -- correction creates a different job under the same design release. Only
 -- retire the older graph once a later assignment has recorded its plan.
-CREATE VIEW IF NOT EXISTS effective_plans AS
+CREATE VIEW IF NOT EXISTS effective_plans AS ` + effectivePlans + `;`
+
+// Read-only inspection must also work before a writable schema upgrade.
+const effectivePlans = `
  SELECT p.*,r.source FROM current_plans p JOIN planner_assignments a USING(job)
  JOIN planning_reviews r ON a.release=r.ref
  WHERE NOT EXISTS (SELECT 1 FROM planner_assignments n JOIN planning_reviews nr ON nr.ref=n.release
- JOIN current_plans np ON np.job=n.job WHERE nr.source=r.source AND n.rowid>a.rowid);`
+ JOIN current_plans np ON np.job=n.job WHERE nr.source=r.source AND n.rowid>a.rowid)`
+const inspectPlans = `WITH effective_plans AS (` + effectivePlans + `) `
 
 func plannerFor(q queryer, actor project.Session, request PlanningRequest) error {
 	var ok bool
