@@ -46,9 +46,15 @@ func acceptance(tx *sql.Tx, ref StageRef) (*Acceptance, error) {
 	return &a, nil
 }
 
+type StageVersion struct {
+	StageRef
+	IntegratedVersion string
+}
+
 type Coverage struct {
-	Version      string
-	Publications map[string]string
+	Prerequisites []StageVersion
+	Version       string
+	Publications  map[string]string
 }
 
 // AcceptPrepared records the manager's relay against the exact publications

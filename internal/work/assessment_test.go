@@ -44,10 +44,8 @@ func TestCoordinatorChecksAllPlannedWork(t *testing.T) {
 	d := work.TicketDetail{Ticket: "E", Plans: []string{other.Revision}, Goal: "preserve user edits", Boundaries: "editor only", Sources: "reader", Verification: "check conflict", RequiresStages: []work.StageRef{ref}}
 	dependent, err := s.Detail(planner, d)
 	must(err)
-	deliver := func(id string) {
+	deliver := func(id string, r work.DetailReceipt) {
 		t.Helper()
-		r, err := s.Detail(planner, work.TicketDetail{Ticket: id, Plans: []string{owner.Revision}, Goal: "show note", Boundaries: "reader", Sources: "notes", Verification: "show original"})
-		must(err)
 		a, err := s.Take(id, r.Revision)
 		must(err)
 		must(s.Attach(work.Target{Attempt: a.Attempt, Root: t.TempDir(), Base: "main", Session: project.Session{Home: p.Manager.Home, ID: "worker-" + id}}))
@@ -58,7 +56,12 @@ func TestCoordinatorChecksAllPlannedWork(t *testing.T) {
 		must(s.Observe(a.Attempt, work.Observation{Base: "base", QueueID: "queue-" + id, Combined: "published-" + id, Evidence: "check"}))
 		must(s.Complete(p.Manager, a.Attempt, "read note"))
 	}
-	deliver("T")
+	deliverReader := func(id string) {
+		r, err := s.Detail(planner, work.TicketDetail{Ticket: id, Plans: []string{owner.Revision}, Goal: "show note", Boundaries: "reader", Sources: "notes", Verification: "show original"})
+		must(err)
+		deliver(id, r)
+	}
+	deliverReader("T")
 	assessment := work.StageAssessment{StageRef: ref, IntegratedVersion: "tip", Evidence: "checked CRLF and LF"}
 	covered := work.Coverage{Version: "tip", Publications: map[string]string{"T": "published-T"}}
 	before, err := work.Stage(p, ref.Stage, ref.Revision)
@@ -69,7 +72,7 @@ func TestCoordinatorChecksAllPlannedWork(t *testing.T) {
 	if _, err = s.Assess(actor, assessment, covered); err == nil {
 		t.Fatal("undetailed planned work disappeared")
 	}
-	deliver("I")
+	deliverReader("I")
 	if _, err = s.Assess(actor, assessment, covered); err == nil {
 		t.Fatal("missing publication")
 	}
@@ -97,7 +100,20 @@ func TestCoordinatorChecksAllPlannedWork(t *testing.T) {
 	if len(after.Unassigned) != 0 || after.Acceptance == nil || *after.Acceptance != receipt || !slices.Equal(after.RequiredReviews, []string{"functional-qa", "code-review"}) {
 		t.Fatal(after)
 	}
-	_, err = s.Take("E", dependent.Revision)
+	deliver("E", dependent)
+	editAssessment := work.StageAssessment{StageRef: work.StageRef{Stage: "edit", Revision: edit.Output}, IntegratedVersion: "next", Evidence: "checked editing"}
+	editCoverage := work.Coverage{Version: "next", Publications: map[string]string{"E": "published-E"}}
+	if _, err = s.Assess(actor, editAssessment, editCoverage); err == nil {
+		t.Fatal("accepted without verifying the prerequisite version")
+	}
+
+	view, err := work.Stage(p, "edit", edit.Output)
+	must(err)
+	if len(view.Prerequisites) != 1 || view.Prerequisites[0].IntegratedVersion != "tip" {
+		t.Fatal(view.Prerequisites)
+	}
+	editCoverage.Prerequisites = view.Prerequisites
+	_, err = s.Assess(actor, editAssessment, editCoverage)
 	must(err)
 	reader.Previous = owner.Revision
 	reader.Tickets = append(reader.Tickets, work.PlannedTicket{Ticket: "N", Stage: "read", Title: "New scope", Description: "more", Size: "small"})

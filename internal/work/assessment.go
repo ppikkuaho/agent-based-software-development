@@ -59,8 +59,7 @@ func (s *Store) Assess(actor project.Session, a StageAssessment, covered Coverag
 		if err := coordinator(tx, actor); err != nil {
 			return err
 		}
-		var review string
-		err := tx.QueryRow(`SELECT r.review FROM normal_coverage c JOIN releases r ON r.stage=c.release_key AND r.revision=c.revision WHERE c.stage=? AND c.revision=?`, a.Stage, a.Revision).Scan(&review)
+		review, err := normalReview(tx, a.StageRef)
 		if errors.Is(err, sql.ErrNoRows) {
 			return ErrStale
 		}
@@ -88,14 +87,10 @@ func (s *Store) Assess(actor project.Session, a StageAssessment, covered Coverag
 		if covered.Version != a.IntegratedVersion {
 			return errors.New("different assessment version")
 		}
-		release, err := latestPlanning(tx, a.Revision)
-		if err != nil {
+		if err = currentNormalReview(tx, a.Revision, review); err != nil {
 			return err
 		}
-		if release == nil || release.Ref != review || release.Decision != "release" {
-			return ErrStale
-		}
-		criteria, err := stageReady(tx, a.StageRef)
+		criteria, err := stageReady(tx, a.StageRef, covered.Prerequisites)
 		if err != nil {
 			return err
 		}
@@ -117,7 +112,7 @@ func (s *Store) Assess(actor project.Session, a StageAssessment, covered Coverag
 
 // Start from the complete planned set, not just the attempts that happened
 // to finish. Shared work remains one ticket with distinct stage judgments.
-func stageReady(tx *sql.Tx, ref StageRef) (string, error) {
+func stageReady(tx *sql.Tx, ref StageRef, verified []StageVersion) (string, error) {
 	rows, err := tx.Query(`SELECT w.ticket,t.details FROM plan_waits w JOIN effective_plans p ON p.revision=w.plan
  LEFT JOIN normal_coverage c ON c.stage=w.stage AND c.revision=w.output AND c.ticket=w.ticket
  LEFT JOIN tickets t ON t.ticket=c.ticket WHERE w.stage=? AND w.output=?`, ref.Stage, ref.Revision)
@@ -142,41 +137,21 @@ func stageReady(tx *sql.Tx, ref StageRef) (string, error) {
 		if err = json.Unmarshal([]byte(raw.String), &o); err != nil {
 			return "", err
 		}
-		if o.Planned == nil {
-			return "", ErrChanged
+		stage, deps, err := stageObligations(o, ref)
+		if err != nil {
+			return "", err
 		}
-		index := slices.IndexFunc(o.Planned.Coverage, func(c OrderStage) bool { return c.StageRef == ref })
-		if index < 0 {
-			return "", ErrChanged
-		}
-		stage := o.Planned.Coverage[index]
 		if criteria != "" && criteria != stage.Criteria {
 			return "", ErrChanged
 		}
 		criteria = stage.Criteria
-		// Internal prerequisites did not delay the shared implementation.
-		// They do still apply when assessing each capability separately.
-		for _, required := range stage.Requires {
-			var dep StageRef
-			for _, c := range o.Planned.Coverage {
-				if c.Stage == required {
-					dep = c.StageRef
-				}
-			}
-			for _, external := range o.RequiresStages {
-				if external.Stage == required {
-					dep = external
-				}
-			}
-			if dep.Stage == "" {
-				return "", ErrDependency
-			}
-			prior, err := acceptance(tx, StageRef{stageKey(dep), dep.Revision})
+		for _, dep := range deps {
+			prior, err := acceptedStage(tx, dep)
 			if err != nil {
 				return "", err
 			}
-			if prior == nil {
-				return "", fmt.Errorf("%w: stage %s not accepted", ErrDependency, required)
+			if !slices.Contains(verified, StageVersion{dep, prior.IntegratedVersion}) {
+				return "", fmt.Errorf("%w: stage %s version not verified", ErrDependency, dep.Stage)
 			}
 		}
 	}
@@ -187,4 +162,79 @@ func stageReady(tx *sql.Tx, ref StageRef) (string, error) {
 		return "", ErrStale
 	}
 	return criteria, nil
+}
+
+// A shared implementation can satisfy an internal prerequisite without a
+// second ticket. Its acceptance still has to be in the assessed history.
+func stageObligations(o Order, ref StageRef) (OrderStage, []StageRef, error) {
+	if o.Planned == nil {
+		return OrderStage{}, nil, ErrChanged
+	}
+	var stage OrderStage
+	bound := make(map[string]StageRef)
+	for _, c := range o.Planned.Coverage {
+		if c.StageRef == ref {
+			stage = c
+		}
+		bound[c.Stage] = c.StageRef
+	}
+	if stage.Stage == "" {
+		return stage, nil, ErrChanged
+	}
+	for _, c := range o.RequiresStages {
+		bound[c.Stage] = c
+	}
+	var deps []StageRef
+	for _, required := range stage.Requires {
+		dep, ok := bound[required]
+		if !ok {
+			return stage, nil, ErrDependency
+		}
+		deps = append(deps, dep)
+	}
+	return stage, deps, nil
+}
+
+func normalReview(tx *sql.Tx, ref StageRef) (string, error) {
+	var review string
+	err := tx.QueryRow(`SELECT r.review FROM normal_coverage c JOIN releases r ON r.stage=c.release_key AND r.revision=c.revision WHERE c.stage=? AND c.revision=?`, ref.Stage, ref.Revision).Scan(&review)
+	return review, err
+}
+
+func currentNormalReview(tx *sql.Tx, output, review string) error {
+	r, err := latestPlanning(tx, output)
+	if err != nil {
+		return err
+	}
+	if r == nil || r.Ref != review || r.Decision != "release" {
+		return ErrStale
+	}
+	source, err := planningSource(tx, *r)
+	if err != nil {
+		return err
+	}
+	return checkDesignRelease(tx, source)
+}
+
+// A fresh release of the same output does not renew an older acceptance.
+func acceptedStage(tx *sql.Tx, ref StageRef) (*Acceptance, error) {
+	key := stageKey(ref)
+	review, err := normalReview(tx, ref)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, ErrDependency
+	}
+	if err != nil {
+		return nil, err
+	}
+	if err = currentNormalReview(tx, ref.Revision, review); err != nil {
+		return nil, err
+	}
+	prior, err := acceptance(tx, StageRef{key, ref.Revision})
+	if err != nil {
+		return nil, err
+	}
+	if prior == nil {
+		return nil, fmt.Errorf("%w: stage %s not accepted", ErrDependency, ref.Stage)
+	}
+	return prior, nil
 }

@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"slices"
 
 	"gui2/internal/project"
 )
@@ -11,7 +12,8 @@ import (
 // StageEvidence keeps implementation, landing and ticket acceptance separate.
 // This query makes no judgment about the capability or its stage dependencies.
 type StageEvidence struct {
-	Unassigned      []string `json:",omitempty"`
+	Prerequisites   []StageVersion `json:",omitempty"`
+	Unassigned      []string       `json:",omitempty"`
 	Release         Release
 	Current         bool
 	Tickets         []TicketEvidence
@@ -99,27 +101,14 @@ func Stage(p project.Project, stage, revision string) (StageEvidence, error) {
 		if e = missing.Err(); e != nil {
 			return view, e
 		}
-		r, e := latestPlanning(tx, revision)
-		if e != nil {
-			return view, e
-		}
-		if r != nil && r.Decision == "release" && r.Ref == view.Release.Review {
-			source, err := planningSource(tx, *r)
-			if err == nil {
-				err = checkDesignRelease(tx, source)
-			}
-			if err != nil && !errors.Is(err, ErrStale) {
-				return view, err
-			}
-			view.Current = err == nil
-		}
+		err = currentNormalReview(tx, revision, view.Release.Review)
 	} else {
 		err = current(tx, stage, revision)
-		if err != nil && !errors.Is(err, ErrStale) {
-			return view, err
-		}
-		view.Current = err == nil
 	}
+	if err != nil && !errors.Is(err, ErrStale) {
+		return view, err
+	}
+	view.Current = err == nil
 	if tables["acceptances"] {
 		view.Acceptance, err = acceptance(tx, StageRef{key, revision})
 		if err != nil {
@@ -160,6 +149,24 @@ func Stage(p project.Project, stage, revision string) (StageEvidence, error) {
 			evidence := TicketEvidence{CompletionEvidence: completion.String}
 			if err = json.Unmarshal([]byte(details), &evidence.Order); err != nil {
 				return view, err
+			}
+			if normal {
+				_, deps, e := stageObligations(evidence.Order, StageRef{stage, revision})
+				if e != nil {
+					return view, e
+				}
+				for _, dep := range deps {
+					prior, e := acceptance(tx, StageRef{stageKey(dep), dep.Revision})
+					if e != nil {
+						return view, e
+					}
+					if prior != nil {
+						v := StageVersion{dep, prior.IntegratedVersion}
+						if !slices.Contains(view.Prerequisites, v) {
+							view.Prerequisites = append(view.Prerequisites, v)
+						}
+					}
+				}
 			}
 			group := &view.Tickets
 			if evidence.Order.PostAcceptance != nil {

@@ -98,15 +98,12 @@ func (s *Store) Take(ticket, revision string) (Assignment, error) {
 		}
 		for _, ref := range a.Order.RequiresStages {
 			if normal != nil {
-				var covered bool
-				if err = tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM normal_coverage WHERE stage=? AND revision=?)`, ref.Stage, ref.Revision).Scan(&covered); err != nil {
+				if _, err = acceptedStage(tx, ref); err != nil {
 					return err
 				}
-				if !covered {
-					return fmt.Errorf("%w: stage %s at %s has no delivery", ErrDependency, ref.Stage, ref.Revision)
-				}
-				ref.Stage = stageKey(ref)
-			} else if err = current(tx, ref.Stage, ref.Revision); err != nil {
+				continue
+			}
+			if err = current(tx, ref.Stage, ref.Revision); err != nil {
 				return err
 			}
 			accepted, e := acceptance(tx, ref)
