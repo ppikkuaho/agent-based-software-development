@@ -92,6 +92,11 @@ func finish(dir string, r Result, err error) (Result, error) {
 		r.Outcome = "unavailable"
 		r.Failures = append(r.Failures, err.Error())
 	}
+	// Do not publish a terminal result when only the collecting client
+	// exited. The request and original log must remain discoverable.
+	if errors.Is(err, errUncollected) {
+		return r, err
+	}
 	data, encodeErr := json.MarshalIndent(r, "", "  ")
 	if encodeErr != nil {
 		return r, encodeErr
@@ -186,6 +191,11 @@ func (c GoCheck) run(w Workspace, dir string, r *Result, key string) (err error)
 	defer func() {
 		if disposable {
 			err = errors.Join(err, os.RemoveAll(stage))
+		} else if key != "" && err != nil {
+			log, e := os.ReadFile(r.Log)
+			if e != nil || issuedJob.Match(log) {
+				err = errors.Join(err, errUncollected, e)
+			}
 		}
 	}()
 	var storage Storage

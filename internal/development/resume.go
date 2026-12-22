@@ -14,6 +14,8 @@ import (
 	"syscall"
 )
 
+var errUncollected = errors.New("pool collection interrupted; repeat dev check on the same revision to reconnect")
+
 // A check request is evidence in its own run, not a second job queue. The
 // pool owns execution. The local lock serializes recovery for this checkout
 // and revision only; it is not evidence that a remote command has stopped.
@@ -103,7 +105,7 @@ func (r *request) reconnect() error {
 	job := filepath.Join(dir, id)
 	if _, err = os.Stat(job); errors.Is(err, os.ErrNotExist) {
 		fetched := filepath.Join(r.Stage, "offload-jobs", id)
-		if _, err = os.Stat(fetched); err == nil {
+		if _, err = os.Stat(filepath.Join(fetched, "out", "check.exit")); err == nil {
 			job = fetched
 		} else if errors.Is(err, os.ErrNotExist) {
 			if err = r.follow(id, job); err != nil {
