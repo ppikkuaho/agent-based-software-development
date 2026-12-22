@@ -134,6 +134,26 @@ func (c GoCheck) Result(run string) (Result, error) {
 	return r, nil
 }
 
+// PublishedPass corroborates an already published result against the inputs
+// returned by the pool, not the SDK now installed. It cannot authorize reuse.
+func (c GoCheck) PublishedPass(r Result, tree string) error {
+	if r.Outcome != "pass" || r.Tree != tree || r.Inputs == "" {
+		return errors.New("no passing gate for the published tree")
+	}
+	job, _, ok := strings.Cut(r.Environment, "\n")
+	if !ok || !strings.HasPrefix(job, "dir-stage-") || filepath.Base(job) != job {
+		return errors.New("missing gate job identity")
+	}
+	manifest, err := os.ReadFile(filepath.Join(c.Runs, r.Run, job, "out", "inputs.sha256"))
+	if err != nil {
+		return err
+	}
+	if string(manifest) != r.Inputs {
+		return errors.New("gate inputs differ from the pool receipt")
+	}
+	return nil
+}
+
 // Passing requires the original run, the same source commit, the same check
 // definition and the same additional inputs. Landing still checks its own tip.
 func (c GoCheck) Passing(run, revision string) error {

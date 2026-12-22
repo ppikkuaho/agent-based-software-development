@@ -60,12 +60,12 @@ func (q Queue) verify(row queueResult) (work.Observation, error) {
 	if row.Kind != "code" || row.Tested == "" || !strings.HasPrefix(row.Item, "item-") || row.Item != filepath.Base(row.Item) {
 		return blank, ErrPending
 	}
-	parents, err := output(q.Authority, "git", "show", "-s", "--format=%H %P", row.Tested, "--")
+	parents, err := output(q.Authority, "git", "show", "-s", "--format=%H %P %T", row.Tested, "--")
 	if err != nil {
 		return blank, err
 	}
 	ids := strings.Fields(parents)
-	if len(ids) != 3 || ids[0] != row.Tested || ids[2] != row.Candidate {
+	if len(ids) != 4 || ids[0] != row.Tested || ids[2] != row.Candidate {
 		return blank, errors.New("queue merge does not match submission")
 	}
 	run, err := q.gateRun(row.Item)
@@ -85,7 +85,7 @@ func (q Queue) verify(row queueResult) (work.Observation, error) {
 		if row.Merge != row.Tested || len(row.Failures) != 0 {
 			return blank, errors.New("published tip differs from checked merge")
 		}
-		if err = q.Checks.Passing(run, row.Tested); err != nil {
+		if err = q.Checks.PublishedPass(check, ids[3]); err != nil {
 			return blank, err
 		}
 		if _, err = output(q.Authority, "git", "merge-base", "--is-ancestor", row.Merge, "refs/heads/main"); err != nil {
