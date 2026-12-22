@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/json"
 	"errors"
+	"flag"
 	"fmt"
 	"os"
 
@@ -18,9 +19,23 @@ func main() {
 }
 
 func run(args []string) error {
-	if len(args) != 2 {
-		return errors.New("usage: gui2 establish|open WORKSPACE")
+	const usage = `usage: gui2 establish [--] WORKSPACE   bind this Freehand conversation and prepare drafts
+       gui2 open [--] WORKSPACE        show the association and record paths without starting a session`
+	if len(args) == 0 || args[0] == "-h" || args[0] == "--help" {
+		fmt.Println(usage)
+		return nil
 	}
+	flags := flag.NewFlagSet(args[0], flag.ContinueOnError)
+	flags.Usage = func() { fmt.Fprintln(flags.Output(), usage) }
+	if err := flags.Parse(args[1:]); errors.Is(err, flag.ErrHelp) {
+		return nil
+	} else if err != nil {
+		return err
+	}
+	if flags.NArg() != 1 || flags.Arg(0) == "" || flags.Arg(0) == "-" {
+		return errors.New(usage)
+	}
+	workspace := flags.Arg(0)
 	var p project.Project
 	var err error
 	switch args[0] {
@@ -29,9 +44,9 @@ func run(args []string) error {
 		if e != nil {
 			return e
 		}
-		p, err = project.Establish(current, "", args[1])
+		p, err = project.Establish(current, "", workspace)
 	case "open":
-		p, err = project.Open(args[1])
+		p, err = project.Open(workspace)
 	default:
 		return errors.New("expected establish or open")
 	}
