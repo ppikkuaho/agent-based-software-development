@@ -40,7 +40,7 @@ func (h Headless) identify(e event) (project.Session, error) {
 		return project.Session{}, errors.New("unexpected Freehand session selection")
 	}
 	if h.Resume != nil && (h.Resume.ID != e.ID || h.Resume.Home != h.Home) {
-		return project.Session{}, errors.New("wrong original implementer session")
+		return project.Session{}, errors.New("wrong original Freehand session")
 	}
 	path := filepath.Join(h.Home, "sessions", e.ID)
 	actual, err := filepath.EvalSymlinks(e.Path)
@@ -85,14 +85,14 @@ func (h Headless) Start(task string, log io.Writer, authorize func() error, atta
 	if h.Resume != nil {
 		path := filepath.Join(h.Home, "sessions", h.Resume.ID)
 		if _, err := h.identify(event{Type: "session", Path: path, ID: h.Resume.ID, Resumed: true}); err != nil {
-			return Outcome{}, fmt.Errorf("cannot recall original implementer: %w", err)
+			return Outcome{}, fmt.Errorf("cannot recall original Freehand session: %w", err)
 		}
 		var history struct{ Items []json.RawMessage }
 		if err := readJSON(filepath.Join(path, "transcript.json"), &history); err != nil {
 			return Outcome{}, err
 		}
 		if len(history.Items) == 0 {
-			return Outcome{}, errors.New("empty implementer history")
+			return Outcome{}, errors.New("empty Freehand session history")
 		}
 		args = append(args, "--resume", h.Resume.ID)
 	}

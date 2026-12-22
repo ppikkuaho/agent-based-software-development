@@ -47,7 +47,7 @@ func (s *Store) IssueFix(actor project.Session, req FixRequest) (Order, error) {
 	if err := s.CheckCoordinator(actor); err != nil {
 		return Order{}, err
 	}
-	if !completeRefs(req.Decision, req.Ticket, req.Title, req.Goal, req.Size, req.Boundaries, req.Sources, req.Verification) {
+	if !completeRefs(req.Decision, req.Ticket, req.Title, req.Goal, req.Boundaries, req.Sources, req.Verification) {
 		return Order{}, errors.New("complete corrective order required")
 	}
 	raw, err := s.project.Revision(req.Decision)

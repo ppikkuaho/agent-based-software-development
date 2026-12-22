@@ -13,7 +13,7 @@ import (
 	"gui2/internal/work"
 )
 
-const architectureUsage = `gui2 architecture ACTION WORKSPACE [REVISION]
+const architectureUsage = `gui2 architecture ACTION WORKSPACE [REVISION | KEY | --detach]
   delegate  attached architect: Job, Key, Brief, Inputs, Effort on stdin. Two independent proposals
             on the same assignment. Append --detach after WORKSPACE to return after handoff.
   results   append the comparison Key after WORKSPACE for both calls, replies and output paths.

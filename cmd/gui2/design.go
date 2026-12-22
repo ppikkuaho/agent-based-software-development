@@ -17,11 +17,12 @@ const designUsage = `gui2 design ACTION WORKSPACE [OUTPUT]
           Stages (array of Stage, Criteria and optional Requires: prerequisite stage names).
           Returns a retained output and held planning job, not acceptance or a planner start.
   revise  original designer claims a returned output before correcting it; JSON Review (architecture release),
-          Output (returned design), Decision (manager return reference). Include this object as Return on the next offer.
+          Output (returned design), Decision (manager return reference). Include this object as Return on the next offer, even if the text is unchanged.
   history list prior returned outputs and their linked replacement references
   review  from the bound manager, one JSON object on stdin:
           Revision (functional output), Assignment (planning job), Previous (prior planning review or empty),
           Decision (release, hold, return), Reason, Evidence (comparison with the original requirements and sources).
+          A later decision can withdraw an unclaimed return; a claimed return needs a linked offer.
           This reviews a proposal to plan, not the resulting plan or stage acceptance.
   show    list planning handoffs and recorded reviews; NeedsImpactReview overrides an old release
   read    retrieve the exact retained JSON for an output reference`

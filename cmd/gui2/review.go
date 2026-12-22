@@ -21,14 +21,14 @@ const reviewUsage = `gui2 review ACTION WORKSPACE [REVISION]
           Disposition (investigate, defer, dismiss, refer, correct, close), Reason,
           ClosingCondition (required for correct only)
   fix     attached coordinator: Decision (correction revision), new Ticket, Title, Goal,
-          Size, Boundaries, Sources, Verification. Uses the original finding and closing condition.
+          Boundaries, Sources, Verification and optional Size. Uses the original finding and closing condition.
   checkout  original reviewer: Decision. Return the order and separate published fix checkout.
   recheck   original reviewer: Decision, IntegratedVersion, Result (met or unresolved),
             ConditionEvidence, AffectedBehavior. Check the returned checkout, not the original.
   record  attached reviewer only, one JSON object on stdin:
           Job, Kind, Accepted, Stage, Revision and IntegratedVersion from the assigned job;
-          Examined, Checks, Evidence, Gaps, Conclusion and optional Findings
-          (Condition, Evidence, Consequence and, for code review, ProposedChange).`
+          Evidence or Findings (each with Condition, Evidence and Consequence).
+          Suggested: Examined, Checks, Gaps, Conclusion and, for code findings, ProposedChange.`
 
 func review(args []string) error {
 	if len(args) == 0 || args[0] == "--help" {

@@ -2,6 +2,7 @@ package integration_test
 
 import (
 	"errors"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -44,7 +45,17 @@ func TestLostSubmitReply(t *testing.T) {
 	must(err)
 	target := work.Target{Attempt: a.Attempt, Session: project.Session{Home: home, ID: "worker"}, Root: filepath.Join(home, "absent"), Base: "base"}
 	must(s.Attach(target))
-	sub := work.Submission{Attempt: a.Attempt, Revision: "Y", Run: "run-original", Report: work.Report{Changes: "edit", Verification: "pass", Tests: "none", Refactoring: "none", Limits: "fixture", OpenIssues: "none"}}
+	sub := work.Submission{Attempt: a.Attempt, Revision: "Y", Run: "run-original"}
+	// Before the first receipt, a blank report must be refused. A concise
+	// one must reach the actual check, not a requirement for placeholder text.
+	checks := development.GoCheck{Runs: t.TempDir()}
+	if _, err = integration.Submit(s, target, checks, sub); err == nil || errors.Is(err, os.ErrNotExist) {
+		t.Fatal("blank first report reached check", err)
+	}
+	sub.Report = work.Report{Changes: "edit", Verification: "pass"}
+	if _, err = integration.Submit(s, target, checks, sub); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("concise first report did not reach missing check", err)
+	}
 	// The transaction committed but its caller never received the reply.
 	original, err := s.Record(sub, "change.go")
 	must(err)

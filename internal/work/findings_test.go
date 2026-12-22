@@ -81,6 +81,7 @@ func checkFindingDecisions(t *testing.T, p project.Project, s *work.Store, recei
 		t.Fatal("stole planner ticket", err)
 	}
 	req.Ticket = "F"
+	req.Size = "" // a direct correction needs no estimate to take one slot
 	if _, err = s.IssueFix(p.Manager, req); !errors.Is(err, work.ErrAuthority) {
 		t.Fatal(err)
 	}
