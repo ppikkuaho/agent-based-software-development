@@ -23,8 +23,9 @@ type Outstanding struct {
 }
 
 type Inventory struct {
-	Launches           []Launch `json:",omitempty"`
-	Entry              *Entry   `json:",omitempty"` // Separate from prepared-delivery authority below.
+	Architecture       *ArchitectureView `json:",omitempty"`
+	Launches           []Launch          `json:",omitempty"`
+	Entry              *Entry            `json:",omitempty"` // Separate from prepared-delivery authority below.
 	Authorized, Paused bool
 	Slots              *int
 	Attempts           []Outstanding
@@ -65,9 +66,22 @@ func Inspect(p project.Project) (Inventory, error) {
 		}
 	}
 	if inv.Entry != nil {
-		var hasLaunches bool
-		if err = tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='initial_launches')`).Scan(&hasLaunches); err != nil {
+		var hasLaunches, hasArchitecture bool
+		if err = tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='initial_launches'), EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='architecture_offers')`).Scan(&hasLaunches, &hasArchitecture); err != nil {
 			return inv, err
+		}
+		if hasArchitecture {
+			revision, err := currentArchitecture(tx)
+			if err != nil {
+				return inv, err
+			}
+			if revision != "" {
+				v, err := architecture(tx, revision)
+				if err != nil {
+					return inv, err
+				}
+				inv.Architecture = &v
+			}
 		}
 		if hasLaunches {
 			inv.Launches, err = launches(tx)
