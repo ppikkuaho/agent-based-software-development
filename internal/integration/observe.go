@@ -3,6 +3,7 @@ package integration
 import (
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 
@@ -38,6 +39,9 @@ func (q Queue) Reconcile(s *work.Store, a work.Attempt) (work.Observation, error
 
 func (q Queue) verify(row queueResult) (work.Observation, error) {
 	var blank work.Observation
+	if row.Outcome == "refused" && row.Tested == "" && row.Item == "" && row.Merge == "" && strings.HasPrefix(row.Reason, "merge conflict:") {
+		return q.conflict(row.Candidate, row.ID, row.Reason), nil
+	}
 	if row.Kind != "code" || row.Tested == "" || !strings.HasPrefix(row.Item, "item-") || row.Item != filepath.Base(row.Item) {
 		return blank, ErrPending
 	}
@@ -82,4 +86,27 @@ func (q Queue) verify(row queueResult) (work.Observation, error) {
 		return blank, ErrPending
 	}
 	return o, nil
+}
+
+// Neither the presubmit refusal nor the later train refusal records the
+// original main tip. Never guess from a shared FETCH_HEAD. Record only a
+// conflict we can reproduce on an identified current main; preserve the
+// refusal itself even if main has since advanced past the problem.
+func (q Queue) conflict(revision, id, reason string) work.Observation {
+	o := work.Observation{QueueID: id, Failure: "merge-conflict", Evidence: reason}
+	base, err := output(q.Authority, "git", "rev-parse", "--verify", "refs/heads/main")
+	if err == nil {
+		cmd := exec.Command("git", "--attr-source="+base, "merge-tree", "--write-tree", "--name-only", base, revision)
+		cmd.Dir = q.Checkout
+		if id != "" {
+			cmd.Dir = q.Authority
+		}
+		if err = cmd.Run(); err != nil && cmd.ProcessState != nil && cmd.ProcessState.ExitCode() == 1 {
+			o.Base = base
+			o.Evidence += "\nConflict reproduced on this base; the queue did not record its original base."
+			return o
+		}
+	}
+	o.Evidence += "\nOriginal base unavailable; could not reproduce at observation. Investigate before correction."
+	return o
 }

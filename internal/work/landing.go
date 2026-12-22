@@ -90,7 +90,7 @@ func (s *Store) BeginLanding(a Attempt) (Landing, bool, error) {
 // Observe accepts in-flight outcomes during pause but never changes an
 // earlier observation. In particular a late pass cannot erase a refusal.
 func (s *Store) Observe(a Attempt, o Observation) error {
-	if o.Evidence == "" || o.Base == "" || (o.Failure == "" && (o.Combined == "" || o.QueueID == "")) {
+	if o.Evidence == "" || (o.Base == "" && o.Failure != "merge-conflict") || (o.Failure == "" && (o.Combined == "" || o.QueueID == "")) {
 		return errors.New("missing landing evidence")
 	}
 	return s.change(func(tx *sql.Tx) error {

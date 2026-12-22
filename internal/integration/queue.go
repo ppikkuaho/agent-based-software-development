@@ -123,17 +123,7 @@ func (q Queue) Enqueue(s *work.Store, a work.Attempt) (string, error) {
 		return id, nil
 	}
 	if err != nil && strings.Contains(err.Error(), "merge conflict with main;") {
-		// Presubmit fetches main before computing its merge. Verify against
-		// the fetched base instead of reporting a guess or an invented ID.
-		base, e := output(q.Checkout, "git", "rev-parse", "--verify", "FETCH_HEAD")
-		if e != nil {
-			return "", e
-		}
-		cmd := exec.Command("git", "merge-tree", "--write-tree", base, l.Revision)
-		cmd.Dir = q.Checkout
-		if e = cmd.Run(); e != nil && cmd.ProcessState != nil && cmd.ProcessState.ExitCode() == 1 {
-			return "", s.Observe(a, work.Observation{Base: base, Failure: "merge-conflict", Evidence: err.Error()})
-		}
+		return "", s.Observe(a, q.conflict(l.Revision, "", err.Error()))
 	}
 	if recovered, e := q.recover(l); e == nil {
 		return recovered, nil
@@ -142,8 +132,8 @@ func (q Queue) Enqueue(s *work.Store, a work.Attempt) (string, error) {
 }
 
 type queueResult struct {
-	ID, Stream, Candidate, Outcome, Tested, Merge, Item, Kind string
-	Failures                                                  []string
+	ID, Stream, Candidate, Outcome, Tested, Merge, Item, Kind, Reason string
+	Failures                                                          []string
 }
 
 func (q Queue) result(l work.Landing) (queueResult, error) {
