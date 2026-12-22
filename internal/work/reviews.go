@@ -40,6 +40,10 @@ type ReviewReport struct {
 }
 
 const reviewSchema = `
+CREATE TABLE IF NOT EXISTS code_requests (
+ job TEXT PRIMARY KEY NOT NULL, stage TEXT NOT NULL, revision TEXT NOT NULL,
+ integrated TEXT NOT NULL, assignment TEXT NOT NULL, requested TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS review_reports (
  job TEXT PRIMARY KEY NOT NULL, launch TEXT NOT NULL UNIQUE REFERENCES initial_launches(evidence),
  revision TEXT NOT NULL UNIQUE, recorded TEXT NOT NULL
@@ -51,9 +55,61 @@ func reviewJob(ref StageVersion, kind, accepted string) ReviewJob {
 	return ReviewJob{StageVersion: ref, Job: kind + ":" + stageKey(ref.StageRef), Kind: kind, Accepted: accepted}
 }
 
-func reviewJobs(tx *sql.Tx, haveReports bool) ([]ReviewStatus, error) {
-	rows, err := tx.Query(`SELECT DISTINCT c.stage,c.revision,a.integrated,a.accepted FROM normal_coverage c
- JOIN acceptances a ON a.stage=c.release_key AND a.revision=c.revision ORDER BY c.stage,c.revision`)
+// A manager can request an independent look at a published version before
+// or after acceptance. It never substitutes for the acceptance-derived pair.
+type CodeRequest struct {
+	StageVersion
+	Key, Assignment string
+}
+
+func (s *Store) RequestCode(manager project.Session, request CodeRequest) (ReviewJob, error) {
+	if manager != s.project.Manager {
+		return ReviewJob{}, ErrAuthority
+	}
+	if !completeRefs(request.Key, request.Stage, request.Revision, request.IntegratedVersion, request.Assignment) {
+		return ReviewJob{}, ErrChanged
+	}
+	job := ReviewJob{StageVersion: request.StageVersion, Job: CodeReview + ":request:" + request.Key, Kind: CodeReview}
+	ref, err := s.project.Retain(request.Assignment)
+	if err != nil {
+		return ReviewJob{}, err
+	}
+	err = s.change(func(tx *sql.Tx) error {
+		if _, err := normalReview(tx, job.StageRef); err != nil {
+			return err
+		}
+		_, err := tx.Exec(`INSERT INTO code_requests(job,stage,revision,integrated,assignment,requested) VALUES(?,?,?,?,?,?) ON CONFLICT(job) DO NOTHING`, job.Job, job.Stage, job.Revision, job.IntegratedVersion, ref, now())
+		if err != nil {
+			return err
+		}
+		stored, err := reviewRequest(tx, job)
+		if errors.Is(err, ErrStale) || err == nil && stored != ref {
+			return ErrChanged
+		}
+		return err
+	})
+	if err != nil {
+		return ReviewJob{}, err
+	}
+	return job, nil
+}
+
+func reviewRequest(q queryer, job ReviewJob) (string, error) {
+	var ref string
+	err := q.QueryRow(`SELECT assignment FROM code_requests WHERE job=? AND stage=? AND revision=? AND integrated=?`, job.Job, job.Stage, job.Revision, job.IntegratedVersion).Scan(&ref)
+	if errors.Is(err, sql.ErrNoRows) || job.Kind != CodeReview {
+		return "", ErrStale
+	}
+	return ref, err
+}
+
+func reviewJobs(tx *sql.Tx, haveReports, haveRequests bool) ([]ReviewStatus, error) {
+	query := `SELECT DISTINCT c.stage,c.revision,a.integrated,a.accepted,'' AS job FROM normal_coverage c
+ JOIN acceptances a ON a.stage=c.release_key AND a.revision=c.revision`
+	if haveRequests {
+		query += ` UNION ALL SELECT stage,revision,integrated,'',job FROM code_requests`
+	}
+	rows, err := tx.Query(query + ` ORDER BY 1,2,5`)
 	if err != nil {
 		return nil, err
 	}
@@ -61,12 +117,19 @@ func reviewJobs(tx *sql.Tx, haveReports bool) ([]ReviewStatus, error) {
 	var result []ReviewStatus
 	for rows.Next() {
 		var v StageVersion
-		var accepted string
-		if err = rows.Scan(&v.Stage, &v.Revision, &v.IntegratedVersion, &accepted); err != nil {
+		var accepted, requested string
+		if err = rows.Scan(&v.Stage, &v.Revision, &v.IntegratedVersion, &accepted, &requested); err != nil {
 			return nil, err
 		}
-		for _, kind := range requiredReviews() {
+		kinds := requiredReviews()
+		if requested != "" {
+			kinds = []string{CodeReview}
+		}
+		for _, kind := range kinds {
 			status := ReviewStatus{ReviewJob: reviewJob(v, kind, accepted)}
+			if requested != "" {
+				status.Job = requested
+			}
 			err = tx.QueryRow(`SELECT reserved,coalesce(session,'') FROM initial_launches WHERE job=? AND not_started IS NULL`, status.Job).Scan(&status.Reserved, &status.Reviewer)
 			if err != nil && !errors.Is(err, sql.ErrNoRows) {
 				return nil, err
@@ -83,12 +146,16 @@ func reviewJobs(tx *sql.Tx, haveReports bool) ([]ReviewStatus, error) {
 	return result, rows.Err()
 }
 
-// Only the specific accepted normal stage and version can supply these jobs.
+// A request cannot imply acceptance or authorize a different version.
 func checkReviewJob(tx *sql.Tx, job ReviewJob) error {
 	if !slices.Contains(requiredReviews(), job.Kind) {
 		return ErrAuthority
 	}
 	if _, err := normalReview(tx, job.StageRef); err != nil {
+		return err
+	}
+	if job.Accepted == "" {
+		_, err := reviewRequest(tx, job)
 		return err
 	}
 	a, err := acceptance(tx, StageRef{stageKey(job.StageRef), job.Revision})
@@ -107,6 +174,7 @@ type ReviewInput struct {
 	Criteria, Design, Trace                     string
 	Tickets                                     []string
 	Architecture                                string `json:",omitempty"`
+	Request                                     string `json:",omitempty"`
 }
 
 // Like a proposal call, the runner receives the verified input and the
@@ -150,7 +218,21 @@ func (s *Store) PrepareReview(job ReviewJob) (ReviewCall, error) {
 	}
 	// Follow the accepted output back to the release the designer saw.
 	// A later offer or hold must not substitute today's assignment or design.
-	in := ReviewInput{ReviewJob: job, Criteria: v.Acceptance.Criteria, Design: d.Design, Trace: d.Trace}
+	in := ReviewInput{ReviewJob: job, Design: d.Design, Trace: d.Trace}
+	if job.Accepted == "" {
+		ref, err := reviewRequest(s.db, job)
+		if err != nil {
+			return ReviewCall{}, err
+		}
+		if in.Request, err = s.project.Revision(ref); err != nil {
+			return ReviewCall{}, err
+		}
+		if in.Criteria, err = d.criteria(job.Stage); err != nil {
+			return ReviewCall{}, err
+		}
+	} else {
+		in.Criteria = v.Acceptance.Criteria
+	}
 	var architecture, basis string
 	err = s.db.QueryRow(`SELECT e.assignment,r.revision,a.basis FROM design_reviews r
  JOIN design_assignments a USING(revision,assignment)

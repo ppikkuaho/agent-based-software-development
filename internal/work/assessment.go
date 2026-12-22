@@ -37,8 +37,12 @@ func (s *Store) stageCriteria(ref StageRef) (string, error) {
 	if err = json.Unmarshal([]byte(raw), &d); err != nil {
 		return "", err
 	}
+	return d.criteria(ref.Stage)
+}
+
+func (d FunctionalDesign) criteria(name string) (string, error) {
 	for _, stage := range d.Stages {
-		if stage.Stage == ref.Stage {
+		if stage.Stage == name {
 			return stage.Criteria, nil
 		}
 	}

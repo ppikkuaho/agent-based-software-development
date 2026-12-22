@@ -124,6 +124,39 @@ func TestCoordinatorChecksAllPlannedWork(t *testing.T) {
 	if _, err = s.Assess(actor, assessment, covered); err == nil {
 		t.Fatal("undetailed planned work disappeared")
 	}
+	// The manager can request a code review of the published portion now.
+	// It is neither stage acceptance nor either of the later duties.
+	early := work.CodeRequest{StageVersion: work.StageVersion{StageRef: ref, IntegratedVersion: "published-T"}, Key: "first", Assignment: "check the reader boundary"}
+	if _, err = s.RequestCode(actor, early); !errors.Is(err, work.ErrAuthority) {
+		t.Fatal("wrong requester", err)
+	}
+	job, err := s.RequestCode(p.Manager, early)
+	must(err)
+	againJob, err := s.RequestCode(p.Manager, early)
+	must(err)
+	if againJob != job || job.Accepted != "" || job.Kind != work.CodeReview {
+		t.Fatal(job)
+	}
+	early.Assignment = "changed"
+	if _, err = s.RequestCode(p.Manager, early); !errors.Is(err, work.ErrChanged) {
+		t.Fatal("changed request", err)
+	}
+	call, err := s.PrepareReview(job)
+	must(err)
+	if input := call.Input(); input.Request != "check the reader boundary" || input.Criteria != "preserve lines" || input.Architecture != "read notes" {
+		t.Fatal(input)
+	}
+	startReview, err := s.TakeReview(call, t.TempDir())
+	must(err)
+	reviewer := project.Session{Home: p.Manager.Home, ID: "early-code"}
+	must(s.AttachInitial(startReview, reviewer))
+	_, err = s.RecordReview(reviewer, work.ReviewReport{ReviewJob: job, Evidence: "compared read paths"})
+	must(err)
+	snapshot, err := work.Inspect(p)
+	must(err)
+	if len(snapshot.Reviews) != 1 || snapshot.Reviews[0].Report == nil {
+		t.Fatal(snapshot.Reviews)
+	}
 	deliverReader("I")
 	if _, err = s.Assess(actor, assessment, covered); err == nil {
 		t.Fatal("missing publication")

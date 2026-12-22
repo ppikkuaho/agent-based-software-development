@@ -20,7 +20,7 @@ const pickupUsage = `gui2 pickup ACTION WORKSPACE [--detach] (manager or coordin
   plan      Release (planning review Ref), Effort; uses the project's original planner
   detail    Key, Plan, Amount, Reason, Effort; request further detail from that planner
   deliver   Ticket, Effort; current planned order or direct correction, through checked integration
-  review    Job (accepted stage's functional-qa or code-review job ID), Effort
+  review    Job (functional-qa or code-review ID from review show), Effort
   recheck   Decision (completed linked fix), Effort; returns to the original reviewer
 Use gui2 prepared inspect for the current references. Each action picks up existing work,
 not approval or a grant. With --detach the command returns a Dispatch directory; read

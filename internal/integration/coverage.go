@@ -56,13 +56,20 @@ func (q Queue) historyAt(version string) ([]string, error) {
 	return mainline[at:], nil
 }
 
+// CheckPublished validates the requested review object without fetching it.
+// The runner fetches the exact commit when the job is picked up.
+func (q Queue) CheckPublished(version string) error {
+	_, err := q.historyAt(version)
+	return err
+}
+
 // FetchPublished makes the actual assessed object available without
 // advancing the project's checkout or substituting a later main tip.
 func (q Queue) FetchPublished(checkout, version string) error {
 	if checkout != q.Checkout {
 		return work.ErrAuthority
 	}
-	if _, err := q.historyAt(version); err != nil {
+	if err := q.CheckPublished(version); err != nil {
 		return err
 	}
 	_, err := output(q.Checkout, "git", "fetch", "--no-tags", "--no-write-fetch-head", q.Authority, version)

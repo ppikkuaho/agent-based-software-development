@@ -12,7 +12,10 @@ import (
 )
 
 const reviewUsage = `gui2 review ACTION WORKSPACE [REVISION]
-  show    independent jobs for normal stage acceptances, reservations and report receipts
+  show    independent jobs, reservations and report receipts
+  request bound manager only: Key, Stage, Revision (design output), IntegratedVersion
+          (published mainline), Assignment. Additional code review of a normal stage;
+          no acceptance or launch. Use pickup review with the returned Job.
   read    retrieve a retained report or decision by revision
   decisions  list finding decisions and their original report references
   decide  attached coordinator; for referred matters, the bound interactive manager:
@@ -46,6 +49,35 @@ func review(args []string) error {
 	}
 	enc := json.NewEncoder(os.Stdout)
 	switch args[0] {
+	case "request":
+		manager, err := sessions.Current()
+		if err != nil {
+			return err
+		}
+		if manager != p.Manager {
+			return work.ErrAuthority
+		}
+		var req work.CodeRequest
+		if err = input(&req); err != nil {
+			return err
+		}
+		_, q, err := clients(p)
+		if err != nil {
+			return err
+		}
+		if err = q.CheckPublished(req.IntegratedVersion); err != nil {
+			return err
+		}
+		s, err := work.Open(p)
+		if err != nil {
+			return err
+		}
+		defer s.Close()
+		job, err := s.RequestCode(manager, req)
+		if err != nil {
+			return err
+		}
+		return enc.Encode(job)
 	case "show", "decisions":
 		inv, err := work.Inspect(p)
 		if err != nil {

@@ -20,11 +20,17 @@ func checkIndependentReviews(t *testing.T, p project.Project, s *work.Store, acc
 		t.Helper()
 		inv, err := work.Inspect(p)
 		must(err)
-		if len(inv.Reviews) != 2 {
+		if len(inv.Reviews) != 3 {
 			t.Fatal(inv.Reviews)
 		}
 		result := map[string]work.ReviewStatus{}
 		for _, job := range inv.Reviews {
+			if job.Accepted == "" {
+				if job.Reviewer != "early-code" || job.Report == nil {
+					t.Fatal(job)
+				}
+				continue
+			}
 			if job.StageRef != accepted.StageRef || job.Accepted != accepted.Accepted || job.IntegratedVersion != accepted.IntegratedVersion {
 				t.Fatal(job)
 			}

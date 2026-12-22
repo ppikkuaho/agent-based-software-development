@@ -89,7 +89,7 @@ func Inspect(p project.Project) (Inventory, error) {
 			}
 		}
 		if tables["normal_coverage"] {
-			inv.Reviews, err = reviewJobs(tx, tables["review_reports"])
+			inv.Reviews, err = reviewJobs(tx, tables["review_reports"], tables["code_requests"])
 			if err != nil {
 				return inv, err
 			}
