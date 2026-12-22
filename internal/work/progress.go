@@ -14,8 +14,9 @@ type StageEvidence struct {
 	Release         Release
 	Current         bool
 	Tickets         []TicketEvidence
-	Acceptance      *Acceptance `json:",omitempty"`
-	RequiredReviews []string    `json:",omitempty"`
+	Acceptance      *Acceptance      `json:",omitempty"`
+	PostAcceptance  []TicketEvidence `json:",omitempty"`
+	RequiredReviews []string         `json:",omitempty"`
 }
 
 type TicketEvidence struct {
@@ -96,11 +97,16 @@ func Stage(p project.Project, stage, revision string) (StageEvidence, error) {
 			return view, err
 		}
 		if ticket == nil || ticket.Order.Ticket != id {
-			view.Tickets = append(view.Tickets, TicketEvidence{CompletionEvidence: completion.String})
-			ticket = &view.Tickets[len(view.Tickets)-1]
-			if err = json.Unmarshal([]byte(details), &ticket.Order); err != nil {
+			evidence := TicketEvidence{CompletionEvidence: completion.String}
+			if err = json.Unmarshal([]byte(details), &evidence.Order); err != nil {
 				return view, err
 			}
+			group := &view.Tickets
+			if evidence.Order.PostAcceptance != nil {
+				group = &view.PostAcceptance
+			}
+			*group = append(*group, evidence)
+			ticket = &(*group)[len(*group)-1]
 		}
 		if !number.Valid {
 			continue

@@ -21,6 +21,7 @@ From the bound manager during a locked turn:
   authorize  Decision, Slots (explicit separate prepared-delivery authority)
   release    Stage, Revision, Review, Previous (retained design and review references)
   prepare    Ticket, Stage, Revision, Title, Goal, Size, Boundaries, Sources, Acceptance, Verification, Requires, RequiresStages (Stage and Revision pairs)
+             For a new fix on an accepted stage: PostAcceptance (Finding, Reviewer, ClosingCondition)
   recover-wait Ticket, Number, Key, Effort (after investigation of an interrupted wait)
   inbox      list open agent questions for assisted routing
   reply      Ticket, Number, Key, Answer (record the actual manager relay)

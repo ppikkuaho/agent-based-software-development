@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 
 	"gui2/internal/project"
 )
@@ -83,7 +84,12 @@ func (s *Store) Release(manager project.Session, r Release) error {
 		}
 		// No silent replacement of an order already being implemented.
 		var affected string
-		err = tx.QueryRow(`SELECT ticket FROM tickets JOIN attempts USING(ticket) WHERE stage=? AND completed IS NULL`, r.Stage).Scan(&affected)
+		err = tx.QueryRow(`SELECT t.ticket FROM tickets t
+		 WHERE t.completed IS NULL AND EXISTS (SELECT 1 FROM attempts WHERE ticket=t.ticket)
+		 AND (t.stage=? OR EXISTS (
+		  SELECT 1 FROM json_each(t.details,'$.RequiresStages') dep
+		  WHERE json_extract(dep.value,'$.Stage')=? AND json_extract(dep.value,'$.Revision')=?
+		 ))`, r.Stage, r.Stage, r.Previous).Scan(&affected)
 		if err == nil {
 			return fmt.Errorf("review impact on started ticket %s", affected)
 		}
@@ -108,13 +114,21 @@ func current(tx *sql.Tx, stage, revision string) error {
 	return nil
 }
 
+// A post-acceptance correction uses a new ticket under the original
+// stage revision. The finding and its reviewer are references for assisted
+// recheck. Landing the fix does not close the finding.
+type Correction struct {
+	Finding, Reviewer, ClosingCondition string
+}
+
 // Order is the prepared ticket, not the role instruction. Sources and
 // Revision refer to retained material, not the mutable working checkout.
 type Order struct {
 	Ticket, Stage, Revision                                          string
 	Title, Goal, Size, Boundaries, Sources, Acceptance, Verification string
 	Requires                                                         []string
-	RequiresStages                                                   []StageRef `json:",omitempty"`
+	RequiresStages                                                   []StageRef  `json:",omitempty"`
+	PostAcceptance                                                   *Correction `json:",omitempty"`
 }
 
 func (s *Store) Prepare(manager project.Session, o Order) error {
@@ -140,7 +154,7 @@ func (s *Store) Prepare(manager project.Session, o Order) error {
 			if old == string(data) {
 				return nil
 			}
-			if revision == o.Revision {
+			if revision == o.Revision || o.PostAcceptance != nil {
 				return ErrChanged
 			}
 		} else if !errors.Is(err, sql.ErrNoRows) {
@@ -151,6 +165,18 @@ func (s *Store) Prepare(manager project.Session, o Order) error {
 		}
 		if err = current(tx, o.Stage, o.Revision); err != nil {
 			return err
+		}
+		accepted, err := acceptance(tx, StageRef{o.Stage, o.Revision})
+		if err != nil {
+			return err
+		}
+		if accepted != nil && o.PostAcceptance == nil {
+			return errors.New("stage already accepted; new scope requires another release")
+		}
+		if fix := o.PostAcceptance; fix != nil {
+			if accepted == nil || strings.TrimSpace(fix.Finding) == "" || strings.TrimSpace(fix.Reviewer) == "" || strings.TrimSpace(fix.ClosingCondition) == "" {
+				return errors.New("post-acceptance correction needs the accepted stage, finding, reviewer and closing condition")
+			}
 		}
 		res, err := tx.Exec(`INSERT INTO tickets(ticket,stage,revision,details) VALUES(?,?,?,?)
 		 ON CONFLICT(ticket) DO UPDATE SET revision=excluded.revision,details=excluded.details

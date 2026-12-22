@@ -3,6 +3,8 @@ package integration
 import (
 	"errors"
 	"fmt"
+	"slices"
+	"strings"
 
 	"gui2/internal/work"
 )
@@ -13,15 +15,16 @@ func (q Queue) Coverage(view work.StageEvidence, version string) (work.Coverage,
 	if err := q.preflight("HEAD"); err != nil {
 		return work.Coverage{}, err
 	}
-	actual, err := output(q.Authority, "git", "rev-parse", "--verify", "--end-of-options", version+"^{commit}")
+	// A side-branch commit can be an ancestor even if no user ever got
+	// that version. Only a mainline tip can be the assessed integration.
+	history, err := output(q.Authority, "git", "rev-list", "--first-parent", "refs/heads/main")
 	if err != nil {
 		return work.Coverage{}, err
 	}
-	if actual != version {
-		return work.Coverage{}, errors.New("assessment must name a full integrated commit")
-	}
-	if _, err = output(q.Authority, "git", "merge-base", "--is-ancestor", version, "refs/heads/main"); err != nil {
-		return work.Coverage{}, fmt.Errorf("assessment version not published: %w", err)
+	mainline := strings.Fields(history)
+	at := slices.Index(mainline, version)
+	if at < 0 {
+		return work.Coverage{}, errors.New("assessment must name a published mainline commit")
 	}
 	covered := make(map[string]string)
 	for _, ticket := range view.Tickets {
@@ -32,8 +35,8 @@ func (q Queue) Coverage(view work.StageEvidence, version string) (work.Coverage,
 		if last == nil || last.Failure != "" {
 			continue
 		}
-		if _, err = output(q.Authority, "git", "merge-base", "--is-ancestor", last.Combined, version); err != nil {
-			return work.Coverage{}, fmt.Errorf("assessed version does not contain ticket %s: %w", ticket.Order.Ticket, err)
+		if !slices.Contains(mainline[at:], last.Combined) {
+			return work.Coverage{}, fmt.Errorf("assessed version does not contain ticket %s", ticket.Order.Ticket)
 		}
 		covered[ticket.Order.Ticket] = last.Combined
 	}

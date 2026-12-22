@@ -3,6 +3,7 @@ package integration_test
 import (
 	"errors"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"gui2/internal/development"
@@ -123,6 +124,19 @@ func TestLostSubmitReply(t *testing.T) {
 	if corrected.CompletionEvidence != "observed on main" || len(corrected.Attempts) != 2 || corrected.Attempts[0].Observation.Failure != "merge-conflict" || corrected.Attempts[0].Cause != "fixture investigation" || corrected.Attempts[1].Observation.Combined != "fixed-merge" || corrected.Attempts[1].Submission.Revision != "fixed" {
 		t.Fatalf("lost correction history: %+v", corrected)
 	}
+	t.Run("stage acceptance", func(t *testing.T) {
+		checkAcceptance(t, p, s, manager, target.Session, order, view)
+	})
+}
+
+func checkAcceptance(t *testing.T, p project.Project, s *work.Store, manager, worker project.Session, order work.Order, view work.StageEvidence) {
+	home := manager.Home
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
 	// Ticket completion is sufficient for a ticket prerequisite only.
 	dep, err := s.Take("dependent", "v")
 	must(err)
@@ -141,7 +155,7 @@ func TestLostSubmitReply(t *testing.T) {
 		t.Fatal("accepted missing evidence")
 	}
 	aStage.Evidence = "observed integrated capability"
-	if err = s.AcceptPrepared(target.Session, aStage, coverage); !errors.Is(err, work.ErrAuthority) {
+	if err = s.AcceptPrepared(worker, aStage, coverage); !errors.Is(err, work.ErrAuthority) {
 		t.Fatal("worker accepted stage", err)
 	}
 	if err = s.AcceptPrepared(manager, aStage, work.Coverage{Version: "fixed-merge", Publications: map[string]string{"T": "wrong"}}); err == nil {
@@ -159,9 +173,45 @@ func TestLostSubmitReply(t *testing.T) {
 	if err = s.AcceptPrepared(manager, changed, coverage); !errors.Is(err, work.ErrChanged) {
 		t.Fatal("changed acceptance", err)
 	}
-	_, err = s.Take(order.Ticket, "v")
+	fixOrder := order
+	fixOrder.Ticket = "new-fix"
+	fixOrder.Stage = "s"
+	fixOrder.RequiresStages = nil
+	if err = s.Prepare(manager, fixOrder); err == nil {
+		t.Fatal("expanded an already assessed release")
+	}
+	fixOrder.PostAcceptance = &work.Correction{Finding: "issue", Reviewer: "QA"}
+	if err = s.Prepare(manager, fixOrder); err == nil {
+		t.Fatal("no closing condition")
+	}
+	fixOrder.PostAcceptance.ClosingCondition = "observed on main"
+	must(s.Prepare(manager, fixOrder))
+	must(s.Prepare(manager, fixOrder))
+	after, err := work.Stage(p, "s", "v")
 	must(err)
-	must(s.Release(manager, work.Release{Stage: "s", Revision: "v2", Previous: "v", Review: "subsequent change"}))
+	if len(after.Tickets) != 1 || len(after.PostAcceptance) != 1 || after.PostAcceptance[0].Order.Ticket != fixOrder.Ticket || after.Acceptance == nil || *after.Acceptance != *view.Acceptance {
+		t.Fatal("fix changed original assessment", after)
+	}
+	downstream, err := s.Take(order.Ticket, "v")
+	must(err)
+	replacement := work.Release{Stage: "s", Revision: "v2", Previous: "v", Review: "subsequent change"}
+	if err = s.Release(manager, replacement); err == nil || !strings.Contains(err.Error(), order.Ticket) {
+		t.Fatal("no impact report on started dependent", err)
+	}
+	must(s.Release(manager, work.Release{Stage: "separate", Revision: "revision", Review: "independent"}))
+	must(s.Attach(work.Target{Attempt: downstream.Attempt, Session: project.Session{Home: home, ID: "later"}, Root: home, Base: "base"}))
+	_, err = s.Record(work.Submission{Attempt: downstream.Attempt, Revision: "later revision", Run: "later check"}, "downstream.go")
+	must(err)
+	_, _, err = s.BeginLanding(downstream.Attempt)
+	must(err)
+	must(s.Observe(downstream.Attempt, work.Observation{Base: "fixed-merge", QueueID: "later", Combined: "later-merge", Evidence: "checked"}))
+	must(s.Complete(manager, downstream.Attempt, "verified downstream"))
+	must(s.Release(manager, replacement))
+	old, err := work.Stage(p, "s", "v")
+	must(err)
+	if old.Current || old.Acceptance == nil || old.Acceptance.Accepted != view.Acceptance.Accepted {
+		t.Fatal("lost historical judgment", old)
+	}
 	order.Ticket = "requires-old-stage"
 	must(s.Prepare(manager, order))
 	if _, err = s.Take(order.Ticket, "v"); !errors.Is(err, work.ErrStale) {
