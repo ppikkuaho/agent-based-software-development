@@ -187,8 +187,9 @@ func activeTicket(tx *sql.Tx, ticket string) (int, error) {
 	// advance the release for a covered output. Do not renew external waits.
 	for i := range in.Plans {
 		req := &in.Requests[i]
-		if err = tx.QueryRow(`SELECT DISTINCT r.review FROM normal_coverage c JOIN releases r
-   ON r.stage=c.release_key AND r.revision=c.revision WHERE c.ticket=? AND c.revision=?`, ticket, req.Output).Scan(&req.Release); err != nil {
+		if err = tx.QueryRow(`SELECT r.review FROM normal_coverage c JOIN releases r
+   ON r.stage=c.release_key AND r.revision=c.revision JOIN planning_reviews p ON p.ref=r.review
+   WHERE c.ticket=? AND c.revision=? ORDER BY p.rowid DESC LIMIT 1`, ticket, req.Output).Scan(&req.Release); err != nil {
 			return 0, err
 		}
 	}

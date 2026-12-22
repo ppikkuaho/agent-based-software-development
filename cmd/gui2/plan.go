@@ -24,7 +24,8 @@ const planUsage = `gui2 plan ACTION WORKSPACE [REVISION]
            (Stage, Revision pairs for external functional prerequisites only; Revision is the design output).
   confirm  from the bound manager after rechecking the same output: Plan (current plan revision),
            Previous (prior planning release), Orders (affected ticket IDs mapped to detail revisions),
-           Evidence (why these orders still apply). Does not renew an accepted stage.
+           Evidence (why these orders still apply). Include all orders covering unaccepted stages
+           on that prior release. An accepted stage keeps its original judgment.
   orders   latest detail receipts, not proof of current eligibility
   show     list assignments, current plan receipts and any release impact
   read     retrieve the retained plan at a revision`

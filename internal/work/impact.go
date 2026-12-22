@@ -3,8 +3,8 @@ package work
 import (
 	"database/sql"
 	"encoding/json"
-	"errors"
 	"maps"
+	"slices"
 	"strings"
 
 	"gui2/internal/project"
@@ -88,24 +88,24 @@ func (s *Store) ConfirmImpact(actor project.Session, decision ImpactReview) (str
 		// preserveClaims rejects any change to a started ticket's implementation
 		// basis and coverage when the planner records a revision. Verify the
 		// manager saw every affected claim, including intervening starts.
-		rows, err := tx.Query(`SELECT c.ticket,n.detail,a.stage IS NOT NULL FROM normal_coverage c
+		// Accepted stages retain their old release and judgment. They are
+		// neither candidates for renewal nor a veto on independent work.
+		rows, err := tx.Query(`SELECT c.ticket,n.detail,c.stage FROM normal_coverage c
     JOIN normal_claims n USING(ticket) JOIN releases r ON r.stage=c.release_key AND r.revision=c.revision
-    LEFT JOIN acceptances a ON a.stage=r.stage AND a.revision=r.revision
-    WHERE c.revision=? AND r.review=?`, plan.Output, decision.Previous)
+    WHERE c.revision=? AND r.review=? AND NOT EXISTS
+     (SELECT 1 FROM acceptances a WHERE a.stage=r.stage AND a.revision=r.revision)`, plan.Output, decision.Previous)
 		if err != nil {
 			return err
 		}
 		defer rows.Close()
 		affected := map[string]string{}
+		stages := map[string]bool{}
 		for rows.Next() {
-			var ticket, detail string
-			var accepted bool
-			if err = rows.Scan(&ticket, &detail, &accepted); err != nil {
+			var ticket, detail, stage string
+			if err = rows.Scan(&ticket, &detail, &stage); err != nil {
 				return err
 			}
-			if accepted {
-				return errors.New("cannot renew an acceptance through an order review")
-			}
+			stages[stage] = true
 			affected[ticket] = detail
 		}
 		if err = rows.Err(); err != nil {
@@ -114,17 +114,22 @@ func (s *Store) ConfirmImpact(actor project.Session, decision ImpactReview) (str
 		if !maps.Equal(affected, decision.Orders) {
 			return ErrStale
 		}
-		if _, err = tx.Exec(`INSERT INTO claim_reviews(ref,plan,previous,review,recorded,stages)
-   SELECT ?,?,?,?,?,json_group_array(DISTINCT c.stage) FROM normal_coverage c
-   JOIN releases r ON r.stage=c.release_key AND r.revision=c.revision
-   WHERE c.revision=? AND r.review=?`, ref, decision.Plan, decision.Previous, plan.Release, now(), plan.Output, decision.Previous); err != nil {
+		names, err := json.Marshal(slices.Sorted(maps.Keys(stages)))
+		if err != nil {
 			return err
 		}
-		// Advance only the effective references. Keep normal_claims.inputs,
-		// the retained order, all attempts and the decision chain unchanged.
-		_, err = tx.Exec(`UPDATE releases SET review=? WHERE revision=? AND review=? AND stage IN
-    (SELECT release_key FROM normal_coverage WHERE revision=?)`, plan.Release, plan.Output, decision.Previous, plan.Output)
-		return err
+		if _, err = tx.Exec(`INSERT INTO claim_reviews(ref,plan,previous,review,recorded,stages) VALUES(?,?,?,?,?,?)`, ref, decision.Plan, decision.Previous, plan.Release, now(), string(names)); err != nil {
+			return err
+		}
+		// Use exactly the compared set, even if a completed ticket contributes
+		// to both an accepted stage and an unaccepted one.
+		for stage := range stages {
+			key := stageKey(StageRef{Stage: stage, Revision: plan.Output})
+			if _, err = tx.Exec(`UPDATE releases SET review=? WHERE stage=? AND revision=? AND review=?`, plan.Release, key, plan.Output, decision.Previous); err != nil {
+				return err
+			}
+		}
+		return nil
 	})
 	if err != nil {
 		return "", err
