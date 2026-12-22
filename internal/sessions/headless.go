@@ -156,6 +156,38 @@ func SignedOut(out Outcome, expected any) bool {
 	if err != nil {
 		return false
 	}
-	var got, want any
-	return json.Unmarshal(data, &want) == nil && json.Unmarshal([]byte(strings.TrimSpace(out.Summary)), &got) == nil && reflect.DeepEqual(got, want)
+	reply := strings.TrimSpace(out.Summary)
+	if strings.HasPrefix(reply, "{") {
+		var got, want any
+		return json.Unmarshal(data, &want) == nil && json.Unmarshal([]byte(reply), &got) == nil && reflect.DeepEqual(got, want)
+	}
+	return finalReceipt(reply, data)
+}
+
+// The implementer can end a report with a formatted receipt rather than
+// echoing the whole submission JSON. Compare a complete final block, not
+// tokens found somewhere in the discussion or in a quoted tool response.
+func finalReceipt(reply string, data []byte) bool {
+	var r struct {
+		Ticket, Revision, Run, Submitted string
+		Number                           int
+		Report                           struct{ OpenIssues string }
+	}
+	if err := json.Unmarshal(data, &r); err != nil || r.Number < 1 {
+		return false
+	}
+	for _, field := range []string{r.Ticket, r.Revision, r.Run, r.Submitted} {
+		if field == "" || strings.ContainsAny(field, "`\r\n") {
+			return false
+		}
+	}
+	const heading = "**Submission receipt**\n"
+	before, body, found := strings.Cut(strings.ReplaceAll(reply, "\r\n", "\n"), heading)
+	if !found || (before != "" && !strings.HasSuffix(before, "\n\n")) {
+		return false
+	}
+	want := fmt.Sprintf("- Ticket: `%s` #%d\n- Commit: `%s`\n- Check: `%s`\n- Submitted: `%s`",
+		r.Ticket, r.Number, r.Revision, r.Run, r.Submitted)
+	return body == want || (r.Report.OpenIssues != "" && !strings.ContainsAny(r.Report.OpenIssues, "\r\n") &&
+		body == want+"\n- Open issues: "+r.Report.OpenIssues)
 }
