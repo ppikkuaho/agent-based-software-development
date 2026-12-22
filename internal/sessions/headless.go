@@ -1,0 +1,137 @@
+package sessions
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"reflect"
+	"strings"
+
+	"gui2/internal/project"
+)
+
+// Headless uses stock Freehand's JSON events. No screen scraping, session
+// discovery by recency, synthetic trust or changes to shared settings.
+type Headless struct {
+	Binary, Home, Directory, Model, Effort string
+	Env                                    []string
+}
+
+type Outcome struct {
+	Session                        project.Session
+	Model, Effort, Status, Summary string
+	Usage                          json.RawMessage
+}
+
+type event struct {
+	Type, ID, Path, Session, Model, Status, Summary string
+	Resumed                                         bool
+	Usage                                           json.RawMessage
+}
+
+func (h Headless) identify(e event) (project.Session, error) {
+	if e.Type != "session" || e.Resumed || e.ID == "" || filepath.Base(e.ID) != e.ID || e.ID == "." || e.ID == ".." {
+		return project.Session{}, errors.New("expected a fresh Freehand session")
+	}
+	path := filepath.Join(h.Home, "sessions", e.ID)
+	actual, err := filepath.EvalSymlinks(e.Path)
+	if err != nil {
+		return project.Session{}, err
+	}
+	if actual != path {
+		return project.Session{}, errors.New("unexpected Freehand session path")
+	}
+	var meta struct {
+		ID, Cwd     string
+		Interactive *bool
+	}
+	if err = readJSON(filepath.Join(path, "session.json"), &meta); err != nil {
+		return project.Session{}, err
+	}
+	var cfg struct {
+		Model, Workdir string
+		Effort         string `json:"reasoning_effort"`
+	}
+	if err = readJSON(filepath.Join(path, "config.json"), &cfg); err != nil {
+		return project.Session{}, err
+	}
+	if meta.ID != e.ID || meta.Interactive == nil || *meta.Interactive || meta.Cwd != h.Directory || cfg.Workdir != h.Directory || cfg.Model != h.Model || cfg.Effort != h.Effort {
+		return project.Session{}, fmt.Errorf("headless session mismatch: %s, %s, %s, %s", meta.ID, cfg.Workdir, cfg.Model, cfg.Effort)
+	}
+	return project.Session{Home: h.Home, ID: e.ID}, nil
+}
+
+// Start reports the actual session as soon as the CLI identifies it. A bad
+// event stream never permits a replacement launch. Drain before waiting: a
+// broken stdout pipe is not a cancellation protocol for surviving tools.
+func (h Headless) Start(task string, log io.Writer, attach func(project.Session) error) (Outcome, error) {
+	cmd := exec.Command(h.Binary, "--model", h.Model, "--effort", h.Effort, "-p", "-", "--json")
+	cmd.Dir = h.Directory
+	cmd.Env = append(os.Environ(), h.Env...)
+	cmd.Env = append(cmd.Env, "FREEHAND_HOME="+h.Home)
+	cmd.Stdin = strings.NewReader(task)
+	cmd.Stderr = log
+	pipe, err := cmd.StdoutPipe()
+	if err != nil {
+		return Outcome{}, err
+	}
+	if err = cmd.Start(); err != nil {
+		return Outcome{}, err
+	}
+	out, readErr := h.observe(json.NewDecoder(pipe), attach)
+	_, drainErr := io.Copy(io.Discard, pipe)
+	return out, errors.Join(readErr, drainErr, cmd.Wait())
+}
+
+func (h Headless) observe(events *json.Decoder, attach func(project.Session) error) (Outcome, error) {
+	var e event
+	if err := events.Decode(&e); err != nil {
+		return Outcome{}, fmt.Errorf("no session event: %w", err)
+	}
+	ref, err := h.identify(e)
+	if err != nil {
+		return Outcome{}, err
+	}
+	out := Outcome{Session: ref, Model: h.Model, Effort: h.Effort}
+	if err = attach(ref); err != nil {
+		return out, err
+	}
+	for {
+		var next event
+		err = events.Decode(&next)
+		if errors.Is(err, io.EOF) && out.Status != "" {
+			return out, nil
+		}
+		if err != nil {
+			return out, fmt.Errorf("incomplete headless result: %w", err)
+		}
+		if next.Type == "session" || out.Status != "" {
+			return out, errors.New("ambiguous headless result")
+		}
+		if next.Type != "result" {
+			continue
+		}
+		if next.Session != e.Path || next.Model != h.Model {
+			return out, errors.New("headless result mismatch")
+		}
+		out.Status, out.Summary, out.Usage = next.Status, next.Summary, next.Usage
+	}
+}
+
+// SignedOut compares the final reply with the expected receipt. A particular
+// blocker is for the responsible role to assess, not inferred from exit zero.
+func SignedOut(out Outcome, expected any) bool {
+	if out.Status != "done" && out.Status != "replied" {
+		return false
+	}
+	data, err := json.Marshal(expected)
+	if err != nil {
+		return false
+	}
+	var got, want any
+	return json.Unmarshal(data, &want) == nil && json.Unmarshal([]byte(strings.TrimSpace(out.Summary)), &got) == nil && reflect.DeepEqual(got, want)
+}
