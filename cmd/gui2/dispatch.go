@@ -17,41 +17,49 @@ import (
 // it is waiting on. Detach the command, not the worker: the ordinary runner
 // still owns the ticket lock through every wait and checks Work before spawn.
 func dispatch(p project.Project, scope, action string) error {
-	bin, err := os.Executable()
+	dir, err := handoff(p, scope, action, os.Stdin)
 	if err != nil {
 		return err
+	}
+	return json.NewEncoder(os.Stdout).Encode(struct{ Dispatch string }{dir})
+}
+
+func handoff(p project.Project, scope, action string, input io.Reader) (string, error) {
+	bin, err := os.Executable()
+	if err != nil {
+		return "", err
 	}
 	root, err := p.Operations()
 	if err != nil {
-		return err
+		return "", err
 	}
 	dir, err := os.MkdirTemp(root, "dispatch-")
 	if err != nil {
-		return err
+		return "", err
 	}
 	result, err := os.Create(filepath.Join(dir, "result.json"))
 	if err != nil {
-		return err
+		return "", err
 	}
 	defer result.Close()
 	log, err := os.Create(filepath.Join(dir, "stderr.log"))
 	if err != nil {
-		return err
+		return "", err
 	}
 	defer log.Close()
 	read, write, err := os.Pipe()
 	if err != nil {
-		return err
+		return "", err
 	}
 	defer read.Close()
 	cmd := exec.Command(bin, scope, action, p.Workspace, "--dispatch-child")
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
-	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, result, log
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = input, result, log
 	cmd.ExtraFiles = []*os.File{write}
 	err = cmd.Start()
 	write.Close()
 	if err != nil {
-		return err
+		return "", err
 	}
 	// Keep the calling turn active until the independent command has
 	// checked the actual caller lock and consumed the request. This does
@@ -59,12 +67,12 @@ func dispatch(p project.Project, scope, action string) error {
 	var ready [1]byte
 	_, err = io.ReadFull(read, ready[:])
 	if err != nil {
-		return errors.Join(fmt.Errorf("dispatch not confirmed; inspect %s: %w", dir, err), cmd.Wait())
+		return dir, errors.Join(fmt.Errorf("dispatch not confirmed; inspect %s: %w", dir, err), cmd.Wait())
 	}
 	if err = cmd.Process.Release(); err != nil {
-		return fmt.Errorf("command dispatched; inspect %s: %w", dir, err)
+		return dir, fmt.Errorf("command dispatched; inspect %s: %w", dir, err)
 	}
-	return json.NewEncoder(os.Stdout).Encode(struct{ Dispatch string }{dir})
+	return dir, nil
 }
 
 // The pipe conveys readiness only. A child invoked directly must pass the
