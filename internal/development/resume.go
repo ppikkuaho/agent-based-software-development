@@ -173,17 +173,31 @@ func (r *request) reconnect() error {
 }
 
 func (r *request) follow(id, job string) error {
-	f, err := os.CreateTemp(filepath.Dir(job), "reconnect-*.log")
-	if err != nil {
-		return err
-	}
-	defer f.Close()
+	dir := filepath.Dir(job)
+	var f *os.File
 	for _, args := range [][]string{{"log", id, "-f"}, {"fetch", id, "--output", job}} {
+		// The previous preflight may be old; even following the log can
+		// outlast available room. The inputs already occupy their space.
+		var storage Storage
+		if err := storage.measure(dir); err != nil {
+			return err
+		}
+		if err := storage.room(); err != nil {
+			return err
+		}
+		if f == nil {
+			var err error
+			f, err = os.CreateTemp(dir, "reconnect-*.log")
+			if err != nil {
+				return err
+			}
+			defer f.Close()
+		}
 		cmd := exec.Command("offload", args...)
-		cmd.Dir = filepath.Dir(job)
+		cmd.Dir = dir
 		cmd.Stdout = f
 		cmd.Stderr = f
-		if err = cmd.Run(); err != nil {
+		if err := cmd.Run(); err != nil {
 			return fmt.Errorf("offload %s: %w (see %s)", args[0], err, f.Name())
 		}
 	}

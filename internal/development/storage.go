@@ -30,7 +30,10 @@ const buildBytes = (618424-72376)*1024 - 256933888 - 3185664 - 2*256000
 func (s *Storage) estimateLocal(block int64, sizes ...int64) {
 	rounded := func(n int64) int64 { return ((n + block - 1) / block) * block }
 	s.StageBytes = 0
-	s.StageAllocationBytes = 2 * block // inputs.sha256 and the resumable worker request
+	s.StageAllocationBytes = 0
+	if len(sizes) != 0 {
+		s.StageAllocationBytes = 2 * block // inputs.sha256 and the resumable worker request
+	}
 	for _, size := range sizes {
 		s.StageBytes += size
 		s.StageAllocationBytes += rounded(size)
@@ -65,6 +68,11 @@ func (s *Storage) preflight(root, revision, dir string, inputs map[string]string
 		}
 		sizes = append(sizes, info.Size())
 	}
+	return s.measure(dir, sizes...)
+}
+
+// A reconnect has no new source or SDK to stage. Measure only its return.
+func (s *Storage) measure(dir string, sizes ...int64) error {
 	var disk syscall.Statfs_t
 	if err := syscall.Statfs(dir, &disk); err != nil {
 		return err
