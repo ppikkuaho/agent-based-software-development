@@ -62,7 +62,34 @@ func TestArchitectureReview(t *testing.T) {
 	returned.Previous = edit.Ref
 	must(s.ReviewDesign(manager, returned))
 	must(s.ReviewDesign(manager, edit)) // lost reply cannot undo the return
-	v2 := work.ArchitectureOffer{Job: o.Job, Revision: "v2", Trace: "trace2", Rationale: "why2", Previous: o.Revision, Assignments: []work.DesignAssignment{{ID: "edit", Basis: "edit-2"}, o.Assignments[1]}}
+	// Dropping the original assignment or changing it temporarily must not
+	// hide the unresolved return when the very same basis resurfaces.
+	previous := "v1"
+	for _, rev := range []string{"modified", "reverted", "removed", "restored"} {
+		next := work.ArchitectureOffer{Job: o.Job, Revision: rev, Previous: previous, Trace: "trace-" + rev, Rationale: "why-" + rev, Assignments: o.Assignments}
+		if rev == "modified" {
+			next.Assignments = []work.DesignAssignment{{ID: "edit", Basis: "different"}, o.Assignments[1]}
+		}
+		if rev == "removed" {
+			next.Assignments = o.Assignments[1:]
+		}
+		must(s.OfferArchitecture(architect, next))
+		previous = rev
+		if rev == "removed" || rev == "modified" {
+			continue
+		}
+		state, err := s.Architecture(rev)
+		must(err)
+		if state.Reviews["edit"] != returned || state.Reviews["read"] != read {
+			t.Fatal("lost prior finding or unrelated release", state)
+		}
+		retry := work.DesignReview{Assignment: "edit", Decision: "release", Reason: "reread"}
+		retry.Revision, retry.Previous, retry.Ref = rev, returned.Ref, "retry-"+rev
+		if err = s.ReviewDesign(manager, retry); err == nil {
+			t.Fatal("unchanged returned assignment released")
+		}
+	}
+	v2 := work.ArchitectureOffer{Job: o.Job, Revision: "v2", Trace: "trace2", Rationale: "why2", Previous: previous, Assignments: []work.DesignAssignment{{ID: "edit", Basis: "edit-2"}, o.Assignments[1]}}
 	must(s.OfferArchitecture(architect, v2))
 	must(s.OfferArchitecture(architect, o))
 	view, err := open().Architecture("v2")

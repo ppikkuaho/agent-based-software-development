@@ -130,8 +130,8 @@ func completeRefs(refs ...string) bool {
 }
 
 // OfferArchitecture is a complete snapshot, not an edit to a mutable job
-// list. A changed or reintroduced basis starts held. Only a contiguous,
-// identical assignment inherits its own review, including a hold or return.
+// list. Only a contiguous identical basis can inherit a release. A previous
+// hold or return follows the exact basis even across removal or reversion.
 func (s *Store) OfferArchitecture(actor project.Session, o ArchitectureOffer) error {
 	if !completeRefs(o.Job, o.Revision, o.Trace, o.Rationale) || len(o.Assignments) == 0 {
 		return errors.New("architecture, trace, rationale and assignments required")
@@ -179,8 +179,11 @@ func (s *Store) OfferArchitecture(actor project.Session, o ArchitectureOffer) er
 			return err
 		}
 		for _, a := range o.Assignments {
-			_, err = tx.Exec(`INSERT INTO design_assignments(revision,assignment,basis,inherited) VALUES(?,?,?,
-			 (SELECT review FROM design_state WHERE revision=? AND assignment=? AND basis=?))`, o.Revision, a.ID, a.Basis, o.Previous, a.ID, a.Basis)
+			_, err = tx.Exec(`INSERT INTO design_assignments(revision,assignment,basis,inherited) VALUES(?1,?2,?3,
+			 coalesce((SELECT review FROM design_state WHERE revision=?4 AND assignment=?2 AND basis=?3),
+			 (SELECT CASE WHEN r.decision<>'release' THEN r.ref END FROM design_reviews r
+			 JOIN design_assignments a USING(revision,assignment) WHERE a.assignment=?2 AND a.basis=?3
+			 ORDER BY r.rowid DESC LIMIT 1)))`, o.Revision, a.ID, a.Basis, o.Previous)
 			if err != nil {
 				return err
 			}
