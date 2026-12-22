@@ -49,8 +49,8 @@ func (r Runner) StartInitialJobs(j InitialJobs) error {
 
 // The manager explicitly submits a particular operational assignment. No
 // contact, process exit or change in project state schedules a turn.
-func (r Runner) Coordinate(s *work.Store, manager project.Session, revision, effort string) (sessions.Outcome, error) {
-	t, err := s.CoordinatorTarget(manager, revision)
+func (r Runner) Coordinate(s *work.Store, manager project.Session, key, revision, effort string) (sessions.Outcome, error) {
+	t, err := s.CoordinatorTarget(manager, key)
 	if err != nil {
 		return sessions.Outcome{}, err
 	}
@@ -75,12 +75,12 @@ func (r Runner) Coordinate(s *work.Store, manager project.Session, revision, eff
 			return roleInput{}, err
 		}
 		data, err := json.Marshal(struct {
-			Job, AssignmentRevision string
-			Assignment              json.RawMessage
-			CoordinatorAssignment   project.Steering
-		}{t.Job, revision, assignment, pair})
+			Job, Key, AssignmentRevision string
+			Assignment                   json.RawMessage
+			CoordinatorAssignment        project.Steering
+		}{t.Job, key, revision, assignment, pair})
 		return roleInput{text: string(data), delivery: true}, err
 	}, func(s *work.Store, evidence string) (work.Reservation, error) {
-		return s.TakeCoordination(manager, t, evidence)
+		return s.TakeCoordination(manager, t, revision, evidence)
 	})
 }

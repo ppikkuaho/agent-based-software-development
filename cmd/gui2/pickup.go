@@ -12,8 +12,8 @@ import (
 )
 
 const pickupUsage = `gui2 pickup ACTION WORKSPACE [--detach] (manager or coordinator, JSON on stdin)
-  coordinate  bound manager only: AssignmentRevision (retained operational assignment), Effort
-              One turn per assignment revision with the existing coordinator; no new allowance.
+  coordinate  bound manager only: Key, AssignmentRevision (retained operational assignment), Effort
+              Reuse Key only for the same request. The text may recur. No new allowance.
   design    Release (architecture review Ref), Effort
   revise    Decision (manager return reference), Effort; claims for the original designer
   plan      Release (planning review Ref), Effort; uses the project's original planner
@@ -72,11 +72,11 @@ func pickup(args []string) error {
 	var result sessions.Outcome
 	switch args[0] {
 	case "coordinate":
-		var req struct{ AssignmentRevision, Effort string }
+		var req struct{ Key, AssignmentRevision, Effort string }
 		if err = dispatchInput(mode, &req); err != nil {
 			return err
 		}
-		result, err = r.Coordinate(s, actor, req.AssignmentRevision, req.Effort)
+		result, err = r.Coordinate(s, actor, req.Key, req.AssignmentRevision, req.Effort)
 	case "design", "plan":
 		var req struct{ Release, Effort string }
 		if err = dispatchInput(mode, &req); err != nil {

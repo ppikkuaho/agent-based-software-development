@@ -108,8 +108,11 @@ func (s *Store) Begin(manager project.Session, p Production) (Entry, error) {
 }
 
 // A manager's later assignment uses the existing production entry. The
-// retained revision identifies this handoff, not a new authorization.
-func (s *Store) CoordinatorTarget(manager project.Session, assignment string) (TurnTarget, error) {
+// request key identifies a handoff, not the potentially repeated text.
+func (s *Store) CoordinatorTarget(manager project.Session, key string) (TurnTarget, error) {
+	if !completeRefs(key) {
+		return TurnTarget{}, ErrChanged
+	}
 	if manager != s.project.Manager {
 		return TurnTarget{}, ErrAuthority
 	}
@@ -120,14 +123,14 @@ func (s *Store) CoordinatorTarget(manager project.Session, assignment string) (T
 	if e == nil {
 		return TurnTarget{}, ErrAuthority
 	}
-	return turnTarget(s.db, e.CoordinatorJob, assignment)
+	return turnTarget(s.db, e.CoordinatorJob, key)
 }
 
-func (s *Store) TakeCoordination(manager project.Session, t TurnTarget, evidence string) (Reservation, error) {
+func (s *Store) TakeCoordination(manager project.Session, t TurnTarget, revision, evidence string) (Reservation, error) {
 	if manager != s.project.Manager {
 		return Reservation{}, ErrAuthority
 	}
-	if _, err := s.project.Revision(t.Request); err != nil {
+	if _, err := s.project.Revision(revision); err != nil {
 		return Reservation{}, err
 	}
 	err := s.change(func(tx *sql.Tx) error {
