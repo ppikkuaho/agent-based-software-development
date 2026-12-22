@@ -31,7 +31,7 @@ For private local operation:
   stage      Stage, Revision (show reviewed ticket criteria and all attempts, not acceptance)
   inspect    show outstanding attempts and recovery evidence; do not start or repair work
   policy     print the required landing.toml; do not install or activate anything
-  deliver    Ticket, Revision, Effort (one prepared order and checked integration)
+  deliver    Ticket, Revision, Effort (check outstanding work, then one prepared order and checked integration)
   reconcile  Ticket, Number (recover an existing submission without starting another worker)
 Delivery uses the private gui2-freehand, dev and gui2-gate beside this executable.
 Set FREEHAND_HOME, GUI2_GO_SDK, GUI2_GO_MODULES, GUI2_AUTHORITY and GUI2_QUEUE_STATE to absolute paths.`
@@ -170,9 +170,22 @@ func prepared(args []string) error {
 		if err = input(&req); err != nil {
 			return err
 		}
+		plan, e := runner.Startup()
+		if e != nil {
+			return e
+		}
 		base, e := q.Base()
 		if e != nil {
 			return e
+		}
+		resumed := q.Pickup(s, plan.Submissions)
+		if len(resumed) > 0 || len(plan.Investigate) > 0 {
+			if e = json.NewEncoder(os.Stderr).Encode(struct {
+				Recovered   []integration.Pickup
+				Investigate []work.Attempt
+			}{resumed, plan.Investigate}); e != nil {
+				return e
+			}
 		}
 		run, err = runner.Start(req.Ticket, req.Revision, base, req.Effort)
 	case "correct":

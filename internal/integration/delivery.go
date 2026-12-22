@@ -1,7 +1,6 @@
 package integration
 
 import (
-	"errors"
 	"time"
 
 	"gui2/internal/work"
@@ -29,20 +28,39 @@ func (q Queue) Deliver(s *work.Store, a work.Attempt) (work.Observation, error) 
 		return work.Observation{}, err
 	}
 	for {
-		l, err := s.Landing(a)
+		o, err := q.observe(s, a)
 		if err != nil {
 			return work.Observation{}, err
 		}
-		if l.Observation != nil {
-			return *l.Observation, nil
-		}
-		_, err = q.result(l)
-		if err == nil {
-			return q.Reconcile(s, a)
-		}
-		if !errors.Is(err, ErrPending) {
-			return work.Observation{}, err
+		if o != nil {
+			return *o, nil
 		}
 		time.Sleep(2 * time.Second) // landing/submit.py:137
 	}
+}
+
+// Pickup performs one pass, never waiting on a train or resubmitting an
+// uncertain push. It is also safe to race the original delivery observer.
+type Pickup struct {
+	work.Attempt
+	QueueID  string            `json:",omitempty"`
+	Observed *work.Observation `json:",omitempty"`
+	Problem  string            `json:",omitempty"`
+}
+
+func (q Queue) Pickup(s *work.Store, attempts []work.Attempt) []Pickup {
+	var results []Pickup
+	for _, a := range attempts {
+		item := Pickup{Attempt: a}
+		id, err := q.Enqueue(s, a)
+		item.QueueID = id
+		if err == nil {
+			item.Observed, err = q.observe(s, a)
+		}
+		if err != nil {
+			item.Problem = err.Error()
+		}
+		results = append(results, item)
+	}
+	return results
 }
