@@ -152,6 +152,10 @@ func checkPlanningSource(tx *sql.Tx, r DesignReview, source DesignStart) error {
 	if start != source {
 		return ErrChanged
 	}
+	return checkDesignRelease(tx, start)
+}
+
+func checkDesignRelease(tx *sql.Tx, start DesignStart) error {
 	revision, err := currentArchitecture(tx)
 	if err != nil {
 		return err

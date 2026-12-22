@@ -52,7 +52,7 @@ func (s *Store) TakeDesignReturn(actor project.Session, ref DesignReturn) error 
 	if err != nil {
 		return err
 	}
-	if old.Output != ref.Output {
+	if old.Output != "" && old.Output != ref.Output {
 		return ErrStale
 	}
 	decision, err := latestPlanning(s.db, ref.Output)
@@ -62,12 +62,18 @@ func (s *Store) TakeDesignReturn(actor project.Session, ref DesignReturn) error 
 	if decision == nil || decision.Decision != "return" || decision.Ref != ref.Decision {
 		return ErrStale
 	}
-	source, err := planningSource(s.db, *decision)
+	// The output moves into history on claim. Select its immutable source
+	// by the manager's decision so an exact retry sees the same assignment.
+	var source DesignStart
+	err = s.db.QueryRow(`SELECT s.revision,s.assignment,a.basis,s.review,s.started
+ FROM planning_reviews r JOIN design_starts s ON s.review=r.source
+ JOIN design_assignments a USING(revision,assignment)
+ WHERE r.ref=? AND s.review=?`, ref.Decision, ref.Review).Scan(&source.Revision, &source.ID, &source.Basis, &source.Review, &source.Started)
+	if errors.Is(err, sql.ErrNoRows) {
+		return ErrStale
+	}
 	if err != nil {
 		return err
-	}
-	if source.Review != ref.Review {
-		return ErrStale
 	}
 	if _, err = s.planningMaterial(*decision, source); err != nil {
 		return err
@@ -86,6 +92,18 @@ func (s *Store) TakeDesignReturn(actor project.Session, ref DesignReturn) error 
 		receipt, err := designer(tx, actor, ref.Review)
 		if err != nil {
 			return err
+		}
+		if receipt.Output == "" {
+			// Only acknowledge the same, still-current open return. A different
+			// return, first start or superseded release cannot inherit this claim.
+			var open bool
+			if err = tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM design_returns WHERE review=? AND output=? AND decision=? AND replacement IS NULL)`, ref.Review, ref.Output, ref.Decision).Scan(&open); err != nil {
+				return err
+			}
+			if !open {
+				return ErrStale
+			}
+			return checkDesignRelease(tx, source)
 		}
 		if receipt != old {
 			return ErrStale

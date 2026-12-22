@@ -42,6 +42,19 @@ func TestDesignReturnKeepsOriginalAuthority(t *testing.T) {
 	if inv.Architecture.Active == nil || inv.Architecture.Active.Review != d.Review || len(inv.DesignRevisions) != 1 || inv.DesignRevisions[0].Prior != original {
 		t.Fatal(inv)
 	}
+	// The original claim succeeded, but the client never received its reply.
+	must(retry.TakeDesignReturn(designer, link))
+	if err = retry.TakeDesignReturn(designer, wrong); !errors.Is(err, work.ErrStale) {
+		t.Fatal(err)
+	}
+	if err = retry.TakeDesignReturn(actor, link); !errors.Is(err, work.ErrAuthority) {
+		t.Fatal(err)
+	}
+	after, err := work.Inspect(p)
+	must(err)
+	if len(after.DesignRevisions) != 1 || after.DesignRevisions[0] != inv.DesignRevisions[0] || after.Architecture.Active == nil || *after.Architecture.Active != *inv.Architecture.Active {
+		t.Fatal(after)
+	}
 	old, err := retry.OfferFunctional(designer, d)
 	must(err)
 	if old != original {
@@ -67,6 +80,9 @@ func TestDesignReturnKeepsOriginalAuthority(t *testing.T) {
 	must(err)
 	if inv.Architecture.Active != nil || len(inv.HeldPlanning) != 1 || inv.HeldPlanning[0].Output != fixed.Output || inv.HeldPlanning[0].PlanningReview != nil || inv.DesignRevisions[0].Replacement != fixed.Output {
 		t.Fatal(inv)
+	}
+	if err = retry.TakeDesignReturn(designer, link); !errors.Is(err, work.ErrStale) {
+		t.Fatal(err)
 	}
 	replay, err := retry.ReviewPlanning(manager, cmp)
 	must(err)
