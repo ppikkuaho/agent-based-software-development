@@ -95,26 +95,40 @@ func (s *Store) ReviewComparison(actor project.Session, c Comparison) (DesignRev
 	} else if !errors.Is(lookup, sql.ErrNoRows) {
 		return DesignReview{}, lookup
 	}
-	v, err := s.Architecture(c.Revision)
-	if err != nil {
+	if err = s.checkDesignMaterial(c.Revision, c.Assignment, c.Previous); err != nil {
 		return DesignReview{}, err
-	}
-	// A manager can still review independent work if another assignment's
-	// material was lost. Never substitute the live document for a missing one.
-	refs := []string{c.Revision, v.Offer.Trace, v.Offer.Rationale}
-	for _, a := range v.Offer.Assignments {
-		if a.ID == c.Assignment {
-			refs = append(refs, a.Basis)
-			break
-		}
-	}
-	for _, ref := range refs {
-		if _, err = s.project.Revision(ref); err != nil {
-			return DesignReview{}, err
-		}
 	}
 	if err = s.reviewDesign(actor, r); err != nil {
 		return DesignReview{}, err
 	}
 	return r, nil
+}
+
+// Resolve the exact references outside a write transaction. The caller must
+// still recheck the current revision and decision when committing the change.
+// Loss of another assignment's material must not strand independent work.
+func (s *Store) checkDesignMaterial(revision, id, review string) error {
+	v, err := s.Architecture(revision)
+	if err != nil {
+		return err
+	}
+	if !v.Current || v.Reviews[id].Ref != review {
+		return ErrStale
+	}
+	for _, a := range v.Offer.Assignments {
+		if a.ID != id {
+			continue
+		}
+		refs := []string{revision, v.Offer.Trace, v.Offer.Rationale, a.Basis}
+		if review != "" {
+			refs = append(refs, review)
+		}
+		for _, ref := range refs {
+			if _, err = s.project.Revision(ref); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+	return ErrStale
 }

@@ -1,0 +1,89 @@
+package work_test
+
+import (
+	"errors"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"testing"
+
+	"gui2/internal/project"
+	"gui2/internal/work"
+)
+
+// A release can survive loss of a retained file. Simulate that on a separate
+// registry copy, never by dropping material from the original project.
+func TestDesignRequiresAvailableMaterial(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	manager := project.Session{Home: home, ID: "manager"}
+	actor := project.Session{Home: home, ID: "architect"}
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	p, err := project.Establish(manager, "test", filepath.Join(home, "workspace"))
+	must(err)
+	s, err := work.Open(p)
+	must(err)
+	entry, err := s.Begin(manager, work.Production{AssignmentRevision: "brief", VerificationRef: "comparison", AuthorizationRef: "normal"})
+	must(err)
+	r, err := s.ReserveInitial(entry, entry.ArchitectureJob, t.TempDir())
+	must(err)
+	must(s.AttachInitial(r, actor))
+	draft := work.ArchitectureDraft{Job: entry.ArchitectureJob, Architecture: "separate reader and editor", Trace: "map", Rationale: "independent", Assignments: []work.DesignAssignment{{ID: "reader", Basis: "reader input"}, {ID: "editor", Basis: "editor input"}}}
+	o, err := s.OfferDraft(actor, draft)
+	must(err)
+	refs := map[string]string{"manifest": o.Revision, "trace": o.Trace, "rationale": o.Rationale}
+	for _, a := range o.Assignments {
+		refs[a.ID] = a.Basis
+		review, err := s.ReviewComparison(manager, work.Comparison{Revision: o.Revision, Assignment: a.ID, Decision: "release", Reason: "matches", Evidence: "checked " + a.ID})
+		must(err)
+		refs[a.ID+" review"] = review.Ref
+	}
+	must(s.Close())
+	for name, ref := range refs {
+		t.Run(name, func(t *testing.T) {
+			copyHome := t.TempDir()
+			if err := os.CopyFS(copyHome, os.DirFS(home)); err != nil {
+				t.Fatal(err)
+			}
+			t.Setenv("HOME", copyHome)
+			dir, err := p.ExistingOperations()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err = p.Revision(ref); err != nil {
+				t.Fatal(err)
+			}
+			if err = os.Remove(filepath.Join(dir, "revisions", ref)); err != nil {
+				t.Fatal(err)
+			}
+			client, err := work.Open(p)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer client.Close()
+			_, err = client.TakeDesign(o.Revision, "editor", refs["editor review"])
+			if name == "reader" || name == "reader review" {
+				if err != nil {
+					t.Fatal("unrelated loss blocked editor", err)
+				}
+				return
+			}
+			if !errors.Is(err, fs.ErrNotExist) {
+				t.Fatal("missing material did not block editor", err)
+			}
+			_, err = client.TakeDesign(o.Revision, "reader", refs["reader review"])
+			if name == "editor" || name == "editor review" {
+				if err != nil {
+					t.Fatal("failed editor start blocked reader", err)
+				}
+			} else if !errors.Is(err, fs.ErrNotExist) {
+				t.Fatal("missing common material did not block reader", err)
+			}
+		})
+	}
+}

@@ -82,6 +82,9 @@ type DesignStart struct {
 // TakeDesign is the shared runner's durable admission point. A superseding
 // offer cannot replace an active designer, even if it drops the assignment.
 func (s *Store) TakeDesign(revision, id, review string) (DesignStart, error) {
+	if err := s.checkDesignMaterial(revision, id, review); err != nil {
+		return DesignStart{}, err
+	}
 	var result DesignStart
 	err := s.change(func(tx *sql.Tx) error {
 		e, err := entry(tx, s.project.Manager)

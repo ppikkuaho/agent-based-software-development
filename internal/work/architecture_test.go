@@ -31,7 +31,9 @@ func TestArchitectureReview(t *testing.T) {
 	s := open()
 	e, err := s.Begin(manager, Production{AssignmentRevision: "brief", VerificationRef: "comparison", AuthorizationRef: "normal"})
 	must(err)
-	o := ArchitectureOffer{Job: e.ArchitectureJob, Revision: "v1", Trace: "trace1", Rationale: "why1", Assignments: []DesignAssignment{{ID: "edit", Basis: "edit-1"}, {ID: "read", Basis: "read-1"}}}
+	pin := func(text string) string { t.Helper(); ref, err := p.Retain(text); must(err); return ref }
+	v1ref, v2ref := pin("v1"), pin("v2")
+	o := ArchitectureOffer{Job: e.ArchitectureJob, Revision: v1ref, Trace: pin("trace1"), Rationale: pin("why1"), Assignments: []DesignAssignment{{ID: "edit", Basis: pin("edit-1")}, {ID: "read", Basis: pin("read-1")}}}
 	want(s.offerArchitecture(architect, o), ErrAuthority)
 	r, err := s.ReserveInitial(e, o.Job, t.TempDir())
 	must(err)
@@ -42,15 +44,15 @@ func TestArchitectureReview(t *testing.T) {
 	bad := o
 	bad.Trace = "different"
 	want(s.offerArchitecture(architect, bad), ErrChanged)
-	if _, err = s.TakeDesign("v1", "read", ""); err == nil {
+	if _, err = s.TakeDesign(v1ref, "read", ""); err == nil {
 		t.Fatal("started before review")
 	}
-	read := DesignReview{Revision: "v1", Assignment: "read", Ref: "checked", Decision: "release", Reason: "matches original reading requirement"}
+	read := DesignReview{Revision: v1ref, Assignment: "read", Ref: pin("checked"), Decision: "release", Reason: "matches original reading requirement"}
 	want(s.reviewDesign(architect, read), ErrAuthority)
 	must(s.reviewDesign(manager, read))
-	edit := DesignReview{Revision: "v1", Assignment: "edit", Ref: "question", Decision: "hold", Reason: "missing conflict example"}
+	edit := DesignReview{Revision: v1ref, Assignment: "edit", Ref: "question", Decision: "hold", Reason: "missing conflict example"}
 	must(s.reviewDesign(manager, edit))
-	if _, err = s.TakeDesign("v1", "edit", edit.Ref); err == nil {
+	if _, err = s.TakeDesign(v1ref, "edit", edit.Ref); err == nil {
 		t.Fatal("started held assignment")
 	}
 	returned := edit
@@ -63,7 +65,7 @@ func TestArchitectureReview(t *testing.T) {
 	must(s.reviewDesign(manager, edit)) // lost reply cannot undo the return
 	// Dropping the original assignment or changing it temporarily must not
 	// hide the unresolved return when the very same basis resurfaces.
-	previous := "v1"
+	previous := v1ref
 	for _, rev := range []string{"modified", "reverted", "removed", "restored"} {
 		next := ArchitectureOffer{Job: o.Job, Revision: rev, Previous: previous, Trace: "trace-" + rev, Rationale: "why-" + rev, Assignments: o.Assignments}
 		if rev == "modified" {
@@ -88,28 +90,28 @@ func TestArchitectureReview(t *testing.T) {
 			t.Fatal("unchanged returned assignment released")
 		}
 	}
-	v2 := ArchitectureOffer{Job: o.Job, Revision: "v2", Trace: "trace2", Rationale: "why2", Previous: previous, Assignments: []DesignAssignment{{ID: "edit", Basis: "edit-2"}, o.Assignments[1]}}
+	v2 := ArchitectureOffer{Job: o.Job, Revision: v2ref, Trace: pin("trace2"), Rationale: pin("why2"), Previous: previous, Assignments: []DesignAssignment{{ID: "edit", Basis: pin("edit-2")}, o.Assignments[1]}}
 	must(s.offerArchitecture(architect, v2))
 	must(s.offerArchitecture(architect, o))
-	view, err := open().Architecture("v2")
+	view, err := open().Architecture(v2ref)
 	must(err)
 	if !view.Current || len(view.Reviews) != 1 || view.Reviews["read"] != read {
 		t.Fatal(view)
 	}
-	old, err := s.Architecture("v1")
+	old, err := s.Architecture(v1ref)
 	must(err)
 	if old.Current || old.Reviews["edit"] != returned {
 		t.Fatal(old)
 	}
-	fixed := DesignReview{Revision: "v1", Assignment: "edit", Ref: "resolved", Decision: "release", Reason: "retains proposal separately"}
+	fixed := DesignReview{Revision: v1ref, Assignment: "edit", Ref: pin("resolved"), Decision: "release", Reason: "retains proposal separately"}
 	want(s.reviewDesign(manager, fixed), ErrStale)
-	fixed.Revision = "v2"
+	fixed.Revision = v2ref
 	must(s.reviewDesign(manager, fixed))
-	if _, err = s.TakeDesign("v1", "read", read.Ref); !errors.Is(err, ErrStale) {
+	if _, err = s.TakeDesign(v1ref, "read", read.Ref); !errors.Is(err, ErrStale) {
 		t.Fatal(err)
 	}
 	must(s.Pause(manager, true))
-	_, err = s.TakeDesign("v2", "edit", fixed.Ref)
+	_, err = s.TakeDesign(v2ref, "edit", fixed.Ref)
 	want(err, ErrPaused)
 	must(s.Pause(manager, false))
 	type result struct {
@@ -120,7 +122,7 @@ func TestArchitectureReview(t *testing.T) {
 	other := open()
 	for _, review := range []DesignReview{read, fixed} {
 		go func() {
-			start, err := other.TakeDesign("v2", review.Assignment, review.Ref)
+			start, err := other.TakeDesign(v2ref, review.Assignment, review.Ref)
 			results <- result{start, err}
 		}()
 	}
@@ -130,7 +132,7 @@ func TestArchitectureReview(t *testing.T) {
 	}
 	must(win.err)
 	want(lose.err, ErrDesignerBusy)
-	v3 := ArchitectureOffer{Job: o.Job, Revision: "v3", Trace: "trace3", Rationale: "why3", Previous: "v2", Assignments: []DesignAssignment{win.start.DesignAssignment}}
+	v3 := ArchitectureOffer{Job: o.Job, Revision: "v3", Trace: "trace3", Rationale: "why3", Previous: v2ref, Assignments: []DesignAssignment{win.start.DesignAssignment}}
 	must(s.offerArchitecture(architect, v3))
 	view, err = s.Architecture("v3")
 	must(err)
