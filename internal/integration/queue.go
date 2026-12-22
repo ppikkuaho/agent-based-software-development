@@ -21,9 +21,17 @@ type Queue struct {
 	Checks                           development.GoCheck
 }
 
+// The private Python contract needs patched stock and a built bridge. It
+// runs separately from the Linux Go gate, not under ordinary pytest.
+const freehandContract = `[collection.manual]
+"internal/sessions/freehand/test_context.py" = "Run separately in private patched Freehand with GUI2_TEST_BIN set to the matching bridge"
+`
+
 // Policy pins one command gate for all paths, including records. Submitted
 // code cannot change its own gate. Changing policy requires separate setup.
-func (q Queue) Policy() string {
+func (q Queue) Policy() string { return q.goPolicy() + freehandContract }
+
+func (q Queue) goPolicy() string {
 	args, _ := json.Marshal([]string{q.Gate, q.Checks.SDK, q.Checks.Modules, q.Checks.Runs})
 	return fmt.Sprintf(`version = 1
 [repository]
@@ -68,7 +76,9 @@ func (q Queue) preflight(rev string) error {
 	if err != nil {
 		return err
 	}
-	if string(local) != q.Policy() {
+	// Earlier Go-only queues have no manual entry. Require exact agreement
+	// between checkout, authority and candidate for either installed policy.
+	if string(local) != q.Policy() && string(local) != q.goPolicy() {
 		return errors.New("unexpected checkout landing policy")
 	}
 	for dir, ref := range map[string]string{q.Authority: "refs/heads/main", q.Checkout: rev} {
@@ -76,7 +86,7 @@ func (q Queue) preflight(rev string) error {
 		if err != nil {
 			return err
 		}
-		if config != strings.TrimSuffix(q.Policy(), "\n") {
+		if config != strings.TrimSuffix(string(local), "\n") {
 			return errors.New("unqualified landing policy")
 		}
 	}
