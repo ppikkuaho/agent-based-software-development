@@ -146,7 +146,7 @@ func stageReady(tx *sql.Tx, ref StageRef, verified []StageVersion) (string, erro
 		}
 		criteria = stage.Criteria
 		for _, dep := range deps {
-			prior, err := acceptedStage(tx, dep)
+			prior, err := acceptedPrerequisite(tx, dep)
 			if err != nil {
 				return "", err
 			}
@@ -214,6 +214,38 @@ func currentNormalReview(tx *sql.Tx, output, review string) error {
 		return err
 	}
 	return checkDesignRelease(tx, source)
+}
+
+// A confirmation is scoped to use as a prerequisite. It does not
+// authorize a new corrective order against a historical release.
+func prerequisiteReview(tx *sql.Tx, ref StageRef) (string, error) {
+	var receipt, review string
+	err := tx.QueryRow(`SELECT ref,review FROM prerequisite_reviews WHERE stage=? AND revision=? ORDER BY rowid DESC LIMIT 1`, stageKey(ref), ref.Revision).Scan(&receipt, &review)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	if err = currentNormalReview(tx, ref.Revision, review); errors.Is(err, ErrStale) {
+		return "", nil
+	}
+	return receipt, err
+}
+
+func acceptedPrerequisite(tx *sql.Tx, ref StageRef) (*Acceptance, error) {
+	prior, err := acceptedStage(tx, ref)
+	if !errors.Is(err, ErrStale) {
+		return prior, err
+	}
+	confirmed, err := prerequisiteReview(tx, ref)
+	if err != nil {
+		return nil, err
+	}
+	if confirmed == "" {
+		return nil, ErrStale
+	}
+	return acceptance(tx, StageRef{stageKey(ref), ref.Revision})
 }
 
 // A fresh release of the same output does not renew an older acceptance.

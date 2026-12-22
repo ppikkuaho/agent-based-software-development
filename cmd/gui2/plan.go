@@ -14,7 +14,7 @@ import (
 const planUsage = `gui2 plan ACTION WORKSPACE [REVISION]
   record   from the attached planner, one JSON object on stdin:
            Job, Output, Release (as assigned), Previous (prior plan revision or empty),
-           Sequence, Parallel, Verification, Alignment (checks against design and architecture),
+           Suggested narrative: Sequence, Parallel, Verification, Alignment (design and architecture checks),
            Tickets (array of Ticket, Stage, Title, Description, Size, optional Also: other covered stages,
            and optional Requires: implementation ticket IDs).
            Shared (optional array of Stage, Ticket, Plan: link a local stage to a ticket in another current plan).
@@ -24,10 +24,11 @@ const planUsage = `gui2 plan ACTION WORKSPACE [REVISION]
            (Stage, Revision pairs for external functional prerequisites only; Revision is the design output).
   exhausted  from the attached planner: Key (detail request), Reason (no more independent work)
   confirm  from the bound manager after rechecking the same output: Plan (current plan revision),
-           Previous (prior planning release), Orders (affected ticket IDs mapped to detail revisions
-           or, for started unfinished fixes, their correction decision revisions),
-           Evidence (why these orders still apply). Include affected fixes and unaccepted work
-           on that prior release. An accepted stage keeps its original judgment.
+           Previous (prior planning release), Evidence and either or both of:
+           Orders: all affected unaccepted ticket IDs mapped to detail revisions and started
+           unfinished fixes mapped to correction decision revisions on that prior release.
+           Prerequisites: unaffected stage names mapped to their accepted integrated versions
+           on the original release. This confirms dependency use only, not a new acceptance.
   orders   latest detail receipts, not proof of current eligibility
   show     list assignments, current plan receipts and any release impact
   read     retrieve the retained plan at a revision`

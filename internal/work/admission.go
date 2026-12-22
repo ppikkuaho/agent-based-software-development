@@ -101,7 +101,7 @@ func (s *Store) Take(ticket, revision string) (Assignment, error) {
 		}
 		for _, ref := range a.Order.RequiresStages {
 			if normal != nil {
-				if _, err = acceptedStage(tx, ref); err != nil {
+				if _, err = acceptedPrerequisite(tx, ref); err != nil {
 					return err
 				}
 				continue

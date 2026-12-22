@@ -15,6 +15,7 @@ import (
 type ImpactReview struct {
 	Plan, Previous, Evidence string
 	Orders                   map[string]string // ticket -> immutable detail revision or linked fix decision
+	Prerequisites            map[string]string `json:",omitempty"` // stage -> accepted mainline version, dependency use only
 }
 
 const impactSchema = `
@@ -23,7 +24,15 @@ CREATE TABLE IF NOT EXISTS claim_reviews (
  previous TEXT NOT NULL REFERENCES planning_reviews(ref),
  review TEXT NOT NULL REFERENCES planning_reviews(ref), recorded TEXT NOT NULL, stages TEXT NOT NULL,
  UNIQUE(previous,review)
+);
+CREATE TABLE IF NOT EXISTS prerequisite_reviews (
+ stage TEXT NOT NULL, revision TEXT NOT NULL, review TEXT NOT NULL REFERENCES planning_reviews(ref),
+ ref TEXT NOT NULL, recorded TEXT NOT NULL, PRIMARY KEY(stage,revision,review),
+ FOREIGN KEY(stage,revision) REFERENCES acceptances(stage,revision)
 );`
+
+const impactRecorded = `SELECT EXISTS(SELECT 1 FROM claim_reviews WHERE ref=?1
+ UNION ALL SELECT 1 FROM prerequisite_reviews WHERE ref=?1)`
 
 // ConfirmImpact is a manager decision, not a side effect of recording a plan.
 // A prior receipt can be read again but never reinstates obsolete authority.
@@ -31,7 +40,7 @@ func (s *Store) ConfirmImpact(actor project.Session, decision ImpactReview) (str
 	if actor != s.project.Manager {
 		return "", ErrAuthority
 	}
-	if len(decision.Orders) == 0 || strings.TrimSpace(decision.Evidence) == "" || !completeRefs(decision.Plan, decision.Previous) {
+	if len(decision.Orders)+len(decision.Prerequisites) == 0 || strings.TrimSpace(decision.Evidence) == "" || !completeRefs(decision.Plan, decision.Previous) {
 		return "", ErrChanged
 	}
 	data, err := json.Marshal(decision)
@@ -43,7 +52,7 @@ func (s *Store) ConfirmImpact(actor project.Session, decision ImpactReview) (str
 		return "", err
 	}
 	var exists bool
-	if err = s.db.QueryRow(`SELECT EXISTS(SELECT 1 FROM claim_reviews WHERE ref=?)`, ref).Scan(&exists); err != nil || exists {
+	if err = s.db.QueryRow(impactRecorded, ref).Scan(&exists); err != nil || exists {
 		return ref, err
 	}
 	raw, err := s.project.Revision(decision.Plan)
@@ -69,7 +78,7 @@ func (s *Store) ConfirmImpact(actor project.Session, decision ImpactReview) (str
 		}
 	}
 	err = s.change(func(tx *sql.Tx) error {
-		if err := tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM claim_reviews WHERE ref=?)`, ref).Scan(&exists); err != nil || exists {
+		if err := tx.QueryRow(impactRecorded, ref).Scan(&exists); err != nil || exists {
 			return err
 		}
 		if _, err := productionRoom(tx); err != nil {
@@ -84,6 +93,29 @@ func (s *Store) ConfirmImpact(actor project.Session, decision ImpactReview) (str
 		}
 		if !current {
 			return ErrStale
+		}
+		// A manager may confirm an unaffected prerequisite independently of
+		// any pending orders. Do not rewrite its acceptance or release, or
+		// authorize new work on the accepted stage.
+		for stage, version := range decision.Prerequisites {
+			key := stageKey(StageRef{stage, plan.Output})
+			result, err := tx.Exec(`INSERT INTO prerequisite_reviews(stage,revision,review,ref,recorded)
+    SELECT a.stage,a.revision,?,?,? FROM acceptances a JOIN releases r USING(stage,revision)
+    WHERE a.stage=? AND a.revision=? AND a.integrated=? AND r.review=?
+    ON CONFLICT DO NOTHING`, plan.Release, ref, now(), key, plan.Output, version, decision.Previous)
+			if err != nil {
+				return err
+			}
+			n, err := result.RowsAffected()
+			if err != nil {
+				return err
+			}
+			if n != 1 {
+				return ErrStale
+			}
+		}
+		if len(decision.Orders) == 0 {
+			return nil
 		}
 		// preserveClaims rejects any change to a started ticket's implementation
 		// basis and coverage when the planner records a revision. Verify the

@@ -12,15 +12,16 @@ import (
 // StageEvidence keeps implementation, landing and ticket acceptance separate.
 // This query makes no judgment about the capability or its stage dependencies.
 type StageEvidence struct {
-	ImpactReview    string         `json:",omitempty"`
-	Prerequisites   []StageVersion `json:",omitempty"`
-	Unassigned      []string       `json:",omitempty"`
-	Release         Release
-	Current         bool
-	Tickets         []TicketEvidence
-	Acceptance      *Acceptance      `json:",omitempty"`
-	PostAcceptance  []TicketEvidence `json:",omitempty"`
-	RequiredReviews []string         `json:",omitempty"`
+	PrerequisiteReview string         `json:",omitempty"`
+	ImpactReview       string         `json:",omitempty"`
+	Prerequisites      []StageVersion `json:",omitempty"`
+	Unassigned         []string       `json:",omitempty"`
+	Release            Release
+	Current            bool
+	Tickets            []TicketEvidence
+	Acceptance         *Acceptance      `json:",omitempty"`
+	PostAcceptance     []TicketEvidence `json:",omitempty"`
+	RequiredReviews    []string         `json:",omitempty"`
 }
 
 type TicketEvidence struct {
@@ -127,6 +128,12 @@ func Stage(p project.Project, stage, revision string) (StageEvidence, error) {
 			return view, err
 		}
 		if view.Acceptance != nil {
+			if normal && tables["prerequisite_reviews"] {
+				view.PrerequisiteReview, err = prerequisiteReview(tx, StageRef{stage, revision})
+				if err != nil {
+					return view, err
+				}
+			}
 			view.Acceptance.Stage = stage
 			view.RequiredReviews = requiredReviews()
 		}
