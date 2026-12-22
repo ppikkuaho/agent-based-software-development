@@ -19,6 +19,7 @@ func TestFinalReceipt(t *testing.T) {
 		t.Fatal(err)
 	}
 	const block = "**Submission receipt**\n- Ticket: `Label` #1\n- Commit: `abc123`\n- Check: `run-7`\n- Submitted: `2026-12-22T12:00:00+02:00`\n- Open issues: None known."
+	const namedAttempt = "**Submission receipt**\n- Ticket: `Label`, attempt 1\n- Commit: `abc123`\n- Check run: `run-7`\n- Submitted: `2026-12-22T12:00:00+02:00`"
 	for _, tc := range []struct {
 		name, reply string
 		ok          bool
@@ -28,6 +29,10 @@ func TestFinalReceipt(t *testing.T) {
 		{"quoted JSON", "Earlier result:\n\n> " + string(data), false},
 		{"later JSON blocker", "Checked the change.\n\n" + string(data) + "\nBlocked: still pending.", false},
 		{"terminal Markdown", "Checked both cases.\n\n" + block, true},
+		{"named attempt", "Submitted **Label**.\n\n" + namedAttempt, true},
+		{"wrong named attempt", strings.Replace(namedAttempt, "attempt 1", "attempt 10", 1), false},
+		{"duplicate check run", namedAttempt + "\n- Check: `run-7`", false},
+		{"later named blocker", namedAttempt + "\nBlocked: not submitted.", false},
 		{"other ticket", strings.Replace(block, "Label", "Other", 1), false},
 		{"other attempt", strings.Replace(block, "#1", "#10", 1), false},
 		{"different commit", strings.Replace(block, "abc123", "abc1234", 1), false},

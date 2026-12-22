@@ -61,7 +61,7 @@ func finalReceipt(reply string, data []byte) bool {
 		if !ok {
 			return false
 		}
-		if label == "- Check" {
+		if label == "- Check" || label == "- Check run" {
 			label = "- Run"
 		}
 		if seen[label] {
@@ -71,7 +71,8 @@ func finalReceipt(reply string, data []byte) bool {
 		switch label {
 		case "- Ticket":
 			attempt := fmt.Sprintf(" #%d", r.Number)
-			ok = value == r.Ticket+attempt || value == "`"+r.Ticket+"`"+attempt
+			quoted := "`" + r.Ticket + "`"
+			ok = value == r.Ticket+attempt || value == quoted+attempt || value == quoted+fmt.Sprintf(", attempt %d", r.Number)
 		case "- Commit":
 			ok = value == "`"+r.Revision+"`"
 		case "- Run":
