@@ -14,7 +14,7 @@ import (
 	"syscall"
 )
 
-var errUncollected = errors.New("pool collection interrupted; repeat dev check on the same revision to reconnect")
+var errUncollected = errors.New("pool delivery unresolved; repeat dev check to inspect the same operation")
 
 // A check request is evidence in its own run, not a second job queue. The
 // pool owns execution. The local lock serializes recovery for this checkout
@@ -96,7 +96,7 @@ func (r *request) reconnect() error {
 	}
 	matches := issuedJob.FindAllSubmatch(log, -1)
 	if len(matches) != 1 || !strings.HasPrefix(string(matches[0][1]), "dir-"+filepath.Base(r.Stage)+"-") {
-		return errors.New("no unique pool job acknowledgement")
+		return errors.New("no unique pool job acknowledgement; inspect the original transport log")
 	}
 	id := string(matches[0][1])
 	dir := filepath.Dir(r.Stage)

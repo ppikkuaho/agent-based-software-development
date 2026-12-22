@@ -192,10 +192,10 @@ func (c GoCheck) run(w Workspace, dir string, r *Result, key string) (err error)
 		if disposable {
 			err = errors.Join(err, os.RemoveAll(stage))
 		} else if key != "" && err != nil {
-			log, e := os.ReadFile(r.Log)
-			if e != nil || issuedJob.Match(log) {
-				err = errors.Join(err, errUncollected, e)
-			}
+			// An interrupted admission can lose the reply before offload
+			// prints an ID. Only a terminal collection or a known failure
+			// to start the client makes a fresh worker check safe.
+			err = errors.Join(err, errUncollected)
 		}
 	}()
 	var storage Storage
