@@ -110,6 +110,15 @@ func TestLostSubmitReply(t *testing.T) {
 		t.Fatalf("unauthorized completion released dependency: %v", err)
 	}
 	must(s.Complete(manager, fix.Attempt, "observed on main"))
+	view, err := work.Stage(p, "s", "v")
+	must(err)
+	if !view.Current || len(view.Tickets) != 4 || view.Tickets[0].Order.Ticket != "T" {
+		t.Fatalf("unexpected stage: %+v", view)
+	}
+	corrected := view.Tickets[0]
+	if corrected.CompletionEvidence != "observed on main" || len(corrected.Attempts) != 2 || corrected.Attempts[0].Observation.Failure != "merge-conflict" || corrected.Attempts[0].Cause != "fixture investigation" || corrected.Attempts[1].Observation.Combined != "fixed-merge" || corrected.Attempts[1].Submission.Revision != "fixed" {
+		t.Fatalf("lost correction history: %+v", corrected)
+	}
 	_, err = s.Take("dependent", "v")
 	must(err)
 }

@@ -1,0 +1,103 @@
+package work
+
+import (
+	"database/sql"
+	"encoding/json"
+	"errors"
+
+	"gui2/internal/project"
+)
+
+// StageEvidence keeps implementation, landing and ticket acceptance separate.
+// This query makes no judgment about the capability or its stage dependencies.
+type StageEvidence struct {
+	Release Release
+	Current bool
+	Tickets []TicketEvidence
+}
+
+type TicketEvidence struct {
+	Order              Order
+	Attempts           []AttemptEvidence
+	CompletionEvidence string `json:",omitempty"`
+}
+
+type AttemptEvidence struct {
+	Number      int
+	Started     string
+	SessionID   string       `json:",omitempty"`
+	Submission  *Receipt     `json:",omitempty"`
+	Observation *Observation `json:",omitempty"`
+	Cause       string       `json:",omitempty"`
+}
+
+// Stage reads one consistent revision, including attempts no longer visible
+// in the outstanding-work inventory. Counts alone cannot establish acceptance.
+func Stage(p project.Project, stage, revision string) (StageEvidence, error) {
+	var view StageEvidence
+	dir, err := p.ExistingOperations()
+	if err != nil {
+		return view, err
+	}
+	s, err := openStore(p, dir, false)
+	if err != nil {
+		return view, err
+	}
+	defer s.Close()
+	tx, err := s.db.Begin()
+	if err != nil {
+		return view, err
+	}
+	defer tx.Rollback()
+	view.Release = Release{Stage: stage, Revision: revision}
+	err = tx.QueryRow(`SELECT review,previous FROM releases WHERE stage=? AND revision=?`, stage, revision).Scan(&view.Release.Review, &view.Release.Previous)
+	if errors.Is(err, sql.ErrNoRows) {
+		return view, ErrStale
+	}
+	if err != nil {
+		return view, err
+	}
+	err = current(tx, stage, revision)
+	if err != nil && !errors.Is(err, ErrStale) {
+		return view, err
+	}
+	view.Current = err == nil
+	rows, err := tx.Query(`SELECT t.ticket,t.details,t.completed,a.attempt,a.started,x.session,l.observation,l.cause
+	 FROM tickets t LEFT JOIN attempts a USING(ticket)
+	 LEFT JOIN targets x USING(ticket,attempt) LEFT JOIN landings l USING(ticket,attempt)
+	 WHERE t.stage=? AND t.revision=? ORDER BY t.ticket,a.attempt`, stage, revision)
+	if err != nil {
+		return view, err
+	}
+	defer rows.Close()
+	var ticket *TicketEvidence
+	for rows.Next() {
+		var id, details string
+		var completion, started, session, observation, cause sql.NullString
+		var number sql.NullInt64
+		if err = rows.Scan(&id, &details, &completion, &number, &started, &session, &observation, &cause); err != nil {
+			return view, err
+		}
+		if ticket == nil || ticket.Order.Ticket != id {
+			view.Tickets = append(view.Tickets, TicketEvidence{CompletionEvidence: completion.String})
+			ticket = &view.Tickets[len(view.Tickets)-1]
+			if err = json.Unmarshal([]byte(details), &ticket.Order); err != nil {
+				return view, err
+			}
+		}
+		if !number.Valid {
+			continue
+		}
+		a := AttemptEvidence{Number: int(number.Int64), Started: started.String, SessionID: session.String, Cause: cause.String}
+		if a.Submission, err = receipt(tx, Attempt{id, a.Number}); err != nil {
+			return view, err
+		}
+		if observation.Valid {
+			if err = json.Unmarshal([]byte(observation.String), &a.Observation); err != nil {
+				return view, err
+			}
+		}
+		ticket.Attempts = append(ticket.Attempts, a)
+	}
+	return view, rows.Err()
+}

@@ -28,6 +28,7 @@ From the bound manager during a locked turn:
   correct    Ticket, Number, Cause, Effort (returns the failure to its original implementer)
   complete   Ticket, Number, Evidence (verification of the landed ticket, not stage acceptance)
 For private local operation:
+  stage      Stage, Revision (show reviewed ticket criteria and all attempts, not acceptance)
   inspect    show outstanding attempts and recovery evidence; do not start or repair work
   policy     print the required landing.toml; do not install or activate anything
   deliver    Ticket, Revision, Effort (one prepared order and checked integration)
@@ -70,6 +71,16 @@ func prepared(args []string) error {
 		if manager != p.Manager {
 			return work.ErrAuthority
 		}
+	case "stage":
+		var req struct{ Stage, Revision string }
+		if err = input(&req); err != nil {
+			return err
+		}
+		view, e := work.Stage(p, req.Stage, req.Revision)
+		if e != nil {
+			return e
+		}
+		return json.NewEncoder(os.Stdout).Encode(view)
 	case "inspect":
 		state, e := execution.Inspect(p)
 		if e != nil {
