@@ -18,7 +18,7 @@ const reviewUsage = `gui2 review ACTION WORKSPACE [REVISION]
   decisions  list finding decisions and their original report references
   decide  attached coordinator; for referred matters, the bound interactive manager:
           Report (revision), Number (one-based finding), Previous (prior decision or empty),
-          Disposition (investigate, defer, dismiss, refer, correct), Reason,
+          Disposition (investigate, defer, dismiss, refer, correct, close), Reason,
           ClosingCondition (required for correct only)
   fix     attached coordinator: Decision (correction revision), new Ticket, Title, Goal,
           Size, Boundaries, Sources, Verification. Uses the original finding and closing condition.

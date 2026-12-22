@@ -87,7 +87,7 @@ func findingDecisions(tx *sql.Tx) ([]FindingStatus, error) {
 
 // Routine decisions belong to the attached coordinator. A referral hands
 // this finding, not the whole review, to the bound manager. No disposition
-// changes an acceptance, grants scope or closes a corrective finding.
+// changes an acceptance, grants scope or replaces the reviewer's evidence.
 func (s *Store) DecideFinding(actor project.Session, d FindingDecision) (FindingReceipt, error) {
 	manager := actor == s.project.Manager
 	if !manager {
@@ -103,7 +103,7 @@ func (s *Store) DecideFinding(actor project.Session, d FindingDecision) (Finding
 		if !completeRefs(d.ClosingCondition) {
 			return FindingReceipt{}, errors.New("correction requires a closing condition")
 		}
-	case "investigate", "defer", "dismiss", "refer":
+	case "investigate", "defer", "dismiss", "refer", "close":
 		if d.ClosingCondition != "" || manager && d.Disposition == "refer" {
 			return FindingReceipt{}, ErrChanged
 		}
@@ -160,10 +160,9 @@ func (s *Store) DecideFinding(actor project.Session, d FindingDecision) (Finding
 			if err != nil {
 				return err
 			}
-			// An order is not a launch. Until a worker takes it the decision
-			// owner can still revise or refer it. A started fix instead needs
-			// the original reviewer’s unresolved result before another decision.
-			if fix != nil && fix.Started && (fix.Recheck == nil || fix.Recheck.Result != "unresolved") {
+			// Superseding a live correction would invalidate its worker's
+			// assignment. After recheck, the decision belongs to the agents.
+			if fix != nil && fix.Started && fix.Recheck == nil {
 				return ErrOwned
 			}
 		}

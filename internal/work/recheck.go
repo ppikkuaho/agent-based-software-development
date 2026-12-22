@@ -8,9 +8,8 @@ import (
 	"gui2/internal/project"
 )
 
-// A corrective ticket's publication makes a recheck due. Only its original
-// reviewer can judge closure. An unresolved result returns evidence to the
-// decision owner without reopening either implementation attempt.
+// The original reviewer records the recheck of the published fix. Its
+// evidence stays available for any subsequent judgment by the decision owner.
 type FixStatus struct {
 	Started           bool
 	Ticket            string

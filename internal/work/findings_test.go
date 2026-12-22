@@ -106,6 +106,10 @@ func checkFindingDecisions(t *testing.T, p project.Project, s *work.Store, recei
 	}
 	a, err := s.Take("F", order.Revision)
 	must(err)
+	first.Previous = correction.Revision
+	if _, err = s.DecideFinding(coordinator, first); !errors.Is(err, work.ErrOwned) {
+		t.Fatal("displaced an active correction", err)
+	}
 	must(s.MayRun(a.Attempt))
 	if a.Number != 1 || a.Order.PostAcceptance == nil {
 		t.Fatal(a)
@@ -155,9 +159,22 @@ func checkFindingDecisions(t *testing.T, p project.Project, s *work.Store, recei
 	if status.Fix == nil || status.Fix.Recheck == nil || *status.Fix.Recheck != closed || status.Fix.IntegratedVersion != version {
 		t.Fatal(status)
 	}
-	first.Previous = correction.Revision
-	if _, err = s.DecideFinding(coordinator, first); !errors.Is(err, work.ErrOwned) {
-		t.Fatal("reopened met finding", err)
+	// The recheck is evidence, not a substitute for a judgment about usability.
+	judgment := work.FindingDecision{FindingRef: first.FindingRef, Previous: correction.Revision, Disposition: "refer", Reason: "is the last line easy to find?"}
+	referred, err := s.DecideFinding(coordinator, judgment)
+	must(err)
+	judgment.Previous, judgment.Disposition, judgment.Reason = referred.Revision, "close", "matches the original navigation example"
+	if _, err = s.DecideFinding(coordinator, judgment); !errors.Is(err, work.ErrAuthority) {
+		t.Fatal("coordinator decided a referred issue", err)
+	}
+	decision, err := s.DecideFinding(p.Manager, judgment)
+	must(err)
+	if decision.DecidedBy != p.Manager.ID || decision.Previous != referred.Revision {
+		t.Fatal(decision)
+	}
+	check.Result = "met"
+	if original, err := s.RecordRecheck(reviewer, check); err != nil || original != closed {
+		t.Fatal("lost reviewer evidence", err)
 	}
 
 	// Reassess the referred issue before a worker takes it. A retried
