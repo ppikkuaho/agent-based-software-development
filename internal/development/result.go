@@ -50,7 +50,14 @@ func collect(job string, code int, r *Result) error {
 // command exit alone (missing compiler, full disk, killed tool) is inconclusive.
 var sourceDiagnostic = regexp.MustCompile(`(?m)^.*\.go:[0-9]+(:[0-9]+)?: .+$`)
 
+// Even a named failure is inconclusive when the worker reports a storage
+// error. Preserve the full diagnostic in the phase log for investigation.
+var storageDiagnostic = regexp.MustCompile(`(?i): (no space left on device|disk quota exceeded)\b`)
+
 func summarize(phase string, code int, log string, r *Result) error {
+	if code != 0 && storageDiagnostic.MatchString(log) {
+		return fmt.Errorf("%s: storage error reported; inspect worker log", phase)
+	}
 	if code != 0 && phase != "test" {
 		if diagnostic := sourceDiagnostic.FindString(log); diagnostic != "" {
 			r.Outcome = "fail"

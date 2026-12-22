@@ -12,7 +12,6 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
-	"syscall"
 	"time"
 )
 
@@ -25,6 +24,7 @@ var checkScript string
 type GoCheck struct{ SDK, Modules, Runs string }
 
 type Result struct {
+	Storage                                                  *Storage `json:",omitempty"`
 	Run, Revision, Tree, Operation, Inputs, Environment, Log string
 	Started                                                  time.Time
 	Duration                                                 time.Duration
@@ -122,7 +122,7 @@ func (c GoCheck) Passing(run, revision string) error {
 	return nil
 }
 
-func (c GoCheck) run(w Workspace, dir string, r *Result) error {
+func (c GoCheck) run(w Workspace, dir string, r *Result) (err error) {
 	format, err := git(w.Root, "rev-parse", "--show-object-format")
 	if err != nil {
 		return err
@@ -135,36 +135,20 @@ func (c GoCheck) run(w Workspace, dir string, r *Result) error {
 	if err != nil {
 		return err
 	}
-	// The staging directory holds only reproducible inputs. Keep the job's
-	// receipts and logs in the run directory, including on transport failure.
 	inputs := map[string]string{"go.tar.gz": c.SDK, "modules.tar.gz": c.Modules}
-	// Include the actual pinned blob sizes before materializing the archive.
-	listing, err := git(w.Root, "ls-tree", "-r", "--format=%(objectsize)", r.Revision)
-	if err != nil {
+	// Only the copied inputs are disposable. Keep the original directory on
+	// an uncertain transport so offload can recover any receipt in place.
+	disposable := true
+	defer func() {
+		if disposable {
+			err = errors.Join(err, os.RemoveAll(stage))
+		}
+	}()
+	var storage Storage
+	if err = storage.preflight(w.Root, r.Revision, dir, inputs); err != nil {
 		return err
 	}
-	var need int64
-	for _, row := range strings.Fields(listing) {
-		n, err := strconv.ParseInt(row, 10, 64)
-		if err != nil {
-			return errors.New("cannot stage non-blob inputs")
-		}
-		need += n
-	}
-	for _, path := range inputs {
-		info, e := os.Stat(path)
-		if e != nil {
-			return e
-		}
-		need += info.Size()
-	}
-	var disk syscall.Statfs_t
-	if err = syscall.Statfs(stage, &disk); err != nil {
-		return err
-	}
-	if int64(disk.Bavail)*int64(disk.Bsize) < need {
-		return errors.New("insufficient local staging storage")
-	}
+	r.Storage = &storage
 	archive := filepath.Join(stage, "source.tar")
 	if _, err = git(w.Root, "archive", "--format=tar", "--output="+archive, r.Revision); err != nil {
 		return err
@@ -188,16 +172,22 @@ func (c GoCheck) run(w Workspace, dir string, r *Result) error {
 	if err = os.WriteFile(filepath.Join(dir, "check.sh"), []byte(checkScript), 0600); err != nil {
 		return err
 	}
+	if err = storage.request(stage, inputs); err != nil {
+		return err
+	}
 	log, err := os.Create(filepath.Join(dir, "transport.log"))
 	if err != nil {
 		return err
 	}
 	r.Log = log.Name()
-	cmd := exec.Command("offload", "--project", "gui2", "--class", "verification", "-n", "gui2-check", "--", "bash", "-ec", checkScript, "check", format, r.Tree)
+	disk := strconv.FormatInt(storage.ScratchMiB, 10)
+	cmd := exec.Command("offload", "--project", "gui2", "--class", "verification", "-n", "gui2-check",
+		"--disk", disk, "--", "bash", "-ec", checkScript, "check", format, r.Tree, disk)
 	cmd.Dir = stage
 	cmd.Stdout = log
 	cmd.Stderr = log
 	runErr := cmd.Run()
+	disposable = cmd.Process == nil
 	if err = log.Close(); err != nil {
 		return err
 	}
@@ -216,9 +206,7 @@ func (c GoCheck) run(w Workspace, dir string, r *Result) error {
 	if err = os.Rename(filepath.Join(jobs, entries[0].Name()), job); err != nil {
 		return err
 	}
-	if err = os.RemoveAll(stage); err != nil {
-		return err
-	}
+	disposable = true
 	return collect(job, cmd.ProcessState.ExitCode(), r)
 }
 

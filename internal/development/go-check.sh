@@ -6,7 +6,15 @@ export HOME=$PWD/home TMPDIR=$PWD/tmp GOCACHE=$PWD/build GOMODCACHE=$PWD/pkg
 mkdir "$HOME" "$TMPDIR" source
 export GOENV=off GOWORK=off GOPROXY=file://$PWD/modules GOTOOLCHAIN=local GOTELEMETRY=off CGO_ENABLED=1
 export PATH=$PWD/go/bin:$PATH
-df -B1 .
+# Admission books the whole job. Count only the space still required
+# after transfer, on the actual scratch filesystem. Keep both readings.
+used=$(du -sk "$OFFLOAD_JOB_DIR" | cut -f1)
+free=$(df -B1 --output=avail . | tail -1)
+printf 'scratch: %s MiB requested, %s KiB staged, %s bytes free\n' "$3" "$used" "$free"
+if (( free + used * 1024 < $3 * 1024 * 1024 )); then
+  printf 'insufficient worker scratch storage\n' >&2
+  exit 1
+fi
 (cd "$OFFLOAD_JOB_DIR/work" && sha256sum -c inputs.sha256)
 tar -xf "$OFFLOAD_JOB_DIR/work/go.tar.gz"
 tar -xf "$OFFLOAD_JOB_DIR/work/modules.tar.gz"
@@ -39,4 +47,5 @@ done
 cp "$OFFLOAD_JOB_DIR/work/inputs.sha256" "$OFFLOAD_OUT/"
 printf '%s\n' "$phase" > "$OFFLOAD_OUT/phase"
 printf '%s\n' "$rc" > "$OFFLOAD_OUT/check.exit"
+du -sk "$OFFLOAD_JOB_DIR" > "$OFFLOAD_OUT/final-scratch-kib" || :
 exit "$rc"
