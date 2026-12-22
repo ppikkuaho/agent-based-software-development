@@ -185,6 +185,28 @@ func (s *Store) RecordPlan(actor project.Session, p ImplementationPlan) (PlanRec
 		if current != p.Previous {
 			return ErrStale
 		}
+		// A first result or a confirmed recheck may already be in flight.
+		// Later amendments cannot displace the version a new release will
+		// revisit. Historical receipt replay was resolved above.
+		if current != "" {
+			var expected string
+			if err = tx.QueryRow(`SELECT coalesce(previous,'') FROM planner_turns WHERE job=?`, p.Job).Scan(&expected); err != nil {
+				return err
+			}
+			if expected != current {
+				release, err := planningRelease(tx, p.PlanningRequest)
+				if err != nil {
+					return err
+				}
+				source, err := planningSource(tx, release)
+				if err != nil {
+					return err
+				}
+				if err = checkDesignRelease(tx, source); err != nil {
+					return err
+				}
+			}
+		}
 		receipt = PlanReceipt{p.Job, ref, p.Previous, now()}
 		if _, err = tx.Exec(`INSERT INTO plans(job,revision,previous,recorded) VALUES(?,?,?,?)`, p.Job, ref, p.Previous, receipt.Recorded); err != nil {
 			return err

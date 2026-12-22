@@ -114,6 +114,12 @@ func TestPlannerRechecksReapprovedOutput(t *testing.T) {
 	if input.PreviousPlan != receipt.Revision {
 		t.Fatal(input)
 	}
+	late := old
+	late.Previous = receipt.Revision
+	late.Alignment = "obsolete amendment before recall"
+	if _, err = s.RecordPlan(planner, late); !errors.Is(err, work.ErrStale) {
+		t.Fatal("obsolete amendment displaced prepared revision", err)
+	}
 	if _, err = s.TakeNextPlanning(target, next, target.Evidence); !errors.Is(err, work.ErrReserved) {
 		t.Fatal(err)
 	}
