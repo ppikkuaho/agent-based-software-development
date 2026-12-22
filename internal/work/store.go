@@ -64,7 +64,7 @@ func openStore(p project.Project, dir string, create bool) (*Store, error) {
 		return nil, err
 	}
 	if create {
-		if _, err = db.Exec(schema + questionsSchema); err != nil {
+		if _, err = db.Exec(schema + questionsSchema + acceptanceSchema); err != nil {
 			db.Close()
 			return nil, err
 		}

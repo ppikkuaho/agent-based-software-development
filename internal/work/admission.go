@@ -79,6 +79,18 @@ func (s *Store) Take(ticket, revision string) (Assignment, error) {
 				return fmt.Errorf("%w: %s", ErrDependency, dep)
 			}
 		}
+		for _, ref := range a.Order.RequiresStages {
+			if err = current(tx, ref.Stage, ref.Revision); err != nil {
+				return err
+			}
+			accepted, e := acceptance(tx, ref)
+			if e != nil {
+				return e
+			}
+			if accepted == nil {
+				return fmt.Errorf("%w: stage %s at %s not accepted", ErrDependency, ref.Stage, ref.Revision)
+			}
+		}
 		var charged int
 		if err = tx.QueryRow(`SELECT COUNT(*) FROM attempts WHERE submission IS NULL`).Scan(&charged); err != nil {
 			return err

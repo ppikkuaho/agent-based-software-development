@@ -20,15 +20,16 @@ const preparedUsage = `gui2 prepared ACTION WORKSPACE (one JSON object on stdin 
 From the bound manager during a locked turn:
   authorize  Decision, Slots (explicit separate prepared-delivery authority)
   release    Stage, Revision, Review, Previous (retained design and review references)
-  prepare    Ticket, Stage, Revision, Title, Goal, Size, Boundaries, Sources, Acceptance, Verification, Requires
+  prepare    Ticket, Stage, Revision, Title, Goal, Size, Boundaries, Sources, Acceptance, Verification, Requires, RequiresStages (Stage and Revision pairs)
   recover-wait Ticket, Number, Key, Effort (after investigation of an interrupted wait)
   inbox      list open agent questions for assisted routing
   reply      Ticket, Number, Key, Answer (record the actual manager relay)
   pause | resume
   correct    Ticket, Number, Cause, Effort (returns the failure to its original implementer)
+  accept     Stage, Revision, IntegratedVersion, Criteria, Evidence, Assessor (assisted judgment)
   complete   Ticket, Number, Evidence (verification of the landed ticket, not stage acceptance)
 For private local operation:
-  stage      Stage, Revision (show reviewed ticket criteria and all attempts, not acceptance)
+  stage      Stage, Revision (show reviewed ticket criteria and attempts and any recorded acceptance)
   inspect    show outstanding attempts and recovery evidence; do not start or repair work
   policy     print the required landing.toml; do not install or activate anything
   deliver    Ticket, Revision, Effort (check outstanding work, then one prepared order and checked integration)
@@ -63,7 +64,7 @@ func prepared(args []string) error {
 	}
 	var manager project.Session
 	switch action {
-	case "authorize", "release", "prepare", "pause", "resume", "complete", "correct", "inbox", "reply", "recover-wait":
+	case "authorize", "release", "prepare", "pause", "resume", "complete", "correct", "inbox", "reply", "recover-wait", "accept":
 		manager, err = sessions.Current()
 		if err != nil {
 			return err
@@ -165,6 +166,20 @@ func prepared(args []string) error {
 	var run execution.Run
 	out := json.NewEncoder(os.Stdout)
 	switch action {
+	case "accept":
+		var a work.Assessment
+		if err = input(&a); err != nil {
+			return err
+		}
+		view, e := work.Stage(p, a.Stage, a.Revision)
+		if e != nil {
+			return e
+		}
+		covered, e := q.Coverage(view, a.IntegratedVersion)
+		if e != nil {
+			return e
+		}
+		return s.AcceptPrepared(manager, a, covered)
 	case "deliver":
 		var req struct{ Ticket, Revision, Effort string }
 		if err = input(&req); err != nil {

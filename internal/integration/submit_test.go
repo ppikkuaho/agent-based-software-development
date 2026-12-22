@@ -27,8 +27,12 @@ func TestLostSubmitReply(t *testing.T) {
 	must(err)
 	must(s.AuthorizePrepared(manager, "fixture", 1))
 	must(s.Release(manager, work.Release{Stage: "s", Revision: "v", Review: "fixture"}))
+	must(s.Release(manager, work.Release{Stage: "later", Revision: "v", Review: "fixture"}))
 	order := work.Order{Stage: "s", Revision: "v", Title: "change", Goal: "goal", Size: "small", Boundaries: "scope", Sources: "source", Acceptance: "criteria", Verification: "verify"}
 	for _, id := range []string{"T", "U", "V", "dependent"} {
+		if id != "T" {
+			order.Stage = "later"
+		}
 		order.Ticket = id
 		if id == "dependent" {
 			order.Requires = []string{"T"}
@@ -112,13 +116,55 @@ func TestLostSubmitReply(t *testing.T) {
 	must(s.Complete(manager, fix.Attempt, "observed on main"))
 	view, err := work.Stage(p, "s", "v")
 	must(err)
-	if !view.Current || len(view.Tickets) != 4 || view.Tickets[0].Order.Ticket != "T" {
+	if !view.Current || len(view.Tickets) != 1 || view.Tickets[0].Order.Ticket != "T" {
 		t.Fatalf("unexpected stage: %+v", view)
 	}
 	corrected := view.Tickets[0]
 	if corrected.CompletionEvidence != "observed on main" || len(corrected.Attempts) != 2 || corrected.Attempts[0].Observation.Failure != "merge-conflict" || corrected.Attempts[0].Cause != "fixture investigation" || corrected.Attempts[1].Observation.Combined != "fixed-merge" || corrected.Attempts[1].Submission.Revision != "fixed" {
 		t.Fatalf("lost correction history: %+v", corrected)
 	}
-	_, err = s.Take("dependent", "v")
+	// Ticket completion is sufficient for a ticket prerequisite only.
+	dep, err := s.Take("dependent", "v")
 	must(err)
+	must(s.Attach(work.Target{Attempt: dep.Attempt, Session: project.Session{Home: home, ID: "dependent"}, Root: home, Base: "base"}))
+	_, err = s.Record(work.Submission{Attempt: dep.Attempt, Revision: "dependent", Run: "checked"}, "dependent.go")
+	must(err)
+	order.Ticket = "stage-dependent"
+	order.RequiresStages = []work.StageRef{{Stage: "s", Revision: "v"}}
+	must(s.Prepare(manager, order))
+	if _, err = s.Take(order.Ticket, "v"); !errors.Is(err, work.ErrDependency) || view.Acceptance != nil || len(view.RequiredReviews) != 0 {
+		t.Fatal("premature stage release", err, view)
+	}
+	aStage := work.Assessment{StageRef: order.RequiresStages[0], IntegratedVersion: "fixed-merge", Criteria: "fixture criteria", Assessor: "assisted fixture"}
+	coverage := work.Coverage{Version: "fixed-merge", Publications: map[string]string{"T": "fixed-merge"}}
+	if err = s.AcceptPrepared(manager, aStage, coverage); err == nil {
+		t.Fatal("accepted missing evidence")
+	}
+	aStage.Evidence = "observed integrated capability"
+	if err = s.AcceptPrepared(target.Session, aStage, coverage); !errors.Is(err, work.ErrAuthority) {
+		t.Fatal("worker accepted stage", err)
+	}
+	if err = s.AcceptPrepared(manager, aStage, work.Coverage{Version: "fixed-merge", Publications: map[string]string{"T": "wrong"}}); err == nil {
+		t.Fatal("accepted different publication")
+	}
+	must(s.AcceptPrepared(manager, aStage, coverage))
+	must(s.AcceptPrepared(manager, aStage, coverage))
+	view, err = work.Stage(p, "s", "v")
+	must(err)
+	if view.Acceptance == nil || view.Acceptance.Assessment != aStage || view.Acceptance.Relay != manager || len(view.RequiredReviews) != 2 || view.RequiredReviews[0] != "functional-qa" || view.RequiredReviews[1] != "code-review" {
+		t.Fatal(view)
+	}
+	changed := aStage
+	changed.Evidence = "different"
+	if err = s.AcceptPrepared(manager, changed, coverage); !errors.Is(err, work.ErrChanged) {
+		t.Fatal("changed acceptance", err)
+	}
+	_, err = s.Take(order.Ticket, "v")
+	must(err)
+	must(s.Release(manager, work.Release{Stage: "s", Revision: "v2", Previous: "v", Review: "subsequent change"}))
+	order.Ticket = "requires-old-stage"
+	must(s.Prepare(manager, order))
+	if _, err = s.Take(order.Ticket, "v"); !errors.Is(err, work.ErrStale) {
+		t.Fatal("superseded acceptance released new work", err)
+	}
 }

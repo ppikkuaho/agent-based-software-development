@@ -114,6 +114,7 @@ type Order struct {
 	Ticket, Stage, Revision                                          string
 	Title, Goal, Size, Boundaries, Sources, Acceptance, Verification string
 	Requires                                                         []string
+	RequiresStages                                                   []StageRef `json:",omitempty"`
 }
 
 func (s *Store) Prepare(manager project.Session, o Order) error {
@@ -122,6 +123,11 @@ func (s *Store) Prepare(manager project.Session, o Order) error {
 	}
 	if o.Ticket == "" || o.Stage == "" || o.Revision == "" || o.Title == "" || o.Goal == "" || o.Size == "" || o.Boundaries == "" || o.Sources == "" || o.Acceptance == "" || o.Verification == "" {
 		return errors.New("incomplete prepared order")
+	}
+	for _, ref := range o.RequiresStages {
+		if ref.Stage == "" || ref.Revision == "" || ref.Stage == o.Stage {
+			return errors.New("stage dependency must name a different stage and its revision")
+		}
 	}
 	data, err := json.Marshal(o)
 	if err != nil {
