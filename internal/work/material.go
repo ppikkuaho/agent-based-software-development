@@ -64,7 +64,7 @@ type Comparison struct {
 	Revision, Assignment, Previous, Decision, Reason, Evidence string
 }
 
-func (s *Store) ReviewComparison(actor project.Session, c Comparison) (DesignReview, error) {
+func (s *Store) retainComparison(actor project.Session, c Comparison) (DesignReview, error) {
 	if actor != s.project.Manager {
 		return DesignReview{}, ErrAuthority
 	}
@@ -86,9 +86,16 @@ func (s *Store) ReviewComparison(actor project.Session, c Comparison) (DesignRev
 	if err != nil {
 		return DesignReview{}, err
 	}
-	r := DesignReview{Ref: ref, Revision: c.Revision, Assignment: c.Assignment, Previous: c.Previous, Decision: c.Decision, Reason: c.Reason}
+	return DesignReview{Ref: ref, Revision: c.Revision, Assignment: c.Assignment, Previous: c.Previous, Decision: c.Decision, Reason: c.Reason}, nil
+}
+
+func (s *Store) ReviewComparison(actor project.Session, c Comparison) (DesignReview, error) {
+	r, err := s.retainComparison(actor, c)
+	if err != nil {
+		return DesignReview{}, err
+	}
 	// Reconcile a lost receipt before checking material for a new decision.
-	if old, lookup := designReview(s.db, ref); lookup == nil {
+	if old, lookup := designReview(s.db, r.Ref); lookup == nil {
 		if old != r {
 			return DesignReview{}, ErrChanged
 		}

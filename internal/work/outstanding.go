@@ -23,6 +23,7 @@ type Outstanding struct {
 }
 
 type Inventory struct {
+	ReleasedPlanning   []PlanningHandoff `json:",omitempty"`
 	HeldPlanning       []PlanningHandoff `json:",omitempty"`
 	Proposals          []ProposalPair    `json:",omitempty"`
 	Architecture       *ArchitectureView `json:",omitempty"`
@@ -85,9 +86,16 @@ func Inspect(p project.Project) (Inventory, error) {
 					return inv, err
 				}
 				inv.Architecture = &v
-				inv.HeldPlanning, err = pendingPlanning(tx, v)
+				handoffs, err := planningHandoffs(tx, v, tables["planning_reviews"])
 				if err != nil {
 					return inv, err
+				}
+				for _, h := range handoffs {
+					if !h.NeedsImpactReview && h.PlanningReview != nil && h.PlanningReview.Decision == "release" {
+						inv.ReleasedPlanning = append(inv.ReleasedPlanning, h)
+					} else {
+						inv.HeldPlanning = append(inv.HeldPlanning, h)
+					}
 				}
 			}
 		}

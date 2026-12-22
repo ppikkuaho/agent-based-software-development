@@ -16,7 +16,11 @@ const designUsage = `gui2 design ACTION WORKSPACE [OUTPUT]
           Review (assigned release reference), Design, Trace, Planning (assignment text),
           Stages (array of Stage, Criteria and optional Requires: prerequisite stage names).
           Returns a retained output and held planning job, not acceptance or a planner start.
-  show    list planning handoffs awaiting review, including affected work
+  review  from the bound manager, one JSON object on stdin:
+          Revision (functional output), Assignment (planning job), Previous (prior planning review or empty),
+          Decision (release, hold, return), Reason, Evidence (comparison with the original requirements and sources).
+          This reviews a proposal to plan, not the resulting plan or stage acceptance.
+  show    list planning handoffs and recorded reviews; NeedsImpactReview overrides an old release
   read    retrieve the exact retained JSON for an output reference`
 
 func design(args []string) error {
@@ -41,7 +45,26 @@ func design(args []string) error {
 		if err != nil {
 			return err
 		}
-		return enc.Encode(inv.HeldPlanning)
+		return enc.Encode(append(inv.HeldPlanning, inv.ReleasedPlanning...))
+	case "review":
+		actor, err := sessions.Current()
+		if err != nil {
+			return err
+		}
+		var c work.Comparison
+		if err = input(&c); err != nil {
+			return err
+		}
+		s, err := work.Open(p)
+		if err != nil {
+			return err
+		}
+		defer s.Close()
+		review, err := s.ReviewPlanning(actor, c)
+		if err != nil {
+			return err
+		}
+		return enc.Encode(review)
 	case "offer":
 		actor, err := sessions.Worker()
 		if err != nil {

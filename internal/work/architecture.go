@@ -47,7 +47,7 @@ CREATE VIEW IF NOT EXISTS design_state AS
  coalesce((SELECT r.ref FROM design_reviews r WHERE r.revision=a.revision AND r.assignment=a.assignment ORDER BY r.rowid DESC LIMIT 1), a.inherited) AS review
  FROM design_assignments a;`
 
-func currentArchitecture(tx *sql.Tx) (string, error) {
+func currentArchitecture(tx queryer) (string, error) {
 	var revision string
 	err := tx.QueryRow(`SELECT revision FROM architecture_offers o WHERE NOT EXISTS (SELECT 1 FROM architecture_offers n WHERE n.previous=o.revision)`).Scan(&revision)
 	if errors.Is(err, sql.ErrNoRows) {
