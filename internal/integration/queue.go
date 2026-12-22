@@ -1,0 +1,205 @@
+package integration
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+
+	"gui2/internal/development"
+	"gui2/internal/work"
+)
+
+// Queue is the local shared landing tool, not a second publisher. Its private
+// bare authority is the only writer of main. No deployment or remote setup.
+type Queue struct {
+	Checkout, Authority, State, Gate string
+	Checks                           development.GoCheck
+}
+
+// Policy pins one command gate for all paths, including records. Submitted
+// code cannot change its own gate. Changing policy requires separate setup.
+func (q Queue) Policy() string {
+	args, _ := json.Marshal([]string{q.Gate, q.Checks.SDK, q.Checks.Modules, q.Checks.Runs})
+	return fmt.Sprintf(`version = 1
+[repository]
+remote = "origin"
+authority = %q
+state = %q
+[environment]
+venv = "none"
+[train]
+gate = "gui2-go"
+[suites.gui2-go]
+launcher = true
+roots = ["**"]
+command = %s
+`, q.Authority, q.State, args)
+}
+
+func output(dir, bin string, args ...string) (string, error) {
+	cmd := exec.Command(bin, args...)
+	cmd.Dir = dir
+	data, err := cmd.Output()
+	if exit, ok := err.(*exec.ExitError); ok {
+		return "", fmt.Errorf("%s: %w: %s", bin, err, exit.Stderr)
+	}
+	return strings.TrimSuffix(string(data), "\n"), err
+}
+
+func (q Queue) preflight(rev string) error {
+	if !filepath.IsAbs(q.Authority) || !filepath.IsAbs(q.State) || !filepath.IsAbs(q.Gate) {
+		return errors.New("local landing paths required")
+	}
+	for _, args := range [][]string{{"remote", "get-url", "--all", "origin"}, {"remote", "get-url", "--push", "--all", "origin"}} {
+		path, err := output(q.Checkout, "git", args...)
+		if err != nil {
+			return err
+		}
+		if path != q.Authority {
+			return errors.New("unexpected landing remote")
+		}
+	}
+	local, err := os.ReadFile(filepath.Join(q.Checkout, "landing.toml"))
+	if err != nil {
+		return err
+	}
+	if string(local) != q.Policy() {
+		return errors.New("unexpected checkout landing policy")
+	}
+	for dir, ref := range map[string]string{q.Authority: "refs/heads/main", q.Checkout: rev} {
+		config, err := output(dir, "git", "show", ref+":landing.toml")
+		if err != nil {
+			return err
+		}
+		if config != strings.TrimSuffix(q.Policy(), "\n") {
+			return errors.New("unqualified landing policy")
+		}
+	}
+	return nil
+}
+
+var ErrPending = errors.New("no conclusive queue observation; inspect the original stream before any retry")
+
+// Enqueue reserves a single external effect. A lost push response or a crash
+// before push is ambiguous. A second call only reconciles the original stream.
+func (q Queue) Enqueue(s *work.Store, a work.Attempt) (string, error) {
+	if s.Workspace() != q.Checkout {
+		return "", work.ErrAuthority
+	}
+	if prior, err := s.Landing(a); err == nil {
+		return q.recover(prior)
+	} else if !errors.Is(err, work.ErrNotQueued) {
+		return "", err
+	}
+	r, err := s.Receipt(a)
+	if err != nil {
+		return "", err
+	}
+	if r == nil {
+		return "", work.ErrAttempt
+	}
+	if err = q.preflight(r.Revision); err != nil {
+		return "", err
+	}
+	l, first, err := s.BeginLanding(a)
+	if err != nil {
+		return "", err
+	}
+	if !first {
+		return q.recover(l)
+	}
+	args := []string{"submit", "--no-wait", "--as", l.Stream}
+	if a.Number > 1 {
+		args = append(args, "--front")
+	}
+	args = append(args, l.Revision)
+	id, err := output(q.Checkout, "landing", args...)
+	if err == nil && id != "" {
+		return id, nil
+	}
+	if err != nil && strings.Contains(err.Error(), "merge conflict with main;") {
+		// Presubmit fetches main before computing its merge. Verify against
+		// the fetched base instead of reporting a guess or an invented ID.
+		base, e := output(q.Checkout, "git", "rev-parse", "--verify", "FETCH_HEAD")
+		if e != nil {
+			return "", e
+		}
+		cmd := exec.Command("git", "merge-tree", "--write-tree", base, l.Revision)
+		cmd.Dir = q.Checkout
+		if e = cmd.Run(); e != nil && cmd.ProcessState != nil && cmd.ProcessState.ExitCode() == 1 {
+			return "", s.Observe(a, work.Observation{Base: base, Failure: "merge-conflict", Evidence: err.Error()})
+		}
+	}
+	if recovered, e := q.recover(l); e == nil {
+		return recovered, nil
+	}
+	return "", errors.Join(err, ErrPending)
+}
+
+type queueResult struct {
+	ID, Stream, Candidate, Outcome, Tested, Merge, Item, Kind string
+	Failures                                                  []string
+}
+
+func (q Queue) result(l work.Landing) (queueResult, error) {
+	f, err := os.Open(filepath.Join(q.State, "results.jsonl"))
+	if errors.Is(err, os.ErrNotExist) {
+		return queueResult{}, ErrPending
+	}
+	if err != nil {
+		return queueResult{}, err
+	}
+	defer f.Close()
+	dec := json.NewDecoder(f)
+	var found queueResult
+	for {
+		var row queueResult
+		if err = dec.Decode(&row); errors.Is(err, io.EOF) {
+			break
+		} else if err != nil {
+			return queueResult{}, err
+		}
+		if row.Stream != l.Stream {
+			continue
+		}
+		if row.Candidate != l.Revision || row.ID == "" || found.ID != "" {
+			return queueResult{}, errors.New("ambiguous queue history")
+		}
+		found = row
+	}
+	if found.ID == "" {
+		return found, ErrPending
+	}
+	return found, nil
+}
+
+func (q Queue) recover(l work.Landing) (string, error) {
+	if l.Observation != nil {
+		return l.Observation.QueueID, nil
+	}
+	refs, err := output(q.Authority, "git", "for-each-ref", "--format=%(objectname) %(refname)", "refs/queue/"+l.Stream, "refs/queue-front/"+l.Stream)
+	if err != nil {
+		return "", err
+	}
+	row, err := q.result(l)
+	if err != nil && !errors.Is(err, ErrPending) {
+		return "", err
+	}
+	if refs == "" {
+		return row.ID, err
+	}
+	parts := strings.Fields(refs)
+	if len(parts) != 2 || parts[0] != l.Revision {
+		return "", ErrPending
+	}
+	id := filepath.Base(parts[1])
+	if row.ID != "" && row.ID != id {
+		return "", ErrPending
+	}
+	return id, nil
+}

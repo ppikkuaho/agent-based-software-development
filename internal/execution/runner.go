@@ -49,6 +49,21 @@ func lockTicket(dir, ticket string) (*os.File, error) {
 }
 
 func (r Runner) Start(ticket, revision, base, effort string) (Run, error) {
+	return r.run(ticket, revision, base, effort, nil)
+}
+
+type correction struct {
+	manager project.Session
+	failed  work.Attempt
+	cause   string
+}
+
+// Correct is a direct return to the same ticket, not a fresh assignment.
+func (r Runner) Correct(manager project.Session, failed work.Attempt, cause, effort string) (Run, error) {
+	return r.run(failed.Ticket, "", "", effort, &correction{manager, failed, cause})
+}
+
+func (r Runner) run(ticket, revision, base, effort string, fix *correction) (Run, error) {
 	var run Run
 	dir, err := r.Project.Operations()
 	if err != nil {
@@ -80,7 +95,21 @@ func (r Runner) Start(ticket, revision, base, effort string) (Run, error) {
 		return run, err
 	}
 	defer s.Close()
-	run.Assignment, err = s.Take(ticket, revision)
+	var prior *work.Landing
+	var retained *project.Session
+	if fix == nil {
+		run.Assignment, err = s.Take(ticket, revision)
+	} else {
+		l, e := s.Landing(fix.failed)
+		if e != nil {
+			return run, e
+		}
+		var t work.Target
+		run.Assignment, t, err = s.Correct(fix.manager, fix.failed, fix.cause)
+		run.Workspace = development.Workspace{Root: t.Root, Base: t.Base}
+		l.Cause = fix.cause
+		prior, retained = &l, &t.Session
+	}
 	if err != nil {
 		return run, err
 	}
@@ -88,9 +117,17 @@ func (r Runner) Start(ticket, revision, base, effort string) (Run, error) {
 	if err != nil {
 		return run, err
 	}
-	run.Workspace, err = development.Checkout(r.Project, ticket, base)
+	if prior == nil {
+		run.Workspace, err = development.Checkout(r.Project, ticket, base)
+	} else {
+		var head string
+		head, err = run.Workspace.Pin()
+		if err == nil && head != prior.Revision {
+			err = errors.New("retained checkout differs from failed submission; investigate before recall")
+		}
+	}
 	if err == nil {
-		err = r.launch(s, &run, effort)
+		err = r.launch(s, &run, effort, prior, retained)
 	}
 	// A failed process or a lost result must not discard a committed receipt.
 	var lookup error
@@ -117,10 +154,15 @@ func (run Run) save() error {
 	return os.WriteFile(filepath.Join(run.Evidence, "result.json"), data, 0600)
 }
 
-func (r Runner) launch(s *work.Store, run *Run, effort string) error {
+func (r Runner) launch(s *work.Store, run *Run, effort string, prior *work.Landing, retained *project.Session) error {
 	a, w := run.Assignment, run.Workspace
 	role := Implementer()
-	order, err := json.MarshalIndent(a.Order, "", "  ")
+	input := struct {
+		work.Order
+		Attempt int
+		Prior   *work.Landing `json:",omitempty"`
+	}{a.Order, a.Number, prior}
+	order, err := json.MarshalIndent(input, "", "  ")
 	if err != nil {
 		return err
 	}
@@ -135,7 +177,7 @@ func (r Runner) launch(s *work.Store, run *Run, effort string) error {
 	defer log.Close()
 	h := sessions.Headless{
 		Binary: filepath.Join(r.Bin, "gui2-freehand"), Home: r.Home, Directory: w.Root,
-		Model: role.Model, Effort: effort,
+		Model: role.Model, Effort: effort, Resume: retained,
 		Env: []string{
 			"HOME=" + os.Getenv("HOME"), "USER=local", "LOGNAME=local", "TZ=Europe/Helsinki",
 			"PATH=" + r.Bin + string(os.PathListSeparator) + os.Getenv("PATH"),

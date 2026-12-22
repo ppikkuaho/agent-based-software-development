@@ -18,6 +18,7 @@ import (
 type Headless struct {
 	Binary, Home, Directory, Model, Effort string
 	Env                                    []string
+	Resume                                 *project.Session
 }
 
 type Outcome struct {
@@ -33,8 +34,11 @@ type event struct {
 }
 
 func (h Headless) identify(e event) (project.Session, error) {
-	if e.Type != "session" || e.Resumed || e.ID == "" || filepath.Base(e.ID) != e.ID || e.ID == "." || e.ID == ".." {
-		return project.Session{}, errors.New("expected a fresh Freehand session")
+	if e.Type != "session" || e.Resumed != (h.Resume != nil) || e.ID == "" || filepath.Base(e.ID) != e.ID || e.ID == "." || e.ID == ".." {
+		return project.Session{}, errors.New("unexpected Freehand session selection")
+	}
+	if h.Resume != nil && (h.Resume.ID != e.ID || h.Resume.Home != h.Home) {
+		return project.Session{}, errors.New("wrong original implementer session")
 	}
 	path := filepath.Join(h.Home, "sessions", e.ID)
 	actual, err := filepath.EvalSymlinks(e.Path)
@@ -68,7 +72,22 @@ func (h Headless) identify(e event) (project.Session, error) {
 // event stream never permits a replacement launch. Drain before waiting: a
 // broken stdout pipe is not a cancellation protocol for surviving tools.
 func (h Headless) Start(task string, log io.Writer, attach func(project.Session) error) (Outcome, error) {
-	cmd := exec.Command(h.Binary, "--model", h.Model, "--effort", h.Effort, "-p", "-", "--json")
+	args := []string{"--model", h.Model, "--effort", h.Effort, "-p", "-", "--json"}
+	if h.Resume != nil {
+		path := filepath.Join(h.Home, "sessions", h.Resume.ID)
+		if _, err := h.identify(event{Type: "session", Path: path, ID: h.Resume.ID, Resumed: true}); err != nil {
+			return Outcome{}, fmt.Errorf("cannot recall original implementer: %w", err)
+		}
+		var history struct{ Items []json.RawMessage }
+		if err := readJSON(filepath.Join(path, "transcript.json"), &history); err != nil {
+			return Outcome{}, err
+		}
+		if len(history.Items) == 0 {
+			return Outcome{}, errors.New("empty implementer history")
+		}
+		args = append(args, "--resume", h.Resume.ID)
+	}
+	cmd := exec.Command(h.Binary, args...)
 	cmd.Dir = h.Directory
 	// Freehand passes its environment on to tool shells. Start only with
 	// the explicit work environment, never the launching client’s credentials.

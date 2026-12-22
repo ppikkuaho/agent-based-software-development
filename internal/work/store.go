@@ -39,6 +39,11 @@ CREATE TABLE IF NOT EXISTS targets (
  ticket TEXT NOT NULL, attempt INTEGER NOT NULL, root TEXT NOT NULL, base TEXT NOT NULL,
  home TEXT NOT NULL, session TEXT NOT NULL, PRIMARY KEY(ticket,attempt),
  FOREIGN KEY(ticket,attempt) REFERENCES attempts(ticket,attempt)
+);
+CREATE TABLE IF NOT EXISTS landings (
+ ticket TEXT NOT NULL, attempt INTEGER NOT NULL, stream TEXT NOT NULL UNIQUE,
+ started TEXT NOT NULL, observation TEXT, observed TEXT, cause TEXT,
+ PRIMARY KEY(ticket,attempt), FOREIGN KEY(ticket,attempt) REFERENCES attempts(ticket,attempt)
 );`
 
 func Open(p project.Project) (*Store, error) {
@@ -66,6 +71,8 @@ func Open(p project.Project) (*Store, error) {
 	}
 	return &Store{db, p}, nil
 }
+
+func (s *Store) Workspace() string { return s.project.Workspace }
 
 func (s *Store) Close() error { return s.db.Close() }
 

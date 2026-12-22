@@ -47,7 +47,7 @@ func TestLostSubmitReply(t *testing.T) {
 	s, err = work.Open(p)
 	must(err)
 	defer s.Close()
-	_, err = s.Take("U", "v")
+	u, err := s.Take("U", "v")
 	must(err)
 	replay, err := integration.Submit(s, target, development.GoCheck{}, sub)
 	must(err)
@@ -64,4 +64,46 @@ func TestLostSubmitReply(t *testing.T) {
 	if _, err = s.Take("dependent", "v"); !errors.Is(err, work.ErrDependency) {
 		t.Fatalf("submission completed ticket: %v", err)
 	}
+
+	// U holds the only ordinary slot when T's integration fails.
+	must(s.Pause(manager, true))
+	if _, _, err = s.BeginLanding(a.Attempt); !errors.Is(err, work.ErrPaused) {
+		t.Fatalf("enqueue on pause: %v", err)
+	}
+	must(s.Pause(manager, false))
+	l, first, err := s.BeginLanding(a.Attempt)
+	must(err)
+	again, second, err := s.BeginLanding(a.Attempt)
+	must(err)
+	if !first || second || again.Stream != l.Stream {
+		t.Fatal("second enqueue possible")
+	}
+	must(s.Observe(a.Attempt, work.Observation{Base: "m", Evidence: "conflict paths", Failure: "merge-conflict"}))
+	fix, retained, err := s.Correct(manager, a.Attempt, "fixture investigation")
+	must(err)
+	target.Number++
+	if fix.Number != 2 || retained != target {
+		t.Fatal("lost correction identity")
+	}
+	late := work.Observation{Base: "m", QueueID: "late", Combined: "merge", Evidence: "check"}
+	if err = s.Observe(a.Attempt, late); !errors.Is(err, work.ErrChanged) {
+		t.Fatalf("late result: %v", err)
+	}
+	if err = s.Complete(a.Attempt, "late"); !errors.Is(err, work.ErrAttempt) {
+		t.Fatalf("completed failed attempt: %v", err)
+	}
+	must(s.Attach(work.Target{Attempt: u.Attempt, Session: project.Session{Home: home, ID: "other"}, Root: home, Base: "base"}))
+	_, err = s.Record(work.Submission{Attempt: u.Attempt, Revision: "other", Run: "other"}, "other.go")
+	must(err)
+	if _, err = s.Take("V", "v"); !errors.Is(err, work.ErrCapacity) {
+		t.Fatalf("correction not charged: %v", err)
+	}
+	_, err = s.Record(work.Submission{Attempt: fix.Attempt, Revision: "fixed", Run: "fix"}, "change.go")
+	must(err)
+	_, _, err = s.BeginLanding(fix.Attempt)
+	must(err)
+	must(s.Observe(fix.Attempt, work.Observation{Base: "m", QueueID: "next", Combined: "fixed-merge", Evidence: "pass"}))
+	must(s.Complete(fix.Attempt, "observed on main"))
+	_, err = s.Take("dependent", "v")
+	must(err)
 }
