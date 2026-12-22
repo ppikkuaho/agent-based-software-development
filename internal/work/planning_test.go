@@ -9,7 +9,7 @@ import (
 	"gui2/internal/work"
 )
 
-func offeredDesign(t *testing.T) (project.Project, *work.Store, project.Session, project.Session, work.ArchitectureDraft, work.ArchitectureOffer, work.FunctionalDesign, work.DesignReceipt) {
+func offeredDesign(t *testing.T, requires ...string) (project.Project, *work.Store, project.Session, project.Session, work.ArchitectureDraft, work.ArchitectureOffer, work.FunctionalDesign, work.DesignReceipt) {
 	t.Helper()
 	home := t.TempDir()
 	t.Setenv("HOME", home)
@@ -40,7 +40,7 @@ func offeredDesign(t *testing.T) (project.Project, *work.Store, project.Session,
 	_, reservation, err := s.TakeDesign(o.Revision, "reader", review.Ref, t.TempDir())
 	must(err)
 	must(s.AttachInitial(reservation, designer))
-	design := work.FunctionalDesign{Review: review.Ref, Design: "reader design", Trace: "map", Planning: "plan reading", Stages: []work.FunctionalStage{{Stage: "read", Criteria: "preserve lines"}}}
+	design := work.FunctionalDesign{Review: review.Ref, Design: "reader design", Trace: "map", Planning: "plan reading", Stages: []work.FunctionalStage{{Stage: "read", Criteria: "preserve lines", Requires: requires}}}
 	output, err := s.OfferFunctional(designer, design)
 	must(err)
 	return p, s, actor, designer, draft, o, design, output

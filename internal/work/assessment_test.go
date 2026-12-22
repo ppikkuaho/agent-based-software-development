@@ -122,3 +122,31 @@ func TestCoordinatorChecksAllPlannedWork(t *testing.T) {
 	}
 
 }
+
+func TestSharedTicketCannotHideAcceptanceCycle(t *testing.T) {
+	p, s, read, edit := planningPair(t, "edit") // edit already requires read
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	planner := project.Session{Home: p.Manager.Home, ID: "planner"}
+	first, err := s.TakeFirstPlanning(read, t.TempDir())
+	must(err)
+	must(s.AttachInitial(first, planner))
+	plan := work.ImplementationPlan{PlanningRequest: read, Sequence: "read", Parallel: "none", Verification: "show text", Alignment: "checked", Tickets: []work.PlannedTicket{{Ticket: "T", Stage: "read", Title: "Load", Description: "Read text", Size: "small"}}}
+	owner, err := s.RecordPlan(planner, plan)
+	must(err)
+	target, err := s.PlannerTarget()
+	must(err)
+	second, err := s.TakeNextPlanning(target, edit, t.TempDir())
+	must(err)
+	must(s.AttachInitial(second, planner))
+	plan.PlanningRequest = edit
+	plan.Tickets = nil
+	plan.Shared = []work.SharedCoverage{{Stage: "edit", Ticket: "T", Plan: owner.Revision}}
+	if _, err = s.RecordPlan(planner, plan); err == nil {
+		t.Fatal("neither capability could ever be accepted")
+	}
+}

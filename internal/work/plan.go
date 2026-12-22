@@ -283,8 +283,8 @@ func planDependencies(tx *sql.Tx) error {
 		return err
 	}
 	defer rows.Close()
-	graph := map[string][]string{}
-	var roots []string
+	graph := map[waitNode][]waitNode{}
+	var roots []waitNode
 	for rows.Next() {
 		var id, raw string
 		var planned bool
@@ -295,9 +295,13 @@ func planDependencies(tx *sql.Tx) error {
 		if err = json.Unmarshal([]byte(raw), &deps); err != nil {
 			return err
 		}
-		graph[id] = deps
+		node := waitNode{ticket: id}
+		graph[node] = nil
+		for _, dep := range deps {
+			graph[node] = append(graph[node], waitNode{ticket: dep})
+		}
 		if planned {
-			roots = append(roots, id)
+			roots = append(roots, node)
 		}
 	}
 	if err = rows.Err(); err != nil {
@@ -306,18 +310,26 @@ func planDependencies(tx *sql.Tx) error {
 	if err = addStageWaits(tx, graph); err != nil {
 		return err
 	}
-	visiting, done := map[string]bool{}, map[string]bool{}
-	var check func(string) error
-	check = func(id string) error {
+	for node := range graph {
+		if node.stage.Stage != "" {
+			roots = append(roots, node)
+		}
+	}
+	visiting, done := map[waitNode]bool{}, map[waitNode]bool{}
+	var check func(waitNode) error
+	check = func(id waitNode) error {
 		if done[id] {
 			return nil
 		}
 		deps, ok := graph[id]
 		if !ok {
-			return fmt.Errorf("unknown planned prerequisite: %s", id)
+			return fmt.Errorf("unknown planned prerequisite: %s", id.ticket)
 		}
 		if visiting[id] {
-			return fmt.Errorf("implementation dependency cycle at %s", id)
+			if id.stage.Stage != "" {
+				return fmt.Errorf("stage acceptance dependency cycle at %s", id.stage.Stage)
+			}
+			return fmt.Errorf("implementation dependency cycle at %s", id.ticket)
 		}
 		visiting[id] = true
 		for _, dep := range deps {

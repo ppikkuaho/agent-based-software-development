@@ -160,9 +160,15 @@ func boundStages(tx *sql.Tx) (map[string]map[string]string, error) {
 	return result, rows.Err()
 }
 
-// Extend the ticket graph for cycle detection only. An edge through a
-// capability must still wait for acceptance, not just ticket completion.
-func addStageWaits(tx *sql.Tx, graph map[string][]string) error {
+// Finishing an implementation and accepting a capability are distinct
+// events. A shared implementation removes a launch wait, never an
+// acceptance wait. Keep both in the same graph to detect mixed cycles.
+type waitNode struct {
+	ticket string
+	stage  StageRef
+}
+
+func addStageWaits(tx *sql.Tx, graph map[waitNode][]waitNode) error {
 	rows, err := tx.Query(`SELECT w.ticket,w.stage,w.output,w.prerequisites FROM plan_waits w
  JOIN effective_plans p ON p.revision=w.plan`)
 	if err != nil {
@@ -170,7 +176,12 @@ func addStageWaits(tx *sql.Tx, graph map[string][]string) error {
 	}
 	defer rows.Close()
 	providers := map[string]map[string][]string{}
-	needs := map[string][]StageRef{}
+	type need struct {
+		ticket   string
+		from     StageRef
+		required string
+	}
+	var needs []need
 	for rows.Next() {
 		var ticket, name, output, raw string
 		if err = rows.Scan(&ticket, &name, &output, &raw); err != nil {
@@ -180,12 +191,14 @@ func addStageWaits(tx *sql.Tx, graph map[string][]string) error {
 			providers[name] = map[string][]string{}
 		}
 		providers[name][output] = append(providers[name][output], ticket)
+		stage := waitNode{stage: StageRef{name, output}}
+		graph[stage] = append(graph[stage], waitNode{ticket: ticket})
 		var deps []string
 		if err = json.Unmarshal([]byte(raw), &deps); err != nil {
 			return err
 		}
 		for _, dep := range deps {
-			needs[ticket] = append(needs[ticket], StageRef{dep, output})
+			needs = append(needs, need{ticket, stage.stage, dep})
 		}
 	}
 	if err = rows.Err(); err != nil {
@@ -195,21 +208,34 @@ func addStageWaits(tx *sql.Tx, graph map[string][]string) error {
 	if err != nil {
 		return err
 	}
-	for ticket, refs := range needs {
-		for _, dep := range refs {
-			versions := providers[dep.Stage]
-			suppliers := versions[dep.Revision]
-			if version := bindings[ticket][dep.Stage]; version != "" {
-				suppliers = versions[version]
-			} else if len(suppliers) == 0 && len(versions) == 1 {
-				for _, ids := range versions {
-					suppliers = ids
+	for _, n := range needs {
+		versions := providers[n.required]
+		version := bindings[n.ticket][n.required]
+		if version == "" {
+			// The same design or this ticket's own coverage binds a namesake.
+			if len(versions[n.from.Revision]) != 0 {
+				version = n.from.Revision
+			} else {
+				for output, ids := range versions {
+					if len(versions) == 1 || slices.Contains(ids, n.ticket) {
+						if version != "" {
+							return errors.New("ambiguous capability supplied by one ticket: " + n.required)
+						}
+						version = output
+					}
 				}
 			}
-			// The order does not wait on a capability it implements itself.
-			if !slices.Contains(suppliers, ticket) {
-				graph[ticket] = append(graph[ticket], suppliers...)
-			}
+		}
+		suppliers := versions[version]
+		if len(suppliers) == 0 {
+			continue // unresolved until a plan or explicit detail
+		}
+		from := waitNode{stage: n.from}
+		to := waitNode{stage: StageRef{n.required, version}}
+		graph[from] = append(graph[from], to)
+		if !slices.Contains(suppliers, n.ticket) {
+			ticket := waitNode{ticket: n.ticket}
+			graph[ticket] = append(graph[ticket], to)
 		}
 	}
 	return nil
