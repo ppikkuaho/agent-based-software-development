@@ -115,6 +115,27 @@ func TestProposalPairUsesOneArchitectureJob(t *testing.T) {
 	if inbox, err = s.Contacts(delegate, false); err != nil || len(inbox) != 0 {
 		t.Fatal(inbox, err)
 	}
+	// Following up on a single call must not create another pair or
+	// silently transfer it to a different delegate.
+	target, err := s.ProposalTarget(second, "update")
+	must(err)
+	if target.Session != delegate {
+		t.Fatal(target)
+	}
+	if _, err = s.TakeProposalTurn(first, target, t.TempDir()); !errors.Is(err, work.ErrAttempt) {
+		t.Fatal("wrong delegate", err)
+	}
+	follow, err := s.TakeProposalTurn(second, target, t.TempDir())
+	must(err)
+	if _, err = s.ProposalTarget(second, "update"); !errors.Is(err, work.ErrReserved) {
+		t.Fatal("duplicate", err)
+	}
+	must(s.AttachInitial(follow, delegate))
+	calls, err := work.ProposalLaunches(p, pair.Key)
+	must(err)
+	if calls[0].FollowUp != nil || calls[1].FollowUp == nil || calls[1].FollowUp.Confirmed == "" {
+		t.Fatal(calls)
+	}
 	v, err := work.Inspect(p)
 	must(err)
 	if len(v.Proposals) != 1 || v.Proposals[0] != pair || v.Entry == nil || *v.Entry != entry || v.Authorized {

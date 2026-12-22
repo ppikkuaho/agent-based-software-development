@@ -16,6 +16,8 @@ import (
 const architectureUsage = `gui2 architecture ACTION WORKSPACE [REVISION | KEY | --detach]
   delegate  attached architect: Job, Key, Brief, Inputs, Effort on stdin. Two independent proposals
             on the same assignment. Append --detach after WORKSPACE to return after handoff.
+  follow    attached architect: Job (parent), Key (comparison), Call (delegate job),
+            Request (new request key), Assignment and Effort. Returns both latest results.
   results   append the comparison Key after WORKSPACE for both calls, replies and output paths.
   offer   from the attached architect; one JSON object on stdin:
           Job, Previous (prior output revision or empty), Architecture, Trace, Rationale,
@@ -68,7 +70,7 @@ func architecture(args []string) error {
 			return err
 		}
 		return enc.Encode(state.Architecture)
-	case "offer":
+	case "offer", "follow":
 		actor, err = sessions.Worker()
 	case "review":
 		actor, err = sessions.Current()
@@ -83,6 +85,23 @@ func architecture(args []string) error {
 		return err
 	}
 	defer s.Close()
+	if args[0] == "follow" {
+		var req struct{ Job, Key, Call, Request, Assignment, Effort string }
+		if err = input(&req); err != nil {
+			return err
+		}
+		call, err := s.Proposal(actor, req.Job, req.Key, req.Call)
+		if err != nil {
+			return err
+		}
+		bin, err := os.Executable()
+		if err != nil {
+			return err
+		}
+		r := execution.Runner{Project: p, Home: actor.Home, Bin: filepath.Dir(bin)}
+		_, err = r.FollowProposal(s, actor, call, req.Request, req.Assignment, req.Effort)
+		return errors.Join(err, showProposals(p, req.Key))
+	}
 	if args[0] == "offer" {
 		var d work.ArchitectureDraft
 		if err = input(&d); err != nil {
