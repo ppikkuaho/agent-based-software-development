@@ -115,7 +115,10 @@ func (s *Store) Observe(a Attempt, o Observation) error {
 
 // Complete records the separate judgment that the landed behavior meets
 // the ticket criteria. It never accepts a stage.
-func (s *Store) Complete(a Attempt, evidence string) error {
+func (s *Store) Complete(manager project.Session, a Attempt, evidence string) error {
+	if manager != s.project.Manager {
+		return ErrAuthority
+	}
 	if evidence == "" {
 		return errors.New("ticket acceptance evidence required")
 	}

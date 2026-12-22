@@ -89,7 +89,7 @@ func TestLostSubmitReply(t *testing.T) {
 	if err = s.Observe(a.Attempt, late); !errors.Is(err, work.ErrChanged) {
 		t.Fatalf("late result: %v", err)
 	}
-	if err = s.Complete(a.Attempt, "late"); !errors.Is(err, work.ErrAttempt) {
+	if err = s.Complete(manager, a.Attempt, "late"); !errors.Is(err, work.ErrAttempt) {
 		t.Fatalf("completed failed attempt: %v", err)
 	}
 	must(s.Attach(work.Target{Attempt: u.Attempt, Session: project.Session{Home: home, ID: "other"}, Root: home, Base: "base"}))
@@ -103,7 +103,13 @@ func TestLostSubmitReply(t *testing.T) {
 	_, _, err = s.BeginLanding(fix.Attempt)
 	must(err)
 	must(s.Observe(fix.Attempt, work.Observation{Base: "m", QueueID: "next", Combined: "fixed-merge", Evidence: "pass"}))
-	must(s.Complete(fix.Attempt, "observed on main"))
+	if err = s.Complete(target.Session, fix.Attempt, "worker report"); !errors.Is(err, work.ErrAuthority) {
+		t.Fatalf("worker completed ticket: %v", err)
+	}
+	if _, err = s.Take("dependent", "v"); !errors.Is(err, work.ErrDependency) {
+		t.Fatalf("unauthorized completion released dependency: %v", err)
+	}
+	must(s.Complete(manager, fix.Attempt, "observed on main"))
 	_, err = s.Take("dependent", "v")
 	must(err)
 }

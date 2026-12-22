@@ -118,7 +118,7 @@ func prepared(args []string) error {
 		if err = input(&req); err != nil {
 			return err
 		}
-		return s.Complete(req.Attempt, req.Evidence)
+		return s.Complete(manager, req.Attempt, req.Evidence)
 	}
 	runner, q, err := clients(p)
 	if err != nil {
