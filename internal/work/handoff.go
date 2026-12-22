@@ -11,7 +11,7 @@ import (
 )
 
 var (
-	ErrAuthority = errors.New("prepared delivery not authorized")
+	ErrAuthority = errors.New("project operation not authorized")
 	ErrStale     = errors.New("design release is not current")
 	ErrChanged   = errors.New("different input for an existing operation")
 	ErrPaused    = errors.New("project paused")

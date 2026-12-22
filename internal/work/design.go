@@ -13,7 +13,7 @@ type DesignReview struct {
 	Ref, Revision, Assignment, Previous, Decision, Reason string
 }
 
-func designReview(tx *sql.Tx, ref string) (DesignReview, error) {
+func designReview(tx queryer, ref string) (DesignReview, error) {
 	r := DesignReview{Ref: ref}
 	err := tx.QueryRow(`SELECT revision,assignment,coalesce(previous,''),decision,reason FROM design_reviews WHERE ref=?`, ref).Scan(&r.Revision, &r.Assignment, &r.Previous, &r.Decision, &r.Reason)
 	return r, err
@@ -35,7 +35,7 @@ func reviewedBasis(tx *sql.Tx, revision, id, expected string) (string, string, e
 	return basis, decision, err
 }
 
-func (s *Store) ReviewDesign(manager project.Session, r DesignReview) error {
+func (s *Store) reviewDesign(manager project.Session, r DesignReview) error {
 	if manager != s.project.Manager {
 		return ErrAuthority
 	}

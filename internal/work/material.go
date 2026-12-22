@@ -1,0 +1,120 @@
+package work
+
+import (
+	"database/sql"
+	"encoding/json"
+	"errors"
+
+	"gui2/internal/project"
+)
+
+// ArchitectureDraft carries text, not file names. The manifest includes the
+// previous revision, so correcting just the trace or an assignment produces
+// a new offer even if the architecture document itself stays unchanged.
+type ArchitectureDraft struct {
+	Job, Previous, Architecture, Trace, Rationale string
+	Assignments                                   []DesignAssignment
+}
+
+func (s *Store) OfferDraft(actor project.Session, draft ArchitectureDraft) (ArchitectureOffer, error) {
+	var o ArchitectureOffer
+	if err := architect(s.db, s.project.Manager, actor, draft.Job); err != nil {
+		return o, err
+	}
+	if len(draft.Assignments) == 0 {
+		return o, errors.New("design assignments required")
+	}
+	// Never rewrite the caller's slice to contain references on a retry.
+	draft.Assignments = append([]DesignAssignment(nil), draft.Assignments...)
+	for i := range draft.Assignments {
+		a := &draft.Assignments[i]
+		ref, err := s.project.Retain(a.Basis)
+		if err != nil {
+			return o, err
+		}
+		a.Basis = ref
+	}
+	if !completeRefs(draft.Architecture, draft.Trace, draft.Rationale) {
+		return o, errors.New("architecture, trace and rationale required")
+	}
+	var err error
+	if draft.Trace, err = s.project.Retain(draft.Trace); err != nil {
+		return ArchitectureOffer{}, err
+	}
+	if draft.Rationale, err = s.project.Retain(draft.Rationale); err != nil {
+		return ArchitectureOffer{}, err
+	}
+	manifest, err := json.Marshal(draft)
+	if err != nil {
+		return o, err
+	}
+	if o.Revision, err = s.project.Retain(string(manifest)); err != nil {
+		return ArchitectureOffer{}, err
+	}
+	o.Trace, o.Rationale = draft.Trace, draft.Rationale
+	o.Job, o.Previous, o.Assignments = draft.Job, draft.Previous, draft.Assignments
+	if err = s.offerArchitecture(actor, o); err != nil {
+		return ArchitectureOffer{}, err
+	}
+	return o, nil
+}
+
+type Comparison struct {
+	Revision, Assignment, Previous, Decision, Reason, Evidence string
+}
+
+func (s *Store) ReviewComparison(actor project.Session, c Comparison) (DesignReview, error) {
+	if actor != s.project.Manager {
+		return DesignReview{}, ErrAuthority
+	}
+	if !completeRefs(c.Evidence) {
+		return DesignReview{}, errors.New("comparison against original requirements required")
+	}
+	e, err := entry(s.db, actor)
+	if err != nil {
+		return DesignReview{}, err
+	}
+	if e == nil {
+		return DesignReview{}, ErrAuthority
+	}
+	data, err := json.Marshal(c)
+	if err != nil {
+		return DesignReview{}, err
+	}
+	ref, err := s.project.Retain(string(data))
+	if err != nil {
+		return DesignReview{}, err
+	}
+	r := DesignReview{Ref: ref, Revision: c.Revision, Assignment: c.Assignment, Previous: c.Previous, Decision: c.Decision, Reason: c.Reason}
+	// Reconcile a lost receipt before checking material for a new decision.
+	if old, lookup := designReview(s.db, ref); lookup == nil {
+		if old != r {
+			return DesignReview{}, ErrChanged
+		}
+		return old, nil
+	} else if !errors.Is(lookup, sql.ErrNoRows) {
+		return DesignReview{}, lookup
+	}
+	v, err := s.Architecture(c.Revision)
+	if err != nil {
+		return DesignReview{}, err
+	}
+	// A manager can still review independent work if another assignment's
+	// material was lost. Never substitute the live document for a missing one.
+	refs := []string{c.Revision, v.Offer.Trace, v.Offer.Rationale}
+	for _, a := range v.Offer.Assignments {
+		if a.ID == c.Assignment {
+			refs = append(refs, a.Basis)
+			break
+		}
+	}
+	for _, ref := range refs {
+		if _, err = s.project.Revision(ref); err != nil {
+			return DesignReview{}, err
+		}
+	}
+	if err = s.reviewDesign(actor, r); err != nil {
+		return DesignReview{}, err
+	}
+	return r, nil
+}

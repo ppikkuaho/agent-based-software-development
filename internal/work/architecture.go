@@ -129,10 +129,10 @@ func completeRefs(refs ...string) bool {
 	return true
 }
 
-// OfferArchitecture is a complete snapshot, not an edit to a mutable job
+// offerArchitecture is a complete snapshot, not an edit to a mutable job
 // list. Only a contiguous identical basis can inherit a release. A previous
 // hold or return follows the exact basis even across removal or reversion.
-func (s *Store) OfferArchitecture(actor project.Session, o ArchitectureOffer) error {
+func (s *Store) offerArchitecture(actor project.Session, o ArchitectureOffer) error {
 	if !completeRefs(o.Job, o.Revision, o.Trace, o.Rationale) || len(o.Assignments) == 0 {
 		return errors.New("architecture, trace, rationale and assignments required")
 	}
@@ -144,19 +144,8 @@ func (s *Store) OfferArchitecture(actor project.Session, o ArchitectureOffer) er
 		seen[a.ID] = true
 	}
 	return s.change(func(tx *sql.Tx) error {
-		e, err := entry(tx, s.project.Manager)
-		if err != nil {
+		if err := architect(tx, s.project.Manager, actor, o.Job); err != nil {
 			return err
-		}
-		if e == nil || e.ArchitectureJob != o.Job {
-			return ErrAuthority
-		}
-		var attached bool
-		if err = tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM initial_launches WHERE job=? AND home=? AND session=?)`, o.Job, actor.Home, actor.ID).Scan(&attached); err != nil {
-			return err
-		}
-		if !attached {
-			return ErrAuthority
 		}
 		old, err := architecture(tx, o.Revision)
 		if err == nil {
@@ -190,4 +179,36 @@ func (s *Store) OfferArchitecture(actor project.Session, o ArchitectureOffer) er
 		}
 		return nil
 	})
+}
+
+func architect(q queryer, manager, actor project.Session, job string) error {
+	e, err := entry(q, manager)
+	if err != nil {
+		return err
+	}
+	if e == nil || e.ArchitectureJob != job {
+		return ErrAuthority
+	}
+	var attached bool
+	if err = q.QueryRow(`SELECT EXISTS(SELECT 1 FROM initial_launches WHERE job=? AND home=? AND session=?)`, job, actor.Home, actor.ID).Scan(&attached); err != nil {
+		return err
+	}
+	if !attached {
+		return ErrAuthority
+	}
+	return nil
+}
+
+// ReadArchitecture never creates operating state or migrates a project.
+func ReadArchitecture(p project.Project, revision string) (ArchitectureView, error) {
+	dir, err := p.ExistingOperations()
+	if err != nil {
+		return ArchitectureView{}, err
+	}
+	s, err := openStore(p, dir, false)
+	if err != nil {
+		return ArchitectureView{}, err
+	}
+	defer s.Close()
+	return s.Architecture(revision)
 }
