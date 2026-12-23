@@ -242,7 +242,7 @@ func (r *request) progress() (string, bool) {
 		room, _ := exec.Command("offload", free...).Output()
 		return strings.TrimSuffix(fmt.Sprintf("waiting for %s: %s; %s", place, state, strings.Join(lastLines(string(room), 4), "; ")), "; "), true
 	}
-	return "ended in the pool (" + state + "), not collected yet; repeat the same command", false
+	return "ended in the pool (" + state + "), not collected yet; if nothing follows it, repeat the same command", false
 }
 
 // poolState is the pool's own word for the job, for example "queued".
