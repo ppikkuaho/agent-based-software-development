@@ -72,7 +72,8 @@ func summarize(phase string, code int, log string, r *Result) error {
 	decoder := json.NewDecoder(strings.NewReader(log))
 	packages := 0
 	// Go interleaves packages. Keep an unnamed diagnostic only until its
-	// own package fails, and never count it as a named test.
+	// own package fails, and never count it as a named test. After exit 0
+	// there is none to keep: what is left has started and never finished.
 	pending := make(map[string]string)
 	for {
 		var e struct{ Action, Package, Test, Output, OutputType string }
@@ -94,7 +95,7 @@ func summarize(phase string, code int, log string, r *Result) error {
 				}
 			case "output":
 				prior, active := pending[e.Package]
-				if !active {
+				if !active || code == 0 {
 					continue
 				}
 				line := strings.TrimSuffix(e.Output, "\n")
@@ -133,7 +134,7 @@ func summarize(phase string, code int, log string, r *Result) error {
 		}
 	}
 	switch {
-	case code == 0 && packages > 0 && r.Failed == 0:
+	case code == 0 && packages > 0 && r.Failed == 0 && len(pending) == 0:
 		r.Outcome = "pass"
 	case code == 1 && len(r.Failures) > 0:
 		r.Outcome = "fail"

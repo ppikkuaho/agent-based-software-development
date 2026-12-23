@@ -55,3 +55,28 @@ func TestStorageFailureIsNotAProductVerdict(t *testing.T) {
 		}
 	}
 }
+
+// Exit 0 and one finished package do not show that the log is whole. The
+// lines are from go1.27.3; a test binary may print any text of its own.
+func TestPassNeedsEveryStartedPackageToFinish(t *testing.T) {
+	const whole = `{"Action":"start","Package":"fix/notests"}
+{"Action":"output","Package":"fix/notests","Output":"?   \tfix/notests\t[no test files]\n"}
+{"Action":"skip","Package":"fix/notests","Elapsed":0}
+{"Action":"start","Package":"fix/cached"}
+{"Action":"output","Package":"fix/cached","Output":"ok  \tfix/cached\t(cached)\n"}
+{"Action":"pass","Package":"fix/cached","Elapsed":0}
+`
+	const started = whole + `{"Action":"start","Package":"fix/noise"}
+{"Action":"output","Package":"fix/noise","Output":"signal: killed\n"}
+`
+	for _, tc := range []struct{ name, log, want string }{
+		{"whole", started + `{"Action":"pass","Package":"fix/noise","Elapsed":0.1}`, "pass"},
+		{"cut after start", whole + `{"Action":"start","Package":"fix/noise"}`, "unavailable"},
+		{"cut after output", started, "unavailable"},
+	} {
+		r := Result{Outcome: "unavailable"}
+		if err := summarize("test", 0, tc.log, &r); r.Outcome != tc.want || (err == nil) != (tc.want == "pass") {
+			t.Errorf("%s: want %s, got %+v, %v", tc.name, tc.want, r, err)
+		}
+	}
+}
