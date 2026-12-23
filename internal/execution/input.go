@@ -148,6 +148,14 @@ func inputTurn(s *work.Store, h sessions.Headless, log io.Writer) (*sessions.Out
 	if err != nil || len(held) == 0 {
 		return nil, err
 	}
+	// A free lock does not prove that a killed turn's command has stopped.
+	activity, err := sessions.Inspect(*h.Resume, h.Directory)
+	if err == nil && (activity.Busy || activity.UnfinishedTools != 0) {
+		err = fmt.Errorf("inspect the session first: still running %t, commands without a result %d", activity.Busy, activity.UnfinishedTools)
+	}
+	if err != nil {
+		return nil, err
+	}
 	m := held[0]
 	out, err := h.Start(sessions.Attributed(m.From, m.ID, m.ReplyTo, m.Text), log, func() error {
 		// Pause may have arrived while the command was prepared.
