@@ -213,8 +213,8 @@ class Claude:
         def decide() -> None:
             nonlocal waiting
             call = calls[-1]
-            if call["name"] in self.tools and "command" not in call["input"] and call["name"].endswith("bash"):
-                refusal = "<tool_use_error>InputValidationError: command is missing</tool_use_error>"       # DOCUMENTED
+            if call["name"] not in [*self.tools, *self.built_in()]:             # DOCUMENTED, before any hook
+                refusal = f"<tool_use_error>Error: No such tool available: {call['name']}</tool_use_error>"
             elif waiting:
                 refusal = RECORDED["refused"]["message"]["content"][0]["content"]
             elif self.take(call):
