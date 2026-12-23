@@ -26,7 +26,8 @@ const architectureUsage = `gui2 architecture ACTION WORKSPACE [REVISION | KEY]
           Reason, Evidence (comparison with the original requirements, trace and rationale).
           Returns the recorded decision. Replays return the original receipt, not current eligibility.
   show    current or specified architecture revision, review references and current impacts
-  read    exact retained text for the specified revision, assignment basis, trace, rationale or review reference`
+  read    exact retained text for the specified revision, assignment basis, trace, rationale or review reference
+Every ticket is checked with go build, vet and test ./... on Linux, and nothing else.`
 
 func architecture(args []string) error {
 	if len(args) == 0 || args[0] == "--help" {
