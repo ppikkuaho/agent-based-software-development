@@ -310,7 +310,8 @@ func (c GoCheck) run(w Workspace, dir string, r *Result, key string) (err error)
 	}
 	r.Log = log.Name()
 	req.Result = *r
-	args := []string{"--project", "gui2", "--class", "verification", "-n", "gui2-check", "--disk", strconv.FormatInt(storage.ScratchMiB, 10)}
+	// An agent or the merge queue waits for this, which offload's default class is for.
+	args := []string{"--project", "gui2", "-n", "gui2-check", "--disk", strconv.FormatInt(storage.ScratchMiB, 10)}
 	args = append(args, "-i", inputs["go.tar.gz"], "-i", inputs["modules.tar.gz"], "-i", archive)
 	args = append(args, "--")
 	cmd := exec.Command("offload", append(args, req.checkArgs()...)...)
