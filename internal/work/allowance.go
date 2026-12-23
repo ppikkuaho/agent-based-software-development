@@ -17,8 +17,9 @@ CREATE TABLE IF NOT EXISTS production_allowance (
  decision TEXT NOT NULL, slots INTEGER NOT NULL CHECK(slots>=0)
 );`
 
-// SetAllowance records the initial explicit allowance for a particular
-// authorized project. It is not a public activation or a way to increase it.
+// SetAllowance records how many implementers may work at once in a particular
+// authorized project, and the decision behind it. A later number replaces it.
+// Fewer slots end no work under way; nothing new starts until there is room.
 func (s *Store) SetAllowance(manager project.Session, approved Entry, decision string, slots int) error {
 	decision = strings.TrimSpace(decision)
 	if manager != s.project.Manager || decision == "" || slots < 0 {
@@ -40,18 +41,9 @@ func (s *Store) SetAllowance(manager project.Session, approved Entry, decision s
 		if decision == strings.TrimSpace(trial) {
 			return ErrAuthority
 		}
-		_, err = tx.Exec(`INSERT INTO production_allowance(singleton,decision,slots) VALUES(1,?,?) ON CONFLICT DO NOTHING`, decision, slots)
-		if err != nil {
-			return err
-		}
-		var same bool
-		if err = tx.QueryRow(`SELECT decision=? AND slots=? FROM production_allowance`, decision, slots).Scan(&same); err != nil {
-			return err
-		}
-		if !same {
-			return ErrChanged
-		}
-		return nil
+		_, err = tx.Exec(`INSERT INTO production_allowance(singleton,decision,slots) VALUES(1,?1,?2)
+ ON CONFLICT DO UPDATE SET decision=?1,slots=?2 WHERE decision<>?1 OR slots<>?2`, decision, slots)
+		return err
 	})
 }
 

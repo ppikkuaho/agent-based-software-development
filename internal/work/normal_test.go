@@ -56,11 +56,12 @@ func TestPlannedOrderAdmission(t *testing.T) {
 	if err = s.SetAllowance(planner, e, "normal allowance", 1); !errors.Is(err, work.ErrAuthority) {
 		t.Fatal(err)
 	}
+	must(s.SetAllowance(p.Manager, e, "try two", 2)) // The later number counts.
 	must(s.SetAllowance(p.Manager, e, "normal allowance", 1))
 	if d, err := s.Demand(work.Supply{}, 4); err != nil || d != nil {
 		t.Fatal("asked for orders again after an edit of the prose", d, err)
 	}
-	if err = s.SetAllowance(p.Manager, e, "normal allowance", 2); !errors.Is(err, work.ErrChanged) {
+	if err = s.SetAllowance(p.Manager, e, "", 2); !errors.Is(err, work.ErrAuthority) {
 		t.Fatal(err)
 	}
 	if _, err = s.Take("T", previous.Revision); !errors.Is(err, work.ErrStale) {

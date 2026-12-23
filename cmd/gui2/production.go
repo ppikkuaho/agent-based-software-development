@@ -19,7 +19,7 @@ const productionUsage = `gui2 production ACTION WORKSPACE (bound manager only)
                VerificationRef, AuthorizationRef
                Records the entry and the private delivery paths. The architect and the
                coordinator then start by themselves, and what follows is told to whoever decides.
-  allowance    separate initial grant: AuthorizationRef, Decision and Slots (JSON)
+  allowance    how many implementers may work at once, also to change it later: AuthorizationRef, Decision and Slots (JSON)
 Use gui2 prepared inspect for the entry, actual launches and outstanding work.`
 
 func production(args []string) error {
