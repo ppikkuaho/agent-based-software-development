@@ -1,0 +1,13 @@
+version = 1
+[repository]
+remote = "origin"
+[environment]
+venv = "none"
+[train]
+gate = "gui2-go"
+[suites.gui2-go]
+launcher = true
+roots = ["**"]
+[collection.manual]
+"internal/sessions/freehand/test_context.py" = "Run separately in private patched Freehand with GUI2_TEST_BIN set to the matching bridge"
+"internal/sessions/freehand/test_claude.py" = "Run separately in private patched Freehand"
