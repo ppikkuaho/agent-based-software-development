@@ -11,6 +11,7 @@ import (
 	"gui2/internal/execution"
 	"gui2/internal/project"
 	"gui2/internal/sessions"
+	"gui2/internal/work"
 )
 
 func main() {
@@ -45,7 +46,10 @@ func run(args []string) error {
 		return message(args[1:])
 	}
 	if args[0] == "session-input" && len(args) == 1 {
-		return sessionInput()
+		return sessionInput((*work.Store).Accept)
+	}
+	if args[0] == "session-return" && len(args) == 1 {
+		return sessionInput((*work.Store).GiveBack)
 	}
 	if args[0] == "session-turn" && len(args) == 3 {
 		p, err := project.Open(args[1])

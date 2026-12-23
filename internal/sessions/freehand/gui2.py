@@ -130,10 +130,10 @@ def saved(agent: Agent, text: str) -> bool:
         compaction.text(item.get("content")).endswith(text) for item in agent.items)
 
 
-def session_input(agent: Agent, taken: list[int]) -> list[dict[str, Any]]:
-    """Acknowledge these messages and return those still pending."""
+def session_input(agent: Agent, ids: list[int], operation: str = "session-input") -> list[dict[str, Any]]:
+    """Acknowledge these messages, or give them back with session-return, and return those pending then."""
     bridge = agent.gui2.bridge if agent.gui2 is not None else os.environ.get("GUI2_BRIDGE")
-    return call(bridge, agent, "session-input", json.dumps(taken).encode()) if bridge else []
+    return call(bridge, agent, operation, json.dumps(ids).encode()) if bridge else []
 
 
 def intake(agent: Agent, rollback: tuple[list[dict[str, Any]], bool] | None) -> list[int]:
@@ -174,25 +174,28 @@ def unavailable(exc: Exception) -> bool:
 
 
 @contextmanager
-def receipt(agent: Agent, taken: list[int]) -> Iterator[None]:
-    """Acknowledge messages once the model was asked with them, but not if it could answer nobody."""
+def receipt(agent: Agent, taken: list[int], turn: list[int]) -> Iterator[None]:
+    """Acknowledge messages once the model was asked with them, but not if it could answer nobody. Then this turn ends
+    before its work is done, and it also gives back what it took earlier: nothing else would give the agent another."""
     try:
         yield
     except Exception as exc:
         if unavailable(exc):
             taken = []
+            acknowledge(agent, turn, "session-return")
         raise
     finally:
         acknowledge(agent, taken)
+        turn += taken
 
 
-def acknowledge(agent: Agent, taken: list[int] | None = None) -> None:
+def acknowledge(agent: Agent, taken: list[int] | None = None, operation: str = "session-input") -> None:
     """Say that these messages are received. A turn that the user stopped has received all that it saved."""
     try:
         if taken is None:
             taken = [m["ID"] for m in session_input(agent, []) if saved(agent, m["Text"])]
         if taken:
-            session_input(agent, taken)
+            session_input(agent, taken, operation)
     except (OSError, ValueError) as exc:
         agent.log(f"agent messages not acknowledged, still pending: {exc}")
 

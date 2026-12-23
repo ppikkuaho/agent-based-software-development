@@ -197,10 +197,17 @@ func (s *Store) PendingRecipients() ([]Message, error) {
 
 // Accept follows the recipient's own save of the text. It says the message is
 // part of that conversation, not that it was understood or answered.
-func (s *Store) Accept(to project.Session, ids []int64) error {
+func (s *Store) Accept(to project.Session, ids []int64) error { return s.received(to, ids, now()) }
+
+// GiveBack makes messages pending again whose turn ended because the model
+// service could answer nobody. The recipient knows their text and is not told
+// twice, but somebody has to give it another turn.
+func (s *Store) GiveBack(to project.Session, ids []int64) error { return s.received(to, ids, nil) }
+
+func (s *Store) received(to project.Session, ids []int64, at any) error {
 	return s.change(func(tx *sql.Tx) error {
 		for _, id := range ids {
-			if _, err := tx.Exec(`UPDATE messages SET accepted=? WHERE id=? AND recipient_home=? AND recipient=? AND accepted IS NULL`, now(), id, to.Home, to.ID); err != nil {
+			if _, err := tx.Exec(`UPDATE messages SET accepted=?1 WHERE id=?2 AND recipient_home=?3 AND recipient=?4 AND (accepted IS NULL)<>(?1 IS NULL)`, at, id, to.Home, to.ID); err != nil {
 				return err
 			}
 		}

@@ -88,9 +88,9 @@ func message(args []string) error {
 
 // sessionInput is the private bridge for a Freehand turn. It records what
 // this conversation has saved and returns what it has not.
-func sessionInput() error {
-	var saved []int64
-	if err := input(&saved); err != nil {
+func sessionInput(record func(*work.Store, project.Session, []int64) error) error {
+	var ids []int64
+	if err := input(&ids); err != nil {
 		return err
 	}
 	type pending struct {
@@ -122,7 +122,7 @@ func sessionInput() error {
 		return err
 	}
 	defer s.Close()
-	if err = s.Accept(actor, saved); err != nil {
+	if err = record(s, actor, ids); err != nil {
 		return err
 	}
 	held, err := s.Pending(actor)

@@ -232,7 +232,10 @@ class ManagerContext(unittest.TestCase):
             pending = [{"ID": 7, "Text": text}]
 
             def call(bridge: str, agent: Agent, operation: str, data: bytes) -> list[dict[str, Any]]:
-                pending[:] = [m for m in pending if m["ID"] not in json.loads(data)]
+                if operation == "session-return":
+                    pending[:] = [{"ID": i, "Text": text} for i in json.loads(data)]
+                else:
+                    pending[:] = [m for m in pending if m["ID"] not in json.loads(data)]
                 return list(pending)
 
             with (self.subTest(where=where, failure=repr(failure)), tempfile.TemporaryDirectory() as home,
@@ -244,6 +247,20 @@ class ManagerContext(unittest.TestCase):
                     "request_max_retries": 0, "stream_max_retries": 0}))
                 agent.start()
                 with patch.object(Agent, where, side_effect=failure), contextlib.suppress(Cancelled):
+                    self.assertNotEqual(agent.submit(text)[0], "replied")
+                self.assertEqual(pending == [], received)
+                self.assertEqual(agent.submit(text)[0], "replied")
+                self.assertEqual((pending, str(agent.items).count("hello")), ([], 1))
+                if where != "_send_once":
+                    continue
+                # The same after a first answer: nobody else would tell this agent to go on.
+                agent = Agent(session.create(Path(home), interactive=False, overrides={
+                    "request_max_retries": 0, "stream_max_retries": 0}))
+                agent.start()
+                pending[:] = [{"ID": 7, "Text": text}]
+                command = {"status": "completed", "output": [{"type": "function_call", "name": "bash", "call_id": "c",
+                                                              "arguments": json.dumps({"command": "true"})}]}
+                with patch.object(Agent, where, side_effect=[command, failure]), contextlib.suppress(Cancelled):
                     self.assertNotEqual(agent.submit(text)[0], "replied")
                 self.assertEqual(pending == [], received)
                 self.assertEqual(agent.submit(text)[0], "replied")

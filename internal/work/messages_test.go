@@ -134,6 +134,13 @@ func TestOnlyTheReplyEndsAWait(t *testing.T) {
 	if open, err := s.Wait(worker, question.ID); err != nil || open {
 		t.Fatal("waiting for an answer it has", open, err)
 	}
+	// The turn that took the answer ended before the model had read it to the end.
+	must(s.GiveBack(worker.Session, []int64{reply.ID}))
+	if held, err := s.Pending(worker.Session); err != nil || len(held) != 1 || held[0].ID != reply.ID {
+		t.Fatal("not offered again", held, err)
+	}
+	must(s.GiveBack(manager, []int64{reply.ID})) // It is not the manager's to accept or give back.
+	accept(worker.Session, reply.ID)
 	_, err = s.Record(work.Submission{Attempt: a.Attempt, Revision: "commit", Run: "result"}, "change")
 	must(err)
 	// Advice after submission is conversation. It changes no work.
