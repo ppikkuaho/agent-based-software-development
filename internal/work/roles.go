@@ -143,10 +143,7 @@ func (s *Store) HandedIn() ([]HandedIn, error) {
   UNION ALL SELECT c.stage||'>'||c.ticket||'='||v.basis FROM shared_coverage c JOIN ticket_versions v ON v.revision=c.owner_plan AND v.ticket=c.ticket WHERE c.revision=p.revision ORDER BY 1))
   FROM effective_plans p
  UNION ALL SELECT * FROM (SELECT 'confirm',p.revision,(SELECT group_concat(x,', ') FROM (
-  SELECT 'ticket '||c.ticket AS x FROM normal_coverage c JOIN releases r ON r.stage=c.release_key AND r.revision=c.revision WHERE c.revision=v.output AND r.review<>v.ref
-   AND c.ticket NOT IN (SELECT ticket FROM withdrawn) AND NOT EXISTS(SELECT 1 FROM acceptances a WHERE a.stage=r.stage AND a.revision=r.revision)
-  UNION SELECT 'ticket '||f.ticket FROM fix_authority f JOIN tickets USING(ticket) WHERE f.revision=v.output AND f.review<>v.ref AND completed IS NULL AND ticket IN (SELECT ticket FROM attempts)
-   AND ticket NOT IN (SELECT ticket FROM withdrawn)
+  SELECT 'ticket '||ticket AS x FROM ` + resting + ` WHERE output=v.output AND review<>v.ref
   UNION SELECT 'stage '||c.stage FROM normal_coverage c JOIN releases r ON r.stage=c.release_key AND r.revision=c.revision JOIN acceptances a ON a.stage=r.stage AND a.revision=r.revision
    WHERE c.revision=v.output AND r.review<>v.ref AND NOT EXISTS(SELECT 1 FROM prerequisite_reviews q WHERE q.stage=r.stage AND q.revision=r.revision AND q.review=v.ref) ORDER BY 1)) AS rest,v.ref
   FROM effective_plans p JOIN planner_turns t USING(job) JOIN planning_reviews v ON v.ref=t.release WHERE p.job NOT IN (SELECT job FROM open_planning)

@@ -34,6 +34,15 @@ CREATE TABLE IF NOT EXISTS prerequisite_reviews (
 const impactRecorded = `SELECT EXISTS(SELECT 1 FROM claim_reviews WHERE ref=?1
  UNION ALL SELECT 1 FROM prerequisite_reviews WHERE ref=?1)`
 
+// resting lists the started tickets with the release of their design that each
+// one rests on. Accepted stages retain their old release and judgment. They are
+// neither candidates for renewal nor a veto on independent work.
+const resting = `(SELECT c.revision AS output,r.review,c.ticket,n.detail,c.stage FROM normal_coverage c
+  JOIN normal_claims n USING(ticket) JOIN releases r ON r.stage=c.release_key AND r.revision=c.revision
+  WHERE c.ticket NOT IN (SELECT ticket FROM withdrawn) AND NOT EXISTS(SELECT 1 FROM acceptances a WHERE a.stage=r.stage AND a.revision=r.revision)
+ UNION ALL SELECT f.revision,f.review,f.ticket,f.decision,NULL FROM fix_authority f JOIN tickets t USING(ticket)
+  WHERE t.completed IS NULL AND f.ticket NOT IN (SELECT ticket FROM withdrawn) AND f.ticket IN (SELECT ticket FROM attempts))`
+
 // ConfirmImpact is a manager decision, not a side effect of recording a plan.
 // A prior receipt can be read again but never reinstates obsolete authority.
 func (s *Store) ConfirmImpact(actor project.Session, decision ImpactReview) (string, error) {
@@ -120,15 +129,7 @@ func (s *Store) ConfirmImpact(actor project.Session, decision ImpactReview) (str
 		// preserveClaims rejects any change to a started ticket's implementation
 		// basis and coverage when the planner records a revision. Verify the
 		// manager saw every affected claim, including intervening starts.
-		// Accepted stages retain their old release and judgment. They are
-		// neither candidates for renewal nor a veto on independent work.
-		rows, err := tx.Query(`SELECT c.ticket,n.detail,c.stage FROM normal_coverage c
-    JOIN normal_claims n USING(ticket) JOIN releases r ON r.stage=c.release_key AND r.revision=c.revision
-    WHERE c.revision=?1 AND r.review=?2 AND c.ticket NOT IN (SELECT ticket FROM withdrawn) AND NOT EXISTS
-     (SELECT 1 FROM acceptances a WHERE a.stage=r.stage AND a.revision=r.revision)
-    UNION ALL SELECT f.ticket,f.decision,NULL FROM fix_authority f JOIN tickets t USING(ticket)
-    WHERE f.revision=?1 AND f.review=?2 AND t.completed IS NULL AND f.ticket NOT IN (SELECT ticket FROM withdrawn)
-    AND EXISTS(SELECT 1 FROM attempts WHERE ticket=f.ticket)`, plan.Output, decision.Previous)
+		rows, err := tx.Query(`SELECT ticket,detail,stage FROM `+resting+` WHERE output=? AND review=?`, plan.Output, decision.Previous)
 		if err != nil {
 			return err
 		}
