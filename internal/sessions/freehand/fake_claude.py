@@ -202,8 +202,28 @@ class Claude:
         self.emit(shape, **changes)
         sys.exit(code)
 
-    def answer(self, a: dict[str, Any]) -> None:
-        """Print and save one answer of the model."""
+    def answer(self, a: dict[str, Any]) -> tuple[list[dict[str, Any]], dict[str, Any] | None]:
+        """Print and save one answer of the model. Returns its calls and the one that waits.
+
+        Recorded: a further call is refused as soon as it is complete, which shows before the next part of the same
+        answer. The state of the plan comes after the answer."""
+        calls: list[dict[str, Any]] = []
+        waiting: dict[str, Any] | None = None
+
+        def decide() -> None:
+            nonlocal waiting
+            call = calls[-1]
+            if call["name"] in self.tools and "command" not in call["input"] and call["name"].endswith("bash"):
+                refusal = "<tool_use_error>InputValidationError: command is missing</tool_use_error>"       # DOCUMENTED
+            elif waiting:
+                refusal = RECORDED["refused"]["message"]["content"][0]["content"]
+            elif self.take(call):
+                return
+            else:
+                waiting = call
+                return
+            block = {"type": "tool_result", "content": refusal, "is_error": True, "tool_use_id": call["id"]}
+            self.say("user", [block], self.emit("refused", message={"role": "user", "content": [block]}))
         message = {"id": "msg_" + uuid.uuid4().hex, "model": a.get("model", self.o.model)}
         usage = {**RECORDED["assistant"]["message"]["usage"], **a.get("usage", {})}
         event = lambda name, **data: self.emit(name, event=data)                # noqa: E731
@@ -212,10 +232,18 @@ class Claude:
             event("content_block_start", index=i, content_block={**b, "text": ""} if b["type"] == "text" else b)
             if b["type"] == "text":
                 event("content_block_delta", index=i, delta={"type": "text_delta", "text": b["text"]})
+            if calls and i:
+                decide()
             self.say("assistant", [b], self.emit("assistant", message={**message, "content": [b], "usage": usage}))
             event("content_block_stop", index=i)
+            calls += [b] if b["type"] == "tool_use" else []
         event("message_delta", delta={"stop_reason": a["stop_reason"], "stop_sequence": None})
         event("message_stop")
+        for info in a.get("limits", []):                                        # recorded, but for isUsingOverage
+            self.emit({"type": "rate_limit_event", "rate_limit_info": info})
+        if calls and a["stop_reason"] != "max_tokens":
+            decide()
+        return calls, waiting
 
     # ---- the run ---------------------------------------------------------------------------------------------------- #
     def leaks(self, prompt: dict[str, Any]) -> Any:
@@ -258,29 +286,15 @@ class Claude:
                 self.say("system", f"# Environment\n - Primary working directory: {os.getcwd()}")
         while True:
             a = self.ask()
-            for info in a.get("limits", []):                                    # DOCUMENTED, but for isUsingOverage
-                self.emit({"type": "rate_limit_event", "rate_limit_info": info})
             if "failed" in a:
+                for info in a.get("limits", []):
+                    self.emit({"type": "rate_limit_event", "rate_limit_info": info})
                 self.failed(a["failed"], a.get("words"), a.get("ending"), **a.get("more", {}))
-            self.answer(a)
-            calls = [b for b in a["content"] if b["type"] == "tool_use"]
-            waiting = None
+            calls, waiting = self.answer(a)
             if a["stop_reason"] == "max_tokens":                                # recorded: it asks for the rest itself
                 more = [{"type": "text", "text": "Output token limit hit. Resume directly."}]
                 self.say("user", more, self.emit("user", message={"role": "user", "content": more}))
                 continue
-            for call in calls:
-                if call["name"] in self.tools and "command" not in call["input"] and call["name"].endswith("bash"):
-                    refusal = "<tool_use_error>InputValidationError: command is missing</tool_use_error>"   # DOCUMENTED
-                elif waiting:
-                    refusal = RECORDED["refused"]["message"]["content"][0]["content"]
-                elif self.take(call):
-                    continue
-                else:
-                    waiting = call
-                    continue
-                block = {"type": "tool_result", "content": refusal, "is_error": True, "tool_use_id": call["id"]}
-                self.say("user", [block], self.emit("refused", message={"role": "user", "content": [block]}))
             usage = {"modelUsage": {self.o.model: {"contextWindow": a.get("window", 1000000)}}}
             if waiting:
                 self.add(waiting=waiting)

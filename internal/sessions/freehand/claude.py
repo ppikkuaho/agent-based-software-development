@@ -290,6 +290,7 @@ class Run:
         self.version, self.window, self.repeated = "(version unknown)", 0, 0
         self.at: str | None = None                      # the last entry of the session that Freehand knows
         self.items: list[dict[str, Any]] = []           # the answer, as transcript items
+        self.said: dict[str, Any] = {}                  # the one of them that is being read
         self.last, self.error = "", ""                  # the API's id of the message being read; its kind of failure
         self.cut = ""                                   # why the answer ends too early
         self.ready = self.given = self.told = self.open = self.limited = False
@@ -336,7 +337,10 @@ class Run:
             os.close(alive)
             agent._set_abort(None)
         agent._check_cancel()
-        return self.outcome(code, errors.read_text(encoding="utf-8", errors="replace")[-600:].strip())
+        try:
+            return self.outcome(code, errors.read_text(encoding="utf-8", errors="replace")[-600:].strip())
+        except (KeyError, TypeError, ValueError, AttributeError) as exc:
+            raise Unknown(f"its end has another form ({exc!r})") from None
 
     # ---- its output ----------------------------------------------------------------------------------------------- #
     def event(self, e: dict[str, Any], kinds: dict[int, str]) -> None:
@@ -351,8 +355,7 @@ class Run:
             if info.get("isUsingOverage"):
                 if not (info.get("resetsAt") or 0) > time.time():
                     raise Unknown("the answer used paid credits, and it does not say when the plan can be used again")
-                used_up().write_text(str(info["resetsAt"]))
-                raise limit("The plan is used up. The answer used paid credits, so it was stopped.")
+                used_up().write_text(str(info["resetsAt"]))     # this answer is paid for, so it is used
         elif kind == "stream_event":
             part = e["event"]
             if part["type"] == "message_start":
@@ -417,14 +420,15 @@ class Run:
             raise Unknown(f"{message['model']} answered instead of {self.agent.cfg['model']}")
         if message["id"] != self.last:
             self.settled(final=False)
-            self.items.append({"role": "assistant", "content": []})
+            self.said = {"role": "assistant", "content": []}
+            self.items.append(self.said)
             self.last = message["id"]
         for b in message["content"]:
             if b["type"] == "tool_use":
                 if not b["name"].startswith(PREFIX):
                     raise Unknown(f"Claude used the program's own tool {b['name']}")
                 b = {**b, "name": b["name"][len(PREFIX):]}
-            self.items[-1]["content"].append(self.provider.clean_block(b))
+            self.said["content"].append(self.provider.clean_block(b))   # a refusal can come between two parts
         self.at = e["uuid"]
 
     def refusals(self, blocks: list[dict[str, Any]]) -> None:

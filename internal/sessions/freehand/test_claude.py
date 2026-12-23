@@ -256,13 +256,14 @@ class ClaudeProgram(unittest.TestCase):
     def test_several_calls_in_one_answer(self) -> None:
         # Protects the match of transcript and session when the program refuses all calls but one.
         agent = self.agent()
-        self.answers = [call("echo first", "echo second"), call("echo second"), say("done")]
+        self.answers = [call("echo first", "echo second", "echo third"), call("echo second"), say("done")]
         self.assertEqual(agent.submit("go")[1], "done")
         self.assertEqual(agent.provider.open_calls(agent.items), [])
-        self.assertIn("Make it again after that one finishes", str(agent.items))
+        self.assertEqual(str(agent.items).count("Make it again after that one finishes"), 2)
+        self.assertEqual([b["type"] for b in agent.items[1]["content"]], ["tool_use"] * 3)
         self.assertEqual(self.flags(), ["--resume"])
         journal = [json.loads(line) for line in (agent.log_dir / "journal.jsonl").read_text().splitlines()]
-        self.assertEqual([e["count"] for e in journal if e["kind"] == "claude_repeated_calls"], [1])
+        self.assertEqual([e["count"] for e in journal if e["kind"] == "claude_repeated_calls"], [2])
         self.assertEqual([json.loads(e["args"])["command"] for e in journal if e["kind"] == "tool_call"],
                          ["echo first", "echo second"])
 
@@ -296,6 +297,7 @@ class ClaudeProgram(unittest.TestCase):
                 ("silent end", script("a = self.ask()", "sys.exit(0)"), None),
                 ("unknown stop", lambda: None, [say("x", stop_reason="paused")]),
                 ("other model", lambda: None, [say("x", model="claude-haiku-5-5")]),
+                ("other end", script('deferred_tool_use=waiting, **usage', 'deferred_tool_use="x", **usage'), None),
                 ("other form", script('event("message_stop")', 'print(\'{"type": "assistant"}\')'), None)):
             with self.subTest(name):
                 self.program.write_text(original)
@@ -367,6 +369,7 @@ class ClaudeProgram(unittest.TestCase):
         # used up. Each offer would be charged to paid credits, and nothing would show it.
         until = time.time() + 3600
         self.answers = [say("paid", limits=[{"status": "allowed", "isUsingOverage": True, "resetsAt": until}])]
+        self.assertEqual(self.agent().submit("go"), ("replied", "paid"))       # paid for already, so it is used
         for agent in (self.agent(), self.agent()):
             for _ in range(2):
                 status, summary = agent.submit("go")
