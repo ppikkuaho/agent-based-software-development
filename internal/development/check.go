@@ -368,6 +368,11 @@ func (c GoCheck) launch(ctx context.Context, w Workspace, dir string, r *request
 	} else {
 		err = fmt.Errorf("offload: %w: %s", err, r.transport())
 	}
+	if !worker && ctx.Err() == nil {
+		// A lost connection does not end the job. A worker repeats its command,
+		// but nobody repeats this one, so go on with the job here.
+		err = nil
+	}
 	err = r.receive(ctx, err)
 	if err != nil && !worker && !errors.Is(err, errPoolExit) {
 		// Nobody will collect this job. It must not hold a machine, and its
