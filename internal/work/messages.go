@@ -156,23 +156,20 @@ func (s *Store) Send(actor project.Session, to string, reply int64, text string)
 // it is about. Whoever repeats a look finds the notice already there.
 func (s *Store) Tell(to project.Session, about, text string) (told bool, err error) {
 	err = s.change(func(tx *sql.Tx) error {
-		var paused bool
-		if err := tx.QueryRow(`SELECT paused FROM project_control`).Scan(&paused); err != nil {
+		// A conflicting insert would still use up a number, and so look like a
+		// change to whoever waits for one.
+		var paused, before bool
+		if err := tx.QueryRow(`SELECT paused,EXISTS(SELECT 1 FROM messages WHERE recipient_home=? AND recipient=? AND about=?) FROM project_control`, to.Home, to.ID, about).Scan(&paused, &before); err != nil || before {
 			return err
 		}
 		if paused {
 			return ErrPaused
 		}
-		res, err := tx.Exec(`INSERT INTO messages(sender_home,sender,sender_role,recipient_home,recipient,body,sent,about) VALUES('','','GUI 2',?,?,?,?,?)
- ON CONFLICT DO NOTHING`, to.Home, to.ID, text, now(), about)
-		if err != nil {
-			return err
-		}
-		n, err := res.RowsAffected()
-		told = n == 1
+		told = true
+		_, err := tx.Exec(`INSERT INTO messages(sender_home,sender,sender_role,recipient_home,recipient,body,sent,about) VALUES('','','GUI 2',?,?,?,?,?)`, to.Home, to.ID, text, now(), about)
 		return err
 	})
-	return told, err
+	return told && err == nil, err
 }
 
 // Heard is the last message from an agent or the user's manager that this
@@ -213,7 +210,7 @@ func (s *Store) Accept(to project.Session, ids []int64) error {
 
 // Undelivered shows senders why a conversation has not taken its input yet.
 func (s *Store) Undelivered(to project.Session, reason string) error {
-	_, err := s.db.Exec(`UPDATE messages SET problem=? WHERE recipient_home=? AND recipient=? AND accepted IS NULL`, reason, to.Home, to.ID)
+	_, err := s.db.Exec(`UPDATE messages SET problem=?1 WHERE recipient_home=?2 AND recipient=?3 AND accepted IS NULL AND problem IS NOT ?1`, reason, to.Home, to.ID)
 	return err
 }
 

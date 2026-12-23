@@ -100,6 +100,23 @@ func TestOnlyTheReplyEndsAWait(t *testing.T) {
 			t.Fatal("notice", i, told, err)
 		}
 	}
+	// Whoever waits for a change looks again after each one. A look that finds
+	// nothing new must therefore record nothing, or it never ends.
+	must(s.Undelivered(worker.Session, "not running"))
+	commits, err := s.Commits()
+	must(err)
+	before, err := commits()
+	must(err)
+	_, err = s.Tell(worker.Session, "stopped T/1", "you stopped")
+	must(err)
+	must(s.Undelivered(worker.Session, "not running"))
+	_, err = s.Unfinished()
+	must(err)
+	_, err = s.Ready(nil)
+	must(err)
+	if after, err := commits(); err != nil || after != before {
+		t.Fatal("a repeated look recorded something", before, after, err)
+	}
 	held, err := s.Pending(worker.Session)
 	must(err)
 	accept(worker.Session, held[0].ID)

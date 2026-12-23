@@ -120,6 +120,7 @@ func (r Runner) Watch(land func(*work.Store, work.Attempt) error) error {
 		return err
 	}
 	name := filepath.Join(dir, "continue.lock")
+	w := &watcher{Runner: r, dir: dir, s: s, land: land, running: map[string]bool{}, tried: map[string]bool{}, ended: make(chan string)}
 	for {
 		lock, err := lockJob(name, errLooking)
 		if errors.Is(err, errLooking) {
@@ -132,7 +133,7 @@ func (r Runner) Watch(land func(*work.Store, work.Attempt) error) error {
 		if err != nil {
 			return err
 		}
-		seen, err := (&watcher{Runner: r, dir: dir, s: s, land: land}).run(commits)
+		seen, err := w.run(commits)
 		lock.Close()
 		if err != nil {
 			return err
@@ -151,18 +152,17 @@ type watcher struct {
 	land           func(*work.Store, work.Attempt) error
 	running, tried map[string]bool // orders this process has started
 	ended          chan string
+	checked        time.Time // the last regular check
 }
 
 func (w *watcher) run(commits func() (int64, error)) (seen int64, err error) {
-	w.running, w.tried, w.ended = map[string]bool{}, map[string]bool{}, make(chan string)
-	var checked time.Time
 	for {
 		if seen, err = commits(); err != nil {
 			return seen, err
 		}
-		if time.Since(checked) >= regular {
+		if time.Since(w.checked) >= regular {
 			// Try again what failed, in case its reason is gone.
-			checked = time.Now()
+			w.checked = time.Now()
 			clear(w.tried)
 			err = notifyAll(w.Project, w.s)
 		}
@@ -185,7 +185,7 @@ func (w *watcher) run(commits func() (int64, error)) (seen int64, err error) {
 				continue
 			case <-time.After(cadence):
 			}
-			if landing || time.Since(checked) >= regular {
+			if landing || time.Since(w.checked) >= regular {
 				break
 			}
 			if n, err = commits(); err != nil {
