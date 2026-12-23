@@ -105,34 +105,20 @@ func (r *request) receive(blocked error) error {
 	}
 	id := string(matches[0][1])
 	dir := filepath.Dir(r.Stage)
-	// The first process may have fetched already, even if it did not finish
-	// the local result. Do not fetch over an existing or partial receipt.
-	job := filepath.Join(dir, id)
-	if _, err = os.Stat(job); errors.Is(err, os.ErrNotExist) {
-		fetched := filepath.Join(r.Stage, "offload-jobs", id)
-		// Offload writes exit before unpacking the output archive. For a
-		// possible product result, keep following a partially fetched job.
-		code, e := os.ReadFile(filepath.Join(fetched, "exit"))
-		if e == nil {
-			switch strings.TrimSpace(string(code)) {
-			case "0", "1":
-				_, e = os.Stat(filepath.Join(fetched, "out", "check.exit"))
-			}
+	job, fetched := filepath.Join(dir, id), filepath.Join(r.Stage, "offload-jobs", id)
+	switch {
+	case r.delivered(job):
+	case r.delivered(fetched):
+		job = fetched
+	case blocked != nil:
+		return blocked
+	default:
+		if err = r.follow(id, job); err != nil {
+			return err
 		}
-		if e == nil {
-			job = fetched
-		} else if errors.Is(e, os.ErrNotExist) {
-			if blocked != nil {
-				return blocked
-			}
-			if err = r.follow(id, job); err != nil {
-				return err
-			}
-		} else {
-			return e
+		if !r.delivered(job) {
+			return errors.New("pool job not delivered yet")
 		}
-	} else if err != nil {
-		return err
 	}
 	data, err := os.ReadFile(filepath.Join(job, "meta.json"))
 	if err != nil {
@@ -149,27 +135,24 @@ func (r *request) receive(blocked error) error {
 		!slices.Equal(m.Argv, r.checkArgs()) {
 		return errors.New("different pool operation")
 	}
-	code, err := os.ReadFile(filepath.Join(job, "exit"))
-	if err != nil {
-		return err
-	}
-	exit, err := strconv.Atoi(strings.TrimSpace(string(code)))
-	if err != nil {
-		return err
-	}
-	if exit < 0 {
-		return fmt.Errorf("invalid pool exit %d", exit)
-	}
 	var terminal error
-	if exit > 1 {
+	code, err := os.ReadFile(filepath.Join(job, "exit"))
+	if errors.Is(err, os.ErrNotExist) {
+		terminal = fmt.Errorf("%w: %s has no exit status", errPoolExit, id)
+	} else if err != nil {
+		return err
+	} else if exit, e := strconv.Atoi(strings.TrimSpace(string(code))); e != nil {
+		return e
+	} else if exit < 0 {
+		return fmt.Errorf("invalid pool exit %d", exit)
+	} else if exit > 1 {
 		terminal = fmt.Errorf("%w: %s exit %d", errPoolExit, id, exit)
 	} else {
-		if blocked != nil {
+		result := r.Result
+		if terminal = collect(job, exit, &result); terminal == nil && blocked != nil {
 			return blocked
 		}
-		if err = collect(job, exit, &r.Result); err != nil {
-			return err
-		}
+		r.Result = result
 	}
 	if job != filepath.Join(dir, id) {
 		if err = os.Rename(job, filepath.Join(dir, id)); err != nil {
@@ -195,6 +178,26 @@ func (r *request) receive(blocked error) error {
 		}
 	}
 	return terminal
+}
+
+// delivered reports whether everything an ended job left is in path. Offload
+// writes exit, then moves the completely unpacked out into place in one step,
+// and names path last. An exit above 1 needs no output. Anything less may be
+// a transfer cut short, and following the job can still complete it.
+func (r *request) delivered(path string) bool {
+	code, _ := os.ReadFile(filepath.Join(path, "exit"))
+	if exit, err := strconv.Atoi(strings.TrimSpace(string(code))); err == nil {
+		if _, err = os.Stat(filepath.Join(path, "out")); err == nil || exit > 1 {
+			return true
+		}
+	}
+	logs, _ := filepath.Glob(filepath.Join(filepath.Dir(r.Stage), "reconnect-*.log"))
+	for _, name := range append(logs, r.Log) {
+		if log, _ := os.ReadFile(name); strings.Contains(string(log), " -> "+path+"\n") {
+			return true
+		}
+	}
+	return false
 }
 
 func (r *request) follow(id, job string) error {

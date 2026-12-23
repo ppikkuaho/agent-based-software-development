@@ -12,7 +12,14 @@ import (
 	"strings"
 )
 
-func collect(job string, code int, r *Result) error {
+// The job has ended and its files are here, so an error is final: the check
+// has no verdict and only a new one can give it.
+func collect(job string, code int, r *Result) (err error) {
+	defer func() {
+		if err != nil {
+			err = fmt.Errorf("%w: %w", errPoolExit, err)
+		}
+	}()
 	out := filepath.Join(job, "out")
 	for path, want := range map[string]string{filepath.Join(job, "exit"): strconv.Itoa(code), filepath.Join(out, "check.exit"): strconv.Itoa(code), filepath.Join(out, "inputs.sha256"): r.Inputs} {
 		data, err := os.ReadFile(path)

@@ -2,8 +2,11 @@ package development
 
 import (
 	"encoding/json"
+	"errors"
+	"maps"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -56,5 +59,85 @@ func TestFetchedInfrastructureExit(t *testing.T) {
 	}
 	if _, found, err := c.interrupted("key", "rev"); found || err != nil {
 		t.Fatal("completed check rediscovered", found, err)
+	}
+}
+
+// A lost client can leave a job that ended without a verdict, or only part
+// of its files. The first must free the checkout for a new check, even with
+// a changed SDK; the second must wait for the rest. The infrastructure exit
+// above needs no such distinction.
+func TestFetchedJobWithoutVerdict(t *testing.T) {
+	t.Setenv("PATH", t.TempDir()) // no pool client in this offline exercise
+	const id = "dir-stage-1-abcd-gui2-check-261222-200001-abcd"
+	receipt := map[string]string{"out/inputs.sha256": "inputs", "out/environment": id + "\nlaptop\n", "out/phase": "test"}
+	with := func(files map[string]string) map[string]string {
+		all := maps.Clone(receipt)
+		maps.Copy(all, files)
+		return all
+	}
+	for name, tc := range map[string]struct {
+		files map[string]string // a trailing slash is an empty directory
+		said  string            // offload's last line, before the destination
+		ended bool
+	}{
+		"stopped before the check":    {map[string]string{"exit": "1", "out/": ""}, "", true},
+		"log cut off":                 {with(map[string]string{"exit": "0", "out/check.exit": "0", "out/test.log": `{"Action":"start","Package":"p"}`}), "", true},
+		"removed by the scheduler":    {nil, "removed", true},
+		"output could not be packed":  {map[string]string{"exit": "1"}, "completed", true},
+		"output not unpacked, exit 1": {map[string]string{"exit": "1"}, "", false},
+		"output not unpacked, exit 0": {map[string]string{"exit": "0"}, "", false},
+		"exit not written":            {nil, "", false},
+		"verdict on other inputs": {with(map[string]string{"exit": "0", "out/check.exit": "0",
+			"out/test.log": `{"Action":"start","Package":"p"}{"Action":"pass","Package":"p"}`}), "", false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			c := GoCheck{Runs: t.TempDir()}
+			dir := filepath.Join(c.Runs, "run-1")
+			stage := filepath.Join(dir, "stage-1")
+			job := filepath.Join(stage, "offload-jobs", id)
+			r := request{Stage: stage, Result: Result{Run: "run-1", Revision: "rev", Inputs: "inputs", Log: filepath.Join(dir, "transport.log"), Storage: &Storage{}}}
+			write := func(path string, data []byte) {
+				t.Helper()
+				if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(path, data, 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			encode := func(v any) []byte {
+				data, err := json.Marshal(v)
+				if err != nil {
+					t.Fatal(err)
+				}
+				return data
+			}
+			write(filepath.Join(dir, "key"), encode(r))
+			write(filepath.Join(job, "meta.json"), encode(map[string]any{"ID": id, "Repo": stage, "Argv": r.checkArgs()}))
+			for path, data := range tc.files {
+				if strings.HasSuffix(path, "/") {
+					if err := os.MkdirAll(filepath.Join(job, path), 0700); err != nil {
+						t.Fatal(err)
+					}
+					continue
+				}
+				write(filepath.Join(job, path), []byte(data))
+			}
+			log := "offload: " + id + " on any Linux host\n"
+			if tc.said != "" {
+				log += "offload: " + id + " " + tc.said + " -> " + job + "\n"
+			}
+			write(r.Log, []byte(log))
+			got, found, err := c.interrupted("key", "rev")
+			if !found || err == nil || got.Outcome != "unavailable" {
+				t.Fatal("expected unavailable", got, found, err)
+			}
+			if _, saved := c.Result(r.Run); (saved == nil) != tc.ended || errors.Is(err, errPoolExit) != tc.ended {
+				t.Fatalf("ended %v, got %v", tc.ended, err)
+			}
+			if _, again, _ := c.interrupted("key", "rev"); again == tc.ended {
+				t.Fatal("a repeat would not start as expected")
+			}
+		})
 	}
 }
