@@ -1,12 +1,13 @@
 package development
 
 import (
+	"archive/zip"
 	"compress/gzip"
+	"errors"
 	"fmt"
 	"io"
 	"os"
 	"os/exec"
-	"path/filepath"
 	"syscall"
 )
 
@@ -50,25 +51,25 @@ func (n *byteCount) Write(p []byte) (int, error) {
 
 // Count the actual Git tar format, including headers and padding, without
 // writing an archive or retaining it in memory during the space check.
-func (s *Storage) preflight(root, revision, dir string, inputs map[string]string) error {
+func (s *Storage) preflight(root, revision, dir string, inputs []input) (int64, error) {
 	var source byteCount
 	cmd := exec.Command("git", "archive", "--format=tar", revision)
 	cmd.Dir, cmd.Stdout = root, &source
 	if err := cmd.Run(); err != nil {
-		return fmt.Errorf("size pinned source: %w", err)
+		return 0, fmt.Errorf("size pinned source: %w", err)
 	}
 	sizes := []int64{int64(source)}
-	for _, path := range inputs {
-		info, err := os.Stat(path)
+	for _, in := range inputs {
+		info, err := os.Stat(in.path)
 		if err != nil {
-			return err
+			return 0, err
 		}
 		if !info.Mode().IsRegular() {
-			return fmt.Errorf("not a regular check input: %s", path)
+			return 0, fmt.Errorf("not a regular check input: %s", in.path)
 		}
 		sizes = append(sizes, info.Size())
 	}
-	return s.measure(dir, sizes...)
+	return int64(source), s.measure(dir, sizes...)
 }
 
 // A reconnect has no new source or SDK to stage. Measure only its return.
@@ -98,13 +99,30 @@ func (s Storage) room() error {
 	return nil
 }
 
+// expandedBytes is what a gzip or zip file holds. An input can be any file:
+// another kind has the size it has.
 func expandedBytes(path string) (int64, error) {
+	if z, err := zip.OpenReader(path); err == nil {
+		defer z.Close()
+		var n int64
+		for _, f := range z.File {
+			n += int64(f.UncompressedSize64)
+		}
+		return n, nil
+	}
 	f, err := os.Open(path)
 	if err != nil {
 		return 0, err
 	}
 	defer f.Close()
 	gz, err := gzip.NewReader(f)
+	if errors.Is(err, gzip.ErrHeader) || errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
+		info, err := f.Stat()
+		if err != nil {
+			return 0, err
+		}
+		return info.Size(), nil
+	}
 	if err != nil {
 		return 0, err
 	}
@@ -115,22 +133,18 @@ func expandedBytes(path string) (int64, error) {
 // offload requests transfer plus unpacked input by default. Its --disk is
 // the total, not a supplement. The source also becomes a worktree and a Git
 // object store. The shared scheduler chooses a host with this much scratch.
-func (s *Storage) request(stage string, inputs map[string]string) error {
-	source, err := os.Stat(filepath.Join(stage, "source.tar"))
-	if err != nil {
-		return err
-	}
-	scratch := buildBytes + 2*source.Size()
-	s.StageBytes = source.Size()
-	for name, path := range inputs {
-		info, err := os.Stat(path)
+func (s *Storage) request(source int64, inputs []input) error {
+	scratch := buildBytes + 2*source
+	s.StageBytes = source
+	for _, in := range inputs {
+		info, err := os.Stat(in.path)
 		if err != nil {
 			return err
 		}
 		s.StageBytes += info.Size()
-		n, err := expandedBytes(path)
+		n, err := expandedBytes(in.path)
 		if err != nil {
-			return fmt.Errorf("size %s: %w", name, err)
+			return fmt.Errorf("size %s: %w", in.name, err)
 		}
 		scratch += n
 	}

@@ -10,6 +10,15 @@ import (
 	"testing"
 )
 
+// interrupted repeats the request that was recorded under "check-key".
+func interrupted(c GoCheck) (Result, bool, error) {
+	r, err := c.pending("check-key", "rev")
+	if r == nil || err != nil {
+		return Result{}, false, err
+	}
+	return c.resume(r)
+}
+
 // A fetched infrastructure exit can precede check.exit. A stopped collector
 // must not strand the checkout, or let a different job clear the request.
 func TestFetchedInfrastructureExit(t *testing.T) {
@@ -33,31 +42,32 @@ func TestFetchedInfrastructureExit(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	write(filepath.Join(dir, "key"), data)
+	write(filepath.Join(dir, "check-key"), data)
+	write(filepath.Join(dir, "check.sh"), []byte(checkScript))
 	write(r.Log, []byte("offload: "+id+" on desktop\n"))
 	write(filepath.Join(job, "exit"), []byte("2\n"))
 	for _, repo := range []string{"other", stage} {
 		meta, err := json.Marshal(struct {
 			ID, Repo string
 			Argv     []string
-		}{id, repo, r.checkArgs()})
+		}{id, repo, r.args(checkScript)})
 		if err != nil {
 			t.Fatal(err)
 		}
 		write(filepath.Join(job, "meta.json"), meta)
-		_, found, err := c.interrupted("key", "rev")
+		_, found, err := interrupted(c)
 		if !found || err == nil {
 			t.Fatal("expected unavailable or unresolved", found, err)
 		}
 		result, err := c.Result(r.Run)
-		if repo != stage && err == nil {
+		if repo != stage && (err != nil || result.Outcome != "unfinished") {
 			t.Fatal("foreign job cleared the request")
 		}
 		if repo == stage && (err != nil || result.Outcome != "unavailable" || !result.Recovered) {
 			t.Fatal("terminal job still blocks a repaired check", result, err)
 		}
 	}
-	if _, found, err := c.interrupted("key", "rev"); found || err != nil {
+	if _, found, err := interrupted(c); found || err != nil {
 		t.Fatal("completed check rediscovered", found, err)
 	}
 }
@@ -112,8 +122,9 @@ func TestFetchedJobWithoutVerdict(t *testing.T) {
 				}
 				return data
 			}
-			write(filepath.Join(dir, "key"), encode(r))
-			write(filepath.Join(job, "meta.json"), encode(map[string]any{"ID": id, "Repo": stage, "Argv": r.checkArgs()}))
+			write(filepath.Join(dir, "check.sh"), []byte(checkScript))
+			write(filepath.Join(dir, "check-key"), encode(r))
+			write(filepath.Join(job, "meta.json"), encode(map[string]any{"ID": id, "Repo": stage, "Argv": r.args(checkScript)}))
 			for path, data := range tc.files {
 				if strings.HasSuffix(path, "/") {
 					if err := os.MkdirAll(filepath.Join(job, path), 0700); err != nil {
@@ -128,14 +139,14 @@ func TestFetchedJobWithoutVerdict(t *testing.T) {
 				log += "offload: " + id + " " + tc.said + " -> " + job + "\n"
 			}
 			write(r.Log, []byte(log))
-			got, found, err := c.interrupted("key", "rev")
+			got, found, err := interrupted(c)
 			if !found || err == nil || got.Outcome != "unavailable" {
 				t.Fatal("expected unavailable", got, found, err)
 			}
-			if _, saved := c.Result(r.Run); (saved == nil) != tc.ended || errors.Is(err, errPoolExit) != tc.ended {
+			if saved, _ := c.Result(r.Run); (saved.Outcome != "unfinished") != tc.ended || errors.Is(err, errPoolExit) != tc.ended {
 				t.Fatalf("ended %v, got %v", tc.ended, err)
 			}
-			if _, again, _ := c.interrupted("key", "rev"); again == tc.ended {
+			if _, again, _ := interrupted(c); again == tc.ended {
 				t.Fatal("a repeat would not start as expected")
 			}
 		})
