@@ -1,0 +1,112 @@
+--- a/src/freehand/runtime/agent.py
++++ b/src/freehand/runtime/agent.py
+@@ -1157,6 +1157,8 @@
+         """The secret for the next call and which credential it is: "chatgpt", "google", "api_key" or "none"."""
+         if self.provider.name == _providers.COPILOT:
+             return None, "copilot"
++        if self.cfg.get("provider") == _providers.CLAUDE:
++            return None, "claude"                   # the program signs its own calls
+         mode = str(self.cfg.get("auth") or "auto")
+         if mode == "google":
+             return _auth.google_token(force_refresh), "google"
+@@ -1803,7 +1805,7 @@
+         if hasattr(previous, "close"):
+             previous.close()
+         self.provider = _providers.get(self.cfg.get("provider"))
+-        if self.provider.name == _providers.COPILOT:
++        if self.cfg.get("provider") in (_providers.COPILOT, _providers.CLAUDE):
+             self.provider.apply_window(self)
+         self.load_prompt()
+         self.meta["src_hash"] = src_hash(RUNTIME_DIR)   # the code running now is what is on disk
+@@ -1995,6 +1997,8 @@
+                     self.save_transcript()
+                     self.save_meta()
+                     continue
++                if exc.code == USAGE_LIMIT_CODE and self.cfg.get("provider") == _providers.CLAUDE:
++                    return "stopped_usage_limit", f"Usage limit reached on the Claude plan: {error_detail(exc.body)}"
+                 if exc.code == USAGE_LIMIT_CODE:
+                     return "stopped_usage_limit", ("Usage limit reached on your ChatGPT plan (or on Freehand's share "
+                                                    f"of it). Manage usage: {_auth.USAGE_URL}")
+--- a/src/freehand/runtime/providers.py
++++ b/src/freehand/runtime/providers.py
+@@ -49,6 +49,7 @@
+     from calltrace import mark_cache_points  # noqa: E402
+
+ COPILOT = "copilot"
++CLAUDE = "claude"                      # through the installed program, in Anthropic's transcript format
+ RESPONSES, ANTHROPIC, CHAT = "openai-responses", "anthropic", "openai-chat"
+
+ 
+@@ -1699,7 +1700,12 @@
+             agent._resp = None
+
+ 
+-PROVIDERS = {RESPONSES: Responses, CHAT: Chat, ANTHROPIC: Anthropic, COPILOT: Copilot}
++def _claude() -> Any:
++    from .claude import Claude
++    return Claude()
++
++
++PROVIDERS = {RESPONSES: Responses, CHAT: Chat, ANTHROPIC: Anthropic, COPILOT: Copilot, CLAUDE: _claude}
+
+ 
+ # ---- switching APIs mid-session (/model across Responses, Anthropic Messages and Chat Completions) ----------------- #
+--- a/src/freehand/session.py
++++ b/src/freehand/session.py
+@@ -28,7 +28,7 @@
+ PROMPT = Path(__file__).resolve().parent / "prompt.md"
+ DEFAULT_MODEL = "gpt-6.1-sol"
+ DEFAULT_MODELS = {providers.RESPONSES: DEFAULT_MODEL, providers.ANTHROPIC: "claude-opus-5-5", providers.CHAT: None,
+-                  providers.COPILOT: "auto"}
++                  providers.COPILOT: "auto", providers.CLAUDE: "claude-opus-5-6"}
+ DEFAULT_CATALOG_URL = "https://models.dev/api.json"
+ TRASHED_AT = ".trashed-at"
+ # Appended to the system prompt in web and desktop sessions only, the interfaces that render Markdown images; the
+@@ -48,7 +48,7 @@
+                  "unbounded_connection_retries", "stream_idle_timeout_ms", "compaction", "progress_updates",
+                  "next_question", "send_reasoning", "image_max_bytes",
+                  "context_window", "max_output_tokens", "model_options", "service_tier",
+-                 "cache_keepalive_s", "cache_keepalive_max")
++                 "cache_keepalive_s", "cache_keepalive_max", "claude")
+ RETRY_BUDGET_S = None
+ PROVIDER_SETTINGS = ("model", "api_base", "auth", "api_key_env", "request_extra", "context_window",
+                      "max_output_tokens", "image_max_bytes", "model_options", "service_tier")
+@@ -399,6 +399,9 @@
+         if not copilot.available():
+             return copilot.INSTALL
+         return None if copilot.ready() else "Not signed in with GitHub Copilot. Run `freehand login copilot`."
++    if name == providers.CLAUDE:
++        from freehand.runtime import claude
++        return claude.problem(cfg)
+     mode = str(cfg.get("auth") or "auto")
+     env = str(providers.key_env(cfg, prov) or "")
+     if mode == "google":
+--- a/src/freehand/ui.py
++++ b/src/freehand/ui.py
+@@ -227,7 +227,7 @@
+         env and providers.api_key(env) else ""
+
+ 
+-PLAN_SERVICES = ("ChatGPT plan", "GitHub Copilot")      # subscriptions: paid by the month, not by the token
++PLAN_SERVICES = ("ChatGPT plan", "GitHub Copilot", "Claude plan")   # subscriptions: paid by the month, not by the token
+
+ 
+ def service_text(cfg: dict[str, Any], kind: str = "") -> str:
+@@ -241,6 +241,8 @@
+         own = ""
+     if provider == providers.COPILOT:
+         return "GitHub Copilot"
++    if provider == providers.CLAUDE:
++        return "Claude plan"
+     if base and own and base != own:
+         # a server of the person's own is one service whichever API it is spoken to in: a gateway that serves GPT
+         # and Claude is not three
+@@ -276,6 +278,8 @@
+                 else "Anthropic API · no key: freehand login anthropic")
+     if provider == providers.COPILOT:
+         return "Using GitHub Copilot subscription (official SDK)"
++    if provider == providers.CLAUDE:
++        return "Using the Claude plan through the claude program"
+     if provider == "openai-chat":
+         return f"{agent.cfg.get('api_base') or 'set api_base'} · {key_text(env) or 'no API key'}"
+     kind = agent.meta.get("auth") or ""

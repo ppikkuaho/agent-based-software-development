@@ -1,0 +1,471 @@
+"""Claude through the installed `claude` program and that program's own login.
+
+Freehand runs the loop. Each model call is one run of `claude -p`, and no Claude process lives between two calls. When
+Claude calls a tool, a hook defers the call and the program ends. Freehand runs the tool. The next run resumes the
+session, the hook allows the call, and the tool server in this file returns Freehand's result.
+
+Freehand's transcript is the truth and Claude's saved session a copy of it. meta["claude"] says which session holds how
+much of the transcript, and at which entry. A session that does not match is not repaired: a new one starts with the
+transcript as text.
+
+The first part is what the program starts itself, by file name: the tool server and the hook."""
+from __future__ import annotations
+
+import json
+import sys
+
+
+def serve(plan: dict) -> None:
+    """A minimal MCP server on standard input and output. It runs nothing, it only hands over a finished result."""
+    for line in sys.stdin:
+        request = json.loads(line)
+        method, reply = request.get("method"), {}
+        if "id" not in request:
+            continue
+        if method == "initialize":
+            reply["result"] = {"protocolVersion": request["params"]["protocolVersion"], "capabilities": {"tools": {}},
+                               "serverInfo": {"name": "freehand", "version": "1"}}
+        elif method == "tools/list":
+            reply["result"] = {"tools": plan["tools"]}
+        elif method == "tools/call":
+            text = plan["result"] if plan["call"] else "Freehand did not answer this call."
+            reply["result"] = {"content": [{"type": "text", "text": text}], "isError": not plan["call"]}
+        elif method == "ping":
+            reply["result"] = {}
+        else:
+            reply["error"] = {"code": -32601, "message": "unknown method"}
+        print(json.dumps({"jsonrpc": "2.0", "id": request["id"], **reply}), flush=True)
+
+
+def hook(plan: dict) -> None:
+    """Allow only the call that Freehand has run, and add what came in for Claude meanwhile."""
+    event = json.load(sys.stdin)
+    ours, answer = event["tool_use_id"] == plan["call"], {"hookEventName": event["hook_event_name"]}
+    if event["hook_event_name"] == "PreToolUse":
+        answer["permissionDecision"] = "allow" if ours else "defer"
+    elif ours and plan["context"]:
+        answer["additionalContext"] = plan["context"]
+    print(json.dumps({"hookSpecificOutput": answer}))
+
+
+if __name__ == "__main__":
+    with open(sys.argv[2], encoding="utf-8") as f:
+        {"serve": serve, "hook": hook}[sys.argv[1]](json.load(f))
+    sys.exit()
+
+# ---- in Freehand ------------------------------------------------------------------------------------------------- #
+import contextlib  # noqa: E402
+import os  # noqa: E402
+import pwd  # noqa: E402
+import re  # noqa: E402
+import shlex  # noqa: E402
+import signal  # noqa: E402
+import subprocess  # noqa: E402
+import tempfile  # noqa: E402
+import uuid  # noqa: E402
+from pathlib import Path  # noqa: E402
+from types import SimpleNamespace  # noqa: E402
+from typing import Any  # noqa: E402
+
+from . import auth, compaction, imagefiles, providers  # noqa: E402
+
+PREFIX = "mcp__freehand__"
+CONTINUE = "Continue from where you left off."          # the program's own words after each resumed tool call
+CONTEXT_MAX = 10_000                                    # the program cuts a hook's additionalContext beyond this
+RESULT_MAX = 500_000                                    # the most a tool may declare; without it 50,000 go to a file
+EARLIER = "This is our conversation so far, as text. Continue it from its end.\n\n"
+SETTINGS = {  # everything of the program's own that would reach Claude, repeat a request or change the program
+    "CLAUDE_CODE_MAX_RETRIES": "0", "CLAUDE_CODE_DISABLE_NONSTREAMING_FALLBACK": "1",
+    "CLAUDE_CODE_DISABLE_REFUSAL_FALLBACK": "1", "CLAUDE_CODE_DISABLE_MODEL_ACCESS_FALLBACK": "1",
+    "DISABLE_AUTOUPDATER": "1", "DISABLE_UPDATES": "1", "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1",
+    "DISABLE_AUTO_COMPACT": "1", "DISABLE_COMPACT": "1", "ENABLE_TOOL_SEARCH": "false",
+    "CLAUDE_CODE_DISABLE_AUTO_MEMORY": "1", "CLAUDE_CODE_DISABLE_CLAUDE_MDS": "1",
+    "CLAUDE_CODE_DISABLE_ATTACHMENTS": "1", "CLAUDE_CODE_DISABLE_GIT_INSTRUCTIONS": "1",
+    "CLAUDE_CODE_DISABLE_BACKGROUND_TASKS": "1", "MCP_PROTOCOL_NEGOTIATION": "legacy"}
+
+
+def problem(cfg: dict[str, Any]) -> str | None:
+    """Why no run can start. Whether the program is signed in only a run can tell."""
+    given = cfg.get("claude") or {}
+    program, folder = str(given.get("program") or ""), given.get("config_dir")
+    if not os.path.isabs(program) or not os.access(program, os.X_OK):
+        return f'Claude needs "claude": {{"program": "/absolute/path"}} in config.json; found {program!r}.'
+    if folder and not os.path.isabs(str(folder)):
+        return f"The folder for Claude's own files must be an absolute path, not {folder!r}."
+    return None
+
+
+def environment(cfg: dict[str, Any]) -> dict[str, str]:
+    """Nothing is inherited except where things are, so no key and no setting from outside reaches the program."""
+    env = {k: os.environ[k] for k in ("HOME", "PATH", "TMPDIR", "LANG", "LC_ALL", "LC_CTYPE", "TZ") if k in os.environ}
+    # The Keychain entry of the login belongs to the account's name. GUI 2 gives its workers a neutral one.
+    env["USER"] = env["LOGNAME"] = pwd.getpwuid(os.getuid()).pw_name
+    if folder := cfg["claude"].get("config_dir"):
+        env["CLAUDE_CONFIG_DIR"] = str(folder)
+    if limit := cfg.get("max_output_tokens"):
+        env["CLAUDE_CODE_MAX_OUTPUT_TOKENS"] = str(limit)
+    return {**env, **SETTINGS}
+
+
+class Unknown(Exception):
+    """The run went in a way this file does not know."""
+
+
+class Claude(providers.Anthropic):
+    """The transcript, and the name of its format, are those of the Messages API."""
+
+    def apply_window(self, agent: Any) -> None:
+        if seen := agent.meta.get("claude_window"):
+            agent.cfg["context_window"] = min(seen, agent.cfg.get("context_window") or seen)
+
+    def digest(self, resp: dict[str, Any], keep_reasoning: bool = True) -> tuple[list[dict[str, Any]], list[dict[str, Any]], str]:
+        """An answer can be several items here: a call that Claude Code refused stands with its refusal."""
+        items = json.loads(json.dumps(resp["output"]))
+        if not keep_reasoning:
+            self.strip_reasoning(items)
+        said = [b for i in items if i["role"] == "assistant" for b in i["content"]]
+        calls = [{"call_id": b["id"], "name": b["name"], "arguments": json.dumps(b["input"]), "invalid": None}
+                 for b in said if b["type"] == "tool_use" and b["id"] == resp["call"]]
+        return items, calls, "".join(b["text"] for b in said if b["type"] == "text")
+
+    # ---- what a run is given ------------------------------------------------------------------------------------- #
+    def wire(self, agent: Any, start: int) -> list[dict[str, Any]]:
+        """The transcript from item *start* on, as content blocks of (role, block)."""
+        items = self.sendable(imagefiles.outgoing(agent, self.name)[start:])
+        items = self.materialize_images(items, agent.cfg.get("workdir") or "/")
+        return [{"role": i["role"], **b} for i in items for b in (
+            [{"type": "text", "text": i["content"]}] if isinstance(i["content"], str) else i["content"])]
+
+    def unsent(self, agent: Any, held: dict[str, Any] | None) -> dict[str, Any] | None:
+        """What the session *held* still lacks, or None when it does not match the transcript."""
+        if not held or held["print"] != compaction.fingerprint(agent.items[:held["items"]]):
+            return None
+        folder = Path(agent.cfg["claude"].get("config_dir") or Path.home() / ".claude")
+        if not any(folder.glob(f"projects/*/{held['id']}.jsonl")):
+            return None
+        blocks = self.wire(agent, held["items"])
+        results = [b for b in blocks if b["type"] == "tool_result"]
+        rest = [b for b in blocks if b["type"] != "tool_result"]
+        if any(b["role"] == "assistant" for b in blocks) or [b["tool_use_id"] for b in results] != (
+                [held["call"]] if held["call"] else []):
+            return None
+        if not held["call"]:
+            return {"prompt": rest or [{"type": "text", "text": CONTINUE}]}
+        context = "\n\n".join(b.get("text", "") for b in rest)
+        if any(b["type"] != "text" for b in rest) or len(context) > CONTEXT_MAX or not isinstance(results[0]["content"], str):
+            return None
+        return {"call": held["call"], "result": results[0]["content"], "context": context}
+
+    def whole(self, agent: Any) -> list[dict[str, Any]]:
+        """The prompt of a new session. Images stay images."""
+        blocks = self.wire(agent, 0)
+        if all(b["role"] != "assistant" for b in blocks):
+            return blocks
+        out: list[dict[str, Any]] = [{"type": "text", "text": EARLIER}]
+        for b in blocks:
+            who = b["role"].title()
+            if b["type"] == "tool_use":
+                text = f"[Assistant tool call]: {b['name']}({json.dumps(b['input'], ensure_ascii=False)})"
+            elif b["type"] == "tool_result":
+                text = f"[Tool result]: {b['content'] if isinstance(b['content'], str) else compaction.text(b['content'])}"
+            elif b["type"] == "text":
+                text = f"[{who}]: {b['text']}"
+            elif b["type"] == "image":
+                out += [{"type": "text", "text": f"[{who} image]:"}, b]
+                continue
+            else:                                       # thinking counts only in the session it was written in
+                continue
+            out.append({"type": "text", "text": text + "\n\n"})
+        return out
+
+    # ---- one model call ------------------------------------------------------------------------------------------- #
+    def send(self, agent: Any, token: str | None, kind: str) -> dict[str, Any]:
+        cfg = agent.cfg
+        if trouble := problem(cfg):
+            raise providers.HTTPStatusError(200, trouble)
+        once = agent._compacting                        # Freehand's own summary: no tools, and no session is left
+        held = None if once else agent.meta.get("claude")
+        new = self.unsent(agent, held)
+        if new is None:
+            held, new = None, {"prompt": self.whole(agent)}
+        session = held["id"] if held else str(uuid.uuid4())
+        agent.sending({"model": cfg["model"], "system": agent.prompt, "tools": self.tools(agent.tools),
+                       "effort": cfg.get("reasoning_effort"), "resumed": held, "messages": agent.items}, "messages")
+        agent._last_transport = "claude"
+        with tempfile.TemporaryDirectory(prefix="claude-", dir=agent.state_dir) as name:
+            folder = Path(name)
+            argv = self.command(agent, folder, new, session, held, once)
+            if new.get("call"):
+                # Should Freehand die in this run, nobody knows whether the session took the result.
+                agent.meta["claude"] = None
+                agent.save_meta()
+                agent.meta["claude"] = held
+            run = Run(self, agent, new, session)
+            try:
+                out = run.read(argv, folder)
+            except Unknown as exc:
+                if not once:
+                    agent.meta["claude"] = None
+                raise providers.HTTPStatusError(200, json.dumps({"error": {"message":
+                    f"Claude Code {run.version} did something Freehand does not know, so nothing of this answer was "
+                    f"kept: {exc}"}})) from None
+        agent._last_wire = None
+        if once:
+            return out
+        items = agent.items + self.digest(out, bool(cfg.get("keep_reasoning_items", True)))[0]
+        agent.meta["claude"] = {"id": session, "items": len(items), "print": compaction.fingerprint(items),
+                                "call": out["call"], "at": run.at}
+        if run.window:
+            agent.meta["claude_window"] = run.window
+            self.apply_window(agent)
+        if run.repeated:
+            agent.journal("claude_repeated_calls", count=run.repeated)
+        return out
+
+    def command(self, agent: Any, folder: Path, new: dict[str, Any], session: str, held: dict[str, Any] | None,
+                once: bool) -> list[str]:
+        """The command line. Its files, and the prompt on standard input, lie in the private *folder*."""
+        def put(name: str, data: Any) -> str:
+            (folder / name).write_text(data if isinstance(data, str) else json.dumps(data), encoding="utf-8")
+            return str(folder / name)
+        cfg = agent.cfg
+        argv = [cfg["claude"]["program"], "-p", "--output-format", "stream-json", "--input-format", "stream-json",
+                "--verbose", "--include-partial-messages", "--model", str(cfg["model"]),
+                "--effort", str(cfg.get("reasoning_effort") or "medium"),
+                "--system-prompt-file", put("system.txt", agent.prompt), "--system-prompt-snapshot", "off",
+                "--tools", "", "--strict-mcp-config", "--setting-sources", "", "--disable-slash-commands",
+                "--permission-mode", "dontAsk"]
+        settings: dict[str, Any] = {"includeGitInstructions": False, "autoMemoryEnabled": False,
+                                    "autoCompactEnabled": False}
+        if agent.tools:
+            tools = [{"name": t["name"], "description": t["description"], "inputSchema": t["parameters"],
+                      "_meta": {"anthropic/maxResultSizeChars": RESULT_MAX}} for t in agent.tools]
+            plan = put("plan.json", {"tools": tools, "call": None, **{k: v for k, v in new.items() if k != "prompt"}})
+            child = [sys.executable, "-I", "-S", os.path.abspath(__file__)]
+            hooks = [{"matcher": "", "hooks": [{"type": "command", "command": shlex.join([*child, "hook", plan])}]}]
+            settings["hooks"] = {"PreToolUse": hooks, "PostToolUse": hooks}
+            argv += ["--mcp-config", put("mcp.json", {"mcpServers": {"freehand": {
+                         "type": "stdio", "command": child[0], "args": [*child[1:], "serve", plan]}}}),
+                     "--allowedTools", ",".join(PREFIX + t["name"] for t in agent.tools)]
+        argv += ["--settings", put("settings.json", settings)]
+        if once:
+            argv.append("--no-session-persistence")
+        elif held:
+            argv += ["--resume", session, *([] if held["call"] else ["--resume-session-at", held["at"]])]
+        else:
+            argv += ["--session-id", session]
+        blocks = [{k: v for k, v in b.items() if k != "role"} for b in new.get("prompt", [])]
+        # client_composed: an application wrote this, so no /command is run and no @file read
+        put("prompt.jsonl", json.dumps({"type": "user", "message": {"role": "user", "content": blocks}, "session_id": session,
+                                        "parent_tool_use_id": None, "client_composed": True}) + "\n" if blocks else "")
+        return argv
+
+
+class Run:
+    """One run of the program, and what its output says."""
+
+    def __init__(self, provider: Claude, agent: Any, new: dict[str, Any], session: str) -> None:
+        self.provider, self.agent, self.new, self.session = provider, agent, new, session
+        self.version, self.window, self.repeated = "(version unknown)", 0, 0
+        self.at: str | None = None                      # the last entry of the session that Freehand knows
+        self.items: list[dict[str, Any]] = []           # the answer, as transcript items
+        self.last, self.error = "", ""                  # the API's id of the message being read; its kind of failure
+        self.ready = self.given = self.told = self.open = self.limited = False
+        self.result: dict[str, Any] | None = None
+        self.usage: dict[str, Any] = {}
+
+    def read(self, argv: list[str], folder: Path) -> dict[str, Any]:
+        agent = self.agent
+        errors, kinds = folder / "errors.txt", {}
+        with (folder / "prompt.jsonl").open("rb") as given, errors.open("wb") as err:
+            try:
+                proc = subprocess.Popen(argv, cwd=agent.cfg.get("workdir"), env=environment(agent.cfg), stdin=given,
+                                        stdout=subprocess.PIPE, stderr=err, start_new_session=True)
+            except OSError as exc:
+                raise Unknown(f"it did not start ({exc})") from None
+
+        assert proc.stdout
+
+        def kill() -> None:
+            with contextlib.suppress(ProcessLookupError, PermissionError):      # it is gone already
+                os.killpg(proc.pid, signal.SIGKILL)
+        try:
+            agent._set_abort(kill)                      # stops at once, also when the person was faster than this line
+            with providers._StallWatch(SimpleNamespace(abort=kill), providers.stall_timeout(agent)) as watch:
+                for line in proc.stdout:
+                    watch.data()
+                    try:
+                        if line.startswith(b"{"):
+                            self.event(json.loads(line), kinds)
+                    except (KeyError, TypeError, ValueError, AttributeError) as exc:
+                        raise Unknown(f"its output has another form ({exc!r})") from None
+                code = proc.wait()
+                watch.ended()
+        finally:
+            kill()
+            proc.wait()
+            proc.stdout.close()
+            agent._set_abort(None)
+        agent._check_cancel()
+        return self.outcome(code, errors.read_text(encoding="utf-8", errors="replace")[-600:].strip())
+
+    # ---- its output ----------------------------------------------------------------------------------------------- #
+    def event(self, e: dict[str, Any], kinds: dict[int, str]) -> None:
+        kind = e.get("type")
+        if kind == "system" and e.get("subtype") == "init":
+            self.init(e)
+        elif kind == "system" and e.get("subtype") == "compact_boundary":
+            raise Unknown("it compacted the conversation")
+        elif kind == "rate_limit_event":
+            info = e.get("rate_limit_info") or {}
+            self.limited = self.limited or info.get("status") == "rejected"
+            if info.get("isUsingOverage"):
+                raise limit("The answer used paid credits instead of the plan, so it was stopped.")
+        elif kind == "stream_event":
+            part = e["event"]
+            if part["type"] == "message_start":
+                if self.open:                           # the program goes on from half an answer; Freehand asks again
+                    raise providers.StreamInterrupted("the answer was cut off")
+                self.open = True
+                self.agent._response_started = True
+                self.usage = dict(part["message"].get("usage") or {})
+            elif part["type"] == "message_delta":
+                self.usage.update({k: v for k, v in (part.get("usage") or {}).items() if v is not None})
+            elif part["type"] == "message_stop":
+                self.open = False
+            self.provider.relay(self.agent, json.loads(json.dumps(part), object_hook=lambda d: SimpleNamespace(**d)), kinds)
+        elif kind == "assistant":
+            self.assistant(e)
+        elif kind in ("user", "attachment") and not self.ready:
+            self.delivery(e)
+        elif kind == "user":
+            self.refusals(e["message"]["content"])
+        elif kind == "result":
+            self.result = e
+
+    def delivery(self, e: dict[str, Any]) -> None:
+        """A resumed run first takes our result, then what the hook adds. From here on the session holds both."""
+        extra = e.get("attachment") or {}
+        if extra.get("type") == "hook_additional_context":
+            if self.told or "".join(extra["content"]).strip() != str(self.new.get("context")).strip():
+                raise Unknown("it did not take the messages for Claude as they were given")
+            self.told = True
+        for b in e["message"]["content"] if e["type"] == "user" else []:
+            if self.given or b.get("tool_use_id") != self.new.get("call") or b.get("is_error"):
+                raise Unknown("a tool was answered by something other than Freehand")
+            self.given = True
+        if self.given:
+            self.at = e["uuid"]
+
+    def init(self, e: dict[str, Any]) -> None:
+        """The program is about to ask Claude."""
+        self.version = e.get("claude_code_version") or self.version
+        ours = {PREFIX + t["name"] for t in self.agent.tools}
+        # EndConversation can only end the session and is documented as impossible to remove. Its use would be unknown.
+        if (names := set(e["tools"]) - {"EndConversation"}) != ours:
+            raise Unknown(f"it offers Claude the tools {sorted(names)} instead of {sorted(ours)}")
+        if self.new.get("call"):
+            if not self.given or self.told != bool(self.new["context"]):
+                raise Unknown("it asks Claude without our tool result or without the messages that belong to it")
+            agent = self.agent
+            agent.meta["claude"] = {"id": self.session, "items": len(agent.items), "call": None, "at": self.at,
+                                    "print": compaction.fingerprint(agent.items)}
+            agent.save_meta()
+        self.ready = True
+
+    def assistant(self, e: dict[str, Any]) -> None:
+        message = e["message"]
+        if e.get("error"):                              # words of the program, not of Claude
+            self.error = e["error"]
+            return
+        if not str(message["model"]).startswith(str(self.agent.cfg["model"])):
+            raise Unknown(f"{message['model']} answered instead of {self.agent.cfg['model']}")
+        if message["id"] != self.last:
+            self.settled(final=False)
+            self.items.append({"role": "assistant", "content": []})
+            self.last = message["id"]
+        for b in message["content"]:
+            if b["type"] == "tool_use":
+                if not b["name"].startswith(PREFIX):
+                    raise Unknown(f"Claude used the program's own tool {b['name']}")
+                b = {**b, "name": b["name"][len(PREFIX):]}
+            self.items[-1]["content"].append(self.provider.clean_block(b))
+        self.at = e["uuid"]
+
+    def refusals(self, blocks: list[dict[str, Any]]) -> None:
+        if not all(b.get("type") == "tool_result" and b.get("is_error") for b in blocks):
+            raise Unknown("a tool was answered by something other than Freehand")
+        self.items.append({"role": "user", "content": [
+            {"type": "tool_result", "tool_use_id": b["tool_use_id"], "content": compaction.text(b["content"]),
+             "is_error": True} for b in blocks]})
+
+    def settled(self, final: bool, waiting: str | None = None) -> None:
+        """Every call in the answer so far was refused, except the one that waits. Claude Code may ask Claude again in
+        the same run only after rejecting a call as malformed, before any hook saw it."""
+        refused = {b["tool_use_id"]: b["content"] for i in self.items if i["role"] == "user" for b in i["content"]}
+        calls = [b["id"] for i in self.items if i["role"] == "assistant" for b in i["content"] if b["type"] == "tool_use"]
+        if {c for c in calls if c != waiting} != set(refused) or waiting and waiting not in calls:
+            raise Unknown("a tool call was neither refused nor left to Freehand")
+        if not final and self.items and not (calls and all("tool_use_error" in t for t in refused.values())):
+            raise Unknown("Claude was asked a second time in one run")
+        if final:
+            self.repeated = len(refused)
+
+    # ---- its end -------------------------------------------------------------------------------------------------- #
+    def outcome(self, code: int, errors: str) -> dict[str, Any]:
+        r = self.result
+        if r is None:
+            raise Unknown(f"it ended without a result (exit {code}). {errors}")
+        if r.get("is_error") or r.get("subtype") != "success":
+            self.failure(r, errors)
+        stop, call = r.get("stop_reason"), (r.get("deferred_tool_use") or {}).get("id")
+        if code or not self.ready or not self.items or (stop == "tool_deferred") != bool(call) or stop not in (
+                "tool_deferred", "end_turn", "stop_sequence", "max_tokens", "model_context_window_exceeded", "refusal"):
+            raise Unknown(f"it ended with exit {code} and stop reason {stop!r}. {errors}")
+        if stop != "refusal":
+            self.settled(final=True, waiting=call)
+        self.window = next((int(m.get("contextWindow") or 0) for name, m in (r.get("modelUsage") or {}).items()
+                            if name.startswith(str(self.agent.cfg["model"]))), 0)
+        cut = stop in ("max_tokens", "model_context_window_exceeded")
+        return {"output": self.items, "call": call, "model": self.agent.cfg["model"], "stop_reason": stop,
+                "status": "incomplete" if cut else "completed",
+                "incomplete_details": {"reason": stop} if cut or stop == "refusal" else None,
+                "refusal": {"type": "refusal"} if stop == "refusal" else None,
+                "usage": self.provider.usage({"usage": self.usage})}
+
+    def failure(self, r: dict[str, Any], errors: str) -> None:
+        """Hand the program's failure to Freehand in the form its other providers use."""
+        status = r.get("api_error_status")
+        text = str(r.get("result") or "; ".join(r.get("errors") or []) or errors)
+        if self.error == "authentication_failed" or status == 401:
+            folder = self.agent.cfg["claude"].get("config_dir")
+            raise auth.NeedLogin(
+                f"Claude is not signed in ({text}). Sign in with the claude program itself: "
+                f"{f'CLAUDE_CONFIG_DIR={shlex.quote(folder)} ' if folder else ''}"
+                f"{shlex.quote(self.agent.cfg['claude']['program'])} auth login")
+        if self.error == "billing_error" or status == 429 and (self.limited or re.search(LIMIT, text)):
+            raise limit(text)
+        if r.get("terminal_reason") == "prompt_too_long" or text.startswith("Prompt is too long"):
+            raise error(400, "invalid_request_error", "Prompt is too long")
+        if status:
+            raise error(status, "rate_limit_error" if status == 429 else self.error, text)
+        if re.search(CONNECTION, text):
+            raise ConnectionError(text)
+        if self.error == "server_error":
+            raise providers.StreamInterrupted(text)
+        raise Unknown(f"it failed ({self.error or r.get('subtype')}): {text}")
+
+
+# The words are the documented ones; the program gives these failures no field of their own.
+LIMIT = r"hit your .*limit|[Ss]pend limit|[Uu]sage credits|[Cc]redit balance"
+CONNECTION = (r"Unable to connect to API|Connection (refused|dropped|lost)|Can't reach the API|No internet route|"
+              r"Couldn't connect through your proxy|Request timed out|No response from API|computer (went to sleep|was asleep)")
+
+
+def error(status: int, kind: str, text: str) -> providers.HTTPStatusError:
+    return providers.HTTPStatusError(status, json.dumps({"error": {"type": kind, "message": text}}))
+
+
+def limit(text: str) -> providers.HTTPStatusError:
+    from .agent import USAGE_LIMIT_CODE
+    return error(429, USAGE_LIMIT_CODE, text)
