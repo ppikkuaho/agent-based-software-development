@@ -16,7 +16,7 @@ import (
 //go:embed command.sh
 var commandScript string
 
-// Command is what to run at a commit. The zero value is the Go check. On is
+// Command is what to run at a commit. On is
 // the place: empty for any Linux machine of the pool, or "mac". Inputs are
 // names of plain files in the folder that holds the Go SDK.
 type Command struct {
@@ -27,17 +27,40 @@ type Command struct {
 
 type input struct{ name, path string }
 
+// valid reports what is wrong with the command itself, on any machine.
+func (what *Command) valid() error {
+	if len(what.Run) == 0 || what.Run[0] == "" {
+		return errors.New("no command given")
+	}
+	if what.On != "" && what.On != "mac" {
+		return fmt.Errorf("unknown place %q: mac, or none for any Linux machine", what.On)
+	}
+	for _, name := range what.Inputs {
+		if name == "" || name == "." || name == ".." || strings.ContainsAny(name, "/\\\r\n") {
+			return fmt.Errorf("input %q is not the name of a file beside the Go SDK", name)
+		}
+	}
+	return nil
+}
+
+func once(list []string) []string {
+	var all []string
+	for _, name := range list {
+		if !slices.Contains(all, name) {
+			all = append(all, name)
+		}
+	}
+	return all
+}
+
 // inputs names what the job needs beside the commit, as in its manifest. For
 // a command they are sent as they are, so each must be a plain file.
 func (c GoCheck) inputs(what *Command) ([]input, error) {
 	if what == nil {
 		return []input{{"go.tar.gz", c.SDK}, {"modules.tar.gz", c.Modules}}, nil
 	}
-	if len(what.Run) == 0 || what.Run[0] == "" {
-		return nil, errors.New("no command given")
-	}
-	if what.On != "" && what.On != "mac" {
-		return nil, fmt.Errorf("unknown place %q: mac, or none for any Linux machine", what.On)
+	if err := what.valid(); err != nil {
+		return nil, err
 	}
 	var all []input
 	add := func(path string) error {
@@ -78,9 +101,6 @@ func (c GoCheck) inputs(what *Command) ([]input, error) {
 		return nil, err
 	}
 	for _, name := range what.Inputs {
-		if name == "" || name == "." || name == ".." || strings.ContainsAny(name, "/\\\r\n") {
-			return nil, fmt.Errorf("input %q is not the name of a file in %s", name, folder)
-		}
 		if err = add(filepath.Join(folder, name)); err != nil {
 			return nil, err
 		}

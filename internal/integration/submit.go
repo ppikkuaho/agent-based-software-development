@@ -34,7 +34,7 @@ func Submit(store *work.Store, target work.Target, checks development.GoCheck, s
 	if strings.TrimSpace(r.Changes+r.Verification+r.Tests+r.Refactoring+r.Limits+r.OpenIssues) == "" {
 		return nil, errors.New("submission report required")
 	}
-	if err = checks.Passing(sub.Run, sub.Revision); err != nil {
+	if err = checks.Passing(target.Root, sub.Run, sub.Revision); err != nil {
 		return nil, err
 	}
 	w := development.Workspace{Root: target.Root, Base: target.Base}

@@ -1,6 +1,7 @@
 package development
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"maps"
@@ -16,7 +17,7 @@ func interrupted(c GoCheck) (Result, bool, error) {
 	if r == nil || err != nil {
 		return Result{}, false, err
 	}
-	return c.resume(r)
+	return c.resume(context.Background(), r)
 }
 
 // A fetched infrastructure exit can precede check.exit. A stopped collector

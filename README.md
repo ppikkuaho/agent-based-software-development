@@ -10,13 +10,13 @@ The guiding question for every change: how little software do intelligent, capab
 |---|---|
 | `cmd/gui2` | The command the person and most agents use. `gui2 --help`; `--help` works after every action |
 | `cmd/dev` | The command of an implementer: check, submit, wait for an answer |
-| `cmd/gui2-gate` | The check that the merge queue runs |
+| `cmd/gui2-gate` | The gate of the merge queue: every check the project names, at the merged commit |
 | `internal/project` | A project, its manager and its documents |
 | `internal/work` | What is released, assigned, submitted, accepted and found, in one SQLite database per project. Every rule about it lives here, and nowhere else |
 | `internal/sessions` | Starting and resuming conversations in Freehand, the agent program |
 | `internal/sessions/freehand` | Our changes to Freehand 5415e45: two patches, `gui2.py` (messages, steering files) and `claude.py` (Claude through the installed `claude` program) |
 | `internal/execution` | Runs agents and decides who is told what, and when. `notices.go` has every automatic message, `roles.go` every role |
-| `internal/development` | A ticket's worktree and the check of a commit on Linux |
+| `internal/development` | A ticket's worktree, the checks a project names in `checks.json`, and running a command at a commit on Linux or the Mac |
 | `internal/integration` | Hands a checked commit to the merge queue and records what became of it |
 
 Imports go one way: work → project; sessions → project; development → project; integration → development, work; execution → development, project, sessions, work.
@@ -24,8 +24,9 @@ Imports go one way: work → project; sessions → project; development → proj
 ## Build and test
 
 - `go build ./... && go vet ./... && go test ./...`. The check on Linux runs the same.
+- `dev check` runs every check that `checks.json` names at the commit, or the Go check if there is no such file, as in this project today. `dev submit` and the merge queue require all of them. `dev check -- COMMAND` runs anything else at a commit. `dev --help` has the details.
 - `./build.sh FOLDER` makes a complete build, with Freehand and its patches, in a new folder. It needs `FREEHAND` and `PYTHON`; see its head.
-- `internal/sessions/freehand/test.sh FOLDER` runs the tests of our changes to Freehand against such a build. The check on Linux does not. Run them after every change in that folder.
+- `internal/sessions/freehand/test.sh FOLDER` runs the tests of our changes to Freehand against such a build. No check of this project does that yet. Run them after every change in that folder.
 - The build that runs this project is not the one in the worktree. A change takes effect only when a new build is put into use.
 - Never run a build from a worktree on this project, or on any other that is in use. Opening a project converts its records to that build, under the one that is working with them. Try changes on a throwaway project with a `HOME` of its own, as the tests do.
 
