@@ -65,6 +65,9 @@ func judgment(j work.Judgment, workspace string) string {
 	case work.ToCorrect:
 		return fmt.Sprintf("The manager decided that finding %d of %s is to be corrected. gui2 review decisions %s has the reason and the closing condition, gui2 review fix %s orders the correction.", j.Number, j.Stage, workspace, workspace)
 	}
+	if j.Kind == work.Withdrawn {
+		return fmt.Sprintf("The manager withdrew the fix for finding %d of %s after its design changed. gui2 review decide %s records what is to be done now.", j.Number, j.Stage, workspace)
+	}
 	return fmt.Sprintf("The reviewer checked the fix for finding %d of %s. Its closing condition is not met. Read the check with gui2 review read %s %s.", j.Number, j.Stage, workspace, j.Revision)
 }
 

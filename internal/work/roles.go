@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	"gui2/internal/project"
@@ -188,6 +189,7 @@ const (
 	Referred   = "referred"
 	ToCorrect  = "correct"    // the manager's decision, which the coordinator orders
 	Unresolved = "unresolved" // a fix did not meet its closing condition
+	Withdrawn  = "withdrawn"  // the manager withdrew a fix that had started
 )
 
 func (s *Store) Judgments() ([]Judgment, error) {
@@ -207,7 +209,10 @@ func (s *Store) Judgments() ([]Judgment, error) {
   WHERE d.disposition='correct' AND `+referred+` AND d.revision NOT IN (SELECT decision FROM finding_fixes)
   AND NOT EXISTS(SELECT 1 FROM finding_decisions n WHERE n.previous=d.revision)
  UNION ALL SELECT 'unresolved',CASE WHEN `+referred+` THEN 'manager' ELSE 'coordinator' END,k.decision,r.job,'','',k.revision,d.number FROM finding_rechecks k JOIN finding_decisions d ON d.revision=k.decision
-  JOIN review_reports r ON r.revision=d.report WHERE k.result='unresolved' AND NOT EXISTS(SELECT 1 FROM finding_decisions n WHERE n.previous=k.decision)`)
+  JOIN review_reports r ON r.revision=d.report WHERE k.result='unresolved'
+  AND NOT EXISTS(SELECT 1 FROM finding_decisions n WHERE n.previous=k.decision AND julianday(n.recorded)>julianday(k.recorded))
+ UNION ALL SELECT 'withdrawn','coordinator',d.revision,r.job,'','','',d.number FROM finding_fixes f JOIN withdrawn USING(ticket) JOIN finding_decisions d ON d.revision=f.decision
+  JOIN review_reports r ON r.revision=d.report WHERE NOT `+referred+` AND NOT EXISTS(SELECT 1 FROM finding_decisions n WHERE n.previous=d.revision)`)
 	if err != nil {
 		return nil, err
 	}
@@ -219,11 +224,26 @@ func (s *Store) Judgments() ([]Judgment, error) {
 	}
 	for _, j := range open {
 		ref := StageRef{j.Stage, j.Design}
-		// Which version has everything is for the assessment to verify.
-		if _, err = stageReady(tx, ref, func(StageVersion) bool { return true }); err != nil {
-			if Refused(err) || errors.Is(err, ErrAttempt) {
-				continue
-			}
+		// Which version has everything is for the assessment to verify. The
+		// stage can be judged again when what it rests on was confirmed again.
+		var basis []string
+		var failed error
+		_, problem := stageReady(tx, ref, func(v StageVersion) bool {
+			confirmed, err := prerequisiteReview(tx, v.StageRef)
+			basis, failed = append(basis, confirmed), errors.Join(failed, err)
+			return true
+		})
+		if failed != nil {
+			return nil, failed
+		}
+		review, err := normalReview(tx, ref)
+		if problem == nil && err == nil {
+			problem = currentNormalReview(tx, ref.Revision, review)
+		}
+		if Refused(problem) {
+			continue
+		}
+		if err = errors.Join(problem, err); err != nil {
 			return nil, err
 		}
 		var unfinished int
@@ -236,11 +256,8 @@ func (s *Store) Judgments() ([]Judgment, error) {
 		if unfinished != 0 {
 			continue
 		}
-		review, err := normalReview(tx, ref)
-		if err != nil {
-			return nil, err
-		}
-		j.Fact += " at " + j.Version + " after " + review
+		slices.Sort(basis)
+		j.Fact += " at " + j.Version + " after " + strings.Join(append(slices.Compact(basis), review), " ")
 		result = append(result, j)
 	}
 	return result, nil
@@ -273,7 +290,7 @@ type Demand struct {
 }
 
 // supply is what the planner's word that it can prepare no more depends on.
-const supply = `(SELECT count(*) FROM tickets WHERE completed IS NOT NULL)||' '||coalesce((SELECT group_concat(revision,' ') FROM (SELECT revision FROM effective_plans ORDER BY revision)),'')`
+const supply = `(SELECT count(*) FROM tickets WHERE completed IS NOT NULL)||' '||(SELECT count(*) FROM withdrawn)||' '||coalesce((SELECT group_concat(revision,' ') FROM (SELECT revision FROM effective_plans ORDER BY revision)),'')`
 
 // Demand returns nil if enough is prepared, nothing can be prepared now, the
 // planner owes a plan first, or it has said that it can prepare no more yet.

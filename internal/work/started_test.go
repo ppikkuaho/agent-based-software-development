@@ -188,6 +188,11 @@ func TestStartedTicketHasAWayOutWhenItsDesignChanges(t *testing.T) {
 // A withdrawn ticket will never land. The stage it belonged to must still be
 // possible to finish and accept, with other work in its place.
 func TestWithdrawnTicketLeavesItsStage(t *testing.T) {
+	t.Run("beside finished work", func(t *testing.T) { checkWithdrawnTicket(t, false) })
+	t.Run("alone", func(t *testing.T) { checkWithdrawnTicket(t, true) })
+}
+
+func checkWithdrawnTicket(t *testing.T, alone bool) {
 	p, s, read, _ := planningPair(t)
 	must := func(err error) {
 		t.Helper()
@@ -226,11 +231,19 @@ func TestWithdrawnTicketLeavesItsStage(t *testing.T) {
 		must(err)
 		must(s.Observe(a, work.Observation{Base: "base", QueueID: "queue-" + a.Ticket, Combined: version, Evidence: "check"}))
 	}
-	plan := work.ImplementationPlan{PlanningRequest: read, Sequence: "read", Verification: "show", Tickets: []work.PlannedTicket{ticket("good"), ticket("wrong")}}
+	plan := work.ImplementationPlan{PlanningRequest: read, Sequence: "read", Verification: "show", Tickets: []work.PlannedTicket{ticket("wrong")}}
+	if !alone {
+		plan.Tickets = append(plan.Tickets, ticket("good"))
+	}
 	one, err := s.RecordPlan(planner, plan)
 	must(err)
-	good, goodOrder := start(one.Revision, "good")
-	land(good, "one")
+	orders, publications := map[string]string{}, map[string]string{"right": "two"}
+	if !alone {
+		var good work.Attempt
+		good, orders["good"] = start(one.Revision, "good")
+		land(good, "one")
+		publications["good"] = "one"
+	}
 	start(one.Revision, "wrong")
 
 	hold, err := s.ReviewPlanning(p.Manager, work.Comparison{Revision: read.Output, Assignment: read.Job, Previous: read.Release, Decision: "hold", Reason: "question", Evidence: "asked"})
@@ -243,17 +256,41 @@ func TestWithdrawnTicketLeavesItsStage(t *testing.T) {
 	if _, err = s.RecordPlan(planner, plan); err == nil || !strings.Contains(err.Error(), "wrong was withdrawn") {
 		t.Fatal("planned withdrawn work", err)
 	}
-	plan.Tickets[1] = ticket("right")
+	plan.Tickets[0] = ticket("right")
 	two, err := s.RecordPlan(planner, plan)
 	must(err)
+	// What stays on main needs the manager's word for the new release first, and
+	// that is a wait, not a fault. Withdrawn work needs nobody's word.
+	order, err := s.Detail(planner, work.TicketDetail{Ticket: "right", Plans: []string{two.Revision}, Goal: "test", Boundaries: "fixture", Sources: "notes", Verification: "verify"})
+	must(err)
+	ready := func(want int) {
+		t.Helper()
+		if got, err := s.Ready(nil); err != nil || len(got.Ready) != want || len(got.Stale) != 0 {
+			t.Fatal(got, err)
+		}
+	}
+	confirm := func(plan, previous string) {
+		t.Helper()
+		if !alone || orders["right"] != "" {
+			_, err = s.ConfirmImpact(p.Manager, work.ImpactReview{Plan: plan, Previous: previous, Evidence: "unchanged", Orders: orders})
+			must(err)
+		}
+	}
 	handed, err := s.HandedIn()
 	must(err)
-	if last := handed[len(handed)-1]; last.Kind != work.Confirm || last.Subject != "ticket good" {
+	if last := handed[len(handed)-1]; (last.Kind == work.Confirm) == alone || !alone && last.Subject != "ticket good" {
 		t.Fatal(last)
 	}
-	_, err = s.ConfirmImpact(p.Manager, work.ImpactReview{Plan: two.Revision, Previous: read.Release, Evidence: "unchanged", Orders: map[string]string{"good": goodOrder}})
+	if !alone {
+		ready(0)
+	}
+	confirm(two.Revision, read.Release)
+	ready(1)
+	a, err := s.Take("right", order.Revision)
 	must(err)
-	right, rightOrder := start(two.Revision, "right")
+	must(s.Attach(work.Target{Attempt: a.Attempt, Root: t.TempDir(), Base: "main", Session: project.Session{Home: p.Manager.Home, ID: "worker-right"}}))
+	right := a.Attempt
+	orders["right"] = order.Revision
 	land(right, "two")
 	ripe := judged(t, s, work.Assessable)
 	if len(ripe) != 1 || ripe[0].Version != "two" {
@@ -272,12 +309,189 @@ func TestWithdrawnTicketLeavesItsStage(t *testing.T) {
 	must(s.AssignPlanning(plan.PlanningRequest))
 	three, err := s.RecordPlan(planner, plan)
 	must(err)
-	_, err = s.ConfirmImpact(p.Manager, work.ImpactReview{Plan: three.Revision, Previous: again.Ref, Evidence: "unchanged", Orders: map[string]string{"good": goodOrder, "right": rightOrder}})
-	must(err)
+	confirm(three.Revision, again.Ref)
 	if next := judged(t, s, work.Assessable); len(next) != 1 || next[0].Version != "two" || next[0].Fact == ripe[0].Fact {
 		t.Fatal(next)
 	}
 	_, err = s.Assess(coordinator, work.StageAssessment{StageRef: work.StageRef{Stage: "read", Revision: read.Output}, IntegratedVersion: "two", Evidence: "shown"},
-		work.Coverage{Version: "two", Publications: map[string]string{"good": "one", "right": "two"}})
+		work.Coverage{Version: "two", Publications: publications})
+	must(err)
+}
+
+// An order can wait for a stage of another design. Only the manager can say
+// whether that stage still counts after a new release, and only the planner can
+// turn to its replacement. Asking the wrong one goes on forever, because every
+// new order looks like an answer.
+func TestOrderWaitsForWhoeverCanSettleIt(t *testing.T) {
+	t.Run("finished", func(t *testing.T) { checkDependentOrder(t, false) })
+	t.Run("withdrawn", func(t *testing.T) { checkDependentOrder(t, true) })
+}
+
+func checkDependentOrder(t *testing.T, withdraw bool) {
+	p, s, read, edit := planningPair(t)
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	planner, coordinator := project.Session{Home: p.Manager.Home, ID: "planner"}, project.Session{Home: p.Manager.Home, ID: "coordinator"}
+	first, err := s.TakeFirstPlanning(read, t.TempDir())
+	must(err)
+	must(s.AttachInitial(first, planner))
+	inv, err := work.Inspect(p)
+	must(err)
+	must(s.SetAllowance(p.Manager, *inv.Entry, "fixture allowance", 2))
+	role, err := s.ReserveInitial(*inv.Entry, inv.Entry.CoordinatorJob, t.TempDir())
+	must(err)
+	must(s.AttachInitial(role, coordinator))
+	record := func(plan work.ImplementationPlan) string {
+		t.Helper()
+		r, err := s.RecordPlan(planner, plan)
+		must(err)
+		return r.Revision
+	}
+	order := func(plan, id string, stages ...work.StageRef) string {
+		t.Helper()
+		r, err := s.Detail(planner, work.TicketDetail{Ticket: id, Plans: []string{plan}, Goal: "test", Boundaries: "fixture", Sources: "notes", Verification: "verify", RequiresStages: stages})
+		must(err)
+		return r.Revision
+	}
+	start := func(id, revision string) work.Attempt {
+		t.Helper()
+		a, err := s.Take(id, revision)
+		must(err)
+		must(s.Attach(work.Target{Attempt: a.Attempt, Root: t.TempDir(), Base: "main", Session: project.Session{Home: p.Manager.Home, ID: "worker-" + id}}))
+		return a.Attempt
+	}
+	land := func(a work.Attempt, version string) {
+		t.Helper()
+		_, err := s.Record(work.Submission{Attempt: a, Revision: "commit-" + a.Ticket, Run: "run"}, "notes")
+		must(err)
+		_, _, err = s.BeginLanding(a)
+		must(err)
+		must(s.Observe(a, work.Observation{Base: "base", QueueID: "queue-" + a.Ticket, Combined: version, Evidence: "check"}))
+	}
+	reader := work.ImplementationPlan{PlanningRequest: read, Sequence: "read", Verification: "show", Tickets: []work.PlannedTicket{{Ticket: "T", Stage: "read", Title: "Load", Description: "Read", Size: "small"}}}
+	reader.Previous = record(reader)
+	land(start("T", order(reader.Previous, "T")), "one")
+	stage := work.StageRef{Stage: "read", Revision: read.Output}
+	_, err = s.Assess(coordinator, work.StageAssessment{StageRef: stage, IntegratedVersion: "one", Evidence: "shown"}, work.Coverage{Version: "one", Publications: map[string]string{"T": "one"}})
+	must(err)
+	must(s.AssignPlanning(edit))
+	editor := record(work.ImplementationPlan{PlanningRequest: edit, Sequence: "edit", Verification: "edit", Tickets: []work.PlannedTicket{{Ticket: "U", Stage: "edit", Title: "Edit", Description: "Edit", Size: "small"}}})
+	dependent := order(editor, "U", stage)
+	supply := func(ready, stale int) {
+		t.Helper()
+		got, err := s.Ready(nil)
+		must(err)
+		if len(got.Ready) != ready || len(got.Stale) != stale {
+			t.Fatal("ready", got.Ready, "stale", got.Stale)
+		}
+		d, err := s.Demand(got, 4)
+		must(err)
+		if (d != nil) != (stale != 0) {
+			t.Fatal("asked for", d)
+		}
+	}
+	review := func(previous, decision string) string {
+		t.Helper()
+		r, err := s.ReviewPlanning(p.Manager, work.Comparison{Revision: read.Output, Assignment: read.Job, Previous: previous, Decision: decision, Reason: "after " + previous, Evidence: "checked"})
+		must(err)
+		return r.Ref
+	}
+	releaseAgain := func(previous string) string {
+		t.Helper()
+		reader.Release = review(review(previous, "hold"), "release")
+		must(s.AssignPlanning(reader.PlanningRequest))
+		reader.Previous = record(reader)
+		return reader.Release
+	}
+	confirm := func() {
+		t.Helper()
+		_, err := s.ConfirmImpact(p.Manager, work.ImpactReview{Plan: reader.Previous, Previous: read.Release, Evidence: "unchanged", Prerequisites: map[string]string{"read": "one"}})
+		must(err)
+	}
+	supply(1, 0)
+	current := releaseAgain(read.Release)
+	supply(0, 0) // the manager's
+	confirm()
+	supply(1, 0)
+	current = review(current, "return")
+	supply(0, 1) // the planner's
+	current = releaseAgain(current)
+	confirm()
+	supply(1, 0)
+
+	u := start("U", dependent)
+	if withdraw {
+		// The plan of its own design has not changed, but it needs new work.
+		releaseAgain(current)
+		must(s.Exhausted(planner, "everything is ordered"))
+		supply(0, 0)
+		must(s.DecideStarted(p.Manager, work.StartedDecision{Ticket: "U", Decision: "withdraw", Reason: "the wrong way"}))
+		d, err := s.Demand(work.Supply{}, 4)
+		must(err)
+		if d == nil || len(d.Unordered) != 1 || d.Unordered[0] != "U" {
+			t.Fatal("nobody asked for a replacement", d)
+		}
+		return
+	}
+	land(u, "two")
+	ripe := judged(t, s, work.Assessable)
+	if len(ripe) != 1 || ripe[0].Stage != "edit" {
+		t.Fatal(ripe)
+	}
+	releaseAgain(current)
+	if held := judged(t, s, work.Assessable); len(held) != 0 {
+		t.Fatal("judged on an unconfirmed prerequisite", held)
+	}
+	confirm()
+	if next := judged(t, s, work.Assessable); len(next) != 1 || next[0].Fact == ripe[0].Fact {
+		t.Fatal("not told that it can be judged again", next)
+	}
+}
+
+// One ticket can serve stages of two designs. Finished, it must not keep one
+// stage waiting for a change in the design of the other.
+func TestSharedTicketCountsForEachDesignAlone(t *testing.T) {
+	p, s, read, edit := planningPair(t)
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	planner, coordinator := project.Session{Home: p.Manager.Home, ID: "planner"}, project.Session{Home: p.Manager.Home, ID: "coordinator"}
+	first, err := s.TakeFirstPlanning(read, t.TempDir())
+	must(err)
+	must(s.AttachInitial(first, planner))
+	inv, err := work.Inspect(p)
+	must(err)
+	must(s.SetAllowance(p.Manager, *inv.Entry, "fixture allowance", 1))
+	role, err := s.ReserveInitial(*inv.Entry, inv.Entry.CoordinatorJob, t.TempDir())
+	must(err)
+	must(s.AttachInitial(role, coordinator))
+	one, err := s.RecordPlan(planner, work.ImplementationPlan{PlanningRequest: read, Sequence: "read", Verification: "show", Tickets: []work.PlannedTicket{{Ticket: "T", Stage: "read", Title: "Both", Description: "Read and edit", Size: "small"}}})
+	must(err)
+	must(s.AssignPlanning(edit))
+	two, err := s.RecordPlan(planner, work.ImplementationPlan{PlanningRequest: edit, Sequence: "with T", Verification: "edit", Shared: []work.SharedCoverage{{Stage: "edit", Ticket: "T", Plan: one.Revision}}})
+	must(err)
+	order, err := s.Detail(planner, work.TicketDetail{Ticket: "T", Plans: []string{one.Revision, two.Revision}, Goal: "test", Boundaries: "fixture", Sources: "notes", Verification: "verify"})
+	must(err)
+	a, err := s.Take("T", order.Revision)
+	must(err)
+	must(s.Attach(work.Target{Attempt: a.Attempt, Root: t.TempDir(), Base: "main", Session: project.Session{Home: p.Manager.Home, ID: "worker"}}))
+	_, err = s.Record(work.Submission{Attempt: a.Attempt, Revision: "commit", Run: "run"}, "notes")
+	must(err)
+	_, _, err = s.BeginLanding(a.Attempt)
+	must(err)
+	must(s.Observe(a.Attempt, work.Observation{Base: "base", QueueID: "queue", Combined: "main", Evidence: "check"}))
+	_, err = s.ReviewPlanning(p.Manager, work.Comparison{Revision: edit.Output, Assignment: edit.Job, Previous: edit.Release, Decision: "return", Reason: "edit differently", Evidence: "new case"})
+	must(err)
+	if told := judged(t, s, work.Assessable); len(told) != 1 || told[0].Stage != "read" {
+		t.Fatal(told)
+	}
+	_, err = s.Assess(coordinator, work.StageAssessment{StageRef: work.StageRef{Stage: "read", Revision: read.Output}, IntegratedVersion: "main", Evidence: "shown"}, work.Coverage{Version: "main", Publications: map[string]string{"T": "main"}})
 	must(err)
 }

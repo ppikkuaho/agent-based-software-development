@@ -198,6 +198,7 @@ func checkAssessment(t *testing.T, earlyReview bool) {
 		if len(snapshot.Reviews) != 4 || snapshot.Reviews[0].Accepted == "" || snapshot.Reviews[1].Accepted == "" || snapshot.Reviews[2].Report == nil {
 			t.Fatal(snapshot.Reviews)
 		}
+		checkWithdrawnFix(t, p, s, read)
 		return
 	}
 	// The coordinator is asked to judge the stage when its last ticket is on

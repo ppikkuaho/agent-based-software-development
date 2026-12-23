@@ -87,7 +87,7 @@ func TestAcceptedPrerequisiteAfterRecheck(t *testing.T) {
 	d.RequiresStages = nil
 	b, err := s.Detail(planner, d)
 	must(err)
-	if _, err = s.Take("B", b.Revision); !errors.Is(err, work.ErrStale) {
+	if _, err = s.Take("B", b.Revision); !errors.Is(err, work.ErrDependency) {
 		t.Fatal("implicit renewal", err)
 	}
 	confirmation := work.ImpactReview{Plan: latest.Revision, Previous: first, Evidence: "unaffected reader", Prerequisites: map[string]string{"read": "wrong"}}

@@ -146,20 +146,29 @@ func (o *normalOrder) bind(tx *sql.Tx) error {
 			return ErrStale
 		}
 		review := o.inputs.Requests[i].Release
-		var collision, exists bool
-		err := tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM releases WHERE (stage=? AND revision=?) OR (stage=? AND (revision<>? OR review<>?)))
-   OR EXISTS(SELECT 1 FROM releases WHERE stage=? AND NOT EXISTS(SELECT 1 FROM normal_coverage WHERE release_key=?)),
-   EXISTS(SELECT 1 FROM normal_coverage WHERE release_key=?)`, stage.Stage, stage.Revision, key, stage.Revision, review, key, key, key).Scan(&collision, &exists)
+		var collision, live bool
+		var recorded sql.NullString
+		err := tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM releases WHERE (stage=?1 AND revision=?2) OR (stage=?3 AND revision<>?2))
+   OR EXISTS(SELECT 1 FROM releases WHERE stage=?3 AND NOT EXISTS(SELECT 1 FROM normal_coverage WHERE release_key=?3)),
+   (SELECT review FROM releases WHERE stage=?3),
+   EXISTS(SELECT 1 FROM normal_coverage WHERE release_key=?3 AND ticket NOT IN (SELECT ticket FROM withdrawn))`, stage.Stage, stage.Revision, key).Scan(&collision, &recorded, &live)
 		if err != nil {
 			return err
 		}
 		if collision {
 			return ErrChanged
 		}
-		if !exists {
-			if _, err = tx.Exec(`INSERT INTO releases(stage,revision,review,previous) VALUES(?,?,?,'')`, key, stage.Revision, review); err != nil {
-				return err
-			}
+		switch {
+		case !recorded.Valid:
+			_, err = tx.Exec(`INSERT INTO releases(stage,revision,review,previous) VALUES(?,?,?,'')`, key, stage.Revision, review)
+		case recorded.String == review:
+		case live:
+			err = fmt.Errorf("%w: work on stage %s rests on an earlier release until the manager confirms it", ErrDependency, stage.Stage)
+		default: // Everything on the earlier release was withdrawn.
+			_, err = tx.Exec(`UPDATE releases SET review=? WHERE stage=?`, review, key)
+		}
+		if err != nil {
+			return err
 		}
 		accepted, err := acceptance(tx, StageRef{key, stage.Revision})
 		if err != nil {

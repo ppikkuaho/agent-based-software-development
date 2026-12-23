@@ -135,8 +135,10 @@ func stageReady(tx *sql.Tx, ref StageRef, contains func(StageVersion) bool) (str
 		if !raw.Valid {
 			return "", fmt.Errorf("%w: planned ticket %s has not been delivered", ErrDependency, ticket)
 		}
-		if _, err = activeTicket(tx, ticket); err != nil {
+		if gone, err := isWithdrawn(tx, ticket); err != nil {
 			return "", err
+		} else if gone {
+			return "", fmt.Errorf("%w: ticket %s was withdrawn", ErrDependency, ticket)
 		}
 		var o Order
 		if err = json.Unmarshal([]byte(raw.String), &o); err != nil {
@@ -248,7 +250,7 @@ func acceptedPrerequisite(tx *sql.Tx, ref StageRef) (*Acceptance, error) {
 		return nil, err
 	}
 	if confirmed == "" {
-		return nil, ErrStale
+		return nil, fmt.Errorf("%w: the design of stage %s changed, and the manager has not confirmed the stage", ErrDependency, ref.Stage)
 	}
 	return acceptance(tx, StageRef{stageKey(ref), ref.Revision})
 }

@@ -223,6 +223,9 @@ func (s *Store) buildOrder(d TicketDetail) (Order, []PlanningRequest, error) {
 		if err != nil {
 			return Order{}, nil, err
 		}
+		if r != nil && r.Decision == "return" {
+			return Order{}, nil, ErrStale // Its replacement has another revision.
+		}
 		if r == nil || r.Decision != "release" {
 			return Order{}, nil, ErrDependency
 		}

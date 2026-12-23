@@ -32,12 +32,10 @@ type Affected struct{ Ticket, Basis, Change string }
 
 // claimInputs returns the design releases a started ordinary ticket rests on,
 // or none for a prepared one. Only an explicit impact review can advance the
-// release for a covered output. Do not renew external waits. A finished ticket
-// has none: the assessment of its stage checks the stages it was built on.
+// release for a covered output. Do not renew external waits.
 func claimInputs(tx *sql.Tx, ticket string) ([]PlanningRequest, error) {
 	var raw string
-	var finished bool
-	err := tx.QueryRow(`SELECT inputs,completed IS NOT NULL FROM normal_claims JOIN tickets USING(ticket) WHERE ticket=?`, ticket).Scan(&raw, &finished)
+	err := tx.QueryRow(`SELECT inputs FROM normal_claims WHERE ticket=?`, ticket).Scan(&raw)
 	if errors.Is(err, sql.ErrNoRows) {
 		// A coordinator's fix is scoped to the original published stage.
 		var in PlanningRequest
@@ -61,9 +59,6 @@ func claimInputs(tx *sql.Tx, ticket string) ([]PlanningRequest, error) {
    WHERE c.ticket=? AND c.revision=? ORDER BY p.rowid DESC LIMIT 1`, ticket, req.Output).Scan(&req.Release); err != nil {
 			return nil, err
 		}
-	}
-	if finished {
-		return in.Requests[:len(in.Plans)], nil
 	}
 	return in.Requests, nil
 }
