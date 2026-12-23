@@ -253,8 +253,30 @@ func TestWithdrawnTicketLeavesItsStage(t *testing.T) {
 	}
 	_, err = s.ConfirmImpact(p.Manager, work.ImpactReview{Plan: two.Revision, Previous: read.Release, Evidence: "unchanged", Orders: map[string]string{"good": goodOrder}})
 	must(err)
-	right, _ := start(two.Revision, "right")
+	right, rightOrder := start(two.Revision, "right")
 	land(right, "two")
+	ripe := judged(t, s, work.Assessable)
+	if len(ripe) != 1 || ripe[0].Version != "two" {
+		t.Fatal(ripe)
+	}
+	// Released and confirmed once more, nothing on main has changed, but the
+	// stage can be judged again and the coordinator has to hear of it.
+	hold, err = s.ReviewPlanning(p.Manager, work.Comparison{Revision: read.Output, Assignment: read.Job, Previous: again.Ref, Decision: "hold", Reason: "question", Evidence: "asked"})
+	must(err)
+	if held := judged(t, s, work.Assessable); len(held) != 0 {
+		t.Fatal("a held design to judge", held)
+	}
+	last, err := s.ReviewPlanning(p.Manager, work.Comparison{Revision: read.Output, Assignment: read.Job, Previous: hold.Ref, Decision: "release", Reason: "answered", Evidence: "same"})
+	must(err)
+	plan.Release, plan.Previous = last.Ref, two.Revision
+	must(s.AssignPlanning(plan.PlanningRequest))
+	three, err := s.RecordPlan(planner, plan)
+	must(err)
+	_, err = s.ConfirmImpact(p.Manager, work.ImpactReview{Plan: three.Revision, Previous: again.Ref, Evidence: "unchanged", Orders: map[string]string{"good": goodOrder, "right": rightOrder}})
+	must(err)
+	if next := judged(t, s, work.Assessable); len(next) != 1 || next[0].Version != "two" || next[0].Fact == ripe[0].Fact {
+		t.Fatal(next)
+	}
 	_, err = s.Assess(coordinator, work.StageAssessment{StageRef: work.StageRef{Stage: "read", Revision: read.Output}, IntegratedVersion: "two", Evidence: "shown"},
 		work.Coverage{Version: "two", Publications: map[string]string{"good": "one", "right": "two"}})
 	must(err)

@@ -186,6 +186,7 @@ const (
 	Accepted   = "accepted"
 	Findings   = "findings"
 	Referred   = "referred"
+	ToCorrect  = "correct"    // the manager's decision, which the coordinator orders
 	Unresolved = "unresolved" // a fix did not meet its closing condition
 )
 
@@ -195,12 +196,17 @@ func (s *Store) Judgments() ([]Judgment, error) {
 		return nil, err
 	}
 	defer tx.Rollback()
+	// A referred finding is the manager's from then on.
+	const referred = `EXISTS(SELECT 1 FROM finding_decisions o WHERE o.report=d.report AND o.number=d.number AND o.disposition='refer')`
 	result, err := judgments(tx, `SELECT 'accepted','manager',a.stage,c.stage,a.revision,a.integrated,'',0 FROM acceptances a
   JOIN (SELECT DISTINCT release_key,stage FROM normal_coverage) c ON c.release_key=a.stage
  UNION ALL SELECT 'findings','coordinator',job,job,'','',revision,findings FROM review_reports WHERE findings>0
  UNION ALL SELECT 'referred','manager',d.revision,r.job,'','',d.report,d.number FROM finding_decisions d JOIN review_reports r ON r.revision=d.report
   WHERE d.disposition='refer' AND NOT EXISTS(SELECT 1 FROM finding_decisions n WHERE n.previous=d.revision)
- UNION ALL SELECT 'unresolved','coordinator',k.decision,r.job,'','',k.revision,d.number FROM finding_rechecks k JOIN finding_decisions d ON d.revision=k.decision
+ UNION ALL SELECT 'correct','coordinator',d.revision,r.job,'','',d.revision,d.number FROM finding_decisions d JOIN review_reports r ON r.revision=d.report
+  WHERE d.disposition='correct' AND `+referred+` AND d.revision NOT IN (SELECT decision FROM finding_fixes)
+  AND NOT EXISTS(SELECT 1 FROM finding_decisions n WHERE n.previous=d.revision)
+ UNION ALL SELECT 'unresolved',CASE WHEN `+referred+` THEN 'manager' ELSE 'coordinator' END,k.decision,r.job,'','',k.revision,d.number FROM finding_rechecks k JOIN finding_decisions d ON d.revision=k.decision
   JOIN review_reports r ON r.revision=d.report WHERE k.result='unresolved' AND NOT EXISTS(SELECT 1 FROM finding_decisions n WHERE n.previous=k.decision)`)
 	if err != nil {
 		return nil, err
@@ -227,10 +233,15 @@ func (s *Store) Judgments() ([]Judgment, error) {
 		if err != nil {
 			return nil, err
 		}
-		if unfinished == 0 {
-			j.Fact += " at " + j.Version
-			result = append(result, j)
+		if unfinished != 0 {
+			continue
 		}
+		review, err := normalReview(tx, ref)
+		if err != nil {
+			return nil, err
+		}
+		j.Fact += " at " + j.Version + " after " + review
+		result = append(result, j)
 	}
 	return result, nil
 }

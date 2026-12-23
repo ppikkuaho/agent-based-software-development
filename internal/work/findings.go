@@ -161,9 +161,9 @@ func (s *Store) DecideFinding(actor project.Session, d FindingDecision) (Finding
 				return err
 			}
 			// Superseding a live correction would invalidate its worker's
-			// assignment. After recheck, or once the manager has withdrawn it,
-			// the decision belongs to the agents.
-			if fix != nil && fix.Started && fix.Recheck == nil {
+			// assignment. Once it is on main, or the manager has withdrawn it,
+			// the decision belongs to the agents, even if no recheck comes.
+			if fix != nil && fix.Started && fix.IntegratedVersion == "" {
 				if gone, err := isWithdrawn(tx, fix.Ticket); err != nil || !gone {
 					return errors.Join(ErrOwned, err)
 				}

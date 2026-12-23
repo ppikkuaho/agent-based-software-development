@@ -2,6 +2,7 @@ package work_test
 
 import (
 	"errors"
+	"slices"
 	"testing"
 
 	"gui2/internal/project"
@@ -227,6 +228,102 @@ func checkFindingDecisions(t *testing.T, p project.Project, s *work.Store, recei
 		t.Fatal("obsolete correction admitted", err)
 	}
 
+	// Once referred, a finding is the manager's. Only the coordinator can order
+	// the correction, so each of the two must hear what the other cannot do.
+	decide := func(disposition, condition string) work.FindingReceipt {
+		t.Helper()
+		all, err := work.Inspect(p)
+		must(err)
+		for _, d := range all.FindingDecisions {
+			if d.FindingRef == follow.FindingRef {
+				follow.Previous = d.Revision
+			}
+		}
+		follow.Disposition, follow.ClosingCondition, follow.Reason = disposition, condition, "after "+follow.Previous
+		if _, err = s.DecideFinding(coordinator, follow); !errors.Is(err, work.ErrAuthority) {
+			t.Fatal("coordinator decided a referred issue", err)
+		}
+		r, err := s.DecideFinding(p.Manager, follow)
+		must(err)
+		return r
+	}
+	correctAgain := func(ticket string) (work.FindingReceipt, work.Attempt) {
+		t.Helper()
+		r := decide("correct", "accents survive "+ticket)
+		if told := judged(t, s, work.ToCorrect); len(told) != 1 || told[0].To != "coordinator" || told[0].Number != follow.Number {
+			t.Fatal(told)
+		}
+		order, err := s.IssueFix(coordinator, work.FixRequest{Decision: r.Revision, Ticket: ticket, Title: "Accents", Goal: "retain accents", Size: "small", Boundaries: "reader", Sources: "example", Verification: "read example"})
+		must(err)
+		if told := judged(t, s, work.ToCorrect); len(told) != 0 {
+			t.Fatal("ordered and still told", told)
+		}
+		a, err := s.Take(ticket, order.Revision)
+		must(err)
+		must(s.Attach(work.Target{Attempt: a.Attempt, Root: t.TempDir(), Base: "tip", Session: project.Session{Home: p.Manager.Home, ID: "worker-" + ticket}}))
+		return r, a.Attempt
+	}
+	land := func(a work.Attempt) {
+		t.Helper()
+		_, err := s.Record(work.Submission{Attempt: a, Revision: "commit-" + a.Ticket, Run: "run"}, "reader")
+		must(err)
+		_, _, err = s.BeginLanding(a)
+		must(err)
+		must(s.Observe(a, work.Observation{Base: "tip", QueueID: "queue-" + a.Ticket, Combined: "published-" + a.Ticket, Evidence: "checked"}))
+	}
+	owedFor := func(decision string) bool {
+		t.Helper()
+		all, err := s.Owed()
+		must(err)
+		return slices.ContainsFunc(all, func(o work.Owed) bool { return o.Decision == decision })
+	}
+	r, attempt := correctAgain("H")
+	land(attempt)
+	_, err = s.RecordRecheck(reviewer, work.Recheck{Decision: r.Revision, IntegratedVersion: "published-H", Result: "unresolved", ConditionEvidence: "still lost", AffectedBehavior: "none"})
+	must(err)
+	if told := judged(t, s, work.Unresolved); len(told) != 1 || told[0].To != "manager" {
+		t.Fatal("told someone who may not decide", told)
+	}
+	// The reviewer may never come back. The decision does not wait for it.
+	r, attempt = correctAgain("J")
+	land(attempt)
+	if !owedFor(r.Revision) {
+		t.Fatal("no recheck owed")
+	}
+	decide("investigate", "")
+	if owedFor(r.Revision) {
+		t.Fatal("recheck of a superseded decision")
+	}
+}
+
+// A withdrawn correction gets no recheck, and must not hold its finding.
+func checkWithdrawnFix(t *testing.T, p project.Project, s *work.Store, design work.PlanningRequest) {
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	inv, err := work.Inspect(p)
+	must(err)
+	open := inv.FindingDecisions[len(inv.FindingDecisions)-1]
+	d := work.FindingDecision{FindingRef: open.FindingRef, Previous: open.Revision, Disposition: "correct", ClosingCondition: "accents survive", Reason: "once more"}
+	r, err := s.DecideFinding(p.Manager, d)
+	must(err)
+	order, err := s.IssueFix(project.Session{Home: p.Manager.Home, ID: "coordinator"}, work.FixRequest{Decision: r.Revision, Ticket: "K", Title: "Accents", Goal: "retain accents", Size: "small", Boundaries: "reader", Sources: "example", Verification: "read example"})
+	must(err)
+	a, err := s.Take("K", order.Revision)
+	must(err)
+	must(s.Attach(work.Target{Attempt: a.Attempt, Root: t.TempDir(), Base: "tip", Session: project.Session{Home: p.Manager.Home, ID: "worker-K"}}))
+	_, err = s.ReviewPlanning(p.Manager, work.Comparison{Revision: design.Output, Assignment: design.Job, Previous: design.Release, Decision: "hold", Reason: "question", Evidence: "asked"})
+	must(err)
+	d.Previous, d.Disposition, d.ClosingCondition = r.Revision, "dismiss", ""
+	if _, err = s.DecideFinding(p.Manager, d); !errors.Is(err, work.ErrOwned) {
+		t.Fatal("displaced a started correction", err)
+	}
+	must(s.DecideStarted(p.Manager, work.StartedDecision{Ticket: "K", Decision: "withdraw", Reason: "the wrong way"}))
+	_, err = s.DecideFinding(p.Manager, d)
+	must(err)
 }
 
 func judged(t *testing.T, s *work.Store, kind string) (found []work.Judgment) {

@@ -40,7 +40,7 @@ func handedIn(h work.HandedIn, workspace string) string {
 
 func assigned(o work.Owed, workspace string) string {
 	if o.Kind == work.Review {
-		return fmt.Sprintf("The fix for one of your findings is on main at %s. It was to be closed when: “%s”. gui2 review checkout with Decision %s gives you its order and a separate copy. Record your check with gui2 review recheck.", o.Subject, o.Reason, o.Decision)
+		return fmt.Sprintf("The fix for one of your findings is on main at %s. It was to be closed when: “%s”. gui2 review checkout %s with Decision %s gives you its order and a separate copy. Record your check with gui2 review recheck %s.", o.Subject, o.Reason, workspace, o.Decision, workspace)
 	}
 	if o.Kind != work.Planning {
 		return fmt.Sprintf("The manager returned %s. The manager wrote: “%s”. The whole comparison: gui2 %s read %s %s. Your assignment is open again.", duty(o), o.Reason, o.Kind, workspace, o.Decision)
@@ -55,13 +55,15 @@ func assigned(o work.Owed, workspace string) string {
 func judgment(j work.Judgment, workspace string) string {
 	switch j.Kind {
 	case work.Assessable:
-		return fmt.Sprintf("Everything planned for stage %s of design %s is on main, the last of it at %s. The stage is not accepted yet. gui2 prepared stage shows its criteria and evidence, gui2 assess records your judgment.", j.Stage, j.Design, j.Version)
+		return fmt.Sprintf("Everything planned for stage %s of design %s is on main, the last of it at %s. The stage is not accepted yet. gui2 prepared stage %s shows its criteria and evidence, gui2 assess %s records your judgment.", j.Stage, j.Design, j.Version, workspace, workspace)
 	case work.Accepted:
 		return fmt.Sprintf("The coordinator accepted stage %s of design %s at %s. QA and code review of that version start now.", j.Stage, j.Design, j.Version)
 	case work.Findings:
-		return fmt.Sprintf("%s reported %d findings. Read them with gui2 review read %s %s. gui2 review decide records what is to be done about each.", j.Stage, j.Number, workspace, j.Revision)
+		return fmt.Sprintf("%s reported %d findings. Read them with gui2 review read %s %s. gui2 review decide %s records what is to be done about each.", j.Stage, j.Number, workspace, j.Revision, workspace)
 	case work.Referred:
-		return fmt.Sprintf("The coordinator referred finding %d of %s to you. Read the report with gui2 review read %s %s, and the coordinator's reason with gui2 review decisions %s. gui2 review decide records your decision. The coordinator does not hear of it by itself.", j.Number, j.Stage, workspace, j.Revision, workspace)
+		return fmt.Sprintf("The coordinator referred finding %d of %s to you. Read the report with gui2 review read %s %s, and the coordinator's reason with gui2 review decisions %s. gui2 review decide %s records your decision.", j.Number, j.Stage, workspace, j.Revision, workspace, workspace)
+	case work.ToCorrect:
+		return fmt.Sprintf("The manager decided that finding %d of %s is to be corrected. gui2 review decisions %s has the reason and the closing condition, gui2 review fix %s orders the correction.", j.Number, j.Stage, workspace, workspace)
 	}
 	return fmt.Sprintf("The reviewer checked the fix for finding %d of %s. Its closing condition is not met. Read the check with gui2 review read %s %s.", j.Number, j.Stage, workspace, j.Revision)
 }

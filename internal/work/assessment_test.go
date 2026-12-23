@@ -263,6 +263,7 @@ func checkAssessment(t *testing.T, earlyReview bool) {
 	if _, err = s.RecordPlan(planner, reader); err == nil {
 		t.Fatal("accepted stage gained new planned work")
 	}
+	checkWithdrawnFix(t, p, s, read)
 
 	// A project may also hold a separate prepared grant. The coordinator
 	// cannot use it, even with a real prepared attempt in the same store.
