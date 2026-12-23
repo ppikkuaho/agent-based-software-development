@@ -68,11 +68,7 @@ func Open(p *project.Project, role Role) error {
 	} else if args, err = start(p, role, home, cwd, binary); err != nil {
 		return err
 	}
-	stdin, err := os.Stdin.Stat()
-	if err != nil {
-		return err
-	}
-	if runtime.GOOS == "darwin" && (stdin.Mode()&os.ModeCharDevice == 0 || os.Getenv("TERM") == "" || os.Getenv("TERM") == "dumb") {
+	if runtime.GOOS == "darwin" && (!onTerminal() || os.Getenv("TERM") == "" || os.Getenv("TERM") == "dumb") {
 		// Terminal starts its own shell, not a child of this one.
 		command := []string{"-e", newWindow, cwd, "/usr/bin/env", "-u", "TMUX", "PATH=" + os.Getenv("PATH")}
 		cmd := exec.Command("/usr/bin/osascript", append(command, args...)...)
@@ -82,6 +78,13 @@ func Open(p *project.Project, role Role) error {
 	cmd := tmux(args)
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
 	return cmd.Run()
+}
+
+// An agent's shell often has /dev/null here, which is a character device too.
+func onTerminal() bool {
+	cmd := exec.Command("/bin/test", "-t", "0")
+	cmd.Stdin = os.Stdin
+	return cmd.Run() == nil
 }
 
 func start(p *project.Project, role Role, home, cwd, binary string) ([]string, error) {
