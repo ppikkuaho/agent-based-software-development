@@ -46,94 +46,100 @@ func active(tx *sql.Tx) (int, error) {
 // Take is called while Execution holds the ticket lock. An outstanding
 // assignment is itself the charge, including during waits and after crashes.
 func (s *Store) Take(ticket, revision string) (Assignment, error) {
-	var a Assignment
 	normal, err := s.normalOrder(ticket, revision)
 	if err != nil {
-		return a, err
+		return Assignment{}, err
 	}
+	var a Assignment
 	err = s.change(func(tx *sql.Tx) error {
-		var slots int
-		var err error
-		if normal != nil {
-			slots, err = productionRoom(tx)
-			if err != nil {
-				return err
-			}
-			if err = normal.bind(tx); err != nil {
-				return err
-			}
-			a.Order = normal.Order
-		} else {
-			slots, err = activeTicket(tx, ticket)
-			if err != nil {
-				return err
-			}
-			var stage, details string
-			var taken bool
-			err = tx.QueryRow(`SELECT stage,details, EXISTS(SELECT 1 FROM attempts WHERE ticket=?) FROM tickets WHERE ticket=?`, ticket, ticket).Scan(&stage, &details, &taken)
-			if errors.Is(err, sql.ErrNoRows) {
-				return errors.New("no prepared order")
-			}
-			if err != nil {
-				return err
-			}
-			if taken {
-				return ErrOwned
-			}
-			if err = json.Unmarshal([]byte(details), &a.Order); err != nil {
-				return err
-			}
-			if revision != a.Order.Revision {
-				return ErrStale
-			}
-			if err = current(tx, stage, revision); err != nil {
-				return err
-			}
-		}
-		for _, dep := range a.Order.Requires {
-			var ready bool
-			if err = tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM tickets WHERE ticket=? AND completed IS NOT NULL)`, dep).Scan(&ready); err != nil {
-				return err
-			}
-			if !ready {
-				return fmt.Errorf("%w: %s", ErrDependency, dep)
-			}
-		}
-		for _, ref := range a.Order.RequiresStages {
-			if normal != nil {
-				if _, err = acceptedPrerequisite(tx, ref); err != nil {
-					return err
-				}
-				continue
-			}
-			if err = current(tx, ref.Stage, ref.Revision); err != nil {
-				return err
-			}
-			accepted, e := acceptance(tx, ref)
-			if e != nil {
-				return e
-			}
-			if accepted == nil {
-				return fmt.Errorf("%w: stage %s at %s not accepted", ErrDependency, ref.Stage, ref.Revision)
-			}
-		}
-		var charged int
-		if err = tx.QueryRow(`SELECT COUNT(*) FROM attempts WHERE submission IS NULL`).Scan(&charged); err != nil {
-			return err
-		}
-		if charged >= slots {
-			return ErrCapacity
-		}
-		a.Attempt = Attempt{ticket, 1}
-		a.Started = now()
-		a.launch = &launchClaim{a.Attempt, a.Started}
-		_, err = tx.Exec(`INSERT INTO attempts(ticket,attempt,started) VALUES(?,?,?)`, ticket, a.Number, a.Started)
+		a, err = take(tx, normal, ticket, revision)
 		return err
 	})
 	if err != nil {
 		return Assignment{}, err
 	}
 	return a, nil
+}
+
+func take(tx *sql.Tx, normal *normalOrder, ticket, revision string) (Assignment, error) {
+	var a Assignment
+	var slots int
+	var err error
+	if normal != nil {
+		slots, err = productionRoom(tx)
+		if err != nil {
+			return a, err
+		}
+		if err = normal.bind(tx); err != nil {
+			return a, err
+		}
+		a.Order = normal.Order
+	} else {
+		slots, err = activeTicket(tx, ticket)
+		if err != nil {
+			return a, err
+		}
+		var stage, details string
+		var taken bool
+		err = tx.QueryRow(`SELECT stage,details, EXISTS(SELECT 1 FROM attempts WHERE ticket=?) FROM tickets WHERE ticket=?`, ticket, ticket).Scan(&stage, &details, &taken)
+		if errors.Is(err, sql.ErrNoRows) {
+			return a, errors.New("no prepared order")
+		}
+		if err != nil {
+			return a, err
+		}
+		if taken {
+			return a, ErrOwned
+		}
+		if err = json.Unmarshal([]byte(details), &a.Order); err != nil {
+			return a, err
+		}
+		if revision != a.Order.Revision {
+			return a, ErrStale
+		}
+		if err = current(tx, stage, revision); err != nil {
+			return a, err
+		}
+	}
+	for _, dep := range a.Order.Requires {
+		var ready bool
+		if err = tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM tickets WHERE ticket=? AND completed IS NOT NULL)`, dep).Scan(&ready); err != nil {
+			return a, err
+		}
+		if !ready {
+			return a, fmt.Errorf("%w: %s", ErrDependency, dep)
+		}
+	}
+	for _, ref := range a.Order.RequiresStages {
+		if normal != nil {
+			if _, err = acceptedPrerequisite(tx, ref); err != nil {
+				return a, err
+			}
+			continue
+		}
+		if err = current(tx, ref.Stage, ref.Revision); err != nil {
+			return a, err
+		}
+		accepted, e := acceptance(tx, ref)
+		if e != nil {
+			return a, e
+		}
+		if accepted == nil {
+			return a, fmt.Errorf("%w: stage %s at %s not accepted", ErrDependency, ref.Stage, ref.Revision)
+		}
+	}
+	var charged int
+	if err = tx.QueryRow(`SELECT COUNT(*) FROM attempts WHERE submission IS NULL`).Scan(&charged); err != nil {
+		return a, err
+	}
+	if charged >= slots {
+		return a, ErrCapacity
+	}
+	a.Attempt = Attempt{ticket, 1}
+	a.Started = now()
+	a.launch = &launchClaim{a.Attempt, a.Started}
+	_, err = tx.Exec(`INSERT INTO attempts(ticket,attempt,started) VALUES(?,?,?)`, ticket, a.Number, a.Started)
+	return a, err
 }
 
 // MayRun rechecks an existing assignment immediately before launch or wake.

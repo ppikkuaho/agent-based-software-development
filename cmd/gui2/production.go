@@ -76,7 +76,11 @@ func production(args []string) error {
 			return err
 		}
 		defer s.Close()
-		return s.SetAllowance(actor, *inv.Entry, req.Decision, *req.Slots)
+		err = s.SetAllowance(actor, *inv.Entry, req.Decision, *req.Slots)
+		if err == nil {
+			execution.Continue(p)
+		}
+		return err
 	case "begin":
 		r, _, err := clients(p)
 		if err != nil {
@@ -113,6 +117,9 @@ func production(args []string) error {
 		defer s.Close()
 		entry, err := s.Begin(actor, req.Production)
 		if err != nil {
+			return err
+		}
+		if err = r.Record(p); err != nil {
 			return err
 		}
 		data, err := json.Marshal(execution.InitialJobs{Entry: entry, InitialEffort: req.InitialEffort})

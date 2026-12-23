@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 
+	"gui2/internal/execution"
 	"gui2/internal/project"
 	"gui2/internal/sessions"
 	"gui2/internal/work"
@@ -61,5 +62,6 @@ func assess(args []string) error {
 	if err != nil {
 		return err
 	}
+	execution.Continue(p)
 	return json.NewEncoder(os.Stdout).Encode(receipt)
 }

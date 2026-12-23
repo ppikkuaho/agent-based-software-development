@@ -72,40 +72,6 @@ func Inspect(p project.Project) (Inspection, error) {
 	return out, nil
 }
 
-// Startup checks durable assignments before a fresh start. An absent
-// owner does not authorize another worker. Pass only quiet, already submitted
-// attempts to Integration. A concurrent observer still needs Work's single
-// landing reservation; this snapshot cannot grant one.
-type Restart struct {
-	Submissions []work.Attempt
-	Investigate []work.Attempt
-}
-
-func (r Runner) Startup() (Restart, error) {
-	var plan Restart
-	state, err := Inspect(r.Project)
-	if err != nil {
-		return plan, err
-	}
-	if !state.Authorized && state.ProductionSlots == nil {
-		return plan, work.ErrAuthority
-	}
-	if state.Paused {
-		return plan, work.ErrPaused
-	}
-	for _, item := range state.Attempts {
-		if item.OwnerLive || item.Observation != nil {
-			continue
-		}
-		if item.Receipt == nil || item.quietAt(item.Receipt.Revision) != nil {
-			plan.Investigate = append(plan.Investigate, item.Attempt)
-			continue
-		}
-		plan.Submissions = append(plan.Submissions, item.Attempt)
-	}
-	return plan, nil
-}
-
 func ownerLive(path string) (bool, error) {
 	f, err := os.Open(path)
 	if err != nil {
@@ -168,25 +134,4 @@ func workingPIDs(root string) ([]int, error) {
 		}
 	}
 	return ids, nil
-}
-
-// The runner already holds the ticket lock here. Do not consume a correction
-// or presume a lost owner has stopped just because the lock was free.
-func canRecall(dir string, t work.Target, revision string) error {
-	r := Recovery{Outstanding: work.Outstanding{Attempt: t.Attempt, Target: &t}, Worktree: development.TicketRoot(dir, t.Ticket)}
-	r.inspect()
-	return r.quietAt(revision)
-}
-
-func (r Recovery) quietAt(revision string) error {
-	if len(r.Problems) > 0 {
-		return fmt.Errorf("investigate original assignment: %s", strings.Join(r.Problems, "; "))
-	}
-	if r.Activity.Busy || r.Activity.UnfinishedTools != 0 || len(r.WorkingPIDs) > 0 || (r.Activity.Status != "done" && r.Activity.Status != "idle") {
-		return fmt.Errorf("investigate original session %s before recall: %+v, ticket processes %v", r.Target.Session.ID, r.Activity, r.WorkingPIDs)
-	}
-	if r.Head != revision {
-		return errors.New("retained checkout differs from submission; investigate before continuing")
-	}
-	return nil
 }

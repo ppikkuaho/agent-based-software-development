@@ -157,6 +157,6 @@ func (r Runner) Recheck(s *work.Store, decision, effort string, fetchPublished f
 			return roleInput{}, err
 		}
 		data, err := json.Marshal(input)
-		return roleInput{text: string(data), directory: root, delivery: true}, err
+		return roleInput{text: string(data), directory: root}, err
 	}, func(s *work.Store, evidence string) (work.Reservation, error) { return s.TakeRecheck(target, evidence) })
 }

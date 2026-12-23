@@ -6,9 +6,7 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"os/exec"
 	"path/filepath"
-	"syscall"
 
 	"gui2/internal/project"
 	"gui2/internal/sessions"
@@ -56,18 +54,11 @@ func Notify(p project.Project, s *work.Store, to project.Session) {
 }
 
 func startReceiver(p project.Project, to project.Session) error {
-	bin, err := os.Executable()
-	if err != nil {
-		return err
+	cmd, err := detach(p, "session-turn", p.Workspace, to.ID)
+	if err == nil {
+		go func() { _ = cmd.Wait() }() // The looking process lives long enough to leave a zombie.
 	}
-	cmd := exec.Command(filepath.Join(filepath.Dir(bin), "gui2"), "session-turn", p.Workspace, to.ID)
-	cmd.Dir = p.Workspace
-	cmd.Env = []string{"HOME=" + os.Getenv("HOME"), "PATH=" + os.Getenv("PATH"), "TZ=Europe/Helsinki"}
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
-	if err = cmd.Start(); err != nil {
-		return err
-	}
-	return cmd.Process.Release()
+	return err
 }
 
 // lookAgain follows every release of a session's lock. A sender that found
@@ -137,6 +128,7 @@ func receive(p project.Project, s *work.Store, ref project.Session) error {
 	}
 	lock.Close()
 	lookAgain(p, s, ref)
+	Continue(p) // An agent has stopped.
 	return nil
 }
 
@@ -212,7 +204,8 @@ func (r Runner) park(s *work.Store, run *Run, h sessions.Headless, log io.Writer
 	}
 }
 
-// Resume lifts the pause and tells the conversations that have held input.
+// Resume lifts the pause, tells the conversations that have held input and
+// continues production.
 func Resume(p project.Project, s *work.Store, manager project.Session) error {
 	if err := s.Pause(manager, false); err != nil {
 		return err
@@ -221,5 +214,6 @@ func Resume(p project.Project, s *work.Store, manager project.Session) error {
 	for _, m := range held {
 		Notify(p, s, m.Recipient())
 	}
+	Continue(p)
 	return err
 }

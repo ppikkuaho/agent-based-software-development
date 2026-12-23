@@ -125,8 +125,8 @@ class Manager:
 
 
 def saved(agent: Agent, text: str) -> bool:
-    """Whether this conversation already has an agent message. Its reference makes the text unique."""
-    return text.startswith("[Agent message from ") and any(
+    """Whether this conversation already has this message. Its reference makes the text unique."""
+    return text.startswith(("[Agent message from ", "[Message from GUI 2, ")) and any(
         compaction.text(item.get("content")).endswith(text) for item in agent.items)
 
 

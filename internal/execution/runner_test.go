@@ -54,14 +54,14 @@ func TestWorkerNonStart(t *testing.T) {
 	for _, name := range []string{"gui2-freehand", "dev", "sdk", "modules"} {
 		must(os.WriteFile(filepath.Join(bin, name), []byte("#!/bin/sh\nexit 0\n"), 0600))
 	}
-	r := execution.Runner{Project: p, Home: home, Bin: bin, SDK: filepath.Join(bin, "sdk"), Modules: filepath.Join(bin, "modules")}
+	r := execution.Runner{Project: p, Bin: bin, Settings: execution.Settings{Home: home, SDK: filepath.Join(bin, "sdk"), Modules: filepath.Join(bin, "modules")}}
 	at := func(base string) func() (string, error) { return func() (string, error) { return base, nil } }
-	if _, err = r.Start("T", "v", at(strings.Repeat("a", len(tip))), "medium"); err == nil {
+	if _, err = r.Start("T", "v", at(strings.Repeat("a", len(tip)))); err == nil {
 		t.Fatal("missing base")
 	}
 	var failed *sessions.StartFailure
 	for _, ticket := range []string{"U", "U", "T"} {
-		if _, err = r.Start(ticket, "v", at(tip), "medium"); !errors.As(err, &failed) {
+		if _, err = r.Start(ticket, "v", at(tip)); !errors.As(err, &failed) {
 			t.Fatalf("%s could not retry after definite non-start: %v", ticket, err)
 		}
 	}
@@ -81,7 +81,7 @@ func TestWorkerNonStart(t *testing.T) {
 		git("-c", "user.name=fixture", "-c", "user.email=fixture@example.invalid", "commit", "-q", "--allow-empty", "-m", "prerequisite")
 		tip = git("rev-parse", "HEAD")
 		return tip, nil
-	}, "medium")
+	})
 	if err == nil || !strings.Contains(err.Error(), "no session event") || run.Workspace.Base != tip {
 		t.Fatal(run.Workspace, err)
 	}

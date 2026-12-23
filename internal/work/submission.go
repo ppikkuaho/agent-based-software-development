@@ -68,6 +68,19 @@ func (s *Store) Target(a Attempt, session project.Session) (Target, error) {
 	return t, nil
 }
 
+// Assigned is the ticket this session works on, at its latest attempt.
+func (s *Store) Assigned(session project.Session) (Target, error) {
+	var a Attempt
+	err := s.db.QueryRow(`SELECT ticket,attempt FROM targets WHERE home=? AND session=? ORDER BY attempt DESC LIMIT 1`, session.Home, session.ID).Scan(&a.Ticket, &a.Number)
+	if errors.Is(err, sql.ErrNoRows) {
+		return Target{}, ErrAttempt
+	}
+	if err != nil {
+		return Target{}, err
+	}
+	return target(s.db, a)
+}
+
 type Report struct{ Changes, Verification, Tests, Refactoring, Limits, OpenIssues string }
 type Submission struct {
 	Attempt

@@ -47,8 +47,28 @@ func checkAssessment(t *testing.T, earlyReview bool) {
 	d := work.TicketDetail{Ticket: "E", Plans: []string{other.Revision}, Goal: "preserve user edits", Boundaries: "editor only", Sources: "reader", Verification: "check conflict", RequiresStages: []work.StageRef{ref}}
 	dependent, err := s.Detail(planner, d)
 	must(err)
+	// Trying the claims must keep nothing: the same orders stay ready, in the
+	// order the planner gave them, and only as many as fit together.
+	ready := func(skip string, want ...string) {
+		t.Helper()
+		for range 2 {
+			orders, err := s.Ready(map[string]bool{skip: true})
+			must(err)
+			var got []string
+			for _, o := range orders {
+				got = append(got, o.Ticket)
+			}
+			if !slices.Equal(got, want) {
+				t.Fatal("ready", got, "want", want)
+			}
+		}
+	}
 	deliver := func(id string, r work.DetailReceipt) {
 		t.Helper()
+		if !earlyReview { // There an older repair order comes first.
+			ready("", id)
+			ready(id)
+		}
 		a, err := s.Take(id, r.Revision)
 		must(err)
 		worker := work.Target{Attempt: a.Attempt, Root: t.TempDir(), Base: "main", Session: project.Session{Home: p.Manager.Home, ID: "worker-" + id}}
@@ -62,50 +82,34 @@ func checkAssessment(t *testing.T, earlyReview bool) {
 		must(err)
 		if id == "T" {
 			must(s.Observe(a.Attempt, work.Observation{Base: "base", QueueID: "rejected", Failure: "checks", Evidence: "failure"}))
-			if err = s.Complete(actor, a.Attempt, "failed"); !errors.Is(err, work.ErrAttempt) {
-				t.Fatal("expected rejection of failed publication", err)
+			if _, err = s.Take("E", dependent.Revision); !errors.Is(err, work.ErrDependency) {
+				t.Fatal("a refused landing released its dependent", err)
 			}
-			wrong := project.Session{Home: t.TempDir(), ID: actor.ID}
-			if _, _, err = s.CorrectionInput(wrong, a.Attempt); !errors.Is(err, work.ErrAuthority) {
-				t.Fatal(err)
+			for _, wrong := range []project.Session{planner, {Home: t.TempDir(), ID: actor.ID}} {
+				if _, err = s.Correct(wrong, a.Attempt, "wrong actor"); !errors.Is(err, work.ErrAuthority) {
+					t.Fatal(err)
+				}
 			}
-			if _, _, err = s.Correct(planner, a.Attempt, "wrong actor"); !errors.Is(err, work.ErrAuthority) {
-				t.Fatal(err)
-			}
-			_, target, err := s.CorrectionInput(actor, a.Attempt)
-			must(err)
 			must(s.RecordCause(actor, a.Attempt, "missing final line"))
 			must(s.Pause(p.Manager, true))
-			if _, _, err = s.Correct(actor, a.Attempt, "missing final line"); !errors.Is(err, work.ErrPaused) {
+			if _, err = s.Correct(actor, a.Attempt, "missing final line"); !errors.Is(err, work.ErrPaused) {
 				t.Fatal(err)
 			}
 			must(s.Pause(p.Manager, false))
-			fix, retained, err := s.Correct(actor, a.Attempt, "missing final line")
+			next, err := s.Correct(actor, a.Attempt, "missing final line")
 			must(err)
-			if fix.Number != 2 || retained.Session != target.Session || retained.Root != target.Root {
-				t.Fatal(fix, retained)
+			if next.Number != 2 || next.Session != worker.Session || next.Root != worker.Root {
+				t.Fatal(next)
 			}
-			a = fix
+			a.Attempt = next.Attempt
 			_, err = s.Record(work.Submission{Attempt: a.Attempt, Revision: "fixed", Run: "new run"}, "notes")
 			must(err)
 			_, _, err = s.BeginLanding(a.Attempt)
 			must(err)
 		}
 		must(s.Observe(a.Attempt, work.Observation{Base: "base", QueueID: "queue-" + id, Combined: "published-" + id, Evidence: "check"}))
-		if err = s.Complete(planner, a.Attempt, "read note"); !errors.Is(err, work.ErrAuthority) {
-			t.Fatal(err)
-		}
-		if id == "T" {
-			must(s.Pause(p.Manager, true))
-			if err = s.Complete(actor, a.Attempt, "read note"); !errors.Is(err, work.ErrPaused) {
-				t.Fatal(err)
-			}
-			must(s.Pause(p.Manager, false))
-		}
-		must(s.Complete(actor, a.Attempt, "read note"))
-		must(s.Complete(p.Manager, a.Attempt, "read note"))
-		if err = s.Complete(p.Manager, a.Attempt, "different"); !errors.Is(err, work.ErrChanged) {
-			t.Fatal(err)
+		if err = s.Complete(p.Manager, a.Attempt, "by hand"); !errors.Is(err, work.ErrAuthority) {
+			t.Fatal("a judgment replaced the landing", err)
 		}
 	}
 	deliverReader := func(id string) {
@@ -118,7 +122,7 @@ func checkAssessment(t *testing.T, earlyReview bool) {
 	covered := work.Coverage{Version: "tip", Publications: map[string]string{"T": "published-T"}}
 	before, err := work.Stage(p, ref.Stage, ref.Revision)
 	must(err)
-	if len(before.Tickets) != 1 || before.Tickets[0].CompletedBy != actor.ID || before.Tickets[0].CompletedAt == "" || len(before.Tickets[0].Attempts) != 2 || before.Tickets[0].Attempts[0].Investigator != actor.ID {
+	if len(before.Tickets) != 1 || before.Tickets[0].CompletedBy != "" || before.Tickets[0].CompletionEvidence != "on main at published-T" || before.Tickets[0].CompletedAt == "" || len(before.Tickets[0].Attempts) != 2 || before.Tickets[0].Attempts[0].Investigator != actor.ID {
 		t.Fatal("wrong coordinator evidence", before)
 	}
 	if !slices.Equal(before.Unassigned, []string{"I"}) || before.Acceptance != nil || len(before.RequiredReviews) != 0 {
@@ -251,10 +255,7 @@ func checkAssessment(t *testing.T, earlyReview bool) {
 	must(s.Prepare(p.Manager, work.Order{Ticket: "P", Stage: "trial", Revision: "v", Title: "Trial", Goal: "sample", Size: "small", Boundaries: "fixture", Sources: "notes", Acceptance: "visible", Verification: "read"}))
 	prepared, err := s.Take("P", "v")
 	must(err)
-	if _, _, err = s.CorrectionInput(actor, prepared.Attempt); !errors.Is(err, work.ErrAuthority) {
-		t.Fatal(err)
-	}
-	if _, _, err = s.Correct(actor, prepared.Attempt, "no access"); !errors.Is(err, work.ErrAuthority) {
+	if _, err = s.Correct(actor, prepared.Attempt, "no access"); !errors.Is(err, work.ErrAuthority) {
 		t.Fatal(err)
 	}
 	if err = s.Complete(actor, prepared.Attempt, "no access"); !errors.Is(err, work.ErrAuthority) {

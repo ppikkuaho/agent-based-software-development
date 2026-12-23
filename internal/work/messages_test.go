@@ -93,6 +93,27 @@ func TestOnlyTheReplyEndsAWait(t *testing.T) {
 	}
 	accept(worker.Session, reply.ID)
 	must(s.MayRun(a.Attempt))
+	// GUI 2 repeats its look after every change. The same fact must reach a
+	// conversation once, and its notice must not pass for help from an agent.
+	for i := range 2 {
+		if told, err := s.Tell(worker.Session, "stopped T/1", "you stopped"); err != nil || told != (i == 0) {
+			t.Fatal("notice", i, told, err)
+		}
+	}
+	held, err := s.Pending(worker.Session)
+	must(err)
+	accept(worker.Session, held[0].ID)
+	if heard, err := s.Heard(worker.Session); err != nil || heard != reply.ID {
+		t.Fatal("a notice counted as help", heard, err)
+	}
+	if _, err = s.Send(worker.Session, "", held[0].ID, "thanks"); err == nil {
+		t.Fatal("replied to nobody")
+	}
+	must(s.Pause(manager, true))
+	if _, err = s.Tell(worker.Session, "another", "text"); !errors.Is(err, work.ErrPaused) {
+		t.Fatal("told during a pause", err)
+	}
+	must(s.Pause(manager, false))
 	if open, err := s.Wait(worker, question.ID); err != nil || open {
 		t.Fatal("waiting for an answer it has", open, err)
 	}

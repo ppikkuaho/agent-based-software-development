@@ -98,7 +98,7 @@ func architecture(args []string) error {
 		if err != nil {
 			return err
 		}
-		r := execution.Runner{Project: p, Home: actor.Home, Bin: filepath.Dir(bin)}
+		r := execution.Runner{Project: p, Bin: filepath.Dir(bin), Settings: execution.Settings{Home: actor.Home}}
 		_, err = r.FollowProposal(s, actor, call, req.Request, req.Assignment, req.Effort)
 		return errors.Join(err, showProposals(p, req.Key))
 	}
@@ -163,7 +163,7 @@ func delegate(p project.Project, mode []string) error {
 			return err
 		}
 	}
-	r := execution.Runner{Project: p, Home: actor.Home, Bin: filepath.Dir(bin)}
+	r := execution.Runner{Project: p, Bin: filepath.Dir(bin), Settings: execution.Settings{Home: actor.Home}}
 	err = r.Delegate(actor, pair, req.Effort)
 	return errors.Join(err, showProposals(p, req.Key))
 }

@@ -24,43 +24,28 @@ func (q Queue) Base() (string, error) {
 // client normally follows via an installed queue-host release; this private
 // queue uses its own results file at the client's cadence, without a deadline.
 func (q Queue) Deliver(s *work.Store, a work.Attempt) (work.Observation, error) {
-	if _, err := q.Enqueue(s, a); err != nil {
-		return work.Observation{}, err
-	}
 	for {
-		o, err := q.observe(s, a)
+		if err := q.Land(s, a); err != nil {
+			return work.Observation{}, err
+		}
+		l, err := s.Landing(a)
 		if err != nil {
 			return work.Observation{}, err
 		}
-		if o != nil {
-			return *o, nil
+		if l.Observation != nil {
+			return *l.Observation, nil
 		}
 		time.Sleep(2 * time.Second) // landing/submit.py:137
 	}
 }
 
-// Pickup performs one pass, never waiting on a train or resubmitting an
-// uncertain push. It is also safe to race the original delivery observer.
-type Pickup struct {
-	work.Attempt
-	QueueID  string            `json:",omitempty"`
-	Observed *work.Observation `json:",omitempty"`
-	Problem  string            `json:",omitempty"`
-}
-
-func (q Queue) Pickup(s *work.Store, attempts []work.Attempt) []Pickup {
-	var results []Pickup
-	for _, a := range attempts {
-		item := Pickup{Attempt: a}
-		id, err := q.Enqueue(s, a)
-		item.QueueID = id
-		if err == nil {
-			item.Observed, err = q.observe(s, a)
-		}
-		if err != nil {
-			item.Problem = err.Error()
-		}
-		results = append(results, item)
+// Land takes the next step for a submission without waiting: it offers it to
+// the queue once, or records what became of it. An error means that this is
+// not known. It never offers a submission again.
+func (q Queue) Land(s *work.Store, a work.Attempt) error {
+	if _, err := q.Enqueue(s, a); err != nil {
+		return err
 	}
-	return results
+	_, err := q.observe(s, a)
+	return err
 }

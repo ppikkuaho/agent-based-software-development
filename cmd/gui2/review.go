@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 
+	"gui2/internal/execution"
 	"gui2/internal/project"
 	"gui2/internal/sessions"
 	"gui2/internal/work"
@@ -23,7 +24,7 @@ const reviewUsage = `gui2 review ACTION WORKSPACE [REVISION]
           Disposition (investigate, defer, dismiss, refer, correct, close), Reason,
           ClosingCondition (required for correct only)
   fix     attached coordinator: Decision (correction revision), new Ticket, Title, Goal,
-          Boundaries, Sources, Verification and optional Size. Uses the original finding and closing condition.
+          Boundaries, Sources, Verification and optional Size and Effort. Uses the original finding and closing condition.
   checkout  original reviewer: Decision. Return the order and separate published fix checkout.
   recheck   original reviewer: Decision, IntegratedVersion, Result (met or unresolved),
             ConditionEvidence, AffectedBehavior. Check the returned checkout, not the original.
@@ -121,7 +122,11 @@ func review(args []string) error {
 		case "decide":
 			return reviewAction(enc, actor, s.DecideFinding)
 		case "fix":
-			return reviewAction(enc, actor, s.IssueFix)
+			err = reviewAction(enc, actor, s.IssueFix)
+			if err == nil {
+				execution.Continue(p)
+			}
+			return err
 		default:
 			return reviewAction(enc, actor, s.RecordReview)
 		}

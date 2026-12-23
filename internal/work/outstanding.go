@@ -174,43 +174,50 @@ func Inspect(p project.Project) (Inventory, error) {
 		return inv, err
 	}
 	inv.Authorized = inv.Slots != nil
-	// Inspection may precede the first writable open after an upgrade. Do
-	// not migrate an old database just to find its outstanding submission.
+	inv.Attempts, err = unfinished(tx, tables, "")
+	return inv, err
+}
+
+// unfinished reads the latest attempt of each ticket that is not complete.
+// Inspection may precede the first writable open after an upgrade. Do not
+// migrate an old database just to find its outstanding submission.
+func unfinished(tx *sql.Tx, tables map[string]bool, only string) ([]Outstanding, error) {
 	rows, err := tx.Query(`SELECT a.ticket,a.attempt,a.started,t.root,t.base,t.home,t.session
 	FROM attempts a JOIN tickets USING(ticket) LEFT JOIN targets t USING(ticket,attempt)
-	WHERE completed IS NULL AND a.attempt=(SELECT MAX(attempt) FROM attempts WHERE ticket=a.ticket) ORDER BY a.ticket`)
+	WHERE completed IS NULL AND a.attempt=(SELECT MAX(attempt) FROM attempts WHERE ticket=a.ticket) ` + only + ` ORDER BY a.ticket`)
 	if err != nil {
-		return inv, err
+		return nil, err
 	}
 	defer rows.Close()
+	var result []Outstanding
 	for rows.Next() {
 		var item Outstanding
 		var root, base, home, id sql.NullString
 		if err = rows.Scan(&item.Ticket, &item.Number, &item.Started, &root, &base, &home, &id); err != nil {
-			return inv, err
+			return nil, err
 		}
 		if root.Valid {
 			item.Target = &Target{Attempt: item.Attempt, Root: root.String, Base: base.String, Session: project.Session{Home: home.String, ID: id.String}}
 		}
 		item.Receipt, err = receipt(tx, item.Attempt)
 		if err != nil {
-			return inv, err
+			return nil, err
 		}
 		if item.Receipt != nil && tables["landings"] {
 			l, e := landing(tx, item.Attempt)
 			if e != nil && !errors.Is(e, sql.ErrNoRows) {
-				return inv, e
+				return nil, e
 			}
 			item.Stream, item.Observation = l.Stream, l.Observation
 		}
 		if tables["waits"] {
 			if item.WaitingFor, err = waiting(tx, item.Attempt); err != nil {
-				return inv, err
+				return nil, err
 			}
 		}
-		inv.Attempts = append(inv.Attempts, item)
+		result = append(result, item)
 	}
-	return inv, rows.Err()
+	return result, rows.Err()
 }
 
 func existingTables(tx *sql.Tx) (map[string]bool, error) {

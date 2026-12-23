@@ -19,7 +19,6 @@ const pickupUsage = `gui2 pickup ACTION WORKSPACE [--detach] (manager or coordin
   revise    Decision (manager return reference), Effort; claims for the original designer
   plan      Release (planning review Ref), Effort; uses the project's original planner
   detail    Key, Plan, Amount, Reason, Effort; request further detail from that planner
-  deliver   Ticket, Effort; current planned order or direct correction, through checked integration
   review    Job (functional-qa or code-review ID from review show), Effort
   recheck   Decision (completed linked fix), Effort; returns to the original reviewer
 Use gui2 prepared inspect for the current references. Each action picks up existing work,
@@ -116,17 +115,6 @@ func pickup(args []string) error {
 		case "recheck":
 			result, err = r.Recheck(s, req.Decision, req.Effort, q.FetchPublished)
 		}
-	case "deliver":
-		var req struct{ Ticket, Effort string }
-		if err = dispatchInput(mode, &req); err != nil {
-			return err
-		}
-		revision, err := s.ProductionOrder(req.Ticket)
-		if err != nil {
-			return err
-		}
-		run, err := startDelivery(r, q, s, req.Ticket, revision, req.Effort)
-		return finishDelivery(q, s, run, err)
 	default:
 		return errors.New(pickupUsage)
 	}

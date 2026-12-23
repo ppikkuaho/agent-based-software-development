@@ -22,21 +22,21 @@ From the bound manager during a locked turn:
   release    Stage, Revision, Review, Previous (retained design and review references)
   prepare    Ticket, Stage, Revision, Title, Goal, Size, Boundaries, Sources, Acceptance, Verification, Requires, RequiresStages (Stage and Revision pairs)
              For a new fix on an accepted stage: PostAcceptance (Finding, Reviewer, ClosingCondition)
-  pause | resume
-  correct    Ticket, Number, Cause, Effort (returns the failure to its original implementer)
+  pause      nothing new starts, lands or is told; running agents finish their turn
+  resume     continue production, after a pause or when everything has stopped
+  correct    Ticket, Number, Cause (returns the failure to its original implementer)
   accept     Stage, Revision, IntegratedVersion, Criteria, Evidence, Assessor (assisted judgment)
   complete   Ticket, Number, Evidence (verification of the landed ticket, not stage acceptance)
-  For correct, append --detach after WORKSPACE to keep the manager
-  available for messages. Dispatch confirms command handoff only, not a
-  worker start. Read result.json and stderr.log there; inspect before any retry.
 For private local operation:
   stage      Stage, Revision (show reviewed ticket criteria and attempts and any recorded acceptance)
   inspect    show outstanding attempts and recovery evidence; do not start or repair work
   policy     print the required landing.toml; do not install or activate anything
-  deliver    Ticket, Revision, Effort (check outstanding work, then one prepared order and checked integration)
-  reconcile  Ticket, Number (recover an existing submission without starting another worker)
+  deliver    Ticket, Revision (one prepared order, from its start to its checked landing)
+  reconcile  Ticket, Number (land a prepared submission without starting another worker)
+Ordinary production starts, lands and returns tickets by itself.
 Delivery uses the private gui2-freehand, dev and gui2-gate beside this executable.
-Set FREEHAND_HOME, GUI2_GO_SDK, GUI2_GO_MODULES, GUI2_AUTHORITY and GUI2_QUEUE_STATE to absolute paths.`
+Set FREEHAND_HOME, GUI2_GO_SDK, GUI2_GO_MODULES, GUI2_AUTHORITY and GUI2_QUEUE_STATE to absolute paths.
+production begin records them once in settings.json, beside the project's operations.`
 
 func input(v any) error {
 	d := json.NewDecoder(os.Stdin)
@@ -50,11 +50,10 @@ func input(v any) error {
 	return nil
 }
 
-const coordinateUsage = `gui2 coordinate ACTION WORKSPACE (JSON on stdin from the attached coordinator)
-  correct    Ticket, Number, Cause, Effort (observed failure on normal work only)
-  complete   Ticket, Number, Evidence (verification of the landed ticket, not stage acceptance)
-Append --detach to correct to return after handoff. Inspect the dispatch directory
-and original operation before retrying. Same private delivery paths as gui2 prepared.`
+const coordinateUsage = `gui2 coordinate correct WORKSPACE (attached coordinator)
+Return an observed landing failure to its original implementer, as the next
+attempt of the same ticket. JSON on stdin: Ticket, Number, Cause. GUI 2 tells the
+implementer, also when every slot is taken. A landed ticket is complete by itself.`
 
 func delivery(scope string, args []string) error {
 	usage := preparedUsage
@@ -66,13 +65,7 @@ func delivery(scope string, args []string) error {
 		return nil
 	}
 	action := args[0]
-	if scope == "coordinate" && action != "correct" && action != "complete" {
-		return errors.New(usage)
-	}
-	var mode string
-	if len(args) == 3 && action == "correct" && (args[2] == "--detach" || args[2] == "--dispatch-child") {
-		mode = args[2]
-	} else if len(args) != 2 {
+	if len(args) != 2 || (scope == "coordinate" && action != "correct") {
 		return errors.New(usage)
 	}
 	p, err := project.Open(args[1])
@@ -131,9 +124,6 @@ func delivery(scope string, args []string) error {
 			return err
 		}
 	}
-	if mode == "--detach" {
-		return dispatch(p, scope, action)
-	}
 	switch action {
 	case "authorize":
 		var req struct {
@@ -172,12 +162,26 @@ func delivery(scope string, args []string) error {
 			return err
 		}
 		return s.Complete(actor, req.Attempt, req.Evidence)
+	case "correct":
+		var req struct {
+			work.Attempt
+			Cause string
+		}
+		if err = input(&req); err != nil {
+			return err
+		}
+		next, err := s.Correct(actor, req.Attempt, req.Cause)
+		if err != nil {
+			return err
+		}
+		_, err = execution.Return(p, s, next.Attempt, next.Session)
+		execution.Continue(p)
+		return errors.Join(err, json.NewEncoder(os.Stdout).Encode(next.Attempt))
 	}
 	runner, q, err := clients(p)
 	if err != nil {
 		return err
 	}
-	var run execution.Run
 	out := json.NewEncoder(os.Stdout)
 	switch action {
 	case "accept":
@@ -195,20 +199,12 @@ func delivery(scope string, args []string) error {
 		}
 		return s.AcceptPrepared(actor, a, covered)
 	case "deliver":
-		var req struct{ Ticket, Revision, Effort string }
+		var req struct{ Ticket, Revision string }
 		if err = input(&req); err != nil {
 			return err
 		}
-		run, err = startDelivery(runner, q, s, req.Ticket, req.Revision, req.Effort)
-	case "correct":
-		var req struct {
-			work.Attempt
-			Cause, Effort string
-		}
-		if err = dispatchInput(mode, &req); err != nil {
-			return err
-		}
-		run, err = runner.Correct(actor, req.Attempt, req.Cause, req.Effort)
+		run, err := runner.Start(req.Ticket, req.Revision, q.Base)
+		return finishDelivery(q, s, run, err)
 	case "reconcile":
 		var a work.Attempt
 		if err = input(&a); err != nil {
@@ -220,24 +216,7 @@ func delivery(scope string, args []string) error {
 		}
 		return out.Encode(o)
 	}
-	return finishDelivery(q, s, run, err)
-}
-
-func startDelivery(runner execution.Runner, q integration.Queue, s *work.Store, ticket, revision, effort string) (execution.Run, error) {
-	plan, e := runner.Startup()
-	if e != nil {
-		return execution.Run{}, e
-	}
-	resumed := q.Pickup(s, plan.Submissions)
-	if len(resumed) > 0 || len(plan.Investigate) > 0 {
-		if e = json.NewEncoder(os.Stderr).Encode(struct {
-			Recovered   []integration.Pickup
-			Investigate []work.Attempt
-		}{resumed, plan.Investigate}); e != nil {
-			return execution.Run{}, e
-		}
-	}
-	return runner.Start(ticket, revision, q.Base, effort)
+	return errors.New(preparedUsage)
 }
 
 func finishDelivery(q integration.Queue, s *work.Store, run execution.Run, err error) error {
@@ -267,9 +246,16 @@ func clients(p project.Project) (execution.Runner, integration.Queue, error) {
 	if err != nil {
 		return r, q, err
 	}
-	r = execution.Runner{Project: p, Bin: filepath.Dir(bin), Home: os.Getenv("FREEHAND_HOME"),
-		SDK: os.Getenv("GUI2_GO_SDK"), Modules: os.Getenv("GUI2_GO_MODULES"),
-		Authority: os.Getenv("GUI2_AUTHORITY"), QueueState: os.Getenv("GUI2_QUEUE_STATE")}
+	set, err := execution.ReadSettings(p)
+	if errors.Is(err, os.ErrNotExist) {
+		set, err = execution.Settings{Home: os.Getenv("FREEHAND_HOME"),
+			SDK: os.Getenv("GUI2_GO_SDK"), Modules: os.Getenv("GUI2_GO_MODULES"),
+			Authority: os.Getenv("GUI2_AUTHORITY"), QueueState: os.Getenv("GUI2_QUEUE_STATE")}, nil
+	}
+	if err != nil {
+		return r, q, err
+	}
+	r = execution.Runner{Project: p, Bin: filepath.Dir(bin), Settings: set}
 	q = integration.Queue{Checkout: p.Workspace, Authority: r.Authority, State: r.QueueState,
 		Gate: filepath.Join(r.Bin, "gui2-gate"), Checks: development.GoCheck{SDK: r.SDK, Modules: r.Modules, Runs: filepath.Join(dir, "runs")}}
 	for _, v := range []string{q.Authority, q.State, r.SDK, r.Modules} {

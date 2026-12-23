@@ -76,7 +76,7 @@ func (r Runner) Coordinate(s *work.Store, manager project.Session, key, revision
 			Assignment                   json.RawMessage
 			CoordinatorAssignment        project.Steering
 		}{t.Job, key, revision, assignment, pair})
-		return roleInput{text: string(data), delivery: true}, err
+		return roleInput{text: string(data)}, err
 	}, func(s *work.Store, evidence string) (work.Reservation, error) {
 		return s.TakeCoordination(manager, t, revision, evidence)
 	})

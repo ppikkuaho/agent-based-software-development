@@ -13,10 +13,14 @@ import (
 // Attributed is what the recipient reads, as if someone had typed it. Only
 // this line, never the body, says who sent it. The reference is unique in the
 // project, so the exact text also shows whether a conversation already has it.
+// A notice from GUI 2 itself is no agent's word and says so.
 func Attributed(from string, message, replyTo int64, text string) string {
 	ref := fmt.Sprintf("message %d", message)
 	if replyTo != 0 {
 		ref += fmt.Sprintf(", reply to %d", replyTo)
+	}
+	if from == "GUI 2" {
+		return fmt.Sprintf("[Message from GUI 2, not from an agent or the user · %s]\n%s", ref, text)
 	}
 	return fmt.Sprintf("[Agent message from %s · %s]\n%s", from, ref, text)
 }

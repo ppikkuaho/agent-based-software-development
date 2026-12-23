@@ -1,13 +1,13 @@
 package execution
 
 import (
+	"cmp"
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
-	"strconv"
 	"syscall"
 
 	"gui2/internal/development"
@@ -16,12 +16,12 @@ import (
 	"gui2/internal/work"
 )
 
-// Runner starts a supplied eligible order, not a discovery loop. A lock
-// protects the process; dropping it never clears a durable Work assignment.
+// Runner starts agents. A lock protects the process; dropping it never clears
+// a durable Work assignment.
 type Runner struct {
-	Project                 project.Project
-	Bin, Home, SDK, Modules string
-	Authority, QueueState   string
+	Project project.Project
+	Bin     string
+	Settings
 }
 
 type Run struct {
@@ -55,22 +55,7 @@ func lockJob(path string, occupied error) (*os.File, error) {
 
 // Start claims the order before it asks for the base. What the claim waited for
 // is on main by then, so the checkout has it.
-func (r Runner) Start(ticket, revision string, base func() (string, error), effort string) (Run, error) {
-	return r.run(ticket, revision, base, effort, nil)
-}
-
-type followUp struct {
-	actor    project.Session
-	previous work.Attempt
-	cause    string
-}
-
-// Correct is a direct return to the same ticket, not a fresh assignment.
-func (r Runner) Correct(actor project.Session, failed work.Attempt, cause, effort string) (Run, error) {
-	return r.run(failed.Ticket, "", nil, effort, &followUp{actor: actor, previous: failed, cause: cause})
-}
-
-func (r Runner) run(ticket, revision string, base func() (string, error), effort string, next *followUp) (Run, error) {
+func (r Runner) Start(ticket, revision string, base func() (string, error)) (Run, error) {
 	var run Run
 	dir, err := r.Project.Operations()
 	if err != nil {
@@ -81,8 +66,8 @@ func (r Runner) run(ticket, revision string, base func() (string, error), effort
 		return run, err
 	}
 	defer lock.Close()
-	if effort == "" || !filepath.IsAbs(r.Home) {
-		return run, errors.New("explicit effort and Freehand home required")
+	if !filepath.IsAbs(r.Home) {
+		return run, errors.New("absolute Freehand home required")
 	}
 	r.Home, err = filepath.EvalSymlinks(r.Home)
 	if err != nil {
@@ -106,57 +91,28 @@ func (r Runner) run(ticket, revision string, base func() (string, error), effort
 		lookAgain(r.Project, s, run.Outcome.Session)
 		s.Close()
 	}()
-	var prior *work.Landing
-	var retained *project.Session
-	if next == nil {
-		run.Assignment, err = s.Take(ticket, revision)
-	} else {
-		l, e := s.Landing(next.previous)
-		if e != nil {
-			return run, e
-		}
-		var t work.Target
-		run.Assignment, t, e = s.CorrectionInput(next.actor, next.previous)
-		if e != nil {
-			return run, e
-		}
-		if e = canRecall(dir, t, l.Revision); e != nil {
-			return run, e
-		}
-		run.Workspace = development.Workspace{Root: t.Root, Base: t.Base}
-		l.Cause = next.cause
-		prior, retained = &l, &t.Session
-	}
-	if err != nil {
+	if run.Assignment, err = s.Take(ticket, revision); err != nil {
 		return run, err
 	}
-	run.Evidence, err = os.MkdirTemp(dir, "execution-")
-	if err != nil {
-		if next == nil {
-			run.NotStarted = true
-			err = errors.Join(err, s.WorkerNotStarted(run.Assignment))
-		}
-		return run, err
+	if run.Evidence, err = os.MkdirTemp(dir, "execution-"); err != nil {
+		run.NotStarted = true
+		return run, errors.Join(err, s.WorkerNotStarted(run.Assignment))
 	}
-	if retained == nil {
-		var tip string
-		if tip, err = base(); err == nil {
-			run.Workspace, err = development.Checkout(r.Project, ticket, tip)
-		}
+	var tip string
+	if tip, err = base(); err == nil {
+		run.Workspace, err = development.Checkout(r.Project, ticket, tip)
 	}
 	if err == nil {
-		err = r.launch(s, &run, effort, prior, retained, next)
+		err = r.launch(s, &run)
 	}
 	// A setup error or synchronous exec failure is conclusive only in this
 	// call, while holding the ticket lock. A lost session event is not.
 	if err != nil && !run.Outcome.ProcessStarted {
 		run.NotStarted = true
-		if next == nil && run.Workspace.Root != "" {
+		if run.Workspace.Root != "" {
 			err = errors.Join(err, run.Workspace.DiscardUnused())
 		}
-		if run.Assignment.Started != "" {
-			err = errors.Join(err, s.WorkerNotStarted(run.Assignment))
-		}
+		err = errors.Join(err, s.WorkerNotStarted(run.Assignment))
 		run.Issue = err.Error()
 		return run, errors.Join(err, run.save())
 	}
@@ -199,7 +155,7 @@ func (r Runner) headless(role sessions.Role, effort, root string) sessions.Headl
 	}
 }
 
-func (r Runner) launch(s *work.Store, run *Run, effort string, prior *work.Landing, retained *project.Session, next *followUp) error {
+func (r Runner) launch(s *work.Store, run *Run) error {
 	a, w := run.Assignment, run.Workspace
 	role := Implementer()
 	log, err := os.Create(filepath.Join(run.Evidence, "stderr.log"))
@@ -207,21 +163,10 @@ func (r Runner) launch(s *work.Store, run *Run, effort string, prior *work.Landi
 		return err
 	}
 	defer log.Close()
-	h := r.headless(role, effort, w.Root)
-	h.Resume = retained
-	h.Env = append(h.Env, "GUI2_TICKET="+a.Ticket,
-		"GUI2_ATTEMPT="+strconv.Itoa(a.Number), "GUI2_GO_SDK="+r.SDK, "GUI2_GO_MODULES="+r.Modules)
+	h := r.headless(role, cmp.Or(a.Order.Effort, role.Effort), w.Root)
+	h.Env = append(h.Env, "GUI2_GO_SDK="+r.SDK, "GUI2_GO_MODULES="+r.Modules)
 	dir := filepath.Dir(run.Evidence)
-	attach := func(ref project.Session) error {
-		h.Resume = &ref
-		return errors.Join(s.Attach(work.Target{Attempt: a.Attempt, Root: w.Root, Base: w.Base, Session: ref}), remember(dir, lockPath(dir, a.Ticket), h, ref))
-	}
-	input := struct {
-		work.Order
-		Attempt int
-		Prior   *work.Landing `json:",omitempty"`
-	}{a.Order, a.Number, prior}
-	order, err := json.MarshalIndent(input, "", "  ")
+	order, err := json.MarshalIndent(a.Order, "", "  ")
 	if err != nil {
 		return err
 	}
@@ -229,18 +174,10 @@ func (r Runner) launch(s *work.Store, run *Run, effort string, prior *work.Landi
 	if err = os.WriteFile(filepath.Join(run.Evidence, "order.txt"), []byte(task), 0600); err != nil {
 		return err
 	}
-	run.Outcome, err = h.Start(task, log, func() error {
-		if prior == nil {
-			return s.MayRun(a.Attempt)
-		}
-		// The target, order and history have been checked. Make the actual
-		// correction claim only at the process creation boundary.
-		assigned, _, e := s.Correct(next.actor, prior.Attempt, prior.Cause)
-		if e == nil {
-			run.Assignment = assigned
-		}
-		return e
-	}, attach)
+	run.Outcome, err = h.Start(task, log, func() error { return s.MayRun(a.Attempt) }, func(ref project.Session) error {
+		h.Resume = &ref
+		return errors.Join(s.Attach(work.Target{Attempt: a.Attempt, Root: w.Root, Base: w.Base, Session: ref}), remember(dir, lockPath(dir, a.Ticket), h, ref))
+	})
 	if err != nil {
 		return err
 	}

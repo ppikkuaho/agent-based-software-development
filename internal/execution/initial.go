@@ -64,7 +64,7 @@ func (r Runner) startInitial(entry work.Entry, job string, role sessions.Role, e
 				CoordinatorAssignment               project.Steering
 				Records                             project.Records
 			}{job, entry.AssignmentRevision, pair, r.Project.Records})
-			return roleInput{text: string(data), delivery: true}, err
+			return roleInput{text: string(data)}, err
 		}
 		text, err := r.Project.Revision(entry.AssignmentRevision)
 		if err != nil {
@@ -133,7 +133,7 @@ func (r Runner) startReview(job work.ReviewJob, role sessions.Role, effort strin
 			return roleInput{}, err
 		}
 		data, err := json.Marshal(call.Input())
-		return roleInput{text: string(data), directory: checkout.Root, delivery: true}, err
+		return roleInput{text: string(data), directory: checkout.Root}, err
 	}, func(s *work.Store, evidence string) (work.Reservation, error) {
 		head, err := checkout.Pin()
 		if err != nil {
@@ -243,10 +243,7 @@ func quietRole(session project.Session, evidence, root string) error {
 	return nil
 }
 
-type roleInput struct {
-	text, directory string
-	delivery        bool // coordinator operations and original-reviewer checkout
-}
+type roleInput struct{ text, directory string }
 
 func (r Runner) runRole(job string, role sessions.Role, effort string, resume *project.Session, prepare func(*work.Store, string) (roleInput, error), reserve func(*work.Store, string) (work.Reservation, error)) (sessions.Outcome, error) {
 	var out sessions.Outcome
@@ -309,10 +306,6 @@ func (r Runner) runRole(job string, role sessions.Role, effort string, resume *p
 	defer log.Close()
 	var reservation work.Reservation
 	h := r.headless(role, effort, input.directory)
-	if input.delivery {
-		h.Env = append(h.Env, "GUI2_AUTHORITY="+r.Authority, "GUI2_QUEUE_STATE="+r.QueueState,
-			"GUI2_GO_SDK="+r.SDK, "GUI2_GO_MODULES="+r.Modules)
-	}
 	h.Resume = resume
 	out, err = h.Start(task, log, func() error {
 		var e error

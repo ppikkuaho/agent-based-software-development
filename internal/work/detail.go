@@ -18,6 +18,7 @@ type TicketDetail struct {
 	Plans                                           []string
 	Previous                                        string     `json:",omitempty"`
 	RequiresStages                                  []StageRef `json:",omitempty"`
+	Effort                                          string     `json:",omitempty"`
 }
 
 type OrderStage struct {
@@ -57,6 +58,9 @@ func (s *Store) Detail(actor project.Session, d TicketDetail) (DetailReceipt, er
 	}
 	if !completeRefs(d.Ticket, d.Goal, d.Boundaries, d.Sources, d.Verification) || len(d.Plans) == 0 {
 		return DetailReceipt{}, errors.New("ticket, current plans, goal, boundaries, relevant sources and verification required")
+	}
+	if err := checkEffort(d.Effort); err != nil {
+		return DetailReceipt{}, err
 	}
 	d.Plans = slices.Sorted(slices.Values(d.Plans))
 	data, err := json.Marshal(d)
@@ -142,7 +146,7 @@ func (s *Store) Detail(actor project.Session, d TicketDetail) (DetailReceipt, er
 }
 
 func (s *Store) buildOrder(d TicketDetail) (Order, []PlanningRequest, error) {
-	o := Order{Ticket: d.Ticket, Goal: d.Goal, Boundaries: d.Boundaries, Sources: d.Sources, Verification: d.Verification, Planned: &OrderBasis{}}
+	o := Order{Effort: d.Effort, Ticket: d.Ticket, Goal: d.Goal, Boundaries: d.Boundaries, Sources: d.Sources, Verification: d.Verification, Planned: &OrderBasis{}}
 	var inputs []PlanningRequest
 	var criteria []string
 	covered := map[string]string{}

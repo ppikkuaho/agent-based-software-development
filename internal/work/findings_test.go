@@ -121,7 +121,6 @@ func checkFindingDecisions(t *testing.T, p project.Project, s *work.Store, recei
 	_, _, err = s.BeginLanding(a.Attempt)
 	must(err)
 	must(s.Observe(a.Attempt, work.Observation{Base: "tip", QueueID: "queue-F", Combined: "published-F", Evidence: "checked"}))
-	must(s.Complete(coordinator, a.Attempt, "indexed final line"))
 	after, err := work.Stage(p, order.Stage, order.Revision)
 	must(err)
 	if *after.Acceptance != *stage.Acceptance || len(after.PostAcceptance[0].Attempts) != 1 || after.PostAcceptance[0].CompletionEvidence == "" {

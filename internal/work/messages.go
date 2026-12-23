@@ -16,7 +16,8 @@ const messageSchema = `
 CREATE TABLE IF NOT EXISTS messages (
  id INTEGER PRIMARY KEY AUTOINCREMENT, sender_home TEXT NOT NULL, sender TEXT NOT NULL, sender_role TEXT NOT NULL,
  recipient_home TEXT NOT NULL, recipient TEXT NOT NULL, body TEXT NOT NULL,
- reply_to INTEGER REFERENCES messages(id), sent TEXT NOT NULL, accepted TEXT, problem TEXT
+ reply_to INTEGER REFERENCES messages(id), sent TEXT NOT NULL, accepted TEXT, problem TEXT,
+ about TEXT, UNIQUE(recipient_home,recipient,about)
 );
 CREATE INDEX IF NOT EXISTS pending_messages ON messages(recipient_home,recipient) WHERE accepted IS NULL;
 CREATE TABLE IF NOT EXISTS waits (
@@ -88,7 +89,9 @@ func (s *Store) messages(where string, args ...any) ([]Message, error) {
 		if err = rows.Scan(&m.ID, &m.From, &m.sender.Home, &m.sender.ID, &m.recipient.Home, &m.recipient.ID, &m.Text, &m.ReplyTo, &m.Sent, &m.Accepted, &m.Problem); err != nil {
 			return nil, err
 		}
-		m.From, m.To = m.From+" "+m.sender.ID, m.recipient.ID
+		if m.To = m.recipient.ID; m.sender.ID != "" {
+			m.From += " " + m.sender.ID
+		}
 		result = append(result, m)
 	}
 	return result, rows.Err()
@@ -115,6 +118,9 @@ func (s *Store) Send(actor project.Session, to string, reply int64, text string)
 			err = tx.QueryRow(`SELECT sender_home,sender FROM messages WHERE id=? AND recipient_home=? AND recipient=?`, reply, actor.Home, actor.ID).Scan(&dest.Home, &dest.ID)
 			if errors.Is(err, sql.ErrNoRows) {
 				return fmt.Errorf("%w: message %d was not sent here", ErrAuthority, reply)
+			}
+			if err == nil && dest.ID == "" {
+				return fmt.Errorf("message %d is from GUI 2 and nobody reads an answer; write to an agent with gui2 message send", reply)
 			}
 		} else {
 			var found []Peer
@@ -144,6 +150,36 @@ func (s *Store) Send(actor project.Session, to string, reply int64, text string)
 		return Message{}, err
 	}
 	return sent[0], nil
+}
+
+// Tell puts a notice from GUI 2 itself into a conversation, once for each fact
+// it is about. Whoever repeats a look finds the notice already there.
+func (s *Store) Tell(to project.Session, about, text string) (told bool, err error) {
+	err = s.change(func(tx *sql.Tx) error {
+		var paused bool
+		if err := tx.QueryRow(`SELECT paused FROM project_control`).Scan(&paused); err != nil {
+			return err
+		}
+		if paused {
+			return ErrPaused
+		}
+		res, err := tx.Exec(`INSERT INTO messages(sender_home,sender,sender_role,recipient_home,recipient,body,sent,about) VALUES('','','GUI 2',?,?,?,?,?)
+ ON CONFLICT DO NOTHING`, to.Home, to.ID, text, now(), about)
+		if err != nil {
+			return err
+		}
+		n, err := res.RowsAffected()
+		told = n == 1
+		return err
+	})
+	return told, err
+}
+
+// Heard is the last message from an agent or the user's manager that this
+// conversation took. Notices do not count, so they never set off another.
+func (s *Store) Heard(session project.Session) (id int64, err error) {
+	err = s.db.QueryRow(`SELECT coalesce(max(id),0) FROM messages WHERE recipient_home=? AND recipient=? AND accepted IS NOT NULL AND sender<>''`, session.Home, session.ID).Scan(&id)
+	return id, err
 }
 
 func (s *Store) Sent(actor project.Session) ([]Message, error) {

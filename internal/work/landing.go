@@ -90,6 +90,8 @@ func (s *Store) BeginLanding(a Attempt) (Landing, bool, error) {
 
 // Observe accepts in-flight outcomes during pause but never changes an
 // earlier observation. In particular a late pass cannot erase a refusal.
+// Publication completes an ordinary ticket (owner, 2026-12-23). The
+// coordinator judges the stage, not each ticket.
 func (s *Store) Observe(a Attempt, o Observation) error {
 	if o.Evidence == "" || (o.Base == "" && o.Failure != "merge-conflict") || (o.Failure == "" && (o.Combined == "" || o.QueueID == "")) {
 		return errors.New("missing landing evidence")
@@ -109,8 +111,14 @@ func (s *Store) Observe(a Attempt, o Observation) error {
 		if err != nil {
 			return err
 		}
-		_, err = tx.Exec(`UPDATE landings SET observation=?,observed=? WHERE ticket=? AND attempt=?`, string(data), now(), a.Ticket, a.Number)
-		return err
+		if _, err = tx.Exec(`UPDATE landings SET observation=?,observed=? WHERE ticket=? AND attempt=?`, string(data), now(), a.Ticket, a.Number); err != nil {
+			return err
+		}
+		normal, err := normalTicket(tx, a.Ticket)
+		if err != nil || !normal || o.Failure != "" {
+			return err
+		}
+		return complete(tx, a, "on main at "+o.Combined, project.Session{})
 	})
 }
 
@@ -139,12 +147,16 @@ func normalTicket(q queryer, ticket string) (bool, error) {
 	return normal, err
 }
 
-// Complete records the separate judgment that the landed behavior meets
-// the ticket criteria. It never accepts a stage.
-func (s *Store) Complete(actor project.Session, a Attempt, evidence string) error {
+// Complete is the manager's judgment that a landed trial ticket meets its
+// criteria. It never accepts a stage.
+func (s *Store) Complete(manager project.Session, a Attempt, evidence string) error {
 	return s.change(func(tx *sql.Tx) error {
-		if err := s.deliveryActor(tx, actor, a.Ticket); err != nil {
+		normal, err := normalTicket(tx, a.Ticket)
+		if err != nil {
 			return err
+		}
+		if manager != s.project.Manager || normal {
+			return ErrAuthority
 		}
 		if strings.TrimSpace(evidence) == "" {
 			return errors.New("ticket acceptance evidence required")
@@ -156,50 +168,26 @@ func (s *Store) Complete(actor project.Session, a Attempt, evidence string) erro
 		if l.Observation == nil || l.Observation.Failure != "" {
 			return ErrAttempt
 		}
-		var old sql.NullString
-		if err = tx.QueryRow(`SELECT completed FROM tickets WHERE ticket=?`, a.Ticket).Scan(&old); err != nil {
-			return err
-		}
-		if old.Valid {
-			if old.String != evidence {
-				return ErrChanged
-			}
-			return nil // No changing attribution or inventing it on a legacy receipt.
-		}
-		if actor != s.project.Manager {
-			if _, err = activeTicket(tx, a.Ticket); err != nil {
-				return err
-			}
-		}
-		if _, err = tx.Exec(`UPDATE tickets SET completed=? WHERE ticket=?`, evidence, a.Ticket); err != nil {
-			return err
-		}
-		_, err = tx.Exec(`INSERT INTO completions(ticket,attempt,home,session,recorded) VALUES(?,?,?,?,?)`, a.Ticket, a.Number, actor.Home, actor.ID, now())
-		return err
+		return complete(tx, a, evidence, manager)
 	})
 }
 
-// CorrectionInput supplies the immutable order and original target for
-// session preflight. It neither records cause nor charges a new attempt.
-func (s *Store) CorrectionInput(actor project.Session, failed Attempt) (Assignment, Target, error) {
-	if err := s.deliveryActor(s.db, actor, failed.Ticket); err != nil {
-		return Assignment{}, Target{}, err
+func complete(tx *sql.Tx, a Attempt, evidence string, by project.Session) error {
+	var old sql.NullString
+	if err := tx.QueryRow(`SELECT completed FROM tickets WHERE ticket=?`, a.Ticket).Scan(&old); err != nil {
+		return err
 	}
-	return correctionInput(s.db, failed)
-}
-
-func correctionInput(q queryer, failed Attempt) (Assignment, Target, error) {
-	t, err := target(q, failed)
-	if err != nil {
-		return Assignment{}, Target{}, err
+	if old.Valid {
+		if old.String != evidence {
+			return ErrChanged
+		}
+		return nil // No changing attribution or inventing it on a legacy receipt.
 	}
-	var details string
-	if err = q.QueryRow(`SELECT details FROM tickets WHERE ticket=? AND completed IS NULL`, failed.Ticket).Scan(&details); err != nil {
-		return Assignment{}, Target{}, err
+	if _, err := tx.Exec(`UPDATE tickets SET completed=? WHERE ticket=?`, evidence, a.Ticket); err != nil {
+		return err
 	}
-	a := Assignment{Attempt: Attempt{failed.Ticket, failed.Number + 1}}
-	err = json.Unmarshal([]byte(details), &a.Order)
-	return a, t, err
+	_, err := tx.Exec(`INSERT INTO completions(ticket,attempt,home,session,recorded) VALUES(?,?,?,?,?)`, a.Ticket, a.Number, by.Home, by.ID, now())
+	return err
 }
 
 // RecordCause preserves a completed investigation independently of deciding
@@ -240,13 +228,10 @@ func recordCause(tx *sql.Tx, actor project.Session, failed Attempt, cause string
 	return err
 }
 
-// Correct runs under the original ticket lock after investigation. Charge
-// another attempt even at capacity, leaving the allowance alone.
-func (s *Store) Correct(actor project.Session, failed Attempt, cause string) (Assignment, Target, error) {
-	if cause == "" {
-		return Assignment{}, Target{}, ErrAuthority
-	}
-	var a Assignment
+// Correct returns a refused submission to its original implementer as the next
+// attempt. It is charged even at capacity, leaving the allowance alone. The
+// worker is not running yet: Execution tells it through the message link.
+func (s *Store) Correct(actor project.Session, failed Attempt, cause string) (Target, error) {
 	var t Target
 	err := s.change(func(tx *sql.Tx) error {
 		if err := s.deliveryActor(tx, actor, failed.Ticket); err != nil {
@@ -258,7 +243,6 @@ func (s *Store) Correct(actor project.Session, failed Attempt, cause string) (As
 		if err := recordCause(tx, actor, failed, cause); err != nil {
 			return err
 		}
-		// A prior investigation does not imply a launch. A successor does.
 		var successor bool
 		err := tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM attempts WHERE ticket=? AND attempt>?)`, failed.Ticket, failed.Number).Scan(&successor)
 		if err != nil {
@@ -267,21 +251,18 @@ func (s *Store) Correct(actor project.Session, failed Attempt, cause string) (As
 		if successor {
 			return ErrOwned
 		}
-		a, t, err = correctionInput(tx, failed)
-		if err != nil {
+		if t, err = target(tx, failed); err != nil {
 			return err
 		}
-		a.Started = now()
-		a.launch = &launchClaim{a.Attempt, a.Started}
-		t.Attempt = a.Attempt
-		if _, err = tx.Exec(`INSERT INTO attempts(ticket,attempt,started) VALUES(?,?,?)`, a.Ticket, a.Number, a.Started); err != nil {
+		t.Number++
+		if _, err = tx.Exec(`INSERT INTO attempts(ticket,attempt,started) VALUES(?,?,?)`, t.Ticket, t.Number, now()); err != nil {
 			return err
 		}
 		_, err = tx.Exec(`INSERT INTO targets(ticket,attempt,root,base,home,session) VALUES(?,?,?,?,?,?)`, t.Ticket, t.Number, t.Root, t.Base, t.Session.Home, t.Session.ID)
 		return err
 	})
 	if err != nil {
-		return Assignment{}, Target{}, err
+		return Target{}, err
 	}
-	return a, t, nil
+	return t, nil
 }

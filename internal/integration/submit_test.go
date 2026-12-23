@@ -104,11 +104,11 @@ func TestLostSubmitReply(t *testing.T) {
 	must(s.Pause(manager, true))
 	must(s.RecordCause(manager, a.Attempt, "fixture investigation"))
 	must(s.RecordCause(manager, a.Attempt, "fixture investigation"))
-	if _, _, err = s.Correct(manager, a.Attempt, "fixture investigation"); !errors.Is(err, work.ErrPaused) {
+	if _, err = s.Correct(manager, a.Attempt, "fixture investigation"); !errors.Is(err, work.ErrPaused) {
 		t.Fatalf("launched during pause: %v", err)
 	}
 	must(s.Pause(manager, false))
-	if _, _, err = s.Correct(manager, a.Attempt, "different"); !errors.Is(err, work.ErrChanged) {
+	if _, err = s.Correct(manager, a.Attempt, "different"); !errors.Is(err, work.ErrChanged) {
 		t.Fatalf("replaced investigation: %v", err)
 	}
 	before, err := work.Stage(p, "s", "v")
@@ -117,10 +117,10 @@ func TestLostSubmitReply(t *testing.T) {
 	if len(attempts) != 1 || attempts[0].Cause != "fixture investigation" || attempts[0].Investigator != manager.ID || attempts[0].Investigated == "" {
 		t.Fatalf("investigation must stand alone: %+v", attempts)
 	}
-	fix, retained, err := s.Correct(manager, a.Attempt, "fixture investigation")
+	fix, err := s.Correct(manager, a.Attempt, "fixture investigation")
 	must(err)
 	target.Number++
-	if fix.Number != 2 || retained != target {
+	if fix.Number != 2 || fix != target {
 		t.Fatal("lost correction identity")
 	}
 	late := work.Observation{Base: "m", QueueID: "late", Combined: "merge", Evidence: "check"}

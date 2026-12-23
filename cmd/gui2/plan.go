@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 
+	"gui2/internal/execution"
 	"gui2/internal/project"
 	"gui2/internal/sessions"
 	"gui2/internal/work"
@@ -20,7 +21,8 @@ const planUsage = `gui2 plan ACTION WORKSPACE [REVISION]
            Shared (optional array of Stage, Ticket, Plan: link a local stage to a ticket in another current plan).
            A plan is not an executable order or approval.
   detail   from the attached planner: Ticket, Plans (all current covering plan revisions), Goal,
-           Boundaries, Sources, Verification, optional Previous (order revision) and RequiresStages
+           Boundaries, Sources, Verification, optional Previous (order revision), Effort
+           (low, medium, high, xhigh or max, if not the implementer's usual) and RequiresStages
            (Stage, Revision pairs for external functional prerequisites only; Revision is the design output).
   exhausted  from the attached planner: Key (detail request), Reason (no more independent work)
   confirm  from the bound manager after rechecking the same output: Plan (current plan revision),
@@ -104,6 +106,7 @@ func plan(args []string) error {
 			if err != nil {
 				return err
 			}
+			execution.Continue(p)
 			return enc.Encode(receipt)
 		}
 		var draft work.ImplementationPlan

@@ -28,13 +28,14 @@ func run(args []string) error {
        gui2 open [--] WORKSPACE        show the association and record paths without starting a session
        gui2 prepared --help             private assisted handover operations
        gui2 production --help           bound manager assignment and authorized entry
-       gui2 pickup --help               run released design, planning, ticket or review work
+       gui2 pickup --help               run released design, planning or review work
+       gui2 continue WORKSPACE          look now for tickets to start or land; this follows every change by itself
        gui2 architecture --help         private architecture offer, review and retrieval
        gui2 design --help               private functional design handoff
        gui2 plan --help                 private implementation planning
        gui2 message --help              write to another conversation of the project
        gui2 investigate --help          record an integration failure cause
-       gui2 coordinate --help           private coordinator correction and ticket completion
+       gui2 coordinate --help           private coordinator correction
        gui2 assess --help               private coordinator assessment
        gui2 review --help               private independent review jobs and reports`
 	if len(args) == 0 || args[0] == "-h" || args[0] == "--help" {
@@ -53,6 +54,20 @@ func run(args []string) error {
 			return err
 		}
 		return execution.Receive(p, args[2])
+	}
+	if args[0] == "continue" && len(args) == 2 || args[0] == "ticket" && len(args) == 3 {
+		p, err := project.Open(args[1])
+		if err != nil {
+			return err
+		}
+		r, q, err := clients(p)
+		if err != nil {
+			return err
+		}
+		if args[0] == "ticket" {
+			return r.Ticket(args[2], q.Base)
+		}
+		return r.Watch(q.Land)
 	}
 	if args[0] == "pickup" {
 		return pickup(args[1:])
@@ -123,6 +138,9 @@ func run(args []string) error {
 	case "open", "resume", "stop":
 		p, err = project.Open(workspace)
 		if err == nil && args[0] == "resume" {
+			if err = execution.Unattended(p); err != nil {
+				fmt.Fprintln(os.Stderr, "gui2: could not check for open assignments:", err)
+			}
 			return sessions.Open(&p, execution.Manager())
 		}
 		if err == nil && args[0] == "stop" {

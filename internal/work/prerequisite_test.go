@@ -52,7 +52,6 @@ func TestAcceptedPrerequisiteAfterRecheck(t *testing.T) {
 	_, _, err = s.BeginLanding(a.Attempt)
 	must(err)
 	must(s.Observe(a.Attempt, work.Observation{Base: "base", QueueID: "queue", Combined: "merge", Evidence: "check"}))
-	must(s.Complete(coord, a.Attempt, "read"))
 	ref := work.StageRef{Stage: "read", Revision: output.Output}
 	original, err := s.Assess(coord, work.StageAssessment{StageRef: ref, IntegratedVersion: "merge", Evidence: "read proof"}, work.Coverage{Version: "merge", Publications: map[string]string{"A": "merge"}})
 	must(err)

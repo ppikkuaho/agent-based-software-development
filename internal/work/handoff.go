@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	"gui2/internal/project"
@@ -149,6 +150,14 @@ type Order struct {
 	RequiresStages                                                   []StageRef  `json:",omitempty"`
 	BeforeAcceptance                                                 *Correction `json:",omitempty"`
 	PostAcceptance                                                   *Correction `json:",omitempty"`
+	Effort                                                           string      `json:",omitempty"` // empty for the role's own
+}
+
+func checkEffort(level string) error {
+	if level != "" && !slices.Contains([]string{"low", "medium", "high", "xhigh", "max"}, level) {
+		return fmt.Errorf("effort %q: use low, medium, high, xhigh or max, or leave it out", level)
+	}
+	return nil
 }
 
 func (s *Store) Prepare(manager project.Session, o Order) error {
@@ -157,6 +166,9 @@ func (s *Store) Prepare(manager project.Session, o Order) error {
 	}
 	if o.Ticket == "" || o.Stage == "" || o.Revision == "" || o.Title == "" || o.Goal == "" || o.Size == "" || o.Boundaries == "" || o.Sources == "" || o.Acceptance == "" || o.Verification == "" {
 		return errors.New("incomplete prepared order")
+	}
+	if err := checkEffort(o.Effort); err != nil {
+		return err
 	}
 	for _, ref := range o.RequiresStages {
 		if ref.Stage == "" || ref.Revision == "" || ref.Stage == o.Stage {

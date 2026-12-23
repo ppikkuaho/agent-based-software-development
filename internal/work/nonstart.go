@@ -16,13 +16,6 @@ func (s *Store) WorkerNotStarted(a Assignment) error {
 		return ErrAttempt
 	}
 	return s.change(func(tx *sql.Tx) error {
-		// Correct copies the previous target before resuming the worker. A
-		// fresh attempt has no target until a process actually identifies itself.
-		if a.Number > 1 {
-			if _, err := tx.Exec(`DELETE FROM targets WHERE ticket=? AND attempt=?`, a.Ticket, a.Number); err != nil {
-				return err
-			}
-		}
 		res, err := tx.Exec(`DELETE FROM attempts WHERE ticket=? AND attempt=? AND started=? AND submission IS NULL`, a.Ticket, a.Number, a.Started)
 		if err != nil {
 			return err
@@ -33,9 +26,6 @@ func (s *Store) WorkerNotStarted(a Assignment) error {
 		}
 		if n != 1 {
 			return ErrAttempt
-		}
-		if a.Number > 1 {
-			return nil
 		}
 		return unbindNormal(tx, a.Ticket)
 	})

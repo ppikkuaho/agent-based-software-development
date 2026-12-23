@@ -9,19 +9,8 @@ import (
 	"gui2/internal/work"
 )
 
-// Reconcile only observes the existing operation. Refuse to infer success
-// from a pushed ref, a check of the ticket, or a successful process exit.
-func (q Queue) Reconcile(s *work.Store, a work.Attempt) (work.Observation, error) {
-	o, err := q.observe(s, a)
-	if err != nil {
-		return work.Observation{}, err
-	}
-	if o == nil {
-		return work.Observation{}, ErrPending
-	}
-	return *o, nil
-}
-
+// Refuse to infer success from a pushed ref, a check of the ticket, or a
+// successful process exit.
 // A nil observation with no error means the train has not reported yet.
 // A terminal row whose evidence cannot be verified must not be polled away.
 func (q Queue) observe(s *work.Store, a work.Attempt) (*work.Observation, error) {

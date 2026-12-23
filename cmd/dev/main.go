@@ -11,6 +11,7 @@ import (
 	"strconv"
 
 	"gui2/internal/development"
+	"gui2/internal/execution"
 	"gui2/internal/integration"
 	"gui2/internal/project"
 	"gui2/internal/sessions"
@@ -39,11 +40,9 @@ func run(args []string) error {
 		return err
 	}
 	root := os.Getenv("GUI2_PROJECT")
-	n, err := strconv.Atoi(os.Getenv("GUI2_ATTEMPT"))
-	if err != nil || !filepath.IsAbs(root) {
+	if !filepath.IsAbs(root) {
 		return work.ErrAttempt
 	}
-	a := work.Attempt{Ticket: os.Getenv("GUI2_TICKET"), Number: n}
 	p, err := project.Open(root)
 	if err != nil {
 		return err
@@ -53,10 +52,11 @@ func run(args []string) error {
 		return err
 	}
 	defer store.Close()
-	t, err := store.Target(a, session)
+	t, err := store.Assigned(session)
 	if err != nil {
 		return err
 	}
+	a := t.Attempt
 	w := development.Workspace{Root: t.Root, Base: t.Base}
 	if err = w.VerifyShell(); err != nil {
 		return err
@@ -114,6 +114,7 @@ func run(args []string) error {
 		if err != nil {
 			return err
 		}
+		execution.Continue(p)
 		return out.Encode(receipt)
 	default:
 		return errors.New(usage)
