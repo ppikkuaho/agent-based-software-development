@@ -1,0 +1,280 @@
+"""A stand-in for the installed `claude` program. The model it asks is a server on this machine, whose address is in
+the file `api` beside the started program. Nothing else is reached.
+
+What it prints and what it sends to the model follows recordings of the real program (2.1.357, 2026-12-23, offline);
+`recorded_claude.json` holds the events, with ids and paths replaced. What rests on the documentation alone, or on
+nothing, is marked DOCUMENTED or ASSUMED: tests that use it do not show that the real program does the same.
+
+Every start is recorded in `runs.jsonl` beside the started program."""
+from __future__ import annotations
+
+import argparse
+import copy
+import json
+import os
+import re
+import subprocess
+import sys
+import urllib.error
+import urllib.request
+import uuid
+from pathlib import Path
+from typing import Any
+
+HERE = Path(globals()["PROGRAM"]).parent          # given by the small script that stands where `claude` would
+RECORDED = json.loads(Path(__file__).with_name("recorded_claude.json").read_text())
+CONTINUE = "Continue from where you left off."
+BUILT_IN = ["Bash", "Edit", "Read", "Write"]                                    # DOCUMENTED, without --tools ""
+
+
+def options() -> argparse.Namespace:
+    p = argparse.ArgumentParser(allow_abbrev=False)
+    for flag in ("--verbose", "--include-partial-messages", "--strict-mcp-config", "--disable-slash-commands",
+                 "--no-session-persistence"):
+        p.add_argument(flag, action="store_true")
+    p.add_argument("-p", action="store_true", required=True)
+    for flag in ("--output-format", "--input-format", "--model", "--effort", "--system-prompt-file", "--mcp-config",
+                 "--settings", "--resume", "--resume-session-at", "--session-id", "--permission-mode"):
+        p.add_argument(flag)
+    for flag, default in (("--system-prompt-snapshot", "on"), ("--setting-sources", "user,project,local"),
+                          ("--tools", "default"), ("--allowedTools", "")):
+        p.add_argument(flag, default=default)
+    return p.parse_args()
+
+
+def text(content: Any) -> str:
+    return content if isinstance(content, str) else "".join(b.get("text", "") for b in content)
+
+
+class Claude:
+    def __init__(self) -> None:
+        self.o = o = options()
+        self.config = Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path(os.environ["HOME"]) / ".claude")
+        self.settings = [json.loads(Path(o.settings).read_text())] if o.settings else []
+        for source, file in (("user", self.config / "settings.json"), ("project", Path(".claude/settings.json"))):
+            if source in o.setting_sources.split(",") and file.is_file():       # DOCUMENTED
+                self.settings.append(json.loads(file.read_text()))
+        with (HERE / "runs.jsonl").open("a") as f:
+            f.write(json.dumps({"argv": sys.argv[1:], "env": dict(os.environ), "cwd": os.getcwd(), "pid": os.getpid()}) + "\n")
+        self.session = o.resume or o.session_id or str(uuid.uuid4())
+        self.entries: list[dict[str, Any]] = []
+        self.file = self.config / "projects" / re.sub(r"[^a-zA-Z0-9]", "-", os.getcwd()) / f"{self.session}.jsonl"
+        if o.resume:
+            found = next(self.config.glob(f"projects/*/{o.resume}.jsonl"), None)
+            if not found:
+                self.emit("missing", errors=[f"No conversation found with session ID: {o.resume}"])
+                sys.exit(1)
+            self.file = found
+            self.entries = [json.loads(line) for line in found.read_text().splitlines()]
+            for e in [e for e in self.entries if "cut" in e]:                   # an earlier run went on from there
+                self.entries = self.entries[:e["cut"]] + self.entries[self.entries.index(e) + 1:]
+            if o.resume_session_at:
+                # Recorded for an assistant message and for a deferral, ASSUMED for any other entry.
+                ids = [e["uuid"] for e in self.entries]
+                if o.resume_session_at not in ids:
+                    sys.exit(f"No message found with message.uuid of: {o.resume_session_at}")
+                self.entries = self.entries[:ids.index(o.resume_session_at) + 1]
+                self.save({"uuid": "", "cut": len(self.entries)})
+        self.servers: dict[str, subprocess.Popen[str]] = {}
+        self.tools: dict[str, tuple[str, dict[str, Any]]] = {}
+        self.connect()
+
+    # ---- output and the saved session ------------------------------------------------------------------------------ #
+    def emit(self, shape: Any, **changes: Any) -> str:
+        """Print a recorded event with other values. Values are merged two levels deep."""
+        e = copy.deepcopy(RECORDED[shape] if isinstance(shape, str) else shape)
+        for k, v in changes.items():
+            e[k] = {**e[k], **v} if isinstance(v, dict) and isinstance(e.get(k), dict) else v
+        e.update(session_id=self.session, uuid=changes.get("uuid") or str(uuid.uuid4()))
+        print(json.dumps(e), flush=True)
+        return e["uuid"]
+
+    def save(self, entry: dict[str, Any]) -> None:
+        if not self.o.no_session_persistence:
+            self.file.parent.mkdir(parents=True, exist_ok=True)
+            with self.file.open("a") as f:
+                f.write(json.dumps(entry) + "\n")
+
+    def add(self, uid: str = "", **entry: Any) -> None:
+        self.entries.append({"uuid": uid or str(uuid.uuid4()), **entry})
+        self.save(self.entries[-1])
+
+    def say(self, role: str, content: Any, uid: str = "", **more: Any) -> None:
+        self.add(uid, message={"role": role, "content": content}, **more)
+
+    # ---- the tool server and the hooks ----------------------------------------------------------------------------- #
+    def connect(self) -> None:
+        given = json.loads(Path(self.o.mcp_config).read_text())["mcpServers"] if self.o.mcp_config else {}
+        user = self.config / ".claude.json"
+        if not self.o.strict_mcp_config and user.is_file():                     # DOCUMENTED
+            given.update(json.loads(user.read_text()).get("mcpServers", {}))
+        for name, server in given.items():
+            self.servers[name] = subprocess.Popen([server["command"], *server["args"]], text=True,
+                                                  stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+            self.rpc(name, "initialize", {"protocolVersion": "2025-11-25", "capabilities": {},
+                                          "clientInfo": {"name": "claude-code", "version": "2.1.357"}})
+            self.rpc(name, "notifications/initialized", None)
+            for tool in self.rpc(name, "tools/list", None, 1)["tools"]:
+                self.tools[f"mcp__{name}__{tool['name']}"] = name, tool
+
+    def rpc(self, name: str, method: str, params: Any, id: int | None = None) -> dict[str, Any]:
+        pipe, id = self.servers[name], 0 if method == "initialize" else id
+        assert pipe.stdin and pipe.stdout
+        pipe.stdin.write(json.dumps({"method": method, "jsonrpc": "2.0", **({"params": params} if params else {}),
+                                     **({} if id is None else {"id": id})}) + "\n")
+        pipe.stdin.flush()
+        return {} if id is None else json.loads(pipe.stdout.readline())["result"]
+
+    def hook(self, event: str, call: dict[str, Any]) -> list[dict[str, Any]]:
+        out = []
+        for h in (h for s in self.settings for g in s.get("hooks", {}).get(event, []) for h in g["hooks"]):
+            done = subprocess.run(["/bin/sh", "-c", h["command"]], text=True, capture_output=True, start_new_session=True,
+                                  input=json.dumps({"session_id": self.session, "hook_event_name": event, "cwd": os.getcwd(),
+                                                    "tool_name": call["name"], "tool_input": call["input"],
+                                                    "tool_use_id": call["id"]}))
+            if done.returncode == 0:                                            # DOCUMENTED: a broken hook decides nothing
+                out.append(json.loads(done.stdout)["hookSpecificOutput"])
+        return out
+
+    def take(self, call: dict[str, Any]) -> bool:
+        """Run a call that the hooks allow, or that nothing stops. False when they defer it."""
+        word = [d.get("permissionDecision") for d in self.hook("PreToolUse", call)]
+        if "defer" in word:
+            return False
+        about = {"toolUseID": call["id"], "hookName": f"PreToolUse:{call['name']}"}
+        self.add(self.emit("hook_success", attachment=about))
+        server, tool = self.tools[call["name"]]
+        result = self.rpc(server, "tools/call", {"name": tool["name"], "arguments": call["input"],
+                                                 "_meta": {"claudecode/toolUseId": call["id"], "progressToken": 2}}, 2)
+        block = {"tool_use_id": call["id"], "type": "tool_result", "content": result["content"],
+                 **({"is_error": True} if result.get("isError") else {})}
+        self.say("user", [block], self.emit("user", message={"role": "user", "content": [block]}))
+        about["hookName"] = f"PostToolUse:{call['name']}"
+        extra = [t for d in self.hook("PostToolUse", call) if (t := d.get("additionalContext"))]
+        self.add(self.emit("hook_success", attachment={**about, "hookEvent": "PostToolUse"}))
+        if extra:
+            extra = [t if len(t) <= 10_000 else f"(saved to a file) {t[:2000]}" for t in extra]     # DOCUMENTED
+            self.say("system", f"{about['hookName']} hook additional context: " + "".join(extra),
+                     self.emit("hook_additional_context", attachment={**about, "content": extra}))
+        return True
+
+    # ---- the model -------------------------------------------------------------------------------------------------- #
+    def ask(self) -> dict[str, Any]:
+        self.emit("status")
+        system = Path(self.o.system_prompt_file).read_text() if self.o.system_prompt_file else "You are Claude Code."
+        first = next((e["system"] for e in self.entries if "system" in e), None)
+        if first is None:
+            self.add(system=system)
+        elif self.o.system_prompt_snapshot != "off":
+            system = first
+        found = os.environ.get("ENABLE_TOOL_SEARCH") == "false"                 # DOCUMENTED
+        body = {"model": self.o.model, "effort": self.o.effort,
+                "system": "You are a Claude agent, built on Anthropic's Claude Agent SDK.\n" + system,
+                "tools": [{"name": n, "description": t["description"], "input_schema": t["inputSchema"]} if found
+                          else {"name": n} for n, (_, t) in self.tools.items()] + [{"name": n} for n in self.built_in()],
+                "messages": [e["message"] for e in self.entries if "message" in e and not e.get("error")]}
+        request = urllib.request.Request((HERE / "api").read_text(), json.dumps(body).encode())
+        try:
+            with urllib.request.urlopen(request) as answer:
+                return json.load(answer)
+        except urllib.error.HTTPError as exc:
+            return json.load(exc)
+
+    def built_in(self) -> list[str]:
+        return BUILT_IN if self.o.tools == "default" else [t for t in self.o.tools.split(",") if t]
+
+    def failed(self, how: str, words: str | None = None, ending: dict[str, Any] | None = None, **more: Any) -> None:
+        said, result = copy.deepcopy(RECORDED["failed"][how])
+        words = words or result["result"]
+        said["message"]["content"] = [{"type": "text", "text": words}]
+        self.say("assistant", words, self.emit(said, **more), error=True)
+        self.end(result, code=1, **{"result": words, **(ending or {})})
+
+    def end(self, shape: Any, code: int = 0, **changes: Any) -> None:
+        self.emit(shape, **changes)
+        sys.exit(code)
+
+    def answer(self, a: dict[str, Any]) -> None:
+        """Print and save one answer of the model."""
+        message = {"id": "msg_" + uuid.uuid4().hex, "model": a.get("model", self.o.model)}
+        usage = {**RECORDED["assistant"]["message"]["usage"], **a.get("usage", {})}
+        event = lambda name, **data: self.emit(name, event=data)                # noqa: E731
+        event("message_start", message={**RECORDED["message_start"]["event"]["message"], **message, "usage": usage})
+        for i, b in enumerate(a["content"]):
+            event("content_block_start", index=i, content_block={**b, "text": ""} if b["type"] == "text" else b)
+            if b["type"] == "text":
+                event("content_block_delta", index=i, delta={"type": "text_delta", "text": b["text"]})
+            self.say("assistant", [b], self.emit("assistant", message={**message, "content": [b], "usage": usage}))
+            event("content_block_stop", index=i)
+        event("message_delta", delta={"stop_reason": a["stop_reason"], "stop_sequence": None})
+        event("message_stop")
+
+    # ---- the run ---------------------------------------------------------------------------------------------------- #
+    def leaks(self, prompt: dict[str, Any]) -> Any:
+        """DOCUMENTED: what reaches Claude when Freehand forgets to switch it off."""
+        content = prompt["message"]["content"]
+        if not prompt.get("client_composed"):
+            for b in content:
+                for path in re.findall(r"@(\S+)", b.get("text", "")):
+                    b["text"] += Path(path).read_text() if Path(path).is_file() else ""
+                if b.get("text", "").startswith("/"):
+                    b["text"] = "(ran a command)"
+        if not self.entries and not os.environ.get("CLAUDE_CODE_DISABLE_CLAUDE_MDS") and self.o.setting_sources:
+            for file in (self.config / "CLAUDE.md", Path("CLAUDE.md")):
+                if file.is_file():
+                    self.say("user", file.read_text())
+        return content
+
+    def run(self) -> None:
+        prompts = [json.loads(line) for line in sys.stdin if line.strip()]
+        waiting = next((e["waiting"] for e in reversed(self.entries) if "waiting" in e), None)
+        answered = any(b.get("tool_use_id") == waiting["id"] for e in self.entries if "message" in e
+                       and isinstance(e["message"]["content"], list) for b in e["message"]["content"]) if waiting else True
+        if not prompts:
+            if answered:                                # also when a run that took the result was killed or refused
+                return
+            if not self.take(waiting):
+                self.end("deferred", deferred_tool_use=waiting)
+            self.say("user", CONTINUE)
+        self.emit("init", tools=[*self.tools, *self.built_in()], model=self.o.model, cwd=os.getcwd(),
+                  mcp_servers=[{"name": n, "status": "connected"} for n in self.servers])
+        if not (self.config / ".credentials.json").is_file():
+            self.failed("no login")
+        for p in prompts:
+            content, new = self.leaks(p), not self.entries
+            if self.entries and next(e for e in reversed(self.entries) if "message" in e)["message"]["role"] != "assistant":
+                self.say("assistant", "No response requested.")
+            self.say("user", content)
+            if new:
+                self.say("system", f"# Environment\n - Primary working directory: {os.getcwd()}")
+        while True:
+            a = self.ask()
+            for info in a.get("limits", []):                                    # DOCUMENTED, but for isUsingOverage
+                self.emit({"type": "rate_limit_event", "rate_limit_info": info})
+            if "failed" in a:
+                self.failed(a["failed"], a.get("words"), a.get("ending"), **a.get("more", {}))
+            self.answer(a)
+            calls = [b for b in a["content"] if b["type"] == "tool_use"]
+            waiting = None
+            for call in calls:
+                if call["name"] in self.tools and "command" not in call["input"] and call["name"].endswith("bash"):
+                    refusal = "<tool_use_error>InputValidationError: command is missing</tool_use_error>"   # DOCUMENTED
+                elif waiting:
+                    refusal = RECORDED["refused"]["message"]["content"][0]["content"]
+                elif self.take(call):
+                    continue
+                else:
+                    waiting = call
+                    continue
+                block = {"type": "tool_result", "content": refusal, "is_error": True, "tool_use_id": call["id"]}
+                self.say("user", [block], self.emit("refused", message={"role": "user", "content": [block]}))
+            usage = {"modelUsage": {self.o.model: {"contextWindow": a.get("window", 1000000)}}}
+            if waiting:
+                self.add(waiting=waiting)
+                self.end("deferred", deferred_tool_use=waiting, **usage)
+            if not calls:
+                self.end("result", stop_reason=a["stop_reason"], result=text(a["content"]), **usage)
+
+
+if __name__ == "__main__":
+    Claude().run()
