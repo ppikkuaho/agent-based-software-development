@@ -33,7 +33,7 @@ func standard() map[string]RoleSetting {
 	}
 }
 
-const model = "gpt-6.3-astra"
+const model = "claude-opus-5-6"
 
 func (set Settings) role(name, instruction string) sessions.Role {
 	if instruction != "" {
