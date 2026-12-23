@@ -38,7 +38,7 @@ func notMerged(a work.Attempt, failure, evidence string) string {
 }
 
 func notOffered(a work.Attempt, err error) string {
-	return fmt.Sprintf("Ticket %s, attempt %d, is submitted, but its landing could not be started: %v.", a.Ticket, a.Number, err)
+	return fmt.Sprintf("Ticket %s, attempt %d, is submitted, but its landing could not be started: %v. It is tried again every minute.", a.Ticket, a.Number, err)
 }
 
 func unconfirmed(a work.Attempt, err error, workspace string) string {

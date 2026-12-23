@@ -88,6 +88,20 @@ func (s *Store) BeginLanding(a Attempt) (Landing, bool, error) {
 	return l, first, nil
 }
 
+// NotOffered gives back a reservation whose external call certainly had no
+// effect. Only the caller that made that call can know this.
+func (s *Store) NotOffered(l Landing) error {
+	res, err := s.db.Exec(`DELETE FROM landings WHERE ticket=? AND attempt=? AND stream=? AND observation IS NULL`, l.Ticket, l.Number, l.Stream)
+	if err != nil {
+		return err
+	}
+	n, err := res.RowsAffected()
+	if err == nil && n != 1 {
+		return ErrAttempt
+	}
+	return err
+}
+
 // Observe accepts in-flight outcomes during pause but never changes an
 // earlier observation. In particular a late pass cannot erase a refusal.
 // Publication completes an ordinary ticket (owner, 2026-12-23). The

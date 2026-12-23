@@ -95,8 +95,15 @@ func (q Queue) preflight(rev string) error {
 
 var ErrPending = errors.New("no conclusive queue observation; inspect the original stream before any retry")
 
+// The queue has neither a request nor a result. It writes a result before it
+// drops the request, so this is not a moment in between.
+var errNowhere = fmt.Errorf("%w: neither a request nor a result", ErrPending)
+
 // Enqueue reserves a single external effect. A lost push response or a crash
 // before push is ambiguous. A second call only reconciles the original stream.
+// If the client ended by itself and left nothing in the queue, it is certain
+// that nothing was offered: a refusal is an observed failure, and a failure of
+// the tool gives the reservation back.
 func (q Queue) Enqueue(s *work.Store, a work.Attempt) (string, error) {
 	if s.Workspace() != q.Checkout {
 		return "", work.ErrAuthority
@@ -145,8 +152,20 @@ func (q Queue) Enqueue(s *work.Store, a work.Attempt) (string, error) {
 	if err != nil && strings.Contains(err.Error(), "merge conflict with main;") {
 		return "", s.Observe(a, q.conflict(l.Revision, "", err.Error()))
 	}
-	if recovered, e := q.recover(l); e == nil {
+	recovered, e := q.recover(l)
+	if e == nil {
 		return recovered, nil
+	}
+	var exit *exec.ExitError
+	if errors.Is(e, errNowhere) && errors.As(err, &exit) && exit.Exited() {
+		if exit.ExitCode() != 1 {
+			return "", errors.Join(err, s.NotOffered(l))
+		}
+		base, e := output(q.Authority, "git", "rev-parse", "--verify", "refs/heads/main")
+		if e != nil {
+			return "", errors.Join(err, e, s.NotOffered(l))
+		}
+		return "", s.Observe(a, work.Observation{Base: base, Failure: "refused", Evidence: err.Error()})
 	}
 	return "", errors.Join(err, ErrPending)
 }
@@ -201,6 +220,9 @@ func (q Queue) recover(l work.Landing) (string, error) {
 		return "", err
 	}
 	if refs == "" {
+		if err != nil {
+			err = errNowhere
+		}
 		return row.ID, err
 	}
 	parts := strings.Fields(refs)

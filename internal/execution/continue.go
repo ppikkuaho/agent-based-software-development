@@ -214,6 +214,11 @@ func (w *watcher) look() (open, landing bool, problem error) {
 		case a.Observation != nil:
 			err = w.tellCoordinator("refused "+name(a.Attempt), notMerged(a.Attempt, a.Observation.Failure, evidence(w.dir, *a.Observation)))
 		default:
+			key := "landing " + name(a.Attempt)
+			if w.tried[key] {
+				open = true // Until the regular check offers it again.
+				continue
+			}
 			if err = w.land(w.s, a.Attempt); err == nil {
 				landing = true
 				continue
@@ -222,6 +227,7 @@ func (w *watcher) look() (open, landing bool, problem error) {
 				continue
 			}
 			if _, e := w.s.Landing(a.Attempt); errors.Is(e, work.ErrNotQueued) {
+				w.tried[key], open = true, true
 				err = w.tellCoordinator("unoffered "+name(a.Attempt), notOffered(a.Attempt, err))
 			} else {
 				err = w.tellCoordinator("unconfirmed "+name(a.Attempt), unconfirmed(a.Attempt, err, w.Project.Workspace))
