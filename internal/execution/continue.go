@@ -251,22 +251,27 @@ func (w *watcher) look() (open, landing bool, problem error) {
 
 func name(a work.Attempt) string { return fmt.Sprintf("%s/%d", a.Ticket, a.Number) }
 
-// idle says that an assignment is open, not waiting, and that no process holds
-// it. Its worker stopped, or it and its runner died.
-func idle(dir string, a work.Outstanding) bool {
-	if a.Receipt != nil || a.WaitingFor != 0 {
-		return false
-	}
+// idle says that no process holds an assignment, and that it is still open and
+// not waiting. Its worker stopped, or it and its runner died. Ask Work after the
+// lock: a runner lets go only when what its worker did is recorded.
+func idle(s *work.Store, dir string, a work.Outstanding) (bool, error) {
 	live, err := ownerLive(lockPath(dir, a.Ticket))
-	return !live && (err == nil || errors.Is(err, os.ErrNotExist))
+	if live || err != nil && !errors.Is(err, os.ErrNotExist) {
+		return false, err
+	}
+	err = s.MayRun(a.Attempt)
+	if work.Refused(err) || errors.Is(err, work.ErrAttempt) || errors.Is(err, work.ErrWaiting) {
+		return false, nil
+	}
+	return err == nil, err
 }
 
 // attend reminds a worker that stopped once. If it stops again, or cannot be
 // reached, the coordinator decides. New help from an agent earns one new
 // reminder. A notice never does.
 func (w *watcher) attend(a work.Outstanding) error {
-	if !idle(w.dir, a) {
-		return nil
+	if free, err := idle(w.s, w.dir, a); !free || err != nil {
+		return err
 	}
 	if a.Target == nil {
 		return w.tellCoordinator("unreachable "+name(a.Attempt), unreachable(a.Attempt, "its start did not confirm a session"))
@@ -390,7 +395,11 @@ func Unattended(p project.Project) error {
 	var open []string
 	about := "unattended"
 	for _, a := range unfinished {
-		if landing := a.Receipt != nil && a.Observation == nil; !landing && !idle(dir, a) {
+		free, err := idle(s, dir, a)
+		if err != nil {
+			return err
+		}
+		if landing := a.Receipt != nil && a.Observation == nil; !landing && !free {
 			continue
 		}
 		open = append(open, name(a.Attempt))
