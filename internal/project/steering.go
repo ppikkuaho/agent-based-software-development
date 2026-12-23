@@ -14,7 +14,8 @@ import (
 type Document struct{ Path, Text, Revision string }
 type Steering struct{ Charter, CurrentWork Document }
 
-func forManager(manager Session) (*Project, error) {
+// ForManager returns nil for a conversation that has no project yet.
+func ForManager(manager Session) (*Project, error) {
 	dir, err := registry()
 	if err != nil {
 		return nil, err
@@ -32,7 +33,7 @@ func forManager(manager Session) (*Project, error) {
 // ForRequest returns nil only for a conversation that has no project yet.
 // This stage needs only full snapshots: Sessions decides when context resets.
 func ForRequest(manager Session) (*Steering, error) {
-	p, err := forManager(manager)
+	p, err := ForManager(manager)
 	if err != nil || p == nil {
 		return nil, err
 	}

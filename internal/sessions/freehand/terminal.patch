@@ -49,16 +49,38 @@
          if bound:                                    # the transcript is in the session's provider format
 --- a/src/freehand/ui.py
 +++ b/src/freehand/ui.py
-@@ -23,1 +23,3 @@
+@@ -20,7 +20,9 @@
+ import threading
+ import time
+ from pathlib import Path
 -from typing import Any
 +from typing import TYPE_CHECKING, Any
 +if TYPE_CHECKING:
 +    from .runtime.gui2 import Manager
-@@ -1326,2 +1328,3 @@
+
+ from rich import box
+ from rich._loop import loop_first
+@@ -897,7 +899,7 @@
+             self.spinner.start("thinking")
+         elif kind == "transcript_edit":
+             self.images_viewed(data) if data.get("viewed") else self.context_edit(data)
+-        elif kind == "delivered":
++        elif kind in ("delivered", "gui2_input"):
+             self.user(str(data.get("text", "")))
+
+     def find_title(self, final: bool) -> None:
+@@ -1324,6 +1326,7 @@
+         self.snap_lock = threading.Lock()                 # one git at a time in the snapshot repository
+         self._last_snap: threading.Event | None = None    # latest background snapshot, awaited by undo/rewind/diff
          self.asking: str | None = None                    # the question on screen in place of the input, by its title
 +        self.gui2: tuple[Path, Manager] | None = None
          self.open(session_dir)
-@@ -1334,10 +1337,15 @@
+         self.setup_due = session.credentials_problem(self.agent.cfg) is not None   # the sign-in is offered once
+         # `freehand "task"`: sent at once, or waiting in the input while the person signs in first
+@@ -1331,15 +1334,20 @@
+         if first and self.setup_due:
+             self.prefill = first
+
 -    def open(self, session_dir: Path) -> None:
 -        self.dir = session_dir
 -        self.agent = Agent(session_dir)
@@ -83,7 +105,36 @@
 +            self.gui2[1].reset()  # Keep the original binding requirement, not the previous work text.
 +        self.dir, self.agent, self.resumed = session_dir, agent, resumed
          self.fresh = not self.resumed or not self.agent.items
-@@ -3013,4 +3021,15 @@
+         self.renderer.workdir = Path(self.agent.cfg.get("workdir") or self.cwd)
+         self.renderer.server = urlparse_host(self.agent.cfg.get("api_base"))
+@@ -1705,6 +1713,9 @@
+         assert self.prompt is not None
+         # inline, output from the working thread appears above the input; on the full screen it goes to the log
+         with patch_stdout(raw=True) if self.log is None else contextlib.nullcontext():
++            if self.gui2 is not None:
++                from .runtime.gui2 import listen
++                listen(self)
+             while True:
+                 if self.setup_due:                      # nothing to sign a request with: offer the ways to get it
+                     self.setup_due = False
+@@ -1831,10 +1842,10 @@
+                 self.sent_as[text] = model_text
+                 self.agent.queue_message(model_text)
+                 return None
+-        self.renderer.user(stripped, labels)
+-        for note in problems:
+-            self.renderer.info(Text(note, style="warn"))
+-        self.start_turn(model_text, images)
++            self.renderer.user(stripped, labels)
++            for note in problems:
++                self.renderer.info(Text(note, style="warn"))
++            self.start_turn(model_text, images)
+         return None
+
+     def shell(self, text: str) -> None:
+@@ -3011,7 +3022,18 @@
+                             self.say(f"Not deleted: {exc}", "err")
+                 continue
              chosen = found[pick]
 -            self.open(chosen["path"])
 +            if self.gui2 is not None and chosen["path"] == self.gui2[0]:
@@ -100,26 +151,40 @@
 +                self.open(chosen["path"])
              self.forget_inputs()
              where = Path(str(chosen.get("cwd") or self.cwd))
+             moved = where != self.cwd and where.is_dir()
 --- a/src/freehand/runtime/agent.py
 +++ b/src/freehand/runtime/agent.py
-@@ -46,1 +46,3 @@
+@@ -43,7 +43,9 @@
+ import urllib.request
+ import uuid
+ from pathlib import Path
 -from typing import Any, Callable, Iterator
 +from typing import TYPE_CHECKING, Any, Callable, Iterator
 +if TYPE_CHECKING:
 +    from .gui2 import Manager
-@@ -729,4 +731,5 @@
+
+ try:
+     import fcntl
+@@ -728,6 +730,7 @@
+             d.mkdir(parents=True, exist_ok=True)
          self.cfg: dict[str, Any] = dict(DEFAULT_CONFIG)
          self.prompt: str = ""
 +        self.gui2: Manager | None = None
          self.items: list[dict[str, Any]] = []
          self.transcript_sha: str = ""
-@@ -785,2 +788,5 @@
+         self.saved_len: int = 0             # number of items in the transcript.json we last wrote
+@@ -783,6 +786,9 @@
+
+     @property
      def tools(self) -> list[dict[str, Any]]:
 +        if self.gui2 is not None and self.gui2.bound:
 +            from .gui2 import SAVE
 +            return [*tool_specs(self.user, interactive=self._interactive), SAVE]
          return tool_specs(self.user, interactive=self._interactive)
-@@ -1198,5 +1204,9 @@
+
+     # ---- files -------------------------------------------------------------------------------------------------- #
+@@ -1197,7 +1203,11 @@
+         self._response_started = False
          self._last_transport = "http"
          try:
 -            out = self.provider.send(self._summary_request or self, token, kind)
@@ -130,13 +195,20 @@
 +                out = self.provider.send(self._summary_request or self, token, kind)
          except BaseException as exc:
              self._outcome(False, latency_s=round(now() - t1, 3), error_type=type(exc).__name__,
-@@ -1573,3 +1583,5 @@
+                           status=getattr(exc, "status", None), code=getattr(exc, "code", None),
+@@ -1571,6 +1581,8 @@
+         write_json(archive, {"items": original})
+         self.trace.edit(self.meta["turn"], "compaction", original, replacement)
          self.items = replacement
 +        if self.gui2 is not None:
 +            self.gui2.reset()
          self.request_ends = []
          self.meta.pop("compaction_usage", None)
-@@ -1589,5 +1601,8 @@
+         self.context_est = _compaction.context_tokens(self)
+@@ -1586,10 +1598,13 @@
+     def out_path(self, k: int) -> Path:
+         return self.out_dir / f"t{self.meta['turn']:03d}_c{k}.txt"
+
 -    def tool_bash(self, args: dict[str, Any], k: int) -> str:
 +    def _wait_for_snapshot(self) -> None:
          gate = self.tools_gate
@@ -146,13 +218,41 @@
 +    def tool_bash(self, args: dict[str, Any], k: int) -> str:
 +        self._wait_for_snapshot()
          cmd = str(args.get("command") or "")
-@@ -1782,3 +1797,5 @@
+         raw_timeout = args.get("timeout_s") if args.get("timeout_s") is not None else (
+             self.cfg.get("bash_timeout_s") or 120)
+@@ -1780,6 +1795,8 @@
+     def start(self) -> bool:
+         """Load state, config and prompt. Returns whether an earlier run of this session was resumed."""
          resumed = self.load_state()
 +        if self.gui2 is not None:
 +            self.gui2.reset()
          self.state_loaded = True
          self.load_config()
-@@ -2046,4 +2063,7 @@
+         previous = getattr(self, "provider", None)
+@@ -1835,8 +1852,10 @@
+                 self._check_cancel()
+                 self.load_transcript_if_edited(when="between turns")    # e.g. edited by the person with /context
+                 self.flush_notes()
+-                self.items.append(self.provider.user([{"type": "input_text", "text": text}, *(images or [])]))
+-                self.journal("user", text=text, images=len(images or []))
++                from .gui2 import saved
++                if not saved(self, text):       # an agent message whose turn stopped before it began
++                    self.items.append(self.provider.user([{"type": "input_text", "text": text}, *(images or [])]))
++                    self.journal("user", text=text, images=len(images or []))
+                 self.meta["status"] = "running"
+                 self.save_transcript()
+                 status, summary = self.run_turn(interactive=interactive)
+@@ -1891,6 +1910,8 @@
+                 self.items = frozen
+                 self.save_transcript()
+             self.flush_notes()
++            from .gui2 import intake
++            intake(self, rollback)
+             for text, images in self.take_pending():
+                 message = self.provider.user([{"type": "input_text", "text": text}, *images])
+                 self.items.append(message)
+@@ -2045,6 +2066,9 @@
+                     try:
                          if name == "bash":
                              result = self.tool_bash(args, k)
 +                        elif name == "save_steering" and self.gui2 is not None and self.gui2.bound:
@@ -160,3 +260,4 @@
 +                            result = self.gui2.save(self, args)
                          else:
                              result = f"unknown tool {name}"
+                     except Cancelled:

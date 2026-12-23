@@ -18,9 +18,8 @@ import (
 )
 
 const usage = `dev check | dev result RUN | dev submit REVISION RUN (full commit ID, not HEAD)
-dev ask KEY order|operations|intent    read a question from stdin (does not block)
-dev replies                            read answers to nonblocking questions
-dev wait KEY                           retain this assignment for an answer
+dev wait MESSAGE    keep this assignment until a message you sent is answered, then end the turn
+Ask with gui2 message send planner|coordinator|manager (order, routine operations, user intent).
 Submit reads a JSON report on stdin: Changes, Verification, Tests (including prior rationale), Refactoring, Limits, OpenIssues.`
 
 func main() {
@@ -69,38 +68,16 @@ func run(args []string) error {
 	checks := development.GoCheck{SDK: os.Getenv("GUI2_GO_SDK"), Modules: os.Getenv("GUI2_GO_MODULES"), Runs: filepath.Join(dir, "runs")}
 	out := json.NewEncoder(os.Stdout)
 	switch {
-	case args[0] == "ask" && len(args) == 3:
-		data, err := io.ReadAll(os.Stdin)
-		if err != nil {
-			return err
-		}
-		msg, err := sessions.Question(session, args[2], string(data))
-		if err != nil {
-			return err
-		}
-		if err = store.Ask(t, args[1], msg.ForRole, msg.To); err != nil {
-			return err
-		}
-		return out.Encode(work.QuestionRef{Attempt: a, Key: args[1]})
-	case args[0] == "replies" && len(args) == 1:
-		replies, err := store.Replies(t)
-		if err != nil {
-			return err
-		}
-		messages := make([]json.RawMessage, 0, len(replies))
-		for _, q := range replies {
-			msg, err := sessions.Reply(*q.Relay, session, q.QuestionRef, q.Answer)
-			if err != nil {
-				return err
-			}
-			messages = append(messages, json.RawMessage(msg))
-		}
-		return out.Encode(messages)
 	case args[0] == "wait" && len(args) == 2:
-		if err = store.Wait(t, args[1]); err != nil {
+		message, err := strconv.ParseInt(args[1], 10, 64)
+		if err != nil {
 			return err
 		}
-		return out.Encode(struct{ WaitingFor string }{args[1]})
+		open, err := store.Wait(t, message)
+		if err != nil {
+			return err
+		}
+		return out.Encode(struct{ Waiting bool }{open})
 	case args[0] == "check" && len(args) == 1:
 		if err = store.MayRun(a); err != nil {
 			return err

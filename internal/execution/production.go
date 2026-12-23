@@ -62,7 +62,7 @@ func (r Runner) Coordinate(s *work.Store, manager project.Session, key, revision
 		if err != nil {
 			return roleInput{}, err
 		}
-		message, err := sessions.Contact(manager, "Assignment", text, 0)
+		message, err := sessions.Assignment(manager, text)
 		if err != nil {
 			return roleInput{}, err
 		}

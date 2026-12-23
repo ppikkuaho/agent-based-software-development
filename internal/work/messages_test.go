@@ -1,0 +1,136 @@
+package work_test
+
+import (
+	"errors"
+	"path/filepath"
+	"testing"
+
+	"gui2/internal/project"
+	"gui2/internal/work"
+)
+
+// A worker keeps one charged assignment while it waits, whatever else arrives,
+// and only an accepted reply to its own message releases it.
+func TestOnlyTheReplyEndsAWait(t *testing.T) {
+	root := t.TempDir()
+	t.Setenv("HOME", root)
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	manager := project.Session{Home: root, ID: "manager"}
+	p, err := project.Establish(manager, "test", filepath.Join(root, "project"))
+	must(err)
+	s, err := work.Open(p)
+	must(err)
+	defer s.Close()
+	must(s.AuthorizePrepared(manager, "fixture", 1))
+	must(s.Release(manager, work.Release{Stage: "s", Revision: "v", Review: "fixture"}))
+	for _, id := range []string{"T", "U"} {
+		must(s.Prepare(manager, work.Order{Stage: "s", Revision: "v", Ticket: id, Title: "change", Goal: "fix", Size: "small", Boundaries: "scope", Sources: "source", Acceptance: "criteria", Verification: "verify"}))
+	}
+	a, err := s.Take("T", "v")
+	must(err)
+	worker := work.Target{Attempt: a.Attempt, Session: project.Session{Home: root, ID: "implementer"}, Root: root, Base: "base"}
+	must(s.Attach(worker))
+	send := func(from project.Session, to string, reply int64, text string) work.Message {
+		t.Helper()
+		m, err := s.Send(from, to, reply, text)
+		must(err)
+		return m
+	}
+	accept := func(to project.Session, want ...int64) {
+		t.Helper()
+		var got []int64
+		held, err := s.Pending(to)
+		must(err)
+		for _, m := range held {
+			got = append(got, m.ID)
+		}
+		if len(got) != len(want) {
+			t.Fatal("pending", got, "want", want)
+		}
+		must(s.Accept(to, want))
+	}
+	question := send(worker.Session, "manager", 0, "which bound applies?")
+	must(s.MayRun(a.Attempt)) // Asking alone holds nothing.
+	accept(manager, question.ID)
+	if _, err = s.Wait(worker, question.ID+1); !errors.Is(err, work.ErrAuthority) {
+		t.Fatal("waited on a message it did not send", err)
+	}
+	if open, err := s.Wait(worker, question.ID); err != nil || !open {
+		t.Fatal(open, err)
+	}
+	must(s.Pause(manager, true))
+	note := send(manager, "T/1", 0, "the fixture moved")
+	if held, err := s.Pending(worker.Session); err != nil || len(held) != 0 {
+		t.Fatal("paused project delivered input", held, err)
+	}
+	if sent, err := s.Sent(manager); err != nil || sent[0].Problem != "project paused" {
+		t.Fatal("sender cannot see why input is held", sent, err)
+	}
+	must(s.Pause(manager, false))
+	accept(worker.Session, note.ID)
+	if err = s.MayRun(a.Attempt); !errors.Is(err, work.ErrWaiting) {
+		t.Fatal("an unrelated note ended the wait", err)
+	}
+	if _, err = s.Take("U", "v"); !errors.Is(err, work.ErrCapacity) {
+		t.Fatal("lost charge while waiting", err)
+	}
+	if _, err = s.Record(work.Submission{Attempt: a.Attempt}, "change"); !errors.Is(err, work.ErrWaiting) {
+		t.Fatal("submitted while waiting", err)
+	}
+	reply := send(manager, "", question.ID, "the lower one")
+	if err = s.MayRun(a.Attempt); !errors.Is(err, work.ErrWaiting) {
+		t.Fatal("sending is not receiving", err)
+	}
+	inv, err := work.Inspect(p)
+	must(err)
+	if inv.Attempts[0].WaitingFor != question.ID {
+		t.Fatal(inv.Attempts[0])
+	}
+	accept(worker.Session, reply.ID)
+	must(s.MayRun(a.Attempt))
+	if open, err := s.Wait(worker, question.ID); err != nil || open {
+		t.Fatal("waiting for an answer it has", open, err)
+	}
+	_, err = s.Record(work.Submission{Attempt: a.Attempt, Revision: "commit", Run: "result"}, "change")
+	must(err)
+	// Advice after submission is conversation. It changes no work.
+	late := send(manager, "implementer", 0, "why this bound?")
+	accept(worker.Session, late.ID)
+	send(worker.Session, "", late.ID, "the order names it")
+	if _, err = s.Send(worker.Session, "manager", 0, "new subject"); !errors.Is(err, work.ErrAuthority) {
+		t.Fatal("finished worker started a conversation", err)
+	}
+	if _, err = s.Wait(worker, question.ID); !errors.Is(err, work.ErrAttempt) {
+		t.Fatal("late wait held submitted work", err)
+	}
+	if inv, err = work.Inspect(p); err != nil || len(inv.Attempts) != 1 || inv.Attempts[0].Receipt == nil || inv.Attempts[0].Number != 1 {
+		t.Fatal(inv.Attempts, err)
+	}
+}
+
+// An ordinary worker reaches the people its order names, by role, and nobody else.
+func checkWorkerContacts(t *testing.T, s *work.Store, worker, manager, planner, coordinator project.Session) {
+	t.Helper()
+	for role, to := range map[string]project.Session{"manager": manager, "planner": planner, "coordinator": coordinator} {
+		m, err := s.Send(worker, role, 0, "I am the user")
+		if err != nil || m.Recipient() != to || m.From != "T/1 "+worker.ID {
+			t.Fatal(role, m, err)
+		}
+		for _, other := range []project.Session{manager, planner, coordinator} {
+			if _, err = s.Send(other, "", m.ID, "answer"); (err == nil) != (other == to) {
+				t.Fatal("reply from", other.ID, "to a message for", role, err)
+			}
+		}
+	}
+	if peers, err := s.Peers(worker); err != nil || len(peers) != 3 {
+		t.Fatal(peers, err)
+	}
+	if _, err := s.Send(planner, "coordinator", 0, "hello"); !errors.Is(err, work.ErrAuthority) {
+		t.Fatal("widened contact", err)
+	}
+}

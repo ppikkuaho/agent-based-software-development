@@ -25,19 +25,11 @@ func current(interactive bool) (project.Session, error) {
 	if !filepath.IsAbs(dir) {
 		return project.Session{}, errors.New("current Freehand session directory required")
 	}
-	home := os.Getenv("FREEHAND_HOME")
-	if home == "" {
-		user, err := os.UserHomeDir()
-		if err != nil {
-			return project.Session{}, err
-		}
-		home = filepath.Join(user, ".freehand")
-	}
-	if !filepath.IsAbs(home) {
-		return project.Session{}, errors.New("Freehand home must be absolute")
-	}
-	home, err := filepath.EvalSymlinks(home)
+	home, err := freehandHome()
 	if err != nil {
+		return project.Session{}, err
+	}
+	if home, err = filepath.EvalSymlinks(home); err != nil {
 		return project.Session{}, err
 	}
 	actual, err := filepath.EvalSymlinks(dir)
@@ -94,6 +86,18 @@ func current(interactive bool) (project.Session, error) {
 		return project.Session{}, err
 	}
 	return ref, nil
+}
+
+func freehandHome() (string, error) {
+	home := os.Getenv("FREEHAND_HOME")
+	if home == "" {
+		user, err := os.UserHomeDir()
+		return filepath.Join(user, ".freehand"), err
+	}
+	if !filepath.IsAbs(home) {
+		return "", errors.New("Freehand home must be absolute")
+	}
+	return home, nil
 }
 
 func readJSON(path string, dst any) error {

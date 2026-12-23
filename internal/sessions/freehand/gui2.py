@@ -1,9 +1,10 @@
-"""Private Freehand integration. Only the interactive manager owns this state."""
+"""Private Freehand integration: the manager's steering, and messages from other agents."""
 from __future__ import annotations
 
 import json
 import os
 import subprocess
+import threading
 from contextlib import contextmanager
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Iterator
@@ -41,6 +42,15 @@ SAVE = {
 }
 
 
+def call(bridge: str, agent: Agent, operation: str, data: bytes | None = None) -> Any:
+    result = subprocess.run([bridge, operation], cwd=agent.cfg["workdir"],
+                            env={**os.environ, "FREEHAND_SESSION": str(agent.h)},
+                            input=data, capture_output=True)
+    if result.returncode:
+        raise ValueError(result.stderr.decode(errors="replace").strip())
+    return json.loads(result.stdout)
+
+
 class Manager:
     def __init__(self, bridge: str, instruction: str, bound: bool) -> None:
         self.bridge = bridge
@@ -54,12 +64,7 @@ class Manager:
         self.pending.clear()
 
     def _call(self, agent: Agent, operation: str, data: bytes | None = None) -> Any:
-        result = subprocess.run([self.bridge, operation], cwd=agent.cfg["workdir"],
-                                env={**os.environ, "FREEHAND_SESSION": str(agent.h)},
-                                input=data, capture_output=True)
-        if result.returncode:
-            raise ValueError(result.stderr.decode(errors="replace").strip())
-        return json.loads(result.stdout)
+        return call(self.bridge, agent, operation, data)
 
     def save(self, agent: Agent, args: dict[str, Any]) -> str:
         key, text = args.get("file"), args.get("replacement")
@@ -117,3 +122,76 @@ class Manager:
             self.pending.clear()
         finally:
             agent.prompt = original
+
+
+def saved(agent: Agent, text: str) -> bool:
+    """Whether this conversation already has an agent message. Its reference makes the text unique."""
+    return text.startswith("[Agent message from ") and any(
+        compaction.text(item.get("content")).endswith(text) for item in agent.items)
+
+
+def intake(agent: Agent, rollback: tuple[list[dict[str, Any]], bool] | None) -> None:
+    """Take agent messages where Freehand takes queued typing, and acknowledge them once they are saved."""
+    bridge = agent.gui2.bridge if agent.gui2 is not None else os.environ.get("GUI2_BRIDGE")
+    if not bridge:
+        return
+    try:
+        pending = call(bridge, agent, "session-input", b"[]")
+        for message in pending:
+            if saved(agent, message["Text"]):
+                continue
+            item = agent.provider.user([{"type": "input_text", "text": message["Text"]}])
+            agent.items.append(item)
+            if rollback is not None:
+                rollback[0].append(item)
+            agent.journal("user", text=message["Text"], queued=True)
+            agent.observe("gui2_input", text=message["Text"])
+        if pending:
+            agent.save_transcript()
+            call(bridge, agent, "session-input", json.dumps([m["ID"] for m in pending]).encode())
+    except (OSError, ValueError) as exc:
+        agent.log(f"agent messages not available, still pending: {exc}")   # the current work goes on
+
+
+def listen(app: Any) -> None:
+    """Let agents reach this conversation between turns. A running turn takes its own input."""
+    from freehand import session
+
+    directory, manager = app.gui2
+    server, pane = os.environ.pop("GUI2_TMUX", None), os.environ.pop("TMUX_PANE", "")
+    os.environ.pop("TMUX", None)                     # this terminal is not the agent's to use
+    if server:
+        # The next `gui2 resume` finds this terminal by the conversation it shows.
+        subprocess.run(["tmux", "-S", server, "rename-session", "-t", pane, directory.name], check=True)
+    pipe = directory / ".state" / "gui2-input"
+    if not pipe.is_fifo():
+        os.mkfifo(pipe, 0o600)
+    fd = os.open(pipe, os.O_RDWR | os.O_NOFOLLOW)
+
+    def look() -> threading.Thread | None:
+        with app.queue_lock:
+            if app.busy:
+                return app.worker
+            if app.agent.gui2 is not manager:        # the person has another conversation open here
+                return None
+            manager.reset()                          # a fresh wake or a returning person reads the current files
+            if session.credentials_problem(app.agent.cfg):
+                return None
+            with session.locked(directory):
+                pending = manager._call(app.agent, "session-input", b"[]")
+            if pending:
+                app.renderer.user(pending[0]["Text"])
+                app.start_turn(pending[0]["Text"])
+            return None
+
+    def watch() -> None:
+        while os.read(fd, 64):
+            try:
+                while worker := look():
+                    worker.join()
+            except (OSError, RuntimeError, ValueError) as exc:
+                app.agent.log(f"agent messages not available, still pending: {exc}")
+
+    threading.Thread(target=watch, name="gui2-input", daemon=True).start()
+    if manager.bound:
+        os.write(fd, b"\n")                          # what arrived while nobody was listening

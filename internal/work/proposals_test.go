@@ -1,7 +1,6 @@
 package work_test
 
 import (
-	"encoding/json"
 	"errors"
 	"path/filepath"
 	"testing"
@@ -80,40 +79,30 @@ func TestProposalPairUsesOneArchitectureJob(t *testing.T) {
 	}
 	delegate := project.Session{Home: home, ID: "delegate"}
 	must(s.AttachInitial(r, delegate))
-	address := func(to project.Session) (json.RawMessage, error) { return json.Marshal(to.ID) }
-	if _, err = s.Send(actor, "check", work.Address{Job: pair.First}, address); !errors.Is(err, work.ErrAttempt) {
+	if _, err = s.Send(actor, pair.First, 0, "check"); !errors.Is(err, work.ErrAuthority) {
 		t.Fatal("sent to unconfirmed launch", err)
 	}
-	to := work.Address{Job: pair.Second}
-	id, err := s.Send(actor, "check", to, address)
+	// The same words sent twice are two messages.
+	question, err := s.Send(actor, pair.Second, 0, "check")
 	must(err)
-	replay, err := s.Send(actor, "check", to, address)
+	repeated, err := s.Send(actor, delegate.ID, 0, "check")
 	must(err)
-	if id != replay {
-		t.Fatal("duplicate consultation")
+	if question.Recipient() != delegate || repeated.Recipient() != delegate || question.ID == repeated.ID {
+		t.Fatal(question, repeated)
 	}
-	if _, err = s.Send(actor, "check", work.Address{Job: "manager"}, address); !errors.Is(err, work.ErrChanged) {
-		t.Fatal("retargeted message", err)
+	// A session of the same name in another home is another session.
+	wrong := project.Session{Home: t.TempDir(), ID: delegate.ID}
+	if _, err = s.Send(wrong, "", question.ID, "answer"); !errors.Is(err, work.ErrAuthority) {
+		t.Fatal("answered for another session", err)
 	}
-	inbox, err := s.Contacts(delegate, false)
+	must(s.Accept(wrong, []int64{question.ID}))
+	if held, err := s.Pending(delegate); err != nil || len(held) != 2 {
+		t.Fatal(held, err)
+	}
+	answer, err := s.Send(delegate, "", question.ID, "agreed")
 	must(err)
-	if len(inbox) != 1 || inbox[0].ID != id || string(inbox[0].Message) != `"delegate"` {
-		t.Fatal(inbox)
-	}
-	for _, wrong := range []project.Session{manager, actor, {Home: t.TempDir(), ID: delegate.ID}} {
-		if err = s.AnswerContact(wrong, id, address); !errors.Is(err, work.ErrAuthority) {
-			t.Fatal("answered for another role", err)
-		}
-	}
-	must(s.AnswerContact(delegate, id, address))
-	must(s.AnswerContact(delegate, id, address))
-	sent, err := s.Contacts(actor, true)
-	must(err)
-	if len(sent) != 1 || string(sent[0].Answer) != `"architect"` || sent[0].Answered == "" {
-		t.Fatal(sent)
-	}
-	if inbox, err = s.Contacts(delegate, false); err != nil || len(inbox) != 0 {
-		t.Fatal(inbox, err)
+	if answer.Recipient() != actor || answer.ReplyTo != question.ID {
+		t.Fatal(answer)
 	}
 	// Following up on a single call must not create another pair or
 	// silently transfer it to a different delegate.

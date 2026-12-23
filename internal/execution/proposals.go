@@ -44,7 +44,7 @@ func (r Runner) FollowProposal(s *work.Store, actor project.Session, c work.Prop
 	if err != nil {
 		return sessions.Outcome{}, err
 	}
-	msg, err := sessions.Contact(actor, "Assignment", assignment, 0)
+	msg, err := sessions.Assignment(actor, assignment)
 	if err != nil {
 		return sessions.Outcome{}, err
 	}

@@ -120,7 +120,7 @@ func (s *Store) Record(sub Submission, files string) (*Receipt, error) {
 		}
 		if pending, e := waiting(tx, sub.Attempt); e != nil {
 			return e
-		} else if pending != nil {
+		} else if pending != 0 {
 			return ErrWaiting
 		}
 		r := Receipt{Submission: sub, Files: files}

@@ -58,7 +58,6 @@ func (r Runner) Start(ticket, revision, base, effort string) (Run, error) {
 }
 
 type followUp struct {
-	waitKey  string
 	actor    project.Session
 	previous work.Attempt
 	cause    string
@@ -67,15 +66,6 @@ type followUp struct {
 // Correct is a direct return to the same ticket, not a fresh assignment.
 func (r Runner) Correct(actor project.Session, failed work.Attempt, cause, effort string) (Run, error) {
 	return r.run(failed.Ticket, "", "", effort, &followUp{actor: actor, previous: failed, cause: cause})
-}
-
-// RecoverWait is an explicit manager action after checking the interrupted
-// worker. It cannot issue a reply already reserved for delivery.
-func (r Runner) RecoverWait(manager project.Session, ref work.QuestionRef, effort string) (Run, error) {
-	if ref.Key == "" {
-		return Run{}, work.ErrAttempt
-	}
-	return r.run(ref.Ticket, "", "", effort, &followUp{actor: manager, previous: ref.Attempt, waitKey: ref.Key})
 }
 
 func (r Runner) run(ticket, revision, base, effort string, next *followUp) (Run, error) {
@@ -109,22 +99,15 @@ func (r Runner) run(ticket, revision, base, effort string, next *followUp) (Run,
 	if err != nil {
 		return run, err
 	}
-	defer s.Close()
+	defer func() {
+		lock.Close()
+		lookAgain(r.Project, s, run.Outcome.Session)
+		s.Close()
+	}()
 	var prior *work.Landing
 	var retained *project.Session
 	if next == nil {
 		run.Assignment, err = s.Take(ticket, revision)
-	} else if next.waitKey != "" {
-		var t work.Target
-		run.Assignment, t, err = s.RecoverWait(next.actor, work.QuestionRef{Attempt: next.previous, Key: next.waitKey})
-		if err != nil {
-			return run, err
-		}
-		if e := canRecall(dir, t, ""); e != nil {
-			return run, e
-		}
-		run.Workspace = development.Workspace{Root: t.Root, Base: t.Base}
-		retained = &t.Session
 	} else {
 		l, e := s.Landing(next.previous)
 		if e != nil {
@@ -161,7 +144,7 @@ func (r Runner) run(ticket, revision, base, effort string, next *followUp) (Run,
 	}
 	// A setup error or synchronous exec failure is conclusive only in this
 	// call, while holding the ticket lock. A lost session event is not.
-	if err != nil && !run.Outcome.ProcessStarted && (next == nil || next.waitKey == "") {
+	if err != nil && !run.Outcome.ProcessStarted {
 		run.NotStarted = true
 		if next == nil && run.Workspace.Root != "" {
 			err = errors.Join(err, run.Workspace.DiscardUnused())
@@ -206,7 +189,7 @@ func (r Runner) headless(role sessions.Role, effort, root string) sessions.Headl
 		Env: []string{
 			"HOME=" + os.Getenv("HOME"), "USER=local", "LOGNAME=local", "TZ=Europe/Helsinki",
 			"PATH=" + r.Bin + string(os.PathListSeparator) + os.Getenv("PATH"),
-			"GUI2_PROJECT=" + r.Project.Workspace,
+			"GUI2_PROJECT=" + r.Project.Workspace, "GUI2_BRIDGE=" + filepath.Join(r.Bin, "gui2"),
 		},
 	}
 }
@@ -223,11 +206,10 @@ func (r Runner) launch(s *work.Store, run *Run, effort string, prior *work.Landi
 	h.Resume = retained
 	h.Env = append(h.Env, "GUI2_TICKET="+a.Ticket,
 		"GUI2_ATTEMPT="+strconv.Itoa(a.Number), "GUI2_GO_SDK="+r.SDK, "GUI2_GO_MODULES="+r.Modules)
+	dir := filepath.Dir(run.Evidence)
 	attach := func(ref project.Session) error {
-		return s.Attach(work.Target{Attempt: a.Attempt, Root: w.Root, Base: w.Base, Session: ref})
-	}
-	if retained != nil && prior == nil {
-		return r.continueWaiting(s, run, h, log, attach, *retained)
+		h.Resume = &ref
+		return errors.Join(s.Attach(work.Target{Attempt: a.Attempt, Root: w.Root, Base: w.Base, Session: ref}), remember(dir, lockPath(dir, a.Ticket), h, ref))
 	}
 	input := struct {
 		work.Order
@@ -260,5 +242,5 @@ func (r Runner) launch(s *work.Store, run *Run, effort string, prior *work.Landi
 	if run.Outcome.Status != "done" && run.Outcome.Status != "replied" {
 		return errors.New("uncertain worker exit; investigate original session")
 	}
-	return r.continueWaiting(s, run, h, log, attach, run.Outcome.Session)
+	return r.park(s, run, h, log)
 }

@@ -65,7 +65,7 @@ func Inspect(p project.Project) (Inspection, error) {
 			r.Problems = append(r.Problems, e.Error())
 		}
 		if !live {
-			r.inspect(false)
+			r.inspect()
 		}
 		out.Attempts = append(out.Attempts, r)
 	}
@@ -97,7 +97,7 @@ func (r Runner) Startup() (Restart, error) {
 		if item.OwnerLive || item.Observation != nil {
 			continue
 		}
-		if item.Receipt == nil || len(item.Unconfirmed) != 0 || item.quietAt(item.Receipt.Revision) != nil {
+		if item.Receipt == nil || item.quietAt(item.Receipt.Revision) != nil {
 			plan.Investigate = append(plan.Investigate, item.Attempt)
 			continue
 		}
@@ -119,7 +119,7 @@ func ownerLive(path string) (bool, error) {
 	return false, err
 }
 
-func (r *Recovery) inspect(draft bool) {
+func (r *Recovery) inspect() {
 	var err error
 	if r.Target == nil {
 		r.Problems = append(r.Problems, "no confirmed session attachment; investigate original start")
@@ -134,12 +134,7 @@ func (r *Recovery) inspect(draft bool) {
 			return
 		}
 		checkout := development.Workspace{Root: r.Worktree, Base: r.Target.Base}
-		if draft {
-			r.Head, err = checkout.DraftHead()
-		} else {
-			r.Head, err = checkout.Pin()
-		}
-		if err != nil {
+		if r.Head, err = checkout.Pin(); err != nil {
 			r.Problems = append(r.Problems, err.Error())
 		}
 	}
@@ -179,7 +174,7 @@ func workingPIDs(root string) ([]int, error) {
 // or presume a lost owner has stopped just because the lock was free.
 func canRecall(dir string, t work.Target, revision string) error {
 	r := Recovery{Outstanding: work.Outstanding{Attempt: t.Attempt, Target: &t}, Worktree: development.TicketRoot(dir, t.Ticket)}
-	r.inspect(revision == "")
+	r.inspect()
 	return r.quietAt(revision)
 }
 
@@ -190,7 +185,7 @@ func (r Recovery) quietAt(revision string) error {
 	if r.Activity.Busy || r.Activity.UnfinishedTools != 0 || len(r.WorkingPIDs) > 0 || (r.Activity.Status != "done" && r.Activity.Status != "idle") {
 		return fmt.Errorf("investigate original session %s before recall: %+v, ticket processes %v", r.Target.Session.ID, r.Activity, r.WorkingPIDs)
 	}
-	if revision != "" && r.Head != revision {
+	if r.Head != revision {
 		return errors.New("retained checkout differs from submission; investigate before continuing")
 	}
 	return nil

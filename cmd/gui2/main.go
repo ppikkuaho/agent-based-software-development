@@ -22,7 +22,8 @@ func main() {
 
 func run(args []string) error {
 	const usage = `usage: gui2 start                      explore in a new Freehand terminal
-       gui2 resume [--] WORKSPACE      return to the project's manager
+       gui2 resume [--] WORKSPACE      return to the project's manager; closing the window leaves it running
+       gui2 stop [--] WORKSPACE        stop that manager until you resume it; production is unaffected
        gui2 establish [--] WORKSPACE   bind this Freehand conversation and prepare drafts
        gui2 open [--] WORKSPACE        show the association and record paths without starting a session
        gui2 prepared --help             private assisted handover operations
@@ -31,9 +32,7 @@ func run(args []string) error {
        gui2 architecture --help         private architecture offer, review and retrieval
        gui2 design --help               private functional design handoff
        gui2 plan --help                 private implementation planning
-       gui2 contact --help              send or answer project agent messages without starting work
-       gui2 inbox WORKSPACE             implementation questions addressed to this session
-       gui2 reply WORKSPACE             answer with Ticket, Number, Key, Answer on stdin
+       gui2 message --help              write to another conversation of the project
        gui2 investigate --help          record an integration failure cause
        gui2 coordinate --help           private coordinator correction and ticket completion
        gui2 assess --help               private coordinator assessment
@@ -42,8 +41,18 @@ func run(args []string) error {
 		fmt.Println(usage)
 		return nil
 	}
-	if args[0] == "contact" {
-		return contact(args[1:])
+	if args[0] == "message" {
+		return message(args[1:])
+	}
+	if args[0] == "session-input" && len(args) == 1 {
+		return sessionInput()
+	}
+	if args[0] == "session-turn" && len(args) == 3 {
+		p, err := project.Open(args[1])
+		if err != nil {
+			return err
+		}
+		return execution.Receive(p, args[2])
 	}
 	if args[0] == "pickup" {
 		return pickup(args[1:])
@@ -68,16 +77,6 @@ func run(args []string) error {
 	}
 	if args[0] == "architecture" {
 		return architecture(args[1:])
-	}
-	if args[0] == "inbox" || args[0] == "reply" {
-		if len(args) == 2 && args[1] == "--help" {
-			fmt.Println(usage)
-			return nil
-		}
-		if len(args) != 2 {
-			return errors.New(usage)
-		}
-		return delivery("contact", args)
 	}
 	if args[0] == "prepared" || args[0] == "coordinate" {
 		return delivery(args[0], args[1:])
@@ -121,10 +120,13 @@ func run(args []string) error {
 			return e
 		}
 		p, err = project.Establish(current, "", workspace)
-	case "open", "resume":
+	case "open", "resume", "stop":
 		p, err = project.Open(workspace)
 		if err == nil && args[0] == "resume" {
 			return sessions.Open(&p, execution.Manager())
+		}
+		if err == nil && args[0] == "stop" {
+			return sessions.Stop(p.Manager)
 		}
 	default:
 		return errors.New(usage)

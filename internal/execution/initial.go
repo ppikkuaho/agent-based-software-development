@@ -271,7 +271,11 @@ func (r Runner) runRole(job string, role sessions.Role, effort string, resume *p
 	if err != nil {
 		return out, err
 	}
-	defer s.Close()
+	defer func() {
+		lock.Close()
+		lookAgain(r.Project, s, out.Session)
+		s.Close()
+	}()
 	evidence, err := os.MkdirTemp(dir, "execution-")
 	if err != nil {
 		return out, err
@@ -315,7 +319,7 @@ func (r Runner) runRole(job string, role sessions.Role, effort string, resume *p
 		reservation, e = reserve(s, evidence)
 		return e
 	}, func(ref project.Session) error {
-		return s.AttachInitial(reservation, ref)
+		return errors.Join(s.AttachInitial(reservation, ref), remember(dir, initialLock(dir, job), h, ref))
 	})
 	var failed *sessions.StartFailure
 	if errors.As(err, &failed) {

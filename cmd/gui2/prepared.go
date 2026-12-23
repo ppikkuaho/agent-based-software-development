@@ -22,15 +22,12 @@ From the bound manager during a locked turn:
   release    Stage, Revision, Review, Previous (retained design and review references)
   prepare    Ticket, Stage, Revision, Title, Goal, Size, Boundaries, Sources, Acceptance, Verification, Requires, RequiresStages (Stage and Revision pairs)
              For a new fix on an accepted stage: PostAcceptance (Finding, Reviewer, ClosingCondition)
-  recover-wait Ticket, Number, Key, Effort (after investigation of an interrupted wait)
-  inbox      list open agent questions for assisted routing
-  reply      Ticket, Number, Key, Answer (record the actual manager relay)
   pause | resume
   correct    Ticket, Number, Cause, Effort (returns the failure to its original implementer)
   accept     Stage, Revision, IntegratedVersion, Criteria, Evidence, Assessor (assisted judgment)
   complete   Ticket, Number, Evidence (verification of the landed ticket, not stage acceptance)
-  For correct and recover-wait, append --detach after WORKSPACE to keep the manager
-  available for follow-up questions. Dispatch confirms command handoff only, not a
+  For correct, append --detach after WORKSPACE to keep the manager
+  available for messages. Dispatch confirms command handoff only, not a
   worker start. Read result.json and stderr.log there; inspect before any retry.
 For private local operation:
   stage      Stage, Revision (show reviewed ticket criteria and attempts and any recorded acceptance)
@@ -73,7 +70,7 @@ func delivery(scope string, args []string) error {
 		return errors.New(usage)
 	}
 	var mode string
-	if len(args) == 3 && (action == "correct" || action == "recover-wait") && (args[2] == "--detach" || args[2] == "--dispatch-child") {
+	if len(args) == 3 && action == "correct" && (args[2] == "--detach" || args[2] == "--dispatch-child") {
 		mode = args[2]
 	} else if len(args) != 2 {
 		return errors.New(usage)
@@ -84,12 +81,9 @@ func delivery(scope string, args []string) error {
 	}
 	var actor project.Session
 	switch action {
-	case "authorize", "release", "prepare", "pause", "resume", "complete", "correct", "inbox", "reply", "recover-wait", "accept":
-		if scope == "coordinate" || scope == "contact" {
+	case "authorize", "release", "prepare", "pause", "resume", "complete", "correct", "accept":
+		if scope == "coordinate" {
 			actor, err = sessions.Worker()
-			if err != nil && scope == "contact" {
-				actor, err = sessions.Current()
-			}
 		} else {
 			actor, err = sessions.Current()
 			if err == nil && actor != p.Manager {
@@ -165,21 +159,6 @@ func delivery(scope string, args []string) error {
 			return err
 		}
 		return s.Prepare(actor, o)
-	case "inbox":
-		pending, e := s.Inbox(actor)
-		if e != nil {
-			return e
-		}
-		return json.NewEncoder(os.Stdout).Encode(pending)
-	case "reply":
-		var req struct {
-			work.QuestionRef
-			Answer string
-		}
-		if err = input(&req); err != nil {
-			return err
-		}
-		return execution.Answer(p, s, actor, req.QuestionRef, req.Answer)
 	case "pause":
 		return s.Pause(actor, true)
 	case "resume":
@@ -230,15 +209,6 @@ func delivery(scope string, args []string) error {
 			return err
 		}
 		run, err = runner.Correct(actor, req.Attempt, req.Cause, req.Effort)
-	case "recover-wait":
-		var req struct {
-			work.QuestionRef
-			Effort string
-		}
-		if err = dispatchInput(mode, &req); err != nil {
-			return err
-		}
-		run, err = runner.RecoverWait(actor, req.QuestionRef, req.Effort)
 	case "reconcile":
 		var a work.Attempt
 		if err = input(&a); err != nil {

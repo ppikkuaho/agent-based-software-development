@@ -15,7 +15,7 @@ type Conflict struct {
 // SaveForManager resolves the active association without refreshing the basis
 // for the edit. Save checks that the original path still belongs to it.
 func SaveForManager(manager Session, base Document, replacement string) (Document, error) {
-	p, err := forManager(manager)
+	p, err := ForManager(manager)
 	if err != nil {
 		return Document{}, err
 	}

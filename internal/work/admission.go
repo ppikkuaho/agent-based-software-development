@@ -154,7 +154,7 @@ func (s *Store) MayRun(a Attempt) error {
 		if e != nil {
 			return e
 		}
-		if q != nil {
+		if q != 0 {
 			return ErrWaiting
 		}
 		return nil

@@ -1,0 +1,239 @@
+package work
+
+import (
+	"database/sql"
+	"errors"
+	"fmt"
+	"unicode/utf8"
+
+	"gui2/internal/project"
+)
+
+// A message is conversation. Sending one asks for no work, grants nothing and
+// does not wait. A wait is the separate choice of a worker to keep its
+// assignment until a particular message is answered.
+const messageSchema = `
+CREATE TABLE IF NOT EXISTS messages (
+ id INTEGER PRIMARY KEY AUTOINCREMENT, sender_home TEXT NOT NULL, sender TEXT NOT NULL, sender_role TEXT NOT NULL,
+ recipient_home TEXT NOT NULL, recipient TEXT NOT NULL, body TEXT NOT NULL,
+ reply_to INTEGER REFERENCES messages(id), sent TEXT NOT NULL, accepted TEXT, problem TEXT
+);
+CREATE INDEX IF NOT EXISTS pending_messages ON messages(recipient_home,recipient) WHERE accepted IS NULL;
+CREATE TABLE IF NOT EXISTS waits (
+ ticket TEXT NOT NULL, attempt INTEGER NOT NULL, message INTEGER NOT NULL REFERENCES messages(id),
+ registered TEXT NOT NULL, PRIMARY KEY(ticket,attempt,message),
+ FOREIGN KEY(ticket,attempt) REFERENCES targets(ticket,attempt)
+);`
+
+// people names every conversation of the project. ?1 and ?2 are the manager.
+const people = `WITH people(role,job,home,session) AS (
+ SELECT 'manager','manager',?1,?2
+ UNION ALL SELECT CASE job WHEN coordinator THEN 'coordinator' WHEN architecture THEN 'architect' ELSE job END,job,home,session
+  FROM initial_launches LEFT JOIN production_entry WHERE session IS NOT NULL
+ UNION ALL SELECT ticket||'/'||attempt,NULL,home,session FROM targets) `
+
+// contacts is the one statement of who may start a conversation with whom.
+// The manager reaches everyone. The coordinator and architect reach the
+// manager, an architect and its delegates each other, and a delegate the
+// manager. A worker with an open assignment reaches the manager and, on
+// ordinary work, the planner and coordinator. ?3 and ?4 are the sender.
+const contacts = people + `SELECT DISTINCT p.role,p.home,p.session FROM people p
+ WHERE NOT (p.home=?3 AND p.session=?4) AND (?5='' OR p.role=?5 OR p.session=?5) AND (
+ (?3=?1 AND ?4=?2)
+ OR EXISTS(SELECT 1 FROM people me WHERE me.home=?3 AND me.session=?4 AND (
+  (me.role IN ('coordinator','architect') AND p.role='manager')
+  OR EXISTS(SELECT 1 FROM interface_comparisons c WHERE (me.job=c.parent AND p.job IN (c.first_call,c.second_call))
+   OR (me.job IN (c.first_call,c.second_call) AND p.job IN (c.parent,'manager')))))
+ OR EXISTS(SELECT 1 FROM targets t JOIN attempts a USING(ticket,attempt)
+  WHERE t.home=?3 AND t.session=?4 AND a.submission IS NULL AND (p.role='manager' OR (p.role IN ('planner','coordinator')
+  AND (t.ticket IN (SELECT ticket FROM normal_claims) OR t.ticket IN (SELECT ticket FROM finding_fixes))))))`
+
+type Peer struct {
+	Role, Session string
+	home          string
+}
+
+func (s *Store) peers(q interface {
+	Query(string, ...any) (*sql.Rows, error)
+}, actor project.Session, name string) ([]Peer, error) {
+	m := s.project.Manager
+	rows, err := q.Query(contacts, m.Home, m.ID, actor.Home, actor.ID, name)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var result []Peer
+	for rows.Next() {
+		var p Peer
+		if err = rows.Scan(&p.Role, &p.home, &p.Session); err != nil {
+			return nil, err
+		}
+		result = append(result, p)
+	}
+	return result, rows.Err()
+}
+
+// Peers lists the conversations this one may start.
+func (s *Store) Peers(actor project.Session) ([]Peer, error) { return s.peers(s.db, actor, "") }
+
+type Message struct {
+	ID                int64
+	From, To, Text    string
+	ReplyTo           int64 `json:",omitempty"`
+	Sent              string
+	Accepted, Problem string `json:",omitempty"`
+	sender, recipient project.Session
+}
+
+func (m Message) Recipient() project.Session { return m.recipient }
+
+const messages = `SELECT id,sender_role,sender_home,sender,recipient_home,recipient,body,coalesce(reply_to,0),sent,coalesce(accepted,''),
+ CASE WHEN accepted IS NOT NULL THEN '' WHEN (SELECT paused FROM project_control) THEN 'project paused' ELSE coalesce(problem,'') END FROM messages `
+
+func (s *Store) messages(where string, args ...any) ([]Message, error) {
+	rows, err := s.db.Query(messages+where+` ORDER BY id`, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var result []Message
+	for rows.Next() {
+		var m Message
+		if err = rows.Scan(&m.ID, &m.From, &m.sender.Home, &m.sender.ID, &m.recipient.Home, &m.recipient.ID, &m.Text, &m.ReplyTo, &m.Sent, &m.Accepted, &m.Problem); err != nil {
+			return nil, err
+		}
+		m.From, m.To = m.From+" "+m.sender.ID, m.recipient.ID
+		result = append(result, m)
+	}
+	return result, rows.Err()
+}
+
+// Send addresses a permitted role or session, or replies to whoever sent
+// this conversation the given message. Equal words are separate messages.
+func (s *Store) Send(actor project.Session, to string, reply int64, text string) (Message, error) {
+	if !completeRefs(text) || !utf8.ValidString(text) || (to == "") == (reply == 0) {
+		return Message{}, errors.New("message text and one recipient or message to reply to required")
+	}
+	var id int64
+	err := s.change(func(tx *sql.Tx) error {
+		var from string
+		err := tx.QueryRow(people+`SELECT role FROM people WHERE home=?3 AND session=?4`, s.project.Manager.Home, s.project.Manager.ID, actor.Home, actor.ID).Scan(&from)
+		if errors.Is(err, sql.ErrNoRows) {
+			return ErrAuthority
+		}
+		if err != nil {
+			return err
+		}
+		var dest project.Session
+		if reply != 0 {
+			err = tx.QueryRow(`SELECT sender_home,sender FROM messages WHERE id=? AND recipient_home=? AND recipient=?`, reply, actor.Home, actor.ID).Scan(&dest.Home, &dest.ID)
+			if errors.Is(err, sql.ErrNoRows) {
+				return fmt.Errorf("%w: message %d was not sent here", ErrAuthority, reply)
+			}
+		} else {
+			var found []Peer
+			found, err = s.peers(tx, actor, to)
+			for _, p := range found {
+				next := project.Session{Home: p.home, ID: p.Session}
+				if dest.ID != "" && dest != next {
+					return fmt.Errorf("%q is more than one session; see gui2 message peers", to)
+				}
+				dest = next
+			}
+			if err == nil && dest.ID == "" {
+				return fmt.Errorf("%w: no recipient %q; see gui2 message peers", ErrAuthority, to)
+			}
+		}
+		if err != nil {
+			return err
+		}
+		return tx.QueryRow(`INSERT INTO messages(sender_home,sender,sender_role,recipient_home,recipient,body,reply_to,sent) VALUES(?,?,?,?,?,?,nullif(?,0),?) RETURNING id`,
+			actor.Home, actor.ID, from, dest.Home, dest.ID, text, reply, now()).Scan(&id)
+	})
+	if err != nil {
+		return Message{}, err
+	}
+	sent, err := s.messages(`WHERE id=?`, id)
+	if err != nil {
+		return Message{}, err
+	}
+	return sent[0], nil
+}
+
+func (s *Store) Sent(actor project.Session) ([]Message, error) {
+	return s.messages(`WHERE sender_home=? AND sender=?`, actor.Home, actor.ID)
+}
+
+const pending = `accepted IS NULL AND NOT (SELECT paused FROM project_control)`
+
+// Pending is input the recipient has not saved yet. A paused project holds it.
+func (s *Store) Pending(to project.Session) ([]Message, error) {
+	return s.messages(`WHERE recipient_home=? AND recipient=? AND `+pending, to.Home, to.ID)
+}
+
+// PendingRecipients returns the first held message for each conversation.
+func (s *Store) PendingRecipients() ([]Message, error) {
+	return s.messages(`WHERE id IN (SELECT min(id) FROM messages WHERE ` + pending + ` GROUP BY recipient_home,recipient)`)
+}
+
+// Accept follows the recipient's own save of the text. It says the message is
+// part of that conversation, not that it was understood or answered.
+func (s *Store) Accept(to project.Session, ids []int64) error {
+	return s.change(func(tx *sql.Tx) error {
+		for _, id := range ids {
+			if _, err := tx.Exec(`UPDATE messages SET accepted=? WHERE id=? AND recipient_home=? AND recipient=? AND accepted IS NULL`, now(), id, to.Home, to.ID); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}
+
+// Undelivered shows senders why a conversation has not taken its input yet.
+func (s *Store) Undelivered(to project.Session, reason string) error {
+	_, err := s.db.Exec(`UPDATE messages SET problem=? WHERE recipient_home=? AND recipient=? AND accepted IS NULL`, reason, to.Home, to.ID)
+	return err
+}
+
+var ErrWaiting = errors.New("assignment is waiting for an answer")
+
+// Wait keeps this assignment and its charge until a reply to the worker's own
+// message is accepted. An answer that already arrived leaves nothing to wait for.
+func (s *Store) Wait(t Target, message int64) (open bool, err error) {
+	err = s.change(func(tx *sql.Tx) error {
+		if actual, err := target(tx, t.Attempt); err != nil {
+			return err
+		} else if actual != t {
+			return ErrAttempt
+		}
+		if r, err := receipt(tx, t.Attempt); err != nil {
+			return err
+		} else if r != nil {
+			return ErrAttempt
+		}
+		result, err := tx.Exec(`INSERT INTO waits(ticket,attempt,message,registered) SELECT ?,?,id,? FROM messages WHERE id=? AND sender_home=? AND sender=?
+ ON CONFLICT DO UPDATE SET registered=registered`, t.Ticket, t.Number, now(), message, t.Session.Home, t.Session.ID)
+		if err != nil {
+			return err
+		}
+		if n, err := result.RowsAffected(); err != nil {
+			return err
+		} else if n == 0 {
+			return fmt.Errorf("%w: message %d was not sent by this session", ErrAuthority, message)
+		}
+		id, err := waiting(tx, t.Attempt)
+		open = id != 0
+		return err
+	})
+	return open, err
+}
+
+// waiting returns the oldest message whose answer still holds this attempt.
+func waiting(q queryer, a Attempt) (int64, error) {
+	var id int64
+	err := q.QueryRow(`SELECT coalesce(min(message),0) FROM waits w WHERE ticket=? AND attempt=?
+ AND NOT EXISTS(SELECT 1 FROM messages r WHERE r.reply_to=w.message AND r.accepted IS NOT NULL)`, a.Ticket, a.Number).Scan(&id)
+	return id, err
+}
+
+func (s *Store) Waiting(a Attempt) (int64, error) { return waiting(s.db, a) }

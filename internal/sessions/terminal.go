@@ -6,62 +6,118 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strings"
 
 	"gui2/internal/project"
 )
 
 type Role struct{ Model, Instruction string }
 
-// Open starts the private Freehand entry point, not an arbitrary stock CLI
-// that might silently create a replacement. A nil project means exploration.
+// A manager's terminal belongs to a private tmux server, one per Freehand
+// home. A window only shows it, so closing the window leaves the manager
+// running. Its tmux session carries the Freehand session ID.
+func terminals(home string, args ...string) []string {
+	return append([]string{"tmux", "-S", filepath.Join(home, "gui2-tmux"), "-f", "/dev/null", "-u"}, args...)
+}
+
+func tmux(args []string) *exec.Cmd {
+	cmd := exec.Command(args[0], args[1:]...)
+	for _, v := range os.Environ() {
+		if !strings.HasPrefix(v, "TMUX=") { // the user's own tmux is another server
+			cmd.Env = append(cmd.Env, v)
+		}
+	}
+	return cmd
+}
+
+// Stop ends the manager until the user resumes it. Nothing else starts one.
+func Stop(manager project.Session) error {
+	out, err := tmux(terminals(manager.Home, "kill-session", "-t", "="+manager.ID)).CombinedOutput()
+	if err != nil {
+		return fmt.Errorf("manager is not running: %s", strings.TrimSpace(string(out)))
+	}
+	return nil
+}
+
+// Open shows a running manager, or starts the private Freehand entry point for
+// its conversation, never an arbitrary stock CLI that might silently create a
+// replacement. A nil project means exploration.
 func Open(p *project.Project, role Role) error {
 	binary, err := os.Executable()
 	if err != nil {
 		return err
 	}
-	bin := filepath.Dir(binary)
-	harness := filepath.Join(bin, "gui2-freehand")
-	if _, err := os.Stat(harness); err != nil {
-		return fmt.Errorf("private Freehand required: %w", err)
+	cwd, err := os.Getwd()
+	if err != nil {
+		return err
 	}
-	env := []string{"GUI2_BRIDGE=" + binary, "GUI2_INSTRUCTION=" + role.Instruction, "PATH=" + bin + string(os.PathListSeparator) + os.Getenv("PATH")}
-	args := []string{"--model", role.Model}
-	home := os.Getenv("FREEHAND_HOME")
+	home, err := freehandHome()
 	if p != nil {
-		home = p.Manager.Home
-		args = append(args, "--resume", p.Manager.ID)
+		home, err = p.Manager.Home, nil
 	}
-	if home != "" {
-		env = append(env, "FREEHAND_HOME="+home)
+	if err != nil {
+		return err
+	}
+	var args []string
+	if p != nil && tmux(terminals(home, "has-session", "-t", "="+p.Manager.ID)).Run() == nil {
+		// Coming back reads the current steering again, as a new start would.
+		if err = SignalInput(p.Manager); err != nil {
+			return err
+		}
+		args = terminals(home, "attach-session", "-t", "="+p.Manager.ID)
+	} else if args, err = start(p, role, home, cwd, binary); err != nil {
+		return err
 	}
 	stdin, err := os.Stdin.Stat()
 	if err != nil {
 		return err
 	}
 	if runtime.GOOS == "darwin" && (stdin.Mode()&os.ModeCharDevice == 0 || os.Getenv("TERM") == "" || os.Getenv("TERM") == "dumb") {
-		cwd, err := os.Getwd()
-		if err != nil {
-			return err
-		}
-		// Terminal starts its own shell, not a child of this one. Carry only
-		// the private delivery paths, not the caller's whole environment.
-		for _, key := range []string{"GUI2_AUTHORITY", "GUI2_QUEUE_STATE", "GUI2_GO_SDK", "GUI2_GO_MODULES"} {
-			if value, ok := os.LookupEnv(key); ok {
-				env = append(env, key+"="+value)
-			}
-		}
-		command := []string{"-e", newWindow, cwd, "/usr/bin/env"}
-		command = append(command, env...)
-		command = append(command, harness)
-		command = append(command, args...)
-		cmd := exec.Command("/usr/bin/osascript", command...)
+		// Terminal starts its own shell, not a child of this one.
+		command := []string{"-e", newWindow, cwd, "/usr/bin/env", "-u", "TMUX", "PATH=" + os.Getenv("PATH")}
+		cmd := exec.Command("/usr/bin/osascript", append(command, args...)...)
 		cmd.Stderr = os.Stderr
 		return cmd.Run()
 	}
-	cmd := exec.Command(harness, args...)
-	cmd.Env = append(os.Environ(), env...)
+	cmd := tmux(args)
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
 	return cmd.Run()
+}
+
+func start(p *project.Project, role Role, home, cwd, binary string) ([]string, error) {
+	bin := filepath.Dir(binary)
+	harness := filepath.Join(bin, "gui2-freehand")
+	if _, err := os.Stat(harness); err != nil {
+		return nil, fmt.Errorf("private Freehand required: %w", err)
+	}
+	if err := os.MkdirAll(home, 0700); err != nil {
+		return nil, err
+	}
+	// The window looks and types like Freehand alone: no status line, no
+	// prefix key taken from it, and the wheel scrolls back.
+	args := terminals(home, "start-server", ";", "set", "-g", "status", "off", ";", "set", "-g", "prefix", "None", ";",
+		"set", "-g", "mouse", "on", ";", "set", "-g", "history-limit", "50000", ";", "set", "-s", "escape-time", "10", ";",
+		"new-session", "-c", cwd)
+	if p != nil {
+		args = append(args, "-s", p.Manager.ID)
+	}
+	// The server keeps the environment of its first caller, so say which
+	// private paths belong to this manager. Nothing else is carried over.
+	env := []string{"FREEHAND_HOME=" + home, "GUI2_BRIDGE=" + binary, "GUI2_INSTRUCTION=" + role.Instruction,
+		"GUI2_TMUX=" + filepath.Join(home, "gui2-tmux"), "PATH=" + bin + string(os.PathListSeparator) + os.Getenv("PATH")}
+	for _, key := range []string{"GUI2_AUTHORITY", "GUI2_QUEUE_STATE", "GUI2_GO_SDK", "GUI2_GO_MODULES"} {
+		if value, ok := os.LookupEnv(key); ok {
+			env = append(env, key+"="+value)
+		}
+	}
+	for _, v := range env {
+		args = append(args, "-e", v)
+	}
+	args = append(args, "--", harness, "--model", role.Model)
+	if p != nil {
+		args = append(args, "--resume", p.Manager.ID)
+	}
+	return args, nil
 }
 
 // A non-interactive Claude Code shell needs a terminal. Keep data out of
