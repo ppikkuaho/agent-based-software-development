@@ -29,25 +29,9 @@ func inputPipe(ref project.Session) string {
 	return filepath.Join(ref.Home, "sessions", ref.ID, ".state", "gui2-input")
 }
 
-// ListenInput lets the live owner of an idle conversation learn that it has
-// input. The signal carries nothing; what is pending stays in Work. Listen
-// before looking, so nothing sent in between is missed.
-func ListenInput(ref project.Session) (*os.File, error) {
-	name := inputPipe(ref)
-	if err := syscall.Mkfifo(name, 0600); err != nil && !errors.Is(err, os.ErrExist) {
-		return nil, err
-	}
-	info, err := os.Lstat(name)
-	if err != nil {
-		return nil, err
-	}
-	if info.Mode()&os.ModeNamedPipe == 0 {
-		return nil, errors.New("unexpected object at session input path")
-	}
-	return os.OpenFile(name, os.O_RDWR|syscall.O_NOFOLLOW, 0)
-}
-
-// SignalInput fails when nobody is listening. A full pipe already says enough.
+// SignalInput tells an open window that its conversation has input. The signal
+// carries nothing; what is pending stays in Work. It fails when nobody is
+// listening. A full pipe already says enough.
 func SignalInput(ref project.Session) error {
 	f, err := os.OpenFile(inputPipe(ref), os.O_WRONLY|syscall.O_NONBLOCK|syscall.O_NOFOLLOW, 0)
 	if err != nil {

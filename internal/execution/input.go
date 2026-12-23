@@ -39,14 +39,11 @@ func remember(dir, lock string, h sessions.Headless, ref project.Session) error 
 // for the recipient, and the message stays pending if this fails. A stopped
 // manager stays stopped: only the user starts one.
 func Notify(p project.Project, s *work.Store, to project.Session) {
-	if sessions.SignalInput(to) == nil {
-		return
-	}
 	var err error
-	if to == p.Manager {
-		err = errors.New("manager is not running; it takes this when the user resumes it")
-	} else {
+	if to != p.Manager {
 		err = startReceiver(p, to)
+	} else if sessions.SignalInput(to) != nil {
+		err = errors.New("manager is not running; it takes this when the user resumes it")
 	}
 	if err != nil {
 		_ = s.Undelivered(to, err.Error())
@@ -174,34 +171,6 @@ func inputTurn(s *work.Store, h sessions.Headless, log io.Writer) (*sessions.Out
 		}
 	}
 	return &out, err
-}
-
-// park keeps the runner, its lock and its charge while the worker waits. Any
-// input reaches the worker as an ordinary turn. Only a reply it has taken ends
-// the wait, and the worker may then register another.
-func (r Runner) park(s *work.Store, run *Run, h sessions.Headless, log io.Writer) error {
-	pipe, err := sessions.ListenInput(*h.Resume)
-	if err != nil {
-		return err
-	}
-	defer pipe.Close()
-	for {
-		if message, err := s.Waiting(run.Assignment.Attempt); err != nil || message == 0 {
-			return err
-		}
-		out, err := inputTurn(s, h, log)
-		if out != nil {
-			run.Outcome = *out
-		}
-		if err != nil {
-			return err
-		}
-		if out == nil {
-			if _, err = pipe.Read(make([]byte, 64)); err != nil {
-				return err
-			}
-		}
-	}
 }
 
 // Resume lifts the pause, tells the conversations that have held input and

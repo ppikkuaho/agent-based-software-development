@@ -121,7 +121,11 @@ func (r Runner) Start(ticket, revision string, base func() (string, error)) (Run
 	run.Receipt, lookup = s.Receipt(run.Assignment.Attempt)
 	if err == nil && lookup == nil {
 		if run.Receipt == nil {
-			err = errors.New("no submission: review blocker or follow up with original session")
+			// A worker that waits has stopped in order. The answer gives the
+			// same session another turn; nobody has to stay for that.
+			if message, e := s.Waiting(run.Assignment.Attempt); e != nil || message == 0 {
+				err = errors.Join(e, errors.New("no submission: review blocker or follow up with original session"))
+			}
 		} else if !sessions.ReferencesCheck(run.Outcome, run.Receipt.Revision, run.Receipt.Run) {
 			err = errors.New("submitted, but could not confirm the checked revision in the final reply; follow up with original session")
 		}
@@ -184,5 +188,5 @@ func (r Runner) launch(s *work.Store, run *Run) error {
 	if run.Outcome.Status != "done" && run.Outcome.Status != "replied" {
 		return errors.New("uncertain worker exit; investigate original session")
 	}
-	return r.park(s, run, h, log)
+	return nil
 }
