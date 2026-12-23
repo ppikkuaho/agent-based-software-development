@@ -13,6 +13,10 @@ import (
 // the wording, as with the instructions (not approved yet, 2026-12-23). Each is
 // a fact and where to read more. Only the reminder says how to end the work.
 
+// SteeringEdited says which steering files were edited, and when. The words are
+// with the owner (2026-12-24). Without them the manager is not told.
+func SteeringEdited([]project.Edit) string { return "" }
+
 func returned(t work.Attempt, l work.Landing, evidence string) string {
 	return fmt.Sprintf("Ticket %s is yours again, as attempt %d. The last one was not merged: %s. The investigation found: “%s”. %s", t.Ticket, t.Number, l.Observation.Failure, l.Cause, evidence)
 }

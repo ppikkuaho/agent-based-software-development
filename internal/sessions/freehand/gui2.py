@@ -58,10 +58,12 @@ class Manager:
         self.bound = bound
         self.accepted: dict[str, Document] | None = None
         self.pending: dict[str, Document] = {}
+        self.told: list[tuple[str, int, dict[str, str]]] = []   # text, which one with this text, revisions it told of
 
     def reset(self) -> None:
         self.accepted = None
         self.pending.clear()
+        self.told.clear()
 
     def _call(self, agent: Agent, operation: str, data: bytes | None = None) -> Any:
         return call(self.bridge, agent, operation, data)
@@ -74,6 +76,8 @@ class Manager:
             raise ValueError("save withheld until the next request delivers the document")
         data = json.dumps({"Base": self.accepted[key], "Replacement": text}, ensure_ascii=False).encode()
         result = self._call(agent, "manager-save", data)
+        for _, _, revisions in self.told:
+            revisions.pop(key, None)        # the next request brings the file itself, which is newer
         # Never authorize a second call from this response against an unseen
         # version. Present the exact save result in the next work request.
         if "Proposal" in result:
@@ -92,6 +96,26 @@ class Manager:
             return None  # Exploring. Establishment can happen during the next tool call.
         self.bound = True
         return pair
+
+    def notice(self, agent: Agent) -> None:
+        """Say which steering file somebody else edited, once, before a call that does not bring the files anew."""
+        if self.accepted is None:
+            return
+        # Told only while the conversation has it: Freehand can go back to an earlier one. Two edits can have the same
+        # words, so the text alone does not say which of them is there.
+        self.told = [t for t in self.told if occurrences(agent, t[0]) >= t[1]]
+        known = {key: doc["Revision"] for key, doc in (self.accepted | self.pending).items()}
+        for _, _, revisions in self.told:
+            known |= revisions
+        try:
+            answer = self._call(agent, "manager-notice", json.dumps(known).encode())
+        except (OSError, ValueError) as exc:
+            agent.log(f"steering files not compared, tried again before the next model call: {exc}")
+            return
+        if text := answer["Text"]:
+            add(agent, text)
+            agent.save_transcript()
+            self.told.append((text, occurrences(agent, text), {e["File"]: e["Revision"] for e in answer["Edits"]}))
 
     @contextmanager
     def request(self, agent: Agent) -> Iterator[None]:
@@ -124,6 +148,19 @@ class Manager:
             agent.prompt = original
 
 
+def occurrences(agent: Agent, text: str) -> int:
+    return sum(compaction.text(item.get("content")) == text for item in agent.items)
+
+
+def add(agent: Agent, text: str) -> dict[str, Any]:
+    """Put a message that nobody typed into the conversation, and show it."""
+    item = agent.provider.user([{"type": "input_text", "text": text}])
+    agent.items.append(item)
+    agent.journal("user", text=text, queued=True)
+    agent.observe("gui2_input", text=text)
+    return item
+
+
 def saved(agent: Agent, text: str) -> bool:
     """Whether this conversation already has this message. Its reference makes the text unique."""
     return text.startswith(("[Agent message from ", "[Message from GUI 2, ")) and any(
@@ -143,12 +180,9 @@ def intake(agent: Agent, rollback: tuple[list[dict[str, Any]], bool] | None) -> 
         for message in pending:
             if saved(agent, message["Text"]):
                 continue
-            item = agent.provider.user([{"type": "input_text", "text": message["Text"]}])
-            agent.items.append(item)
+            item = add(agent, message["Text"])
             if rollback is not None:
                 rollback[0].append(item)
-            agent.journal("user", text=message["Text"], queued=True)
-            agent.observe("gui2_input", text=message["Text"])
         if pending:
             agent.save_transcript()
         return [m["ID"] for m in pending]
@@ -217,26 +251,28 @@ def listen(app: Any) -> None:
         os.mkfifo(pipe, 0o600)
     fd = os.open(pipe, os.O_RDWR | os.O_NOFOLLOW)
 
-    def look() -> threading.Thread | None:
+    def look(returned: bool) -> threading.Thread | None:
         with app.queue_lock:
             if app.busy:
                 return app.worker
             if app.agent.gui2 is not manager:        # the person has another conversation open here
                 return None
-            manager.reset()                          # a fresh wake or a returning person reads the current files
+            if returned:
+                manager.reset()                      # a returning person's manager reads the current files
             if session.credentials_problem(app.agent.cfg):
                 return None
             with session.locked(directory):          # held with the queue lock, so typing cannot start a turn now
                 pending = manager._call(app.agent, "session-input", b"[]")
             if pending:
+                manager.reset()                      # and so does a fresh wake
                 app.renderer.user(pending[0]["Text"])
                 app.start_turn(pending[0]["Text"])
             return None
 
     def watch() -> None:
-        while os.read(fd, 64):
+        while signal := os.read(fd, 64):
             try:
-                while worker := look():
+                while worker := look(b"r" in signal):
                     worker.join()
             except (OSError, RuntimeError, ValueError) as exc:
                 app.agent.log(f"agent messages not available, still pending: {exc}")

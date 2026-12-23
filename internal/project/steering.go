@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
+	"time"
 	"unicode/utf8"
 )
 
@@ -42,6 +43,43 @@ func ForRequest(manager Session) (*Steering, error) {
 		return nil, err
 	}
 	return &pair, nil
+}
+
+// Edit is a version of a steering file that the manager does not know.
+type Edit struct {
+	File     string // As in Steering: Charter or CurrentWork.
+	Revision string
+	Changed  time.Time // The file's own time.
+}
+
+// Edited compares both files with the revision of each that the manager knows.
+func Edited(manager Session, known map[string]string) ([]Edit, error) {
+	p, err := ForManager(manager)
+	if err != nil {
+		return nil, err
+	}
+	if p == nil {
+		return nil, errors.New("manager association missing")
+	}
+	pair, err := p.ReadSteering()
+	if err != nil {
+		return nil, err
+	}
+	var edits []Edit
+	for _, f := range []struct {
+		name string
+		doc  Document
+	}{{"Charter", pair.Charter}, {"CurrentWork", pair.CurrentWork}} {
+		if f.doc.Revision == known[f.name] {
+			continue
+		}
+		info, err := os.Stat(f.doc.Path)
+		if err != nil {
+			return nil, err
+		}
+		edits = append(edits, Edit{f.name, f.doc.Revision, info.ModTime()})
+	}
+	return edits, nil
 }
 
 func (p Project) lockSteering() (*os.File, error) {

@@ -74,6 +74,73 @@ class ManagerContext(unittest.TestCase):
                     self.assertEqual(request["instructions"].count("agreed edit\r\n"), 1)
                     self.assertEqual(request["instructions"].count("updated charter"), 1)
 
+    def test_outside_edit_is_told_once_while_the_conversation_has_it(self) -> None:
+        # Told twice, a manager reads for nothing. Told of its own save, it looks for an editor who does not exist.
+        # Lost with a conversation that Freehand takes back, it works on with an old direction, and nothing shows it.
+        binary = str(Path(os.environ["GUI2_TEST_BIN"]).resolve(strict=True))
+        real, text = gui2.call, "[Message from GUI 2] fixture"       # the same words each time, as within one minute
+        requests: list[dict[str, Any]] = []
+        steps: list[Any] = []
+
+        def bridge(program: str, agent: Agent, operation: str, data: bytes | None = None) -> Any:
+            answer = real(program, agent, operation, data)
+            if operation == "manager-notice" and answer["Edits"]:
+                answer["Text"] = text
+            return answer
+
+        def send(_: Any, url: str, headers: Any, body: dict[str, Any], read: Any) -> dict[str, Any]:
+            requests.append(json.loads(json.dumps(body)))
+            step = steps.pop(0) if steps else None
+            if isinstance(step, Exception):
+                raise step
+            if step is None:
+                return {"status": "completed", "output": [{"type": "message", "role": "assistant",
+                        "content": [{"type": "output_text", "text": "ok"}]}]}
+            name, args = step
+            return {"status": "completed", "output": [{"type": "function_call", "name": name,
+                    "call_id": f"c{len(requests)}", "arguments": json.dumps(args)}]}
+
+        with (tempfile.TemporaryDirectory() as home, patch.dict(os.environ, {
+                "HOME": home, "FREEHAND_HOME": str(Path(home) / "freehand")}),
+              patch.object(socket.socket, "connect", side_effect=AssertionError("offline only")),
+              patch.object(gui2, "call", bridge), patch.object(Agent, "credentials", return_value=(None, "local")),
+              patch.object(providers, "_post", send)):
+            workspace = Path(home) / "project"
+            agent = Agent(session.create(Path(home), interactive=True, overrides={
+                "mid_turn_steering": "off", "request_max_retries": 0, "stream_max_retries": 0}))
+            agent.gui2 = Manager(binary, "fixture", False)
+            agent.start()
+
+            def told(*then: Any) -> list[int]:
+                """Run one turn and count the notices in each of its requests."""
+                steps[:], first = then, len(requests)
+                agent.submit("go on")
+                return [str(r["input"]).count(text) for r in requests[first:]]
+
+            def edit(content: str) -> tuple[str, dict[str, str]]:
+                return "bash", {"command": f"printf %s {shlex.quote(content)} > {shlex.quote(str(charter))}"}
+
+            self.assertEqual(told(("bash", {"command": shlex.join([binary, "establish", str(workspace)])})), [0, 0])
+            charter = Path(json.loads(subprocess.check_output([binary, "open", workspace]))["Records"]["Charter"])
+            before = charter.read_text()
+            self.assertEqual(told(edit("one"), edit(before), ("bash", {"command": "true"})), [0, 1, 2, 2])
+            self.assertEqual(told(("save_steering", {"file": "Charter", "replacement": "own"})), [2, 2])
+            kept = len(agent.items)
+            charter.write_text("two")
+            self.assertEqual(told(providers.HTTPStatusError(503, "down")), [3])
+            self.assertEqual(told(), [3])
+            agent.items = agent.items[:kept]                        # as the terminal does when the user goes back
+            agent.save_transcript()
+            self.assertEqual(told(), [3])
+            # The service refuses a conversation that the manager edited, and Freehand restores the last accepted one.
+            path = agent.h / "transcript.json"
+            edited = ("bash", {"command": f"printf ' ' >> {shlex.quote(str(path))}; {edit('three')[1]['command']}"})
+            self.assertEqual(told(edited, providers.HTTPStatusError(400, "no")), [3, 4, 4])
+            # After a conflict the next request brings the file itself.
+            conflict = ("save_steering", {"file": "Charter", "replacement": "from an old version"})
+            self.assertEqual(told(conflict), [4, 4])
+            self.assertEqual((charter.read_text(), requests[-1]["instructions"].count("three")), ("three", 1))
+
     def test_exact_resume_and_compaction(self) -> None:
         binary = str(Path(os.environ["GUI2_TEST_BIN"]).resolve(strict=True))
         instruction = "offline manager"

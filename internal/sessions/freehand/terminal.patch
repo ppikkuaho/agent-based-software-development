@@ -294,7 +294,12 @@
              for text, images in self.take_pending():
                  message = self.provider.user([{"type": "input_text", "text": text}, *images])
                  self.items.append(message)
-@@ -1915,7 +1942,8 @@
+@@ -1912,10 +1939,13 @@
+                     self.append_note(note)
+                     self.journal("progress_reminder", count=progress.sent)
+                     self.save_transcript()
++            if self.gui2 is not None:
++                self.gui2.notice(self)              # after a compaction, which brings the files themselves
              self.observe("model_call", turn=m["turn"])
              checkpoint = _compaction.usage_checkpoint(self) if _compaction.settings(self.cfg)["enabled"] else None
              try:
@@ -304,7 +309,7 @@
              except ModelError as exc:
                  # An effort validation error cannot be repaired by rewriting the conversation or dropping thinking.
                  if exc.status == 400 and re.search(r"\beffort\b|\breasoning_effort\b", exc.body, re.I):
-@@ -2045,6 +2073,9 @@
+@@ -2045,6 +2075,9 @@
                      try:
                          if name == "bash":
                              result = self.tool_bash(args, k)

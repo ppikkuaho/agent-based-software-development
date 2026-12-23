@@ -15,6 +15,9 @@ import (
 // project, so the exact text also shows whether a conversation already has it.
 // A notice from GUI 2 itself is no agent's word and says so.
 func Attributed(from string, message, replyTo int64, text string) string {
+	if message == 0 { // Not in Work: only a running manager is told, and nothing is pending.
+		return "[Message from GUI 2, not from an agent or the user]\n" + text
+	}
 	ref := fmt.Sprintf("message %d", message)
 	if replyTo != 0 {
 		ref += fmt.Sprintf(", reply to %d", replyTo)
@@ -29,16 +32,21 @@ func inputPipe(ref project.Session) string {
 	return filepath.Join(ref.Home, "sessions", ref.ID, ".state", "gui2-input")
 }
 
+// SignalReturn tells an open window that a person came back to it.
+func SignalReturn(ref project.Session) error { return signal(ref, 'r') }
+
 // SignalInput tells an open window that its conversation has input. The signal
 // carries nothing; what is pending stays in Work. It fails when nobody is
 // listening. A full pipe already says enough.
-func SignalInput(ref project.Session) error {
+func SignalInput(ref project.Session) error { return signal(ref, '\n') }
+
+func signal(ref project.Session, kind byte) error {
 	f, err := os.OpenFile(inputPipe(ref), os.O_WRONLY|syscall.O_NONBLOCK|syscall.O_NOFOLLOW, 0)
 	if err != nil {
 		return err
 	}
 	defer f.Close()
-	if _, err = f.Write([]byte{'\n'}); errors.Is(err, syscall.EAGAIN) {
+	if _, err = f.Write([]byte{kind}); errors.Is(err, syscall.EAGAIN) {
 		return nil
 	}
 	return err

@@ -17,7 +17,9 @@
 - Reject a request and retry. The accepted work request contains the required current pair without duplicate attachments from the retry. If either file cannot be read consistently or the pair cannot fit, report the problem and withhold the stale request. Recheck after recovery.
 - Let the manager prepare a save from version A. Save B externally before the manager commits its change. B survives, the proposed change remains available and the manager must reconsider against B. Apply the same example to coordinator progress writes when enabled. A reread unseen by the author does not resolve the conflict. This check covers an intervening save. It cannot guarantee atomicity with an arbitrary editor writing during replacement.
 
-Live editing can wait. No update notice, attribution of every write, injection during ordinary ongoing calls, save history, watcher, reminder or automatic continuation is needed for either stage. This deferral does not waive full delivery after reset or protection when agents save. D179: notify when live editing is implemented.
+Live editing can wait. No attribution of every write, injection during ordinary ongoing calls, save history, watcher, reminder or automatic continuation is needed for either stage. This deferral does not waive full delivery after reset or protection when agents save. D179: notify when live editing is implemented.
+
+The notice now exists. While the manager works, it learns before its next model call which of the two files somebody else edited and when, once and without the text. Its own saves are not reported, an edit starts no turn, and saving against an older version still conflicts. Until the owner has approved the words, nothing is sent.
 
 ## Stage 2. Deliver and correct a prepared change (FD2, FD4 and FD5 in part)
 
