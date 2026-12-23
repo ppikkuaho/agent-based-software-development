@@ -69,6 +69,15 @@
              self.user(str(data.get("text", "")))
 
      def find_title(self, final: bool) -> None:
+@@ -1067,7 +1069,7 @@
+             self.output_lines(body, "" if self.live or ok else status)
+             self.last_output = (head, result)
+         else:
+-            self.result(name, args, False, result.splitlines()[:3])
++            self.result(name, args, result.startswith("Saved "), result.splitlines()[:3])    # save_steering
+
+     def end_group(self) -> None:
+         """The run of commands is over: it becomes its summary line (printed now where it could not be drawn live)."""
 @@ -1324,6 +1326,7 @@
          self.snap_lock = threading.Lock()                 # one git at a time in the snapshot repository
          self._last_snap: threading.Event | None = None    # latest background snapshot, awaited by undo/rewind/diff
