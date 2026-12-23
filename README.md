@@ -1,0 +1,36 @@
+# GUI 2
+
+GUI 2 lets a person direct software projects in conversation. They talk to a project's manager, an agent in a terminal. Once they give the go-ahead, a factory of agents designs, plans, builds, checks, merges and reviews the work, and the manager tells them what matters.
+
+The guiding question for every change: how little software do intelligent, capable agents need? GUI 2 records decisions, starts the agent whose turn it is, and tells each agent once what it cannot notice by itself. It does not steer how agents work.
+
+## Where things are
+
+| Folder | What it does |
+|---|---|
+| `cmd/gui2` | The command the person and most agents use. `gui2 --help`; `--help` works after every action |
+| `cmd/dev` | The command of an implementer: check, submit, wait for an answer |
+| `cmd/gui2-gate` | The check that the merge queue runs |
+| `internal/project` | A project, its manager and its documents |
+| `internal/work` | What is released, assigned, submitted, accepted and found, in one SQLite database per project. Every rule about it lives here, and nowhere else |
+| `internal/sessions` | Starting and resuming conversations in Freehand, the agent program |
+| `internal/sessions/freehand` | Our changes to Freehand 5415e45: two patches, `gui2.py` (messages, steering files) and `claude.py` (Claude through the installed `claude` program) |
+| `internal/execution` | Runs agents and decides who is told what, and when. `notices.go` has every automatic message, `roles.go` every role |
+| `internal/development` | A ticket's worktree and the check of a commit on Linux |
+| `internal/integration` | Hands a checked commit to the merge queue and records what became of it |
+
+Imports go one way: work → project; sessions → project; development → project; integration → development, work; execution → development, project, sessions, work.
+
+## Build and test
+
+- `go build ./... && go vet ./... && go test ./...`. The check on Linux runs the same.
+- `./build.sh FOLDER` makes a complete build, with Freehand and its patches, in a new folder. It needs `FREEHAND` and `PYTHON`; see its head.
+- `internal/sessions/freehand/test.sh FOLDER` runs the tests of our changes to Freehand against such a build. The check on Linux does not. Run them after every change in that folder.
+- The build that runs this project is not the one in the worktree. A change takes effect only when a new build is put into use.
+
+## Documents
+
+- `docs/requirements.md`, `docs/functional-design.md`, `docs/factory-design.md`, `docs/architecture.md`: what GUI 2 is for and how it is meant to work.
+- `docs/decisions.md`: the owner's decisions in their own words. `D` plus a number refers to them. Later ones change earlier ones.
+- `docs/planned-work.md`: what is planned and not built, what was dropped on purpose, and what is the owner's to decide.
+- `docs/history/first-version.md`: the record of building the first version, 800 lines, no longer kept. Read it only to trace a decision that another document cites from it as "Roadmap".
