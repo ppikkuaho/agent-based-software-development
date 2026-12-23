@@ -116,7 +116,7 @@ func TestDetailPreservesReviewedWork(t *testing.T) {
 	}
 	inv, err := work.Inspect(p)
 	must(err)
-	if len(inv.Details) != 2 || len(inv.Attempts) != 0 || inv.Authorized {
+	if len(inv.Details) != 2 || len(inv.Attempts) != 0 || inv.Slots != nil {
 		t.Fatal(inv)
 	}
 }

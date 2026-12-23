@@ -103,7 +103,7 @@ func TestPlanningReviewFollowsDesignRelease(t *testing.T) {
 	must(err)
 	view, err := work.Inspect(p)
 	must(err)
-	if len(view.HeldPlanning) != 0 || len(view.ReleasedPlanning) != 1 || *view.ReleasedPlanning[0].PlanningReview != release || len(view.Attempts) != 0 || view.Authorized {
+	if len(view.HeldPlanning) != 0 || len(view.ReleasedPlanning) != 1 || *view.ReleasedPlanning[0].PlanningReview != release || len(view.Attempts) != 0 || view.Slots != nil {
 		t.Fatal(view)
 	}
 	// The manager changes the architectural basis after planning was released.

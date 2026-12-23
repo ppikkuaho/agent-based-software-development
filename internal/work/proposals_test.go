@@ -106,7 +106,7 @@ func TestProposalPairUsesOneArchitectureJob(t *testing.T) {
 	}
 	v, err := work.Inspect(p)
 	must(err)
-	if len(v.Proposals) != 1 || v.Proposals[0] != pair || v.Entry == nil || *v.Entry != entry || v.Authorized {
+	if len(v.Proposals) != 1 || v.Proposals[0] != pair || v.Entry == nil || *v.Entry != entry || v.Slots != nil {
 		t.Fatal(v)
 	}
 	if len(v.Launches) != 3 || v.Launches[1].Session != nil || v.Launches[2].Session == nil || v.Launches[2].Session.ID != "delegate" {

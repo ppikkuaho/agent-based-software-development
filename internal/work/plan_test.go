@@ -75,7 +75,7 @@ func TestRecordedPlanIsNotAnOrder(t *testing.T) {
 	}
 	inv, err = work.Inspect(p)
 	must(err)
-	if *inv.PlannerAssignments[0].Plan != revised || inv.Authorized || len(inv.Attempts) != 0 {
+	if *inv.PlannerAssignments[0].Plan != revised || inv.Slots != nil || len(inv.Attempts) != 0 {
 		t.Fatal(inv)
 	}
 	if _, err = s.Take("load", read.Output); !errors.Is(err, work.ErrAuthority) {

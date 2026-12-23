@@ -26,7 +26,6 @@ type Outstanding struct {
 type ProjectState struct {
 	FindingDecisions   []FindingStatus     `json:",omitempty"`
 	Reviews            []ReviewStatus      `json:",omitempty"`
-	ProductionSlots    *int                `json:",omitempty"`
 	Details            []DetailReceipt     `json:",omitempty"`
 	PlannerAssignments []PlannerAssignment `json:",omitempty"`
 	DesignRevisions    []DesignRevision    `json:",omitempty"`
@@ -34,9 +33,9 @@ type ProjectState struct {
 	HeldPlanning       []PlanningHandoff   `json:",omitempty"`
 	Proposals          []ProposalPair      `json:",omitempty"`
 	Architecture       *ArchitectureView   `json:",omitempty"`
-	Entry              *Entry              `json:",omitempty"` // Separate from prepared-delivery authority below.
-	Authorized, Paused bool
-	Slots              *int
+	Entry              *Entry              `json:",omitempty"`
+	Paused             bool
+	Slots              *int // how many implementers may work at once, null until it is set
 }
 
 type Inventory struct {
@@ -93,7 +92,7 @@ func Inspect(p project.Project) (Inventory, error) {
 			}
 		}
 		if tables["production_allowance"] {
-			if err = tx.QueryRow(`SELECT (SELECT slots FROM production_allowance)`).Scan(&inv.ProductionSlots); err != nil {
+			if err = tx.QueryRow(`SELECT (SELECT slots FROM production_allowance)`).Scan(&inv.Slots); err != nil {
 				return inv, err
 			}
 		}
@@ -156,9 +155,9 @@ func Inspect(p project.Project) (Inventory, error) {
 		}
 	}
 	if tables["project_control"] {
-		err = tx.QueryRow(`SELECT project_control.paused,slots FROM project_control LEFT JOIN authority USING(singleton)`).Scan(&inv.Paused, &inv.Slots)
+		err = tx.QueryRow(`SELECT paused FROM project_control`).Scan(&inv.Paused)
 	} else {
-		err = tx.QueryRow(`SELECT paused,slots FROM authority`).Scan(&inv.Paused, &inv.Slots)
+		err = tx.QueryRow(`SELECT paused FROM authority`).Scan(&inv.Paused)
 	}
 	if errors.Is(err, sql.ErrNoRows) {
 		return inv, nil
@@ -166,7 +165,6 @@ func Inspect(p project.Project) (Inventory, error) {
 	if err != nil {
 		return inv, err
 	}
-	inv.Authorized = inv.Slots != nil
 	inv.Attempts, err = unfinished(tx, tables, "")
 	return inv, err
 }

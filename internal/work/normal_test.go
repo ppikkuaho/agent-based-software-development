@@ -63,7 +63,15 @@ func TestPlannedOrderAdmission(t *testing.T) {
 	if err = s.SetAllowance(planner, "normal allowance", 1); !errors.Is(err, work.ErrAuthority) {
 		t.Fatal(err)
 	}
+	// A manager reads here whether production has its implementers. The trial's
+	// grant of one said "not authorized" beside a number that was right.
+	if v := inspect(); v.Slots != nil {
+		t.Fatal("the trial's number shown as production's", *v.Slots)
+	}
 	must(s.SetAllowance(p.Manager, "try two", 2)) // The later number counts.
+	if v := inspect(); v.Slots == nil || *v.Slots != 2 {
+		t.Fatal("production's number not shown", v.Slots)
+	}
 	must(s.SetAllowance(p.Manager, "normal allowance", 1))
 	if unstaffed() {
 		t.Fatal("told although one may start")

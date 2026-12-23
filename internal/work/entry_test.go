@@ -30,7 +30,7 @@ func TestProductionEntry(t *testing.T) {
 	inspect := func(p project.Project) work.Inventory { t.Helper(); v, err := work.Inspect(p); must(err); return v }
 	p, err := project.Establish(manager, "test", filepath.Join(home, "prepared"))
 	must(err)
-	if v := inspect(p); v.Entry != nil || v.Authorized {
+	if v := inspect(p); v.Entry != nil || v.Slots != nil {
 		t.Fatal("setup started production")
 	}
 	s := open(p)
@@ -82,7 +82,7 @@ func TestProductionEntry(t *testing.T) {
 	must(s.Pause(manager, true))
 	again, err := open(p).Begin(manager, req)
 	must(err)
-	if v := inspect(p); again != e || v.Entry == nil || *v.Entry != e || !v.Paused || v.Slots == nil || *v.Slots != 1 {
+	if v := inspect(p); again != e || v.Entry == nil || *v.Entry != e || !v.Paused || v.Slots != nil {
 		t.Fatal("lost or changed entry", again, v)
 	}
 	bad = req
@@ -103,8 +103,8 @@ func TestProductionEntry(t *testing.T) {
 	must(err)
 	_, err = independent.Begin(normal.Manager, req)
 	must(err)
-	if v := inspect(normal); v.Entry == nil || v.Authorized || v.Slots != nil {
-		t.Fatal("invented prepared grant or allowance", v)
+	if v := inspect(normal); v.Entry == nil || v.Slots != nil {
+		t.Fatal("invented an allowance", v)
 	}
 	if err = independent.AuthorizePrepared(normal.Manager, req.AuthorizationRef, 1); !errors.Is(err, work.ErrAuthority) {
 		t.Fatal("normal decision reused for prepared approval", err)
@@ -113,7 +113,7 @@ func TestProductionEntry(t *testing.T) {
 		t.Fatal("prepared start leaked through normal entry", err)
 	}
 	must(independent.Pause(normal.Manager, true))
-	if v := inspect(normal); !v.Paused || v.Authorized || v.Slots != nil {
+	if v := inspect(normal); !v.Paused || v.Slots != nil {
 		t.Fatal("normal-only pause needs no implementation allowance", v)
 	}
 	reopened := open(normal)
@@ -122,8 +122,8 @@ func TestProductionEntry(t *testing.T) {
 		t.Fatal("trial changed project pause", err)
 	}
 	must(independent.Pause(normal.Manager, false))
-	if v := inspect(normal); v.Paused || !v.Authorized || v.Entry == nil {
-		t.Fatal("resume lost authorization or entry", v)
+	if v := inspect(normal); v.Paused || v.Entry == nil {
+		t.Fatal("resume lost the entry", v)
 	}
 
 }
@@ -163,7 +163,7 @@ func TestPreparedPauseUpgrade(t *testing.T) {
 	must(s.Close())
 	v, err := work.Inspect(p)
 	must(err)
-	if v.Paused || !v.Authorized || v.Slots == nil || *v.Slots != 1 || v.Entry != nil {
+	if v.Paused || v.Entry != nil {
 		t.Fatal(v)
 	}
 }
