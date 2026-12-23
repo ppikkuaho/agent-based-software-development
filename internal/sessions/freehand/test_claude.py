@@ -380,15 +380,16 @@ class ClaudeProgram(unittest.TestCase):
         # Recorded: the program asks for the rest by itself. Freehand has to decide that, and half a command must not run.
         cut = {**call("rm -r x"), "stop_reason": "max_tokens"}
         cut["content"].insert(0, {"type": "text", "text": "half an ans"})
-        self.answers = [cut, say("the rest")]
+        def rest(body: dict[str, Any]) -> dict[str, Any]:       # the program may still have asked before it was ended
+            return say("the rest" if "the model response was cut off" in self.heard(body) else "not wanted")
+        self.answers = [cut, rest, rest]
         agent = self.agent()
         with patch.object(Agent, "tool_bash") as ran:
             self.assertEqual(agent.submit("go")[1], "the rest")
         ran.assert_not_called()
-        self.assertEqual(len(self.asked), 2)
-        self.assertIn("half an ans", self.heard(self.asked[1]))
-        self.assertIn("the model response was cut off", self.heard(self.asked[1]))
-        self.assertNotIn("rm -r x", self.heard(self.asked[1]))
+        self.assertIn("half an ans", self.heard(self.asked[-1]))
+        self.assertNotIn("rm -r x", self.heard(self.asked[-1]))
+        self.assertNotIn("not wanted", str(agent.items))
         self.assertEqual(self.flags(), ["--session-id"])
 
     def test_stop_ends_the_program_at_once(self) -> None:

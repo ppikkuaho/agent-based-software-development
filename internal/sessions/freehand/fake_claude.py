@@ -168,11 +168,19 @@ class Claude:
         elif self.o.system_prompt_snapshot != "off":
             system = first
         found = os.environ.get("ENABLE_TOOL_SEARCH") == "false"                 # DOCUMENTED
+        messages: list[dict[str, Any]] = []
+        for m in (e["message"] for e in self.entries if "message" in e and not e.get("error")):
+            if m["role"] == "user" and [x["role"] for x in messages[-2:]] == ["user", "system"]:
+                # Recorded: what the user says next joins the last user message, before what a hook added to that.
+                blocks = [[{"type": "text", "text": c}] if isinstance(c, str) else c for c in (messages[-2]["content"], m["content"])]
+                messages[-2] = {"role": "user", "content": blocks[0] + blocks[1]}
+            else:
+                messages.append(m)
         body = {"model": self.o.model, "effort": self.o.effort,
                 "system": "You are a Claude agent, built on Anthropic's Claude Agent SDK.\n" + system,
                 "tools": [{"name": n, "description": t["description"], "input_schema": t["inputSchema"]} if found
                           else {"name": n} for n, (_, t) in self.tools.items()] + [{"name": n} for n in self.built_in()],
-                "messages": [e["message"] for e in self.entries if "message" in e and not e.get("error")]}
+                "messages": messages}
         request = urllib.request.Request((HERE / "api").read_text(), json.dumps(body).encode())
         try:
             with urllib.request.urlopen(request) as answer:
@@ -242,7 +250,8 @@ class Claude:
             self.failed("no login")
         for p in prompts:
             content, new = self.leaks(p), not self.entries
-            if self.entries and next(e for e in reversed(self.entries) if "message" in e)["message"]["role"] != "assistant":
+            if self.entries and not self.o.resume_session_at and next(
+                    e for e in reversed(self.entries) if "message" in e)["message"]["role"] != "assistant":
                 self.say("assistant", "No response requested.")
             self.say("user", content)
             if new:
