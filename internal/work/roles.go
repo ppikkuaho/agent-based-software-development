@@ -91,6 +91,7 @@ const (
 	Design       = "design"
 	Planning     = "plan"
 	Confirm      = "confirm"
+	Review       = "review"
 )
 
 func (s *Store) Owed() ([]Owed, error) {
@@ -102,7 +103,14 @@ func (s *Store) Owed() ([]Owed, error) {
   JOIN live l ON l.job='design-'||d.review LEFT JOIN design_returns b ON b.review=d.review AND b.replacement IS NULL
   LEFT JOIN planning_reviews p ON p.ref=b.decision WHERE d.finished IS NULL
  UNION ALL SELECT l.job,'plan',r.output,CASE WHEN o.first THEN '' ELSE o.release END,coalesce(o.previous,''),home,session FROM open_planning o
-  JOIN planning_reviews r ON r.ref=o.release JOIN live l ON l.job='` + Planner + `'`)
+  JOIN planning_reviews r ON r.ref=o.release JOIN live l ON l.job='` + Planner + `'
+ UNION ALL SELECT l.job,'review',l.job,'','',home,session FROM live l WHERE (l.job LIKE '` + FunctionalQA + `:%' OR l.job LIKE '` + CodeReview + `:%')
+  AND NOT EXISTS(SELECT 1 FROM review_reports r WHERE r.job=l.job)
+ UNION ALL SELECT r.job,'review',json_extract(n.observation,'$.Combined'),f.decision,
+  coalesce(json_extract(t.details,'$.PostAcceptance.ClosingCondition'),json_extract(t.details,'$.BeforeAcceptance.ClosingCondition')),l.home,l.session
+  FROM finding_fixes f JOIN completions c USING(ticket) JOIN landings n USING(ticket,attempt) JOIN tickets t USING(ticket)
+  JOIN finding_decisions d ON d.revision=f.decision JOIN review_reports r ON r.revision=d.report JOIN live l ON l.evidence=r.launch
+  WHERE NOT EXISTS(SELECT 1 FROM finding_rechecks k WHERE k.decision=f.decision) AND NOT EXISTS(SELECT 1 FROM finding_decisions n WHERE n.previous=f.decision)`)
 	if err != nil {
 		return nil, err
 	}
@@ -154,6 +162,93 @@ func (s *Store) HandedIn() ([]HandedIn, error) {
 		}
 		h.Fact = fmt.Sprintf("%s %x", h.Kind, sha256.Sum256([]byte(h.Fact)))
 		result = append(result, h)
+	}
+	return result, rows.Err()
+}
+
+// ReviewsDue lists the independent reviews that an acceptance or the manager
+// asked for and nobody has started.
+func (s *Store) ReviewsDue() ([]string, error) {
+	return strs(s.db, `SELECT job FROM (SELECT k.kind||':'||a.stage AS job FROM acceptances a, (SELECT '`+FunctionalQA+`' AS kind UNION ALL SELECT '`+CodeReview+`') k
+  WHERE a.stage IN (SELECT release_key FROM normal_coverage) UNION ALL SELECT job FROM code_requests)
+ WHERE job NOT IN (SELECT job FROM initial_launches WHERE not_started IS NULL)`)
+}
+
+// Judgment is something a role has to decide or know about a stage. To names
+// that role and Fact identifies the matter.
+type Judgment struct {
+	Kind, To, Fact, Stage, Design, Version, Revision string
+	Number                                           int
+}
+
+const (
+	Assessable = "assessable" // every planned ticket of a stage is complete
+	Accepted   = "accepted"
+	Findings   = "findings"
+	Referred   = "referred"
+	Unresolved = "unresolved" // a fix did not meet its closing condition
+)
+
+func (s *Store) Judgments() ([]Judgment, error) {
+	tx, err := s.db.Begin()
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback()
+	result, err := judgments(tx, `SELECT 'accepted','manager',a.stage,c.stage,a.revision,a.integrated,'',0 FROM acceptances a
+  JOIN (SELECT DISTINCT release_key,stage FROM normal_coverage) c ON c.release_key=a.stage
+ UNION ALL SELECT 'findings','coordinator',job,job,'','',revision,findings FROM review_reports WHERE findings>0
+ UNION ALL SELECT 'referred','manager',d.revision,r.job,'','',d.report,d.number FROM finding_decisions d JOIN review_reports r ON r.revision=d.report
+  WHERE d.disposition='refer' AND NOT EXISTS(SELECT 1 FROM finding_decisions n WHERE n.previous=d.revision)
+ UNION ALL SELECT 'unresolved','coordinator',k.decision,r.job,'','',k.revision,d.number FROM finding_rechecks k JOIN finding_decisions d ON d.revision=k.decision
+  JOIN review_reports r ON r.revision=d.report WHERE k.result='unresolved' AND NOT EXISTS(SELECT 1 FROM finding_decisions n WHERE n.previous=k.decision)`)
+	if err != nil {
+		return nil, err
+	}
+	// A stage can be judged once nothing planned or ordered for it is open.
+	open, err := judgments(tx, `SELECT DISTINCT 'assessable','coordinator','design:'||w.output||':'||w.stage,w.stage,w.output,'','',0 FROM plan_waits w JOIN effective_plans p ON p.revision=w.plan
+ WHERE NOT EXISTS(SELECT 1 FROM acceptances a WHERE a.stage='design:'||w.output||':'||w.stage)`)
+	if err != nil {
+		return nil, err
+	}
+	for _, j := range open {
+		ref := StageRef{j.Stage, j.Design}
+		// Which version has everything is for the assessment to verify.
+		if _, err = stageReady(tx, ref, func(StageVersion) bool { return true }); err != nil {
+			if Refused(err) || errors.Is(err, ErrAttempt) {
+				continue
+			}
+			return nil, err
+		}
+		var unfinished int
+		err = tx.QueryRow(`SELECT count(*)-count(completed),coalesce((SELECT json_extract(l.observation,'$.Combined') FROM completions d JOIN landings l USING(ticket,attempt)
+  JOIN tickets t USING(ticket) WHERE `+stageTickets(true, true)+` ORDER BY julianday(l.observed) DESC LIMIT 1),'') FROM tickets t WHERE `+stageTickets(true, true),
+			ref.Stage, ref.Revision, ref.Stage, ref.Revision).Scan(&unfinished, &j.Version)
+		if err != nil {
+			return nil, err
+		}
+		if unfinished == 0 {
+			j.Fact += " at " + j.Version
+			result = append(result, j)
+		}
+	}
+	return result, nil
+}
+
+func judgments(tx *sql.Tx, query string) ([]Judgment, error) {
+	rows, err := tx.Query(query)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var result []Judgment
+	for rows.Next() {
+		var j Judgment
+		if err = rows.Scan(&j.Kind, &j.To, &j.Fact, &j.Stage, &j.Design, &j.Version, &j.Revision, &j.Number); err != nil {
+			return nil, err
+		}
+		j.Fact = j.Kind + " " + j.Fact
+		result = append(result, j)
 	}
 	return result, rows.Err()
 }

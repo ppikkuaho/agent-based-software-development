@@ -34,13 +34,14 @@ func checkIndependentReviews(t *testing.T, p project.Project, s *work.Store, acc
 	}
 	pair := jobs()
 	qa, code := pair[work.FunctionalQA].ReviewJob, pair[work.CodeReview].ReviewJob
-	qaCall, err := s.PrepareReview(qa)
+	mainline := []string{accepted.IntegratedVersion, "published-I", "published-T"}
+	qaCall, err := s.PrepareReview(qa, mainline)
 	input := qaCall.Input()
 	must(err)
 	if input.Criteria != accepted.Criteria || input.Architecture != "" || len(input.Tickets) != 2 || input.Trace != "map" {
 		t.Fatal(input)
 	}
-	codeCall, err := s.PrepareReview(code)
+	codeCall, err := s.PrepareReview(code, mainline)
 	input = codeCall.Input()
 	must(err)
 	if input.Architecture != "read notes" {
@@ -55,7 +56,7 @@ func checkIndependentReviews(t *testing.T, p project.Project, s *work.Store, acc
 	}
 	stale := code
 	stale.IntegratedVersion = "unreviewed"
-	if _, err = s.PrepareReview(stale); !errors.Is(err, work.ErrStale) {
+	if _, err = s.PrepareReview(stale, []string{stale.IntegratedVersion}); !errors.Is(err, work.ErrStale) {
 		t.Fatal(err)
 	}
 	must(s.Pause(p.Manager, true))

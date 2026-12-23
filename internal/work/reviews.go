@@ -46,7 +46,7 @@ CREATE TABLE IF NOT EXISTS code_requests (
 );
 CREATE TABLE IF NOT EXISTS review_reports (
  job TEXT PRIMARY KEY NOT NULL, launch TEXT NOT NULL UNIQUE REFERENCES initial_launches(evidence),
- revision TEXT NOT NULL UNIQUE, recorded TEXT NOT NULL
+ revision TEXT NOT NULL UNIQUE, recorded TEXT NOT NULL, findings INTEGER NOT NULL
 );`
 
 func requiredReviews() []string { return []string{FunctionalQA, CodeReview} }
@@ -177,6 +177,22 @@ func reviewJobs(tx *sql.Tx, haveReports, haveRequests bool) ([]ReviewStatus, err
 	return result, rows.Err()
 }
 
+// FindReview returns the review that a job stands for.
+func (s *Store) FindReview(job string) (ReviewJob, error) {
+	tx, err := s.db.Begin()
+	if err != nil {
+		return ReviewJob{}, err
+	}
+	defer tx.Rollback()
+	jobs, err := reviewJobs(tx, true, true)
+	for _, j := range jobs {
+		if j.Job == job {
+			return j.ReviewJob, nil
+		}
+	}
+	return ReviewJob{}, errors.Join(err, ErrStale)
+}
+
 // A request cannot imply acceptance or authorize a different version.
 func checkReviewJob(tx *sql.Tx, job ReviewJob) error {
 	if !slices.Contains(requiredReviews(), job.Kind) {
@@ -216,7 +232,11 @@ func (c ReviewCall) Input() ReviewInput { return c.input }
 
 // Give reviewers original material before any implementation account. The
 // stage query supplies ticket, report and publication evidence separately.
-func (s *Store) PrepareReview(job ReviewJob) (ReviewCall, error) {
+// Mainline is the published history up to the version under review.
+func (s *Store) PrepareReview(job ReviewJob, mainline []string) (ReviewCall, error) {
+	if len(mainline) == 0 || mainline[0] != job.IntegratedVersion {
+		return ReviewCall{}, ErrStale
+	}
 	if err := s.change(func(tx *sql.Tx) error {
 		if err := checkReviewJob(tx, job); err != nil {
 			return err
@@ -273,6 +293,12 @@ func (s *Store) PrepareReview(job ReviewJob) (ReviewCall, error) {
 		return ReviewCall{}, err
 	}
 	for _, ticket := range v.Tickets {
+		// A stage goes on while a review of an earlier version waits.
+		if !slices.ContainsFunc(ticket.Attempts, func(a AttemptEvidence) bool {
+			return a.Observation != nil && a.Observation.Failure == "" && slices.Contains(mainline, a.Observation.Combined)
+		}) {
+			continue
+		}
 		if ticket.Order.BeforeAcceptance != nil {
 			in.Tickets = append(in.Tickets, ticket.Order.Ticket)
 			continue
@@ -375,7 +401,7 @@ func (s *Store) RecordReview(actor project.Session, report ReviewReport) (Review
 			return nil
 		}
 		result = ReviewReceipt{job.Job, revision, now()}
-		_, err = tx.Exec(`INSERT INTO review_reports(job,launch,revision,recorded) VALUES(?,?,?,?)`, job.Job, launch, revision, result.Recorded)
+		_, err = tx.Exec(`INSERT INTO review_reports(job,launch,revision,recorded,findings) VALUES(?,?,?,?,?)`, job.Job, launch, revision, result.Recorded, len(report.Findings))
 		return err
 	})
 	if err != nil {

@@ -51,6 +51,18 @@ func entry(q queryer, manager project.Session) (*Entry, error) {
 	return &e, nil
 }
 
+// Entry returns the recorded handoff of a project in production.
+func (s *Store) Entry() (Entry, error) {
+	e, err := entry(s.db, s.project.Manager)
+	if err == nil && e == nil {
+		err = ErrAuthority
+	}
+	if err != nil {
+		return Entry{}, err
+	}
+	return *e, nil
+}
+
 // Begin commits the normal handoff once. A replay returns the original job
 // identities, even after a pause. A changed assignment needs review, not a
 // second production start. No agent or external operation runs in this tx.

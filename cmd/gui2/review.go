@@ -16,7 +16,7 @@ const reviewUsage = `gui2 review ACTION WORKSPACE [REVISION]
   show    independent jobs, reservations and report receipts
   request bound manager only: Key, Stage, Revision (design output), IntegratedVersion
           (published mainline containing stage work), Assignment. Additional code review of a normal stage;
-          no acceptance or launch. Use pickup review with the returned Job.
+          not an acceptance. The review starts by itself.
   read    retrieve a retained report or decision by revision
   decisions  list finding decisions and their original report references
   decide  attached coordinator; for referred matters, the bound interactive manager:
@@ -79,6 +79,7 @@ func review(args []string) error {
 		if err != nil {
 			return err
 		}
+		execution.Continue(p)
 		return enc.Encode(job)
 	case "show", "decisions":
 		inv, err := work.Inspect(p)
@@ -112,24 +113,24 @@ func review(args []string) error {
 			if err != nil {
 				return err
 			}
-			checkout, err := runner.RecheckInput(s, actor, req.Decision, queue.FetchPublished)
+			checkout, err := runner.RecheckInput(s, actor, req.Decision, queue.Published)
 			if err != nil {
 				return err
 			}
 			return enc.Encode(checkout)
 		case "recheck":
-			return reviewAction(enc, actor, s.RecordRecheck)
+			err = reviewAction(enc, actor, s.RecordRecheck)
 		case "decide":
-			return reviewAction(enc, actor, s.DecideFinding)
+			err = reviewAction(enc, actor, s.DecideFinding)
 		case "fix":
 			err = reviewAction(enc, actor, s.IssueFix)
-			if err == nil {
-				execution.Continue(p)
-			}
-			return err
 		default:
-			return reviewAction(enc, actor, s.RecordReview)
+			err = reviewAction(enc, actor, s.RecordReview)
 		}
+		if err == nil {
+			execution.Continue(p)
+		}
+		return err
 	default:
 		return errors.New(reviewUsage)
 	}

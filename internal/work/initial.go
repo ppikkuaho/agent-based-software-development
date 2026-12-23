@@ -28,14 +28,13 @@ CREATE TABLE IF NOT EXISTS initial_launches (
        (home IS NOT NULL AND session IS NOT NULL AND attached IS NOT NULL AND not_started IS NULL)),
  UNIQUE(home,session)
 );
-CREATE UNIQUE INDEX IF NOT EXISTS one_initial_launch ON initial_launches(job) WHERE not_started IS NULL;` + turnSchema
+CREATE UNIQUE INDEX IF NOT EXISTS one_initial_launch ON initial_launches(job) WHERE not_started IS NULL;`
 
 // Reservation is returned only to the caller that won the start. In
 // particular, reading the inventory does not grant the right to retry.
 type Reservation struct {
 	job, evidence string
 	design        *DesignStart
-	resume        project.Session
 }
 
 func (s *Store) ReserveInitial(candidate Entry, job, evidence string) (Reservation, error) {
@@ -94,13 +93,7 @@ func (s *Store) NotStarted(r Reservation, reason string) error {
 		return ErrAttempt
 	}
 	return s.change(func(tx *sql.Tx) error {
-		var res sql.Result
-		var err error
-		if r.resume.ID != "" {
-			res, err = tx.Exec(`UPDATE role_turns SET not_started=? WHERE evidence=? AND confirmed IS NULL AND not_started IS NULL`, reason, r.evidence)
-		} else {
-			res, err = tx.Exec(`UPDATE initial_launches SET not_started=? WHERE job=? AND evidence=? AND session IS NULL AND not_started IS NULL`, reason, r.job, r.evidence)
-		}
+		res, err := tx.Exec(`UPDATE initial_launches SET not_started=? WHERE job=? AND evidence=? AND session IS NULL AND not_started IS NULL`, reason, r.job, r.evidence)
 		if err != nil {
 			return err
 		}
@@ -137,9 +130,6 @@ func (s *Store) AttachInitial(r Reservation, ref project.Session) error {
 		return ErrAttempt
 	}
 	return s.change(func(tx *sql.Tx) error {
-		if r.resume.ID != "" {
-			return confirmRecall(tx, r, ref)
-		}
 		var taken bool
 		err := tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM targets WHERE home=? AND session=?) OR EXISTS(SELECT 1 FROM initial_launches WHERE home=? AND session=? AND evidence<>?)`, ref.Home, ref.ID, ref.Home, ref.ID, r.evidence).Scan(&taken)
 		if err != nil {
@@ -188,19 +178,4 @@ func launches(tx *sql.Tx) ([]Launch, error) {
 		result = append(result, l)
 	}
 	return result, rows.Err()
-}
-
-func confirmRecall(tx *sql.Tx, r Reservation, ref project.Session) error {
-	if r.resume != ref {
-		return ErrAttempt
-	}
-	res, err := tx.Exec(`UPDATE role_turns SET confirmed=coalesce(confirmed,?) WHERE evidence=? AND not_started IS NULL`, now(), r.evidence)
-	if err != nil {
-		return err
-	}
-	n, err := res.RowsAffected()
-	if err == nil && n != 1 {
-		return ErrAttempt
-	}
-	return err
 }

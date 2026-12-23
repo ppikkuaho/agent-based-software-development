@@ -28,7 +28,6 @@ func run(args []string) error {
        gui2 open [--] WORKSPACE        show the association and record paths without starting a session
        gui2 prepared --help             private assisted handover operations
        gui2 production --help           bound manager assignment and authorized entry
-       gui2 pickup --help               run a due review or recheck
        gui2 continue WORKSPACE          look again for work to start or land; every recorded change does this too
        gui2 architecture --help         private architecture offer, review and retrieval
        gui2 design --help               private functional design handoff
@@ -70,15 +69,12 @@ func run(args []string) error {
 			return err
 		}
 		if args[0] == "job" {
-			return r.Job(args[2])
+			return r.Job(args[2], q.Published)
 		}
 		if args[0] == "ticket" {
 			return r.Ticket(args[2], q.Base)
 		}
 		return r.Watch(q.Land)
-	}
-	if args[0] == "pickup" {
-		return pickup(args[1:])
 	}
 	if args[0] == "production" {
 		return production(args[1:])

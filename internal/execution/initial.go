@@ -53,7 +53,7 @@ func inspectInitial(dir, root string, l work.Launch) InitialRecovery {
 // The architect works from the retained brief. The coordinator works from
 // the project's charter and current work, not the architect's instructions.
 func (r Runner) startInitial(entry work.Entry, job string, role sessions.Role) (sessions.Outcome, error) {
-	return r.runRole(job, role, nil, func(*work.Store, string) (roleInput, error) {
+	return r.runRole(job, role, func(*work.Store, string) (roleInput, error) {
 		if job == entry.CoordinatorJob {
 			pair, err := r.Project.ReadSteering()
 			if err != nil {
@@ -84,7 +84,7 @@ func (r Runner) startInitial(entry work.Entry, job string, role sessions.Role) (
 // A transport result alone says nothing about whether the proposal is usable.
 func (r Runner) startProposal(actor project.Session, parent, key, ref string, role sessions.Role) (sessions.Outcome, error) {
 	var c work.ProposalCall
-	return r.runRole(ref, role, nil, func(s *work.Store, evidence string) (roleInput, error) {
+	return r.runRole(ref, role, func(s *work.Store, evidence string) (roleInput, error) {
 		var err error
 		c, err = s.Proposal(actor, parent, key, ref)
 		if err != nil {
@@ -101,7 +101,7 @@ func (r Runner) startProposal(actor project.Session, parent, key, ref string, ro
 // The assignment is the designer's prompt. TakeDesign checks the release
 // again at launch, including any inherited review.
 func (r Runner) startDesign(revision, id, review string) (sessions.Outcome, error) {
-	return r.runRole(work.DesignJob(review), designerRole(), nil, func(s *work.Store, _ string) (roleInput, error) {
+	return r.runRole(work.DesignJob(review), designerRole(), func(s *work.Store, _ string) (roleInput, error) {
 		input, err := s.DesignInput(revision, id, review)
 		if err != nil {
 			return roleInput{}, err
@@ -116,16 +116,15 @@ func (r Runner) startDesign(revision, id, review string) (sessions.Outcome, erro
 
 // A review is an independent call, not a continuation of the worker or
 // coordinator. Integration supplies the exact accepted mainline object.
-func (r Runner) startReview(job work.ReviewJob, role sessions.Role, fetchPublished func(checkout, version string) error) (sessions.Outcome, error) {
+func (r Runner) startReview(job work.ReviewJob, published func(string) ([]string, error)) (sessions.Outcome, error) {
 	var checkout development.Workspace
 	var call work.ReviewCall
-	return r.runRole(job.Job, role, nil, func(s *work.Store, evidence string) (roleInput, error) {
-		var err error
-		call, err = s.PrepareReview(job)
+	return r.runRole(job.Job, reviewRole(job.Kind), func(s *work.Store, evidence string) (roleInput, error) {
+		mainline, err := published(job.IntegratedVersion)
 		if err != nil {
 			return roleInput{}, err
 		}
-		if err = fetchPublished(r.Project.Workspace, job.IntegratedVersion); err != nil {
+		if call, err = s.PrepareReview(job, mainline); err != nil {
 			return roleInput{}, err
 		}
 		checkout, err = development.ReviewCheckout(r.Project, evidence, job.IntegratedVersion)
@@ -148,7 +147,7 @@ func (r Runner) startReview(job work.ReviewJob, role sessions.Role, fetchPublish
 
 // The planner keeps its session. Later designs reach it as messages.
 func (r Runner) startPlanner(request work.PlanningRequest) (sessions.Outcome, error) {
-	return r.runRole(work.Planner, plannerRole(), nil, func(s *work.Store, _ string) (roleInput, error) {
+	return r.runRole(work.Planner, plannerRole(), func(s *work.Store, _ string) (roleInput, error) {
 		input, err := s.PlannerInput(request)
 		if err != nil {
 			return roleInput{}, err
@@ -162,25 +161,23 @@ func (r Runner) startPlanner(request work.PlanningRequest) (sessions.Outcome, er
 
 // Job runs the first turn of a role, from its claim to its end. Work decides
 // whether it is still due.
-func (r Runner) Job(job string) error {
+func (r Runner) Job(job string, published func(string) ([]string, error)) error {
 	s, err := work.Open(r.Project)
 	if err != nil {
 		return err
 	}
 	defer s.Close()
-	inv, err := work.Inspect(r.Project)
+	entry, err := s.Entry()
 	if err != nil {
 		return err
 	}
 	var out sessions.Outcome
 	review, design := strings.CutPrefix(job, work.DesignJob(""))
 	switch {
-	case inv.Entry == nil:
-		return work.ErrAuthority
-	case job == inv.Entry.CoordinatorJob:
-		out, err = r.startInitial(*inv.Entry, job, coordinatorRole())
-	case job == inv.Entry.ArchitectureJob:
-		out, err = r.startInitial(*inv.Entry, job, architectRole())
+	case job == entry.CoordinatorJob:
+		out, err = r.startInitial(entry, job, coordinatorRole())
+	case job == entry.ArchitectureJob:
+		out, err = r.startInitial(entry, job, architectRole())
 	case design:
 		var revision, id string
 		if revision, id, err = s.ReleasedAssignment(review); err == nil {
@@ -192,7 +189,10 @@ func (r Runner) Job(job string) error {
 			out, err = r.startPlanner(due[0])
 		}
 	default:
-		return fmt.Errorf("unknown job %s", job)
+		var review work.ReviewJob
+		if review, err = s.FindReview(job); err == nil {
+			out, err = r.startReview(review, published)
+		}
 	}
 	if err != nil && !out.ProcessStarted {
 		if !work.Refused(err) {
@@ -209,31 +209,9 @@ type roleResult struct {
 	Outcome sessions.Outcome
 }
 
-func quietRole(session project.Session, evidence, root string) error {
-	data, err := os.ReadFile(filepath.Join(evidence, "result.json"))
-	if err != nil {
-		return err
-	}
-	var last roleResult
-	if err = json.Unmarshal(data, &last); err != nil {
-		return err
-	}
-	if last.Issue != "" || last.Outcome.Session != session || (last.Outcome.Status != "done" && last.Outcome.Status != "replied") {
-		return errors.New("inspect previous role result before resuming")
-	}
-	activity, err := sessions.Inspect(session, root)
-	if err != nil {
-		return err
-	}
-	if activity.Busy || activity.UnfinishedTools != 0 || (activity.Status != "done" && activity.Status != "idle") {
-		return errors.New("role activity unresolved")
-	}
-	return nil
-}
-
 type roleInput struct{ text, directory string }
 
-func (r Runner) runRole(job string, role sessions.Role, resume *project.Session, prepare func(*work.Store, string) (roleInput, error), reserve func(*work.Store, string) (work.Reservation, error)) (sessions.Outcome, error) {
+func (r Runner) runRole(job string, role sessions.Role, prepare func(*work.Store, string) (roleInput, error), reserve func(*work.Store, string) (work.Reservation, error)) (sessions.Outcome, error) {
 	var out sessions.Outcome
 	if !filepath.IsAbs(r.Home) || !filepath.IsAbs(r.Bin) || strings.TrimSpace(role.Model) == "" || role.Effort == "" || job == "" {
 		return out, errors.New("role execution requires private paths, model, effort and job")
@@ -294,7 +272,6 @@ func (r Runner) runRole(job string, role sessions.Role, resume *project.Session,
 	defer log.Close()
 	var reservation work.Reservation
 	h := r.headless(role, role.Effort, input.directory)
-	h.Resume = resume
 	out, err = h.Start(task, log, func() error {
 		var e error
 		reservation, e = reserve(s, evidence)

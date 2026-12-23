@@ -94,7 +94,7 @@ func (s *Store) Assess(actor project.Session, a StageAssessment, covered Coverag
 		if err = currentNormalReview(tx, a.Revision, review); err != nil {
 			return err
 		}
-		criteria, err := stageReady(tx, a.StageRef, covered.Prerequisites)
+		criteria, err := stageReady(tx, a.StageRef, func(v StageVersion) bool { return slices.Contains(covered.Prerequisites, v) })
 		if err != nil {
 			return err
 		}
@@ -116,7 +116,8 @@ func (s *Store) Assess(actor project.Session, a StageAssessment, covered Coverag
 
 // Start from the complete planned set, not just the attempts that happened
 // to finish. Shared work remains one ticket with distinct stage judgments.
-func stageReady(tx *sql.Tx, ref StageRef, verified []StageVersion) (string, error) {
+// Contains says whether the assessed version has that prerequisite in it.
+func stageReady(tx *sql.Tx, ref StageRef, contains func(StageVersion) bool) (string, error) {
 	rows, err := tx.Query(`SELECT w.ticket,t.details FROM plan_waits w JOIN effective_plans p ON p.revision=w.plan
  LEFT JOIN normal_coverage c ON c.stage=w.stage AND c.revision=w.output AND c.ticket=w.ticket
  LEFT JOIN tickets t ON t.ticket=c.ticket WHERE w.stage=? AND w.output=?`, ref.Stage, ref.Revision)
@@ -132,7 +133,7 @@ func stageReady(tx *sql.Tx, ref StageRef, verified []StageVersion) (string, erro
 			return "", err
 		}
 		if !raw.Valid {
-			return "", fmt.Errorf("planned ticket %s has not been delivered", ticket)
+			return "", fmt.Errorf("%w: planned ticket %s has not been delivered", ErrDependency, ticket)
 		}
 		if _, err = activeTicket(tx, ticket); err != nil {
 			return "", err
@@ -154,7 +155,7 @@ func stageReady(tx *sql.Tx, ref StageRef, verified []StageVersion) (string, erro
 			if err != nil {
 				return "", err
 			}
-			if !slices.Contains(verified, StageVersion{dep, prior.IntegratedVersion}) {
+			if !contains(StageVersion{dep, prior.IntegratedVersion}) {
 				return "", fmt.Errorf("%w: stage %s version not verified", ErrDependency, dep.Stage)
 			}
 		}

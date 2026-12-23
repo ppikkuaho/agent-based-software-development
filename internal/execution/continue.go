@@ -271,6 +271,17 @@ func (w *watcher) look() (open, landing bool, problem error) {
 		_, err = tell(w.Project, w.s, w.Project.Manager, h.Fact, handedIn(h, w.Project.Workspace))
 		problem = errors.Join(problem, err)
 	}
+	judged, err := w.s.Judgments()
+	problem = errors.Join(problem, err)
+	for _, j := range judged {
+		text := judgment(j, w.Project.Workspace)
+		if j.To == "manager" {
+			_, err = tell(w.Project, w.s, w.Project.Manager, j.Fact, text)
+		} else {
+			err = w.tellCoordinator(j.Fact, text)
+		}
+		problem = errors.Join(problem, err)
+	}
 	problem = errors.Join(problem, w.assign())
 	// In the middle of a turn the planner may already be preparing more. Look at
 	// its lock before the orders.
@@ -304,9 +315,10 @@ func (w *watcher) start(kind, id, key string) error {
 	return nil
 }
 
-// assign follows the manager's decisions: the first roles, one design at a time
-// and one design for the planner at a time. An agent that is already there gets
-// its next assignment as a message, when the next look finds that it owes it.
+// assign follows recorded decisions: the first roles, one design at a time, one
+// design for the planner at a time, and the reviews of an accepted stage. An
+// agent that is already there gets its next assignment as a message, when the
+// next look finds that it owes it.
 func (w *watcher) assign() error {
 	jobs, problem := w.s.EntryJobs()
 	designs, err := w.s.DesignsDue()
@@ -341,7 +353,9 @@ func (w *watcher) assign() error {
 			}
 		}
 	}
-	for _, job := range jobs {
+	reviews, err := w.s.ReviewsDue()
+	problem = errors.Join(problem, err)
+	for _, job := range append(jobs, reviews...) {
 		problem = errors.Join(problem, w.start("job", job, "job "+job))
 	}
 	return problem

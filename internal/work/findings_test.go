@@ -132,31 +132,26 @@ func checkFindingDecisions(t *testing.T, p project.Project, s *work.Store, recei
 	if version != "published-F" || original.Acceptance != order.Acceptance {
 		t.Fatal(original, version)
 	}
-	turn, err := s.RecheckTarget(correction.Revision)
-	must(err)
-	if turn.Session != reviewer || turn.Job != receipt.Job || turn.Previous != turn.Launch {
-		t.Fatal(turn)
+	// The landed fix goes back to the reviewer who found the problem, with the
+	// condition agreed before the work, until that reviewer has checked it.
+	owes := func(want bool) {
+		t.Helper()
+		all, err := s.Owed()
+		must(err)
+		var found bool
+		for _, o := range all {
+			if o.Decision == correction.Revision {
+				found = o.Kind == work.Review && *o.Session == reviewer && o.Subject == version && o.Reason == order.Acceptance
+				if !found {
+					t.Fatal(o)
+				}
+			}
+		}
+		if found != want {
+			t.Fatal("recheck owed", found, "want", want)
+		}
 	}
-	must(s.Pause(p.Manager, true))
-	if _, err = s.TakeRecheck(turn, t.TempDir()); !errors.Is(err, work.ErrPaused) {
-		t.Fatal("paused recall", err)
-	}
-	must(s.Pause(p.Manager, false))
-	start, err := s.TakeRecheck(turn, t.TempDir())
-	must(err)
-	if _, err = s.TakeRecheck(turn, t.TempDir()); !errors.Is(err, work.ErrReserved) {
-		t.Fatal("uncertain recall repeated", err)
-	}
-	must(s.NotStarted(start, "exec failed"))
-	start, err = s.TakeRecheck(turn, t.TempDir())
-	must(err)
-	if err = s.AttachInitial(start, coordinator); !errors.Is(err, work.ErrAttempt) {
-		t.Fatal("replaced original reviewer", err)
-	}
-	must(s.AttachInitial(start, reviewer))
-	if _, err = s.RecheckTarget(correction.Revision); !errors.Is(err, work.ErrReserved) {
-		t.Fatal("reissued assigned recheck", err)
-	}
+	owes(true)
 	check := work.Recheck{Decision: correction.Revision, IntegratedVersion: "tip", Result: "met", ConditionEvidence: "last line reachable", AffectedBehavior: "empty and terminated lines intact"}
 	if _, err = s.RecordRecheck(reviewer, check); !errors.Is(err, work.ErrStale) {
 		t.Fatal("previous version", err)
@@ -169,6 +164,7 @@ func checkFindingDecisions(t *testing.T, p project.Project, s *work.Store, recei
 	}
 	closed, err := s.RecordRecheck(reviewer, check)
 	must(err)
+	owes(false)
 	repeated, err := s.RecordRecheck(reviewer, check)
 	must(err)
 	if repeated != closed {
@@ -188,6 +184,9 @@ func checkFindingDecisions(t *testing.T, p project.Project, s *work.Store, recei
 	judgment := work.FindingDecision{FindingRef: first.FindingRef, Previous: correction.Revision, Disposition: "refer", Reason: "is the last line easy to find?"}
 	referred, err := s.DecideFinding(coordinator, judgment)
 	must(err)
+	if told := judged(t, s, work.Referred); len(told) != 1 || told[0].To != "manager" || told[0].Number != 1 {
+		t.Fatal(told)
+	}
 	judgment.Previous, judgment.Disposition, judgment.Reason = referred.Revision, "close", "matches the original navigation example"
 	if _, err = s.DecideFinding(coordinator, judgment); !errors.Is(err, work.ErrAuthority) {
 		t.Fatal("coordinator decided a referred issue", err)
@@ -196,6 +195,9 @@ func checkFindingDecisions(t *testing.T, p project.Project, s *work.Store, recei
 	must(err)
 	if decision.DecidedBy != p.Manager.ID || decision.Previous != referred.Revision {
 		t.Fatal(decision)
+	}
+	if told := judged(t, s, work.Referred); len(told) != 0 {
+		t.Fatal("a decided referral is still open", told)
 	}
 	check.Result = "met"
 	if original, err := s.RecordRecheck(reviewer, check); err != nil || original != closed {
@@ -225,4 +227,18 @@ func checkFindingDecisions(t *testing.T, p project.Project, s *work.Store, recei
 		t.Fatal("obsolete correction admitted", err)
 	}
 
+}
+
+func judged(t *testing.T, s *work.Store, kind string) (found []work.Judgment) {
+	t.Helper()
+	all, err := s.Judgments()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, j := range all {
+		if j.Kind == kind {
+			found = append(found, j)
+		}
+	}
+	return found
 }

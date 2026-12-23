@@ -39,6 +39,9 @@ func handedIn(h work.HandedIn, workspace string) string {
 }
 
 func assigned(o work.Owed, workspace string) string {
+	if o.Kind == work.Review {
+		return fmt.Sprintf("The fix for one of your findings is on main at %s. It was to be closed when: “%s”. gui2 review checkout with Decision %s gives you its order and a separate copy. Record your check with gui2 review recheck.", o.Subject, o.Reason, o.Decision)
+	}
 	if o.Kind != work.Planning {
 		return fmt.Sprintf("The manager returned %s. The manager wrote: “%s”. The whole comparison: gui2 %s read %s %s. Your assignment is open again.", duty(o), o.Reason, o.Kind, workspace, o.Decision)
 	}
@@ -47,6 +50,20 @@ func assigned(o work.Owed, workspace string) string {
 		return fmt.Sprintf("Design %s was released again after your plan %s. Compare the two and record the plan again, changed or not. %s", o.Subject, o.Reason, read)
 	}
 	return fmt.Sprintf("Design %s was released for planning. %s", o.Subject, read)
+}
+
+func judgment(j work.Judgment, workspace string) string {
+	switch j.Kind {
+	case work.Assessable:
+		return fmt.Sprintf("Everything planned for stage %s of design %s is on main, the last of it at %s. The stage is not accepted yet. gui2 prepared stage shows its criteria and evidence, gui2 assess records your judgment.", j.Stage, j.Design, j.Version)
+	case work.Accepted:
+		return fmt.Sprintf("The coordinator accepted stage %s of design %s at %s. QA and code review of that version start now.", j.Stage, j.Design, j.Version)
+	case work.Findings:
+		return fmt.Sprintf("%s reported %d findings. Read them with gui2 review read %s %s. gui2 review decide records what is to be done about each.", j.Stage, j.Number, workspace, j.Revision)
+	case work.Referred:
+		return fmt.Sprintf("The coordinator referred finding %d of %s to you. Read the report with gui2 review read %s %s, and the coordinator's reason with gui2 review decisions %s. gui2 review decide records your decision. The coordinator does not hear of it by itself.", j.Number, j.Stage, workspace, j.Revision, workspace)
+	}
+	return fmt.Sprintf("The reviewer checked the fix for finding %d of %s. Its closing condition is not met. Read the check with gui2 review read %s %s.", j.Number, j.Stage, workspace, j.Revision)
 }
 
 func wanted(d work.Demand, reserve int, workspace string) string {
@@ -71,7 +88,10 @@ func reminder(a work.Attempt) string {
 
 func roleReminder(o work.Owed) string {
 	end := "offer"
-	if o.Kind == work.Planning {
+	switch {
+	case o.Kind == work.Review && o.Decision != "":
+		end = "recheck"
+	case o.Kind == work.Planning || o.Kind == work.Review:
 		end = "record"
 	}
 	return fmt.Sprintf("You stopped, and your assignment is still open: %s. It ends with gui2 %s %s. If you need an answer first, ask with gui2 message. If you cannot go on, tell the coordinator why.", duty(o), o.Kind, end)
@@ -85,6 +105,8 @@ func duty(o work.Owed) string {
 		return "the design assignment " + o.Subject
 	case o.Kind == work.Planning:
 		return "the plan for design " + o.Subject
+	case o.Kind == work.Review && o.Decision != "":
+		return "the check of the fix at " + o.Subject
 	}
 	return "the " + o.Kind + " " + o.Subject
 }

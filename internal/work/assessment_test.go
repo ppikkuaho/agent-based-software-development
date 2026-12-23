@@ -150,7 +150,7 @@ func checkAssessment(t *testing.T, earlyReview bool) {
 		if _, err = s.RequestCode(p.Manager, early, []string{"published-T"}); !errors.Is(err, work.ErrChanged) {
 			t.Fatal("changed request", err)
 		}
-		call, err := s.PrepareReview(job)
+		call, err := s.PrepareReview(job, []string{job.IntegratedVersion})
 		must(err)
 		if input := call.Input(); input.Request != "check the reader boundary" || input.Criteria != "preserve lines" || input.Architecture != "read notes" {
 			t.Fatal(input)
@@ -176,6 +176,12 @@ func checkAssessment(t *testing.T, earlyReview bool) {
 		if _, err = s.Assess(actor, assessment, covered); err == nil {
 			t.Fatal("accepted with pending correction")
 		}
+		// A review that starts later still names only what is in its version.
+		later, err := s.RequestCode(p.Manager, work.CodeRequest{StageVersion: early.StageVersion, Key: "second", Assignment: "again"}, []string{"published-T"})
+		must(err)
+		if call, err = s.PrepareReview(later, []string{later.IntegratedVersion}); err != nil || !slices.Equal(call.Input().Tickets, []string{"T"}) {
+			t.Fatal("tickets outside the reviewed version", call.Input().Tickets, err)
+		}
 		deliver("repair", work.DetailReceipt{Revision: fix.Revision})
 		if _, err = s.Assess(actor, assessment, covered); err == nil {
 			t.Fatal("accepted without publication of fix")
@@ -189,12 +195,23 @@ func checkAssessment(t *testing.T, earlyReview bool) {
 		must(err)
 		snapshot, err = work.Inspect(p)
 		must(err)
-		if len(snapshot.Reviews) != 3 || snapshot.Reviews[0].Accepted == "" || snapshot.Reviews[1].Accepted == "" || snapshot.Reviews[2].Report == nil {
+		if len(snapshot.Reviews) != 4 || snapshot.Reviews[0].Accepted == "" || snapshot.Reviews[1].Accepted == "" || snapshot.Reviews[2].Report == nil {
 			t.Fatal(snapshot.Reviews)
 		}
 		return
 	}
+	// The coordinator is asked to judge the stage when its last ticket is on
+	// main, not before, and the acceptance starts both reviews.
+	if early := judged(t, s, work.Assessable); len(early) != 0 {
+		t.Fatal("judged with work left", early)
+	}
 	deliverReader("I")
+	if ripe := judged(t, s, work.Assessable); len(ripe) != 1 || ripe[0].To != "coordinator" || ripe[0].Stage != ref.Stage || ripe[0].Design != ref.Revision || ripe[0].Version != "published-I" {
+		t.Fatal(ripe)
+	}
+	if due, err := s.ReviewsDue(); err != nil || len(due) != 0 {
+		t.Fatal("review before acceptance", due, err)
+	}
 	if _, err = s.Assess(actor, assessment, covered); err == nil {
 		t.Fatal("missing publication")
 	}
@@ -212,6 +229,9 @@ func checkAssessment(t *testing.T, earlyReview bool) {
 	must(s.Pause(p.Manager, false))
 	receipt, err := s.Assess(actor, assessment, covered)
 	must(err)
+	if due, err := s.ReviewsDue(); err != nil || len(due) != 2 || len(judged(t, s, work.Assessable)) != 0 || len(judged(t, s, work.Accepted)) != 1 {
+		t.Fatal(due, err)
+	}
 	again, err := s.Assess(actor, assessment, covered)
 	must(err)
 	if again != receipt || receipt.Criteria != "preserve lines" || receipt.Assessor != actor.ID {

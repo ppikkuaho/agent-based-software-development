@@ -56,15 +56,14 @@ func (q Queue) MainlineAt(version string) ([]string, error) {
 	return mainline[at:], nil
 }
 
-// FetchPublished makes the actual assessed object available without
-// advancing the project's checkout or substituting a later main tip.
-func (q Queue) FetchPublished(checkout, version string) error {
-	if checkout != q.Checkout {
-		return work.ErrAuthority
+// Published makes the actual assessed object available without advancing the
+// project's checkout or substituting a later main tip. It returns the published
+// history up to that version.
+func (q Queue) Published(version string) ([]string, error) {
+	mainline, err := q.MainlineAt(version)
+	if err != nil {
+		return nil, err
 	}
-	if _, err := q.MainlineAt(version); err != nil {
-		return err
-	}
-	_, err := output(q.Checkout, "git", "fetch", "--no-tags", "--no-write-fetch-head", q.Authority, version)
-	return err
+	_, err = output(q.Checkout, "git", "fetch", "--no-tags", "--no-write-fetch-head", q.Authority, version)
+	return mainline, err
 }

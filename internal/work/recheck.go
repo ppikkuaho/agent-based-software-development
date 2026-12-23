@@ -4,7 +4,6 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
-	"strings"
 
 	"gui2/internal/project"
 )
@@ -70,61 +69,6 @@ func recheckTarget(q queryer, actor project.Session, decision string) (FixStatus
 		return FixStatus{}, ErrDependency
 	}
 	return *f, nil
-}
-
-// Only a completed linked fix whose original report still needs a recheck
-// supplies a new assignment. An active reviewer can still report directly.
-func reviewDue(q queryer, decision string) (string, error) {
-	var job string
-	err := q.QueryRow(`SELECT r.job FROM finding_decisions d JOIN review_reports r ON r.revision=d.report
- WHERE d.revision=?`, decision).Scan(&job)
-	if errors.Is(err, sql.ErrNoRows) {
-		return "", ErrStale
-	}
-	if err != nil {
-		return "", err
-	}
-	f, err := fixStatus(q, decision)
-	if err != nil {
-		return "", err
-	}
-	if f == nil || f.IntegratedVersion == "" {
-		return "", ErrDependency
-	}
-	if f.Recheck != nil {
-		return "", ErrReserved
-	}
-	return job, nil
-}
-
-func (t TurnTarget) ReviewKind() string {
-	kind, _, _ := strings.Cut(t.Job, ":")
-	return kind
-}
-
-func (s *Store) RecheckTarget(decision string) (TurnTarget, error) {
-	job, err := reviewDue(s.db, decision)
-	if err != nil {
-		return TurnTarget{}, err
-	}
-	return turnTarget(s.db, job, decision)
-}
-
-func (s *Store) TakeRecheck(t TurnTarget, evidence string) (Reservation, error) {
-	err := s.change(func(tx *sql.Tx) error {
-		job, err := reviewDue(tx, t.Request)
-		if err != nil {
-			return err
-		}
-		if job != t.Job {
-			return ErrStale
-		}
-		return t.reserve(tx, evidence)
-	})
-	if err != nil {
-		return Reservation{}, err
-	}
-	return t.reservation(evidence), nil
 }
 
 // ReviewFix supplies the linked order, including the condition agreed before
