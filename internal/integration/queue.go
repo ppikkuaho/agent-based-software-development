@@ -25,6 +25,7 @@ type Queue struct {
 // runs separately from the Linux Go gate, not under ordinary pytest.
 const freehandContract = `[collection.manual]
 "internal/sessions/freehand/test_context.py" = "Run separately in private patched Freehand with GUI2_TEST_BIN set to the matching bridge"
+"internal/sessions/freehand/test_claude.py" = "Run separately in private patched Freehand"
 `
 
 // Policy pins one command gate for all paths, including records. Submitted

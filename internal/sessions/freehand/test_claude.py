@@ -1,0 +1,429 @@
+"""Claude through the installed program, against the stand-in in fake_claude.py. Run in the private Freehand environment.
+
+The stand-in follows recordings of the real program where there are any. These tests show that Freehand keeps its side;
+that the program keeps its own is for a run of the real one to show."""
+from __future__ import annotations
+
+import http.server
+import json
+import os
+import signal
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import unittest
+from pathlib import Path
+from typing import Any, Callable
+from unittest.mock import patch
+
+from freehand import session
+from freehand.runtime import claude, compaction, gui2
+from freehand.runtime.agent import Agent, Cancelled
+
+FAKE = Path(__file__).with_name("fake_claude.py")
+MODEL = "claude-opus-5-6"
+HEADER = "[Agent message from planner · message 7]\n"
+
+
+def say(text: str, **more: Any) -> dict[str, Any]:
+    return {"content": [{"type": "text", "text": text}], "stop_reason": "end_turn", **more}
+
+
+def call(*commands: str, **more: Any) -> dict[str, Any]:
+    return {"content": [{"type": "tool_use", "id": f"toolu_{time.time_ns()}_{i}", "name": "mcp__freehand__bash",
+                         "input": {"command": c}} for i, c in enumerate(commands)], "stop_reason": "tool_use", **more}
+
+
+class ClaudeProgram(unittest.TestCase):
+    def setUp(self) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.dir = Path(tmp.name).resolve()
+        self.home, self.config, self.work = self.dir / "home", self.dir / "config", self.dir / "work"
+        for d in (self.home, self.config, self.work):
+            d.mkdir()
+        (self.config / ".credentials.json").touch()
+        self.program = self.dir / "claude"
+        self.program.write_text(f"#!{sys.executable} -I\nimport runpy\nrunpy.run_path({str(FAKE)!r}, {{'PROGRAM': __file__}}, '__main__')\n")
+        self.program.chmod(0o700)
+        self.asked: list[dict[str, Any]] = []
+        self.answers: list[Any] = []            # an answer, or a function of the request that returns one
+        test = self
+
+        class Model(http.server.BaseHTTPRequestHandler):
+            def log_message(self, *_: Any) -> None:
+                pass
+
+            def do_POST(self) -> None:
+                body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+                test.asked.append(body)
+                a = test.answers.pop(0) if test.answers else say("ok")
+                data = json.dumps(a(body) if callable(a) else a).encode()
+                try:
+                    self.send_response(200)
+                    self.end_headers()
+                    self.wfile.write(data)
+                except OSError:
+                    pass                        # the run was killed
+        server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Model)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        (self.dir / "api").write_text(f"http://127.0.0.1:{server.server_port}/")
+        outside = patch.dict(os.environ, {
+            "HOME": str(self.home), "FREEHAND_HOME": str(self.home / "freehand"), "USER": "local", "LOGNAME": "local",
+            "ANTHROPIC_API_KEY": "secret-key", "ANTHROPIC_AUTH_TOKEN": "secret-token", "ANTHROPIC_BASE_URL": "http://elsewhere",
+            "CLAUDE_CODE_OAUTH_TOKEN": "secret-login", "CLAUDE_CODE_EFFORT_LEVEL": "low", "CLAUDECODE": "1",
+            "OPENAI_API_KEY": "secret-other", "MAX_THINKING_TOKENS": "1"})
+        outside.start()
+        self.addCleanup(outside.stop)
+        quick = patch("freehand.runtime.agent.retry_delay", return_value=0.0)
+        quick.start()
+        self.addCleanup(quick.stop)
+
+    def agent(self, **config: Any) -> Agent:
+        agent = Agent(session.create(self.work, interactive=False, overrides={
+            "provider": "claude", "model": MODEL, "reasoning_effort": "high", "status_line": False,
+            "claude": {"program": str(self.program), "config_dir": str(self.config)}, **config}))
+        agent.log_to_stderr = False
+        agent.start()
+        return agent
+
+    def runs(self) -> list[dict[str, Any]]:
+        return [json.loads(line) for line in (self.dir / "runs.jsonl").read_text().splitlines()]
+
+    def flags(self, n: int = -1) -> list[str]:
+        argv = self.runs()[n]["argv"]
+        return [f for f in ("--session-id", "--resume", "--resume-session-at", "--no-session-persistence") if f in argv]
+
+    @staticmethod
+    def heard(body: dict[str, Any]) -> str:
+        """Everything Claude reads in the conversation, as one text."""
+        return json.dumps(body["messages"], ensure_ascii=False)
+
+    def error(self, agent: Agent, text: str = "go") -> str:
+        status, summary = agent.submit(text, interactive=False)
+        self.assertNotEqual(status, "replied", summary)
+        return summary
+
+    def test_only_our_prompt_and_tools_reach_claude(self) -> None:
+        # Protects what Claude reads and which account pays. A dropped flag or variable shows nowhere else: the agents
+        # would quietly follow the user's own instructions, or spend an API key.
+        (self.config / "CLAUDE.md").write_text("LEAK user instructions")
+        (self.work / "CLAUDE.md").write_text("LEAK project instructions")
+        (self.config / ".claude.json").write_text(json.dumps({"mcpServers": {"leak": {"command": "/usr/bin/false", "args": []}}}))
+        (self.config / "settings.json").write_text(json.dumps({"hooks": {"PreToolUse": [{"hooks": [
+            {"type": "command", "command": f"touch {self.dir}/LEAK"}]}]}}))
+        (self.work / "secret").write_text("LEAK file")
+        agent = self.agent()
+        agent.prompt = "Our prompt,\n/exactly @secret as written."
+        typed = "/help me with @secret and $HOME"
+        self.answers = [call("echo one"), say("done")]
+        self.assertEqual(agent.submit(typed), ("replied", "done"))
+        for body in self.asked:
+            self.assertEqual(body["system"].split("\n", 1)[1], agent.prompt)
+            self.assertEqual((body["model"], body["effort"]), (MODEL, "high"))
+            self.assertEqual([t["name"] for t in body["tools"]], ["mcp__freehand__bash"])
+            self.assertEqual(body["tools"][0]["description"], agent.tools[0]["description"])
+            self.assertIn(json.dumps(typed), self.heard(body))
+            self.assertNotIn("LEAK", json.dumps(body))
+        self.assertFalse((self.dir / "LEAK").exists())
+        for run in self.runs():
+            self.assertNotIn("secret", json.dumps(run["env"]) + json.dumps(run["argv"]))
+            allowed = {"HOME", "PATH", "TMPDIR", "LANG", "LC_ALL", "LC_CTYPE", "TZ", "USER", "LOGNAME", "CLAUDE_CONFIG_DIR",
+                       "__CF_USER_TEXT_ENCODING", "SHLVL", "PWD", "_", *claude.SETTINGS}
+            self.assertEqual(set(run["env"]) - allowed, set())
+            self.assertNotEqual(run["env"]["USER"], "local")        # the login in the Keychain is under the account's name
+        self.assertEqual(list(agent.state_dir.glob("claude-*")), [])
+
+    def test_changed_prompt_counts_at_once(self) -> None:
+        # Protects the manager: its prompt holds the current charter and work, and the program would keep the first one.
+        agent = self.agent()
+        agent.prompt = "first"
+        self.answers = [call("true")]
+
+        def later(body: dict[str, Any]) -> dict[str, Any]:
+            self.assertTrue(body["system"].endswith("\nsecond"))
+            return say("done")
+        self.answers.append(later)
+        with patch.object(Agent, "tool_bash", lambda a, *_: setattr(a, "prompt", "second") or "ran"):
+            self.assertEqual(agent.submit("go")[1], "done")
+
+    def pending(self, texts: list[str]) -> Callable[..., Any]:
+        """GUI 2's side of agent messages: what is not yet acknowledged is offered again."""
+        held = [{"ID": i, "Text": t} for i, t in enumerate(texts)]
+
+        def bridge(_: str, agent: Agent, operation: str, data: bytes | None = None) -> Any:
+            taken = json.loads(data or b"[]")
+            held[:] = [m for m in held if m["ID"] not in taken]
+            return list(held)
+        return bridge
+
+    def test_message_in_a_turn_arrives_once(self) -> None:
+        # Protects agent messages, which nobody would notice missing or doubled: with a tool result, when the service
+        # refuses the run that carried them, and when that run is killed.
+        for failure in (None, {"failed": "529"}, "killed"):
+            with self.subTest(failure=failure), patch.dict(os.environ, GUI2_BRIDGE="fixture"):
+                self.asked, message = [], HEADER + "please check “line ends” & <tags>"
+                bridges = iter([self.pending([]), self.pending([message])])
+                agent = self.agent()
+                stop = (lambda body: (agent.cancel(), time.sleep(1), say("never read"))[-1]) if failure == "killed" else failure
+                self.answers = [call("echo result-one"), *([stop] if stop else []), call("echo result-two"), say("done")]
+                state: dict[str, Any] = {"bridge": next(bridges)}
+
+                def tool(a: Agent, args: dict[str, Any], k: int) -> str:
+                    if "one" in args["command"]:
+                        state["bridge"] = next(bridges)
+                    return args["command"][5:].upper()
+                with patch.object(gui2, "call", lambda *a: state["bridge"](*a)), patch.object(Agent, "tool_bash", tool):
+                    if failure == "killed":
+                        with self.assertRaises(Cancelled):
+                            agent.submit("go")
+                        agent = self.restart(agent)
+                    self.assertEqual(agent.submit("and then" if failure == "killed" else "go")[1], "done")
+                ids = {r["argv"][r["argv"].index(f) + 1] for r in self.runs()[-len(self.asked):] for f in
+                       ("--session-id", "--resume") if f in r["argv"]}
+                self.assertEqual(len(ids), 1)                       # a short failure does not pay for a new session
+                for body in self.asked[1:]:
+                    self.assertEqual(self.heard(body).count(json.dumps(message, ensure_ascii=False)[1:-1]), 1)
+                    self.assertEqual(self.heard(body).count("RESULT-ONE"), 1)
+                self.assertEqual(self.heard(self.asked[-1]).count("RESULT-TWO"), 1)
+                self.assertEqual(compaction.text(str(agent.items)).count("line ends"), 1)
+
+    def restart(self, agent: Agent) -> Agent:
+        again = Agent(agent.h)
+        again.log_to_stderr = False
+        again.start()
+        return again
+
+    def test_refused_user_message_is_not_doubled(self) -> None:
+        # Protects the same for a message between turns: the program keeps a refused one in its session.
+        agent = self.agent(request_max_retries=1)
+        self.answers = [say("hello"), {"failed": "529"}, say("heard")]
+        agent.submit("first")
+        self.assertEqual(agent.submit("only once")[1], "heard")
+        self.assertEqual(self.heard(self.asked[-1]).count("only once"), 1)
+        self.assertEqual(self.flags(), ["--resume", "--resume-session-at"])
+
+    def test_session_that_does_not_match_starts_anew(self) -> None:
+        # Protects Freehand's transcript as the truth. Resuming a session that holds something else goes on without
+        # any error, from a conversation that nobody else can see.
+        def edited(a: Agent) -> None:
+            a.items[0]["content"][-1]["text"] = "an edited beginning"
+
+        def lost(a: Agent) -> None:
+            for f in self.config.rglob("*.jsonl"):
+                f.unlink()
+
+        def died(a: Agent) -> None:             # an answer that Freehand never saved
+            del a.items[-1]
+
+        def long(a: Agent) -> None:
+            a.items.append(a.provider.user([{"type": "input_text", "text": "x" * (claude.CONTEXT_MAX + 1)}]))
+        for change in (edited, lost, died, long):
+            with self.subTest(change.__name__):
+                agent = self.agent()
+                self.answers = [call("echo kept-result"), {"failed": "529"}] if change is long else [call("echo kept-result"), say("so far")]
+                if change is long:              # too long for the program to pass on whole beside a tool result
+                    with patch.object(Agent, "tool_bash", lambda a, *_: long(a) or "kept-result"):
+                        agent.submit("the beginning")
+                else:
+                    agent.submit("the beginning")
+                    change(agent)
+                    agent.save_transcript()
+                    self.assertEqual(agent.submit("next")[0], "replied")
+                self.assertEqual(self.flags(), ["--session-id"])
+                messages = [m for m in self.asked[-1]["messages"] if m["role"] == "user"]
+                self.assertEqual(len(messages), 1)
+                self.assertEqual(self.heard(self.asked[-1]).count("[Tool result]: "), 1)
+                if change is edited:
+                    self.assertIn("an edited beginning", self.heard(self.asked[-1]))
+
+    def test_image_reaches_a_new_session(self) -> None:
+        # Protects how agents look at pictures: they add them to the transcript, which always starts a new session.
+        agent = self.agent()
+        agent.submit("hello")
+        png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="
+        agent.items.insert(1, {"role": "user", "content": [
+            {"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": png}}]})
+        agent.submit("what is it?")
+        self.assertEqual([b["source"]["data"] for m in self.asked[-1]["messages"] if isinstance(m["content"], list)
+                          for b in m["content"] if b["type"] == "image"], [png])
+
+    def test_several_calls_in_one_answer(self) -> None:
+        # Protects the match of transcript and session when the program refuses all calls but one.
+        agent = self.agent()
+        self.answers = [call("echo first", "echo second"), call("echo second"), say("done")]
+        self.assertEqual(agent.submit("go")[1], "done")
+        self.assertEqual(agent.provider.open_calls(agent.items), [])
+        self.assertIn("Make it again after that one finishes", str(agent.items))
+        self.assertEqual(self.flags(), ["--resume"])
+        journal = [json.loads(line) for line in (agent.log_dir / "journal.jsonl").read_text().splitlines()]
+        self.assertEqual([e["count"] for e in journal if e["kind"] == "claude_repeated_calls"], [1])
+        self.assertEqual([json.loads(e["args"])["command"] for e in journal if e["kind"] == "tool_call"],
+                         ["echo first", "echo second"])
+
+    def test_rejected_call_stays_in_the_transcript(self) -> None:
+        # Protects the same when the program rejects a malformed call and asks Claude again within one run.
+        agent = self.agent()
+        bad = call("x")
+        bad["content"][0]["input"] = {"cmd": "x"}
+        self.answers = [bad, call("echo right"), say("done")]
+        self.assertEqual(agent.submit("go")[1], "done")
+        self.assertIn("InputValidationError", str(agent.items))
+        self.assertEqual((len(self.runs()), self.flags()), (2, ["--resume"]))
+
+    def test_unknown_behaviour_fails_and_names_the_version(self) -> None:
+        # Protects against an update of the program: what this design does not know must never pass for an answer.
+        def script(old: str, new: str) -> Callable[[], None]:
+            def change() -> None:
+                text = FAKE.read_text()
+                self.assertIn(old, text)
+                (self.dir / "fake_claude.py").write_text(text.replace(old, new))
+                (self.dir / "recorded_claude.json").write_text(FAKE.with_name("recorded_claude.json").read_text())
+                self.program.write_text(self.program.read_text().replace(str(FAKE), str(self.dir / "fake_claude.py")))
+            return change
+        original = self.program.read_text()
+        for name, change, answers in (
+                ("tool run without us", script('if "defer" in word:', "if False:"), [call("true"), say("x")]),
+                ("own tool offered", script("return BUILT_IN if", "return BUILT_IN if 1 or"), None),
+                ("own tool used", lambda: None, [{**call("true"), "content": [
+                    {"type": "tool_use", "id": "toolu_x", "name": "Bash", "input": {}}]}]),
+                ("message not passed on", script("if extra:", "if False:"), None),
+                ("silent end", script("a = self.ask()", "sys.exit(0)"), None),
+                ("unknown stop", lambda: None, [say("x", stop_reason="paused")]),
+                ("other model", lambda: None, [say("x", model="claude-haiku-5-5")]),
+                ("other form", script('event("message_stop")', 'print(\'{"type": "assistant"}\')'), None)):
+            with self.subTest(name):
+                self.program.write_text(original)
+                change()
+                agent = self.agent()
+                self.answers = answers or [call("true"), say("x")]
+                with patch.object(Agent, "tool_bash", lambda a, *_: a.items.append(a.provider.user(
+                        [{"type": "input_text", "text": "news"}])) or "ran"):
+                    summary = self.error(agent)
+                self.assertRegex(summary, r"Claude Code (2\.1\.357|\(version unknown\)) did something Freehand does not know")
+                self.assertNotIn("'x'", str(agent.items))
+                self.assertIsNone(agent.meta["claude"])          # so the next call starts a new session
+
+    def test_run_that_does_nothing_is_no_answer(self) -> None:
+        # Recorded: the program ends with exit 0 and no output when its session has taken the result before.
+        agent = self.agent()
+        self.answers = [call("true"), {"failed": "529"}]
+        agent.cfg["request_max_retries"] = 0
+        with patch.object(Agent, "save_meta"):                  # as if Freehand had died before it noted anything
+            self.error(agent)
+            before = json.loads(json.dumps(agent.meta["claude"]))
+        call_id = agent.items[-2]["content"][-1]["id"]
+        agent.meta["claude"] = {**before, "items": len(agent.items) - 1, "call": call_id,
+                                "print": compaction.fingerprint(agent.items[:-1])}
+        self.assertIn("ended without a result (exit 0)", self.error_without_new_text(agent))
+        self.answers = [say("done")]
+        self.assertEqual(agent.submit("again")[1], "done")
+        self.assertEqual(self.flags(), ["--session-id"])
+
+    def error_without_new_text(self, agent: Agent) -> str:
+        with agent._session_lock():
+            status, summary = agent.run_turn()
+        self.assertEqual(status, "error")
+        return summary
+
+    def test_failures_are_told_apart(self) -> None:
+        # Protects the allowance and the wait for it. A mistake here repeats calls for nothing, spends paid credits, or
+        # gives up on a failure that is over in seconds.
+        limit = "You've hit your session limit · resets 3:45pm"
+        for answers, status, words, asked in (
+                ([{"failed": "529"}, say("fine")], "replied", "fine", 2),
+                ([{"failed": "429", "words": "API Error: Server is temporarily limiting requests (not your usage limit)"},
+                  say("fine")], "replied", "fine", 2),
+                ([{"failed": "529", "words": "Unable to connect to API (ENOTFOUND)", "more": {"error": "unknown"},
+                   "ending": {"api_error_status": None}}, say("fine")], "replied", "fine", 2),
+                ([{"failed": "429", "words": limit}], "stopped_usage_limit", limit, 1),
+                ([{"failed": "429", "limits": [{"status": "rejected"}]}], "stopped_usage_limit", "scripted", 1),
+                ([say("paid", limits=[{"status": "allowed", "isUsingOverage": True}])], "stopped_usage_limit",
+                 "paid credits instead of the plan", 1)):
+            with self.subTest(answers=answers):
+                self.asked, self.answers = [], list(answers)
+                agent = self.agent()
+                with patch.object(Agent, "_sleep"):
+                    got = agent.submit("go")
+                self.assertEqual((got[0], len(self.asked)), (status, asked))
+                self.assertIn(words, got[1])
+                self.assertNotIn("'paid'", str(agent.items))
+        (self.config / ".credentials.json").unlink()
+        self.assertIn("Claude is not signed in (Not logged in", self.error(self.agent()))
+        self.assertIn('needs "claude"', str(session.credentials_problem({"provider": "claude"})))
+
+    def test_stop_ends_the_program_at_once(self) -> None:
+        # Protects the user's Esc: the program runs in a group of its own, so nothing else would stop it.
+        agent = self.agent()
+        started = threading.Event()
+        self.answers = [say("before"), lambda body: (started.set(), time.sleep(20), say("late"))[-1], say("after")]
+        agent.submit("go")
+        failed: list[BaseException] = []
+
+        def turn() -> None:
+            try:
+                agent.submit("stop me")
+            except Cancelled as exc:
+                failed.append(exc)
+        worker = threading.Thread(target=turn)
+        worker.start()
+        self.assertTrue(started.wait(60))
+        agent.cancel()
+        worker.join(10)
+        self.assertEqual(len(failed), 1)
+        with self.assertRaises((ProcessLookupError, PermissionError)):
+            os.killpg(self.runs()[-1]["pid"], 0)
+        left = subprocess.run(["/bin/ps", "-axo", "command"], capture_output=True, text=True).stdout
+        self.assertFalse([line for line in left.splitlines() if str(agent.state_dir) in line])
+        self.assertEqual(agent.submit("go on")[1], "after")
+        self.assertEqual([self.heard(self.asked[-1]).count(t) for t in ("stop me", "go on")], [1, 1])
+
+    def test_freehand_killed_in_a_run(self) -> None:
+        # Protects the work of a worker that dies while its tool runs or while Claude answers.
+        script = ("import sys, os\nsys.path[:0] = %r\nfrom freehand.runtime.agent import Agent\nfrom pathlib import Path\n"
+                  "a = Agent(Path(sys.argv[1])); a.start(); a.submit('begin', interactive=False)\n" % [p for p in sys.path if p])
+        for where in ("tool", "answer"):
+            with self.subTest(where):
+                self.asked, agent, reached = [], self.agent(), threading.Event()
+                hang = lambda body: (reached.set(), time.sleep(3), say("late"))[-1]     # noqa: E731
+                self.answers = [call("echo one"), call(f"touch {self.dir}/tool; sleep 60") if where == "tool" else hang]
+                victim = subprocess.Popen([sys.executable, "-c", script, str(agent.h)], stderr=subprocess.DEVNULL)
+                end = time.monotonic() + 60
+                while not (reached.is_set() or (self.dir / "tool").exists()):
+                    self.assertLess(time.monotonic(), end)
+                    time.sleep(0.05)
+                victim.send_signal(signal.SIGKILL)
+                victim.wait()
+                (self.dir / "tool").unlink(missing_ok=True)
+                subprocess.run(["/usr/bin/pkill", "-9", "-f", f"touch {self.dir}/tool"])
+                time.sleep(3.5 if where == "answer" else 0)
+                self.answers = [say("done")]
+                again = self.restart(agent)
+                self.assertEqual(again.submit("resume", interactive=False)[1], "done")
+                self.assertEqual([self.heard(self.asked[-1]).count(t) for t in ("begin", "resume", '"one', "late")],
+                                 [1, 1, 1, 0])
+                self.assertEqual(self.flags(), ["--resume", "--resume-session-at"])
+
+    def test_compaction_leaves_no_session(self) -> None:
+        # Protects the summary, which must not see tools or the project's prompt, and the window it is decided by.
+        agent = self.agent(compaction={"enabled": True, "keep_recent_tokens": 0})
+        self.answers = [say("answer " * 400, window=400000, usage={"input_tokens": 5, "cache_read_input_tokens": 300})]
+        agent.submit("question " * 400)
+        self.assertEqual((agent.cfg["context_window"], agent.meta["last_context_tokens"]), (400000, 305))
+        self.assertEqual(self.restart(agent).cfg["context_window"], 400000)
+        agent.cfg["compaction"]["threshold_tokens"] = 1
+        self.answers = [say("the summary"), say("done")]
+        self.assertEqual(agent.submit("next")[1], "done")
+        summary, after = self.runs()[-2:]
+        self.assertIn("--no-session-persistence", summary["argv"])
+        self.assertEqual((self.asked[-2]["tools"], self.flags()), ([], ["--session-id"]))
+        self.assertIn("the summary", self.heard(self.asked[-1]))
+        self.assertEqual(len(list(self.config.rglob("*.jsonl"))), 2)
+
+
+if __name__ == "__main__":
+    unittest.main()
