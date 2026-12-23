@@ -228,10 +228,6 @@ func startDelivery(runner execution.Runner, q integration.Queue, s *work.Store, 
 	if e != nil {
 		return execution.Run{}, e
 	}
-	base, e := q.Base()
-	if e != nil {
-		return execution.Run{}, e
-	}
 	resumed := q.Pickup(s, plan.Submissions)
 	if len(resumed) > 0 || len(plan.Investigate) > 0 {
 		if e = json.NewEncoder(os.Stderr).Encode(struct {
@@ -241,7 +237,7 @@ func startDelivery(runner execution.Runner, q integration.Queue, s *work.Store, 
 			return execution.Run{}, e
 		}
 	}
-	return runner.Start(ticket, revision, base, effort)
+	return runner.Start(ticket, revision, q.Base, effort)
 }
 
 func finishDelivery(q integration.Queue, s *work.Store, run execution.Run, err error) error {

@@ -55,12 +55,13 @@ func TestWorkerNonStart(t *testing.T) {
 		must(os.WriteFile(filepath.Join(bin, name), []byte("#!/bin/sh\nexit 0\n"), 0600))
 	}
 	r := execution.Runner{Project: p, Home: home, Bin: bin, SDK: filepath.Join(bin, "sdk"), Modules: filepath.Join(bin, "modules")}
-	if _, err = r.Start("T", "v", strings.Repeat("a", len(tip)), "medium"); err == nil {
+	at := func(base string) func() (string, error) { return func() (string, error) { return base, nil } }
+	if _, err = r.Start("T", "v", at(strings.Repeat("a", len(tip))), "medium"); err == nil {
 		t.Fatal("missing base")
 	}
 	var failed *sessions.StartFailure
 	for _, ticket := range []string{"U", "U", "T"} {
-		if _, err = r.Start(ticket, "v", tip, "medium"); !errors.As(err, &failed) {
+		if _, err = r.Start(ticket, "v", at(tip), "medium"); !errors.As(err, &failed) {
 			t.Fatalf("%s could not retry after definite non-start: %v", ticket, err)
 		}
 	}
@@ -70,8 +71,19 @@ func TestWorkerNonStart(t *testing.T) {
 		t.Fatal("non-start still charged")
 	}
 	must(os.Chmod(launcher, 0700))
-	if _, err = r.Start("T", "v", tip, "medium"); err == nil || !strings.Contains(err.Error(), "no session event") {
-		t.Fatal(err)
+	// What a claim waited for can land at the last moment. The checkout must
+	// have it, so main is read only once the ticket is claimed.
+	run, err := r.Start("T", "v", func() (string, error) {
+		state, err := work.Inspect(p)
+		if err != nil || len(state.Attempts) != 1 {
+			t.Fatal("read main before the claim", state.Attempts, err)
+		}
+		git("-c", "user.name=fixture", "-c", "user.email=fixture@example.invalid", "commit", "-q", "--allow-empty", "-m", "prerequisite")
+		tip = git("rev-parse", "HEAD")
+		return tip, nil
+	}, "medium")
+	if err == nil || !strings.Contains(err.Error(), "no session event") || run.Workspace.Base != tip {
+		t.Fatal(run.Workspace, err)
 	}
 	if _, err = s.Take("U", "v"); !errors.Is(err, work.ErrCapacity) {
 		t.Fatal("unknown launch freed slot", err)

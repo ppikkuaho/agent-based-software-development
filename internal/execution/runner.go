@@ -53,7 +53,9 @@ func lockJob(path string, occupied error) (*os.File, error) {
 	return f, nil
 }
 
-func (r Runner) Start(ticket, revision, base, effort string) (Run, error) {
+// Start claims the order before it asks for the base. What the claim waited for
+// is on main by then, so the checkout has it.
+func (r Runner) Start(ticket, revision string, base func() (string, error), effort string) (Run, error) {
 	return r.run(ticket, revision, base, effort, nil)
 }
 
@@ -65,10 +67,10 @@ type followUp struct {
 
 // Correct is a direct return to the same ticket, not a fresh assignment.
 func (r Runner) Correct(actor project.Session, failed work.Attempt, cause, effort string) (Run, error) {
-	return r.run(failed.Ticket, "", "", effort, &followUp{actor: actor, previous: failed, cause: cause})
+	return r.run(failed.Ticket, "", nil, effort, &followUp{actor: actor, previous: failed, cause: cause})
 }
 
-func (r Runner) run(ticket, revision, base, effort string, next *followUp) (Run, error) {
+func (r Runner) run(ticket, revision string, base func() (string, error), effort string, next *followUp) (Run, error) {
 	var run Run
 	dir, err := r.Project.Operations()
 	if err != nil {
@@ -137,7 +139,10 @@ func (r Runner) run(ticket, revision, base, effort string, next *followUp) (Run,
 		return run, err
 	}
 	if retained == nil {
-		run.Workspace, err = development.Checkout(r.Project, ticket, base)
+		var tip string
+		if tip, err = base(); err == nil {
+			run.Workspace, err = development.Checkout(r.Project, ticket, tip)
+		}
 	}
 	if err == nil {
 		err = r.launch(s, &run, effort, prior, retained, next)
