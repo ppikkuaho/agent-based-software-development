@@ -8,6 +8,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"time"
 
 	"github.com/mattn/go-sqlite3"
 	"gui2/internal/project"
@@ -65,14 +66,21 @@ func Snapshot(p project.Project) (*Store, error) {
 // copyRecords waits for a process that is just recording something. That takes
 // milliseconds, and so does the copy, during which nothing can be recorded.
 func copyRecords(file, to string) error {
-	u := url.URL{Scheme: "file", Path: file, RawQuery: "mode=ro&_busy_timeout=30000"}
+	u := url.URL{Scheme: "file", Path: file, RawQuery: "mode=ro&_busy_timeout=0"}
 	db, err := sql.Open("sqlite3", u.String())
 	if err != nil {
 		return err
 	}
 	defer db.Close()
-	_, err = db.Exec(`VACUUM INTO ?`, to)
+	// SQLite's own waiting looks every 100 ms. If others record one thing after
+	// the other on a slow disk, it can miss each short moment between them.
 	var failed sqlite3.Error
+	for end := time.Now().Add(30 * time.Second); ; time.Sleep(time.Millisecond) {
+		_, err = db.Exec(`VACUUM INTO ?`, to)
+		if !errors.As(err, &failed) || failed.Code != sqlite3.ErrBusy || time.Now().After(end) {
+			break
+		}
+	}
 	if errors.As(err, &failed) && failed.Code == sqlite3.ErrReadonly {
 		return fmt.Errorf("a process was stopped while it was recording something, and the next command that records repairs that, for example gui2 continue: %w", err)
 	}
