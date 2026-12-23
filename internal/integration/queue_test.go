@@ -65,7 +65,7 @@ func TestFailedOfferIsRepeatedOnlyWhenNothingWasOffered(t *testing.T) {
 	s, err := work.Open(p)
 	must(err)
 	defer s.Close()
-	must(s.AuthorizePrepared(manager, "fixture", 3))
+	must(s.AuthorizePrepared(manager, "fixture", 4))
 	must(s.Release(manager, work.Release{Stage: "s", Revision: "v", Review: "fixture"}))
 	submit := func(ticket string) work.Attempt {
 		t.Helper()
@@ -86,10 +86,10 @@ func TestFailedOfferIsRepeatedOnlyWhenNothingWasOffered(t *testing.T) {
 	if _, err = s.Landing(broken); !errors.Is(err, work.ErrNotQueued) {
 		t.Fatal("an offer that never happened stays reserved", err)
 	}
-	client(`echo '{}' > /dev/null; echo id-1; git push -q origin "$6:refs/queue/$5/id-1"`)
+	client(`echo '{}' > /dev/null; echo id-1; git push -q origin "$5:refs/queue/$4/id-1"`)
 	must(q.Land(s, broken))
-	if offers() != 2 {
-		t.Fatal(offers())
+	if l, err := s.Landing(broken); err != nil || l.Observation != nil || offers() != 2 {
+		t.Fatal("the second offer did not reach the queue", l.Observation, err, offers())
 	}
 
 	refused := submit("refused")
@@ -102,6 +102,22 @@ func TestFailedOfferIsRepeatedOnlyWhenNothingWasOffered(t *testing.T) {
 	}
 	if _, err = s.Correct(manager, refused, "name the suite"); err != nil {
 		t.Fatal("a refusal cannot be corrected", err)
+	}
+
+	// The queue took it, but the machine pool did not take the check. Nothing
+	// was published. In GUI 2's own project it counted as unconfirmed, which
+	// nobody can act on, and the ticket would have stood still for good.
+	unchecked := submit("unchecked")
+	must(os.MkdirAll(q.State, 0700))
+	client(`echo id-2; printf '{"id":"id-2","stream":"%s","candidate":"%s","kind":"code","outcome":"refused","reason":"infrastructure: gate exited 2","tested":"x","item":"item-1","merge":null}\n' "$4" "$5" >> ` + q.State + "/results.jsonl")
+	must(q.Land(s, unchecked))
+	l, err = s.Landing(unchecked)
+	must(err)
+	if l.Observation == nil || l.Observation.Failure != "refused" || !strings.Contains(l.Observation.Evidence, "gate exited 2") {
+		t.Fatal("a check that could not run cannot be acted on", l.Observation)
+	}
+	if _, err = s.Correct(manager, unchecked, "the pool had no room"); err != nil {
+		t.Fatal(err)
 	}
 
 	killed := submit("killed")

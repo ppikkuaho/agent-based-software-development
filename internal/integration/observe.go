@@ -46,6 +46,13 @@ func (q Queue) verify(row queueResult) (work.Observation, error) {
 	if row.Outcome == "refused" && row.Tested == "" && row.Item == "" && row.Merge == "" && strings.HasPrefix(row.Reason, "merge conflict:") {
 		return q.conflict(row.Candidate, row.ID, row.Reason), nil
 	}
+	// The check could not run, after the train's own second try. That is a
+	// certain end without a verdict, for the coordinator to act on. It is not
+	// repeated here: each try leaves its input on the pool's server.
+	if row.Outcome == "refused" && row.Merge == "" && strings.HasPrefix(row.Reason, "infrastructure:") {
+		base, err := output(q.Authority, "git", "rev-parse", "--verify", "refs/heads/main")
+		return work.Observation{Base: base, QueueID: row.ID, Failure: "refused", Evidence: row.Reason}, err
+	}
 	if row.Kind != "code" || row.Tested == "" || !strings.HasPrefix(row.Item, "item-") || row.Item != filepath.Base(row.Item) {
 		return blank, ErrPending
 	}

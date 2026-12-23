@@ -311,7 +311,9 @@ func (c GoCheck) run(w Workspace, dir string, r *Result, key string) (err error)
 	r.Log = log.Name()
 	req.Result = *r
 	// An agent or the merge queue waits for this, which offload's default class is for.
-	args := []string{"--project", "gui2", "-n", "gui2-check", "--disk", strconv.FormatInt(storage.ScratchMiB, 10)}
+	// The memory is offload's own default. Unstated, it is what a host has left, and one full host then made the pool
+	// refuse the job for all hosts (2026-12-24).
+	args := []string{"--project", "gui2", "-n", "gui2-check", "--mem", "2G", "--wait-for-memory", "--disk", strconv.FormatInt(storage.ScratchMiB, 10)}
 	args = append(args, "-i", inputs["go.tar.gz"], "-i", inputs["modules.tar.gz"], "-i", archive)
 	args = append(args, "--")
 	cmd := exec.Command("offload", append(args, req.checkArgs()...)...)
