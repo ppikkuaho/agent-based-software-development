@@ -18,7 +18,7 @@ import (
 const messageUsage = `gui2 message send RECIPIENT    put the text on stdin into that conversation
 gui2 message reply MESSAGE     the same, to whoever sent you that message
 gui2 message sent              what you sent, whether it was taken, and why not
-gui2 message peers             who you can write to, by role or session
+gui2 message peers             who is on the project, by role or session
 The recipient reads it like typed input, marked as coming from you. It asks for
 no answer and grants nothing. The command returns once the message is saved.
 A worker that cannot go on without the answer can then use dev wait MESSAGE.`

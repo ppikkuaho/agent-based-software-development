@@ -12,8 +12,6 @@ import (
 	"gui2/internal/work"
 )
 
-func interfaceDelegate() sessions.Role { return sessions.Role{Model: "gpt-6.3-astra"} }
-
 // The architect supplies the assignment. Both delegates get the same material
 // and settings but have independent starts, evidence and output files.
 func (r Runner) Delegate(actor project.Session, pair work.ProposalPair, effort string) error {

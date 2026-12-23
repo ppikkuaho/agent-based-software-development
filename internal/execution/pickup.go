@@ -9,11 +9,6 @@ import (
 	"gui2/internal/work"
 )
 
-func designerRole() sessions.Role { return sessions.Role{Model: "gpt-6.3-astra"} }
-func plannerRole() sessions.Role  { return sessions.Role{Model: "gpt-6.3-astra"} }
-func qaRole() sessions.Role       { return sessions.Role{Model: "gpt-6.3-astra"} }
-func codeRole() sessions.Role     { return sessions.Role{Model: "gpt-6.3-astra"} }
-
 // Resolve the exact release, not a caller's copy of its contents. The normal
 // launch operations recheck ownership, eligibility and pause before exec.
 func (r Runner) Design(release, effort string) (sessions.Outcome, error) {

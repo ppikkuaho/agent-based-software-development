@@ -79,8 +79,8 @@ func TestProposalPairUsesOneArchitectureJob(t *testing.T) {
 	}
 	delegate := project.Session{Home: home, ID: "delegate"}
 	must(s.AttachInitial(r, delegate))
-	if _, err = s.Send(actor, pair.First, 0, "check"); !errors.Is(err, work.ErrAuthority) {
-		t.Fatal("sent to unconfirmed launch", err)
+	if _, err = s.Send(actor, pair.First, 0, "check"); err == nil {
+		t.Fatal("sent to unconfirmed launch")
 	}
 	// The same words sent twice are two messages.
 	question, err := s.Send(actor, pair.Second, 0, "check")

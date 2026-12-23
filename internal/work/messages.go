@@ -26,27 +26,12 @@ CREATE TABLE IF NOT EXISTS waits (
 );`
 
 // people names every conversation of the project. ?1 and ?2 are the manager.
+// Any of them may write to any other. Whom to ask is guidance, not a rule here.
 const people = `WITH people(role,job,home,session) AS (
  SELECT 'manager','manager',?1,?2
  UNION ALL SELECT CASE job WHEN coordinator THEN 'coordinator' WHEN architecture THEN 'architect' ELSE job END,job,home,session
   FROM initial_launches LEFT JOIN production_entry WHERE session IS NOT NULL
  UNION ALL SELECT ticket||'/'||attempt,NULL,home,session FROM targets) `
-
-// contacts is the one statement of who may start a conversation with whom.
-// The manager reaches everyone. The coordinator and architect reach the
-// manager, an architect and its delegates each other, and a delegate the
-// manager. A worker with an open assignment reaches the manager and, on
-// ordinary work, the planner and coordinator. ?3 and ?4 are the sender.
-const contacts = people + `SELECT DISTINCT p.role,p.home,p.session FROM people p
- WHERE NOT (p.home=?3 AND p.session=?4) AND (?5='' OR p.role=?5 OR p.session=?5) AND (
- (?3=?1 AND ?4=?2)
- OR EXISTS(SELECT 1 FROM people me WHERE me.home=?3 AND me.session=?4 AND (
-  (me.role IN ('coordinator','architect') AND p.role='manager')
-  OR EXISTS(SELECT 1 FROM interface_comparisons c WHERE (me.job=c.parent AND p.job IN (c.first_call,c.second_call))
-   OR (me.job IN (c.first_call,c.second_call) AND p.job IN (c.parent,'manager')))))
- OR EXISTS(SELECT 1 FROM targets t JOIN attempts a USING(ticket,attempt)
-  WHERE t.home=?3 AND t.session=?4 AND a.submission IS NULL AND (p.role='manager' OR (p.role IN ('planner','coordinator')
-  AND (t.ticket IN (SELECT ticket FROM normal_claims) OR t.ticket IN (SELECT ticket FROM finding_fixes))))))`
 
 type Peer struct {
 	Role, Session string
@@ -57,7 +42,8 @@ func (s *Store) peers(q interface {
 	Query(string, ...any) (*sql.Rows, error)
 }, actor project.Session, name string) ([]Peer, error) {
 	m := s.project.Manager
-	rows, err := q.Query(contacts, m.Home, m.ID, actor.Home, actor.ID, name)
+	rows, err := q.Query(people+`SELECT role,home,session FROM people
+ WHERE NOT (home=?3 AND session=?4) AND (?5='' OR role=?5 OR session=?5)`, m.Home, m.ID, actor.Home, actor.ID, name)
 	if err != nil {
 		return nil, err
 	}
@@ -73,7 +59,7 @@ func (s *Store) peers(q interface {
 	return result, rows.Err()
 }
 
-// Peers lists the conversations this one may start.
+// Peers lists the other conversations of the project.
 func (s *Store) Peers(actor project.Session) ([]Peer, error) { return s.peers(s.db, actor, "") }
 
 type Message struct {
@@ -108,7 +94,7 @@ func (s *Store) messages(where string, args ...any) ([]Message, error) {
 	return result, rows.Err()
 }
 
-// Send addresses a permitted role or session, or replies to whoever sent
+// Send addresses a role or session of the project, or replies to whoever sent
 // this conversation the given message. Equal words are separate messages.
 func (s *Store) Send(actor project.Session, to string, reply int64, text string) (Message, error) {
 	if !completeRefs(text) || !utf8.ValidString(text) || (to == "") == (reply == 0) {
@@ -141,7 +127,7 @@ func (s *Store) Send(actor project.Session, to string, reply int64, text string)
 				dest = next
 			}
 			if err == nil && dest.ID == "" {
-				return fmt.Errorf("%w: no recipient %q; see gui2 message peers", ErrAuthority, to)
+				return fmt.Errorf("nobody called %q on this project; see gui2 message peers", to)
 			}
 		}
 		if err != nil {

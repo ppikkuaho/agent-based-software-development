@@ -16,9 +16,6 @@ type InitialJobs struct {
 	InitialEffort
 }
 
-func architectRole() sessions.Role   { return sessions.Role{Model: "gpt-6.3-astra"} }
-func coordinatorRole() sessions.Role { return sessions.Role{Model: "gpt-6.3-astra"} }
-
 // Each responsibility survives independently. The launch reservation, not
 // this snapshot or a previous process exit, decides competing starts.
 func (r Runner) StartInitialJobs(j InitialJobs) error {

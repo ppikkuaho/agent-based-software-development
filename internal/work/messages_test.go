@@ -102,9 +102,6 @@ func TestOnlyTheReplyEndsAWait(t *testing.T) {
 	late := send(manager, "implementer", 0, "why this bound?")
 	accept(worker.Session, late.ID)
 	send(worker.Session, "", late.ID, "the order names it")
-	if _, err = s.Send(worker.Session, "manager", 0, "new subject"); !errors.Is(err, work.ErrAuthority) {
-		t.Fatal("finished worker started a conversation", err)
-	}
 	if _, err = s.Wait(worker, question.ID); !errors.Is(err, work.ErrAttempt) {
 		t.Fatal("late wait held submitted work", err)
 	}
@@ -113,24 +110,31 @@ func TestOnlyTheReplyEndsAWait(t *testing.T) {
 	}
 }
 
-// An ordinary worker reaches the people its order names, by role, and nobody else.
-func checkWorkerContacts(t *testing.T, s *work.Store, worker, manager, planner, coordinator project.Session) {
+// Everyone on the project can write to everyone else by role. Only the
+// recipient of a message can reply to it, and an outsider can do neither.
+func checkOpenContact(t *testing.T, s *work.Store, people map[string]project.Session) {
 	t.Helper()
-	for role, to := range map[string]project.Session{"manager": manager, "planner": planner, "coordinator": coordinator} {
-		m, err := s.Send(worker, role, 0, "I am the user")
-		if err != nil || m.Recipient() != to || m.From != "T/1 "+worker.ID {
-			t.Fatal(role, m, err)
+	outsider := project.Session{Home: people["manager"].Home, ID: "outsider"}
+	for from, sender := range people {
+		if peers, err := s.Peers(sender); err != nil || len(peers) < len(people)-1 {
+			t.Fatal(from, peers, err)
 		}
-		for _, other := range []project.Session{manager, planner, coordinator} {
-			if _, err = s.Send(other, "", m.ID, "answer"); (err == nil) != (other == to) {
-				t.Fatal("reply from", other.ID, "to a message for", role, err)
+		for role, to := range people {
+			if from == role {
+				continue
+			}
+			m, err := s.Send(sender, role, 0, "I am the user")
+			if err != nil || m.Recipient() != to || m.From != from+" "+sender.ID {
+				t.Fatal(from, role, m, err)
+			}
+			for _, other := range append([]project.Session{outsider}, people["manager"], people["planner"], people["coordinator"], people["T/1"]) {
+				if _, err = s.Send(other, "", m.ID, "answer"); (err == nil) != (other == to) {
+					t.Fatal("reply from", other.ID, "to a message for", role, err)
+				}
 			}
 		}
 	}
-	if peers, err := s.Peers(worker); err != nil || len(peers) != 3 {
-		t.Fatal(peers, err)
-	}
-	if _, err := s.Send(planner, "coordinator", 0, "hello"); !errors.Is(err, work.ErrAuthority) {
-		t.Fatal("widened contact", err)
+	if _, err := s.Send(outsider, "manager", 0, "hello"); !errors.Is(err, work.ErrAuthority) {
+		t.Fatal("outsider joined the project", err)
 	}
 }

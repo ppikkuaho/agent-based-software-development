@@ -54,7 +54,7 @@ func checkAssessment(t *testing.T, earlyReview bool) {
 		worker := work.Target{Attempt: a.Attempt, Root: t.TempDir(), Base: "main", Session: project.Session{Home: p.Manager.Home, ID: "worker-" + id}}
 		must(s.Attach(worker))
 		if id == "T" && !earlyReview {
-			checkWorkerContacts(t, s, worker.Session, p.Manager, planner, actor)
+			checkOpenContact(t, s, map[string]project.Session{"manager": p.Manager, "planner": planner, "coordinator": actor, "T/1": worker.Session})
 		}
 		_, err = s.Record(work.Submission{Attempt: a.Attempt, Revision: id, Run: "run"}, "notes")
 		must(err)
