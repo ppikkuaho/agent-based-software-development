@@ -150,12 +150,19 @@ type watcher struct {
 
 func (w *watcher) run(commits func() (int64, error)) (seen int64, err error) {
 	w.running, w.tried, w.ended = map[string]bool{}, map[string]bool{}, make(chan string)
-	checked := time.Now()
+	var checked time.Time
 	for {
 		if seen, err = commits(); err != nil {
 			return seen, err
 		}
-		open, landing, err := w.look()
+		if time.Since(checked) >= regular {
+			// Try again what failed, in case its reason is gone.
+			checked = time.Now()
+			clear(w.tried)
+			err = notifyAll(w.Project, w.s)
+		}
+		open, landing, problem := w.look()
+		err = errors.Join(err, problem)
 		if err != nil {
 			fmt.Fprintln(os.Stderr, time.Now().Format(time.RFC3339), err)
 		}
@@ -173,12 +180,7 @@ func (w *watcher) run(commits func() (int64, error)) (seen int64, err error) {
 				continue
 			case <-time.After(cadence):
 			}
-			if time.Since(checked) >= regular {
-				checked = time.Now()
-				clear(w.tried)
-				break
-			}
-			if landing {
+			if landing || time.Since(checked) >= regular {
 				break
 			}
 			if n, err = commits(); err != nil {
@@ -275,11 +277,10 @@ func (w *watcher) attend(a work.Outstanding) error {
 		return err
 	}
 	if len(held) != 0 {
-		if held[0].Problem != "" {
-			return w.tellCoordinator("unreachable "+about, unreachable(a.Attempt, held[0].Problem+". "+transcript(worker)))
+		if held[0].Problem == "" {
+			return nil // It is about to take this.
 		}
-		Notify(w.Project, w.s, worker) // Whoever was to deliver it may have died.
-		return nil
+		return w.tellCoordinator("unreachable "+about, unreachable(a.Attempt, held[0].Problem)+" "+transcript(worker))
 	}
 	if a.Number > 1 {
 		if told, err := Return(w.Project, w.s, a.Attempt, worker); told || err != nil {

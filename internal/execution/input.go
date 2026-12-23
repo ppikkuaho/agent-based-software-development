@@ -210,10 +210,16 @@ func Resume(p project.Project, s *work.Store, manager project.Session) error {
 	if err := s.Pause(manager, false); err != nil {
 		return err
 	}
+	err := notifyAll(p, s)
+	Continue(p)
+	return err
+}
+
+// notifyAll tries every conversation that has not taken its input yet.
+func notifyAll(p project.Project, s *work.Store) error {
 	held, err := s.PendingRecipients()
 	for _, m := range held {
 		Notify(p, s, m.Recipient())
 	}
-	Continue(p)
 	return err
 }
