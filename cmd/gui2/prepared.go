@@ -250,7 +250,7 @@ func clients(p project.Project) (execution.Runner, integration.Queue, error) {
 	if errors.Is(err, os.ErrNotExist) {
 		set, err = execution.Settings{Home: os.Getenv("FREEHAND_HOME"),
 			SDK: os.Getenv("GUI2_GO_SDK"), Modules: os.Getenv("GUI2_GO_MODULES"),
-			Authority: os.Getenv("GUI2_AUTHORITY"), QueueState: os.Getenv("GUI2_QUEUE_STATE")}, nil
+			Authority: os.Getenv("GUI2_AUTHORITY"), QueueState: os.Getenv("GUI2_QUEUE_STATE"), Path: os.Getenv("PATH")}, nil
 	}
 	if err != nil {
 		return r, q, err

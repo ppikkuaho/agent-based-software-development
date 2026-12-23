@@ -24,8 +24,9 @@ const (
 )
 
 // Settings are the project's production paths. They are recorded once when
-// production begins, so that any agent's command can set off the next step.
-type Settings struct{ Home, SDK, Modules, Authority, QueueState string }
+// production begins, so that any agent's command can set off the next step, in
+// the same environment and not in that agent's own.
+type Settings struct{ Home, SDK, Modules, Authority, QueueState, Path string }
 
 func settingsPath(p project.Project) (string, error) {
 	dir, err := p.ExistingOperations()
@@ -66,7 +67,7 @@ func Continue(p project.Project) {
 		return // No ordinary production here.
 	}
 	if err == nil {
-		_, err = detach(p, "continue", p.Workspace)
+		_, err = detach(p, "watch", p.Workspace)
 	}
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "gui2: recorded, but production does not continue yet:", err)
@@ -88,9 +89,13 @@ func detach(p project.Project, args ...string) (*exec.Cmd, error) {
 		return nil, err
 	}
 	defer log.Close()
+	path := os.Getenv("PATH")
+	if set, err := ReadSettings(p); err == nil {
+		path = set.Path
+	}
 	cmd := exec.Command(filepath.Join(filepath.Dir(bin), "gui2"), args...)
 	cmd.Dir, cmd.Stderr = p.Workspace, log
-	cmd.Env = []string{"HOME=" + os.Getenv("HOME"), "PATH=" + os.Getenv("PATH"), "TZ=Europe/Helsinki"}
+	cmd.Env = []string{"HOME=" + os.Getenv("HOME"), "PATH=" + path, "TZ=Europe/Helsinki"}
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 	return cmd, cmd.Start()
 }
@@ -219,7 +224,7 @@ func (w *watcher) look() (open, landing bool, problem error) {
 			if _, e := w.s.Landing(a.Attempt); errors.Is(e, work.ErrNotQueued) {
 				err = w.tellCoordinator("unoffered "+name(a.Attempt), notOffered(a.Attempt, err))
 			} else {
-				err = w.tellCoordinator("unconfirmed "+name(a.Attempt), unconfirmed(a.Attempt, err))
+				err = w.tellCoordinator("unconfirmed "+name(a.Attempt), unconfirmed(a.Attempt, err, w.Project.Workspace))
 			}
 		}
 		problem = errors.Join(problem, err)
@@ -352,9 +357,9 @@ func (r Runner) Ticket(ticket string, base func() (string, error)) error {
 	return err
 }
 
-// Unattended tells a returning manager which assignments nobody is working on,
-// when nobody is looking either. It starts nothing: opening a terminal does not
-// restart production.
+// Unattended tells a returning manager which tickets nobody is working on or
+// landing, when nobody is looking either. It starts nothing: opening a terminal
+// does not restart production.
 func Unattended(p project.Project) error {
 	if _, err := ReadSettings(p); errors.Is(err, os.ErrNotExist) {
 		return nil
@@ -385,7 +390,7 @@ func Unattended(p project.Project) error {
 	var open []string
 	about := "unattended"
 	for _, a := range unfinished {
-		if !idle(dir, a) {
+		if landing := a.Receipt != nil && a.Observation == nil; !landing && !idle(dir, a) {
 			continue
 		}
 		open = append(open, name(a.Attempt))

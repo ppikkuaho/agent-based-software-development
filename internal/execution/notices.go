@@ -41,12 +41,12 @@ func notOffered(a work.Attempt, err error) string {
 	return fmt.Sprintf("Ticket %s, attempt %d, is submitted, but its landing could not be started: %v.", a.Ticket, a.Number, err)
 }
 
-func unconfirmed(a work.Attempt, err error) string {
-	return fmt.Sprintf("The merge of ticket %s, attempt %d, could not be confirmed: %v. It may or may not be on main, and it will not be repeated.", a.Ticket, a.Number, err)
+func unconfirmed(a work.Attempt, err error, workspace string) string {
+	return fmt.Sprintf("The merge of ticket %s, attempt %d, could not be confirmed: %v. It may or may not be on main, and it will not be repeated. gui2 continue %s checks again.", a.Ticket, a.Number, err, workspace)
 }
 
 func unattended(open []string) string {
-	return fmt.Sprintf("Nobody is working on these open assignments: %s. Production has not been restarted. gui2 prepared resume continues it.", strings.Join(open, ", "))
+	return fmt.Sprintf("These tickets are unfinished and nobody is working on them: %s. Production has not been restarted. gui2 prepared resume continues it.", strings.Join(open, ", "))
 }
 
 func transcript(session project.Session) string {
