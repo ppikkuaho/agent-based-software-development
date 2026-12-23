@@ -65,14 +65,20 @@ func TestArchitectureReview(t *testing.T) {
 	returned.Previous = edit.Ref
 	must(s.reviewDesign(manager, returned))
 	must(s.reviewDesign(manager, edit)) // lost reply cannot undo the return
-	if _, err = s.ArchitectureReturn(read.Ref); !errors.Is(err, ErrStale) {
-		t.Fatal("released assignment recalled architect", err)
+	// Only the returned assignment goes back to the architect, as long as it
+	// has not offered a new basis for it.
+	owes := func(revision string) {
+		t.Helper()
+		owed, err := s.Owed()
+		must(err)
+		if revision == "" && len(owed) == 0 {
+			return
+		}
+		if len(owed) != 1 || *owed[0].Session != architect || owed[0].Kind != Architecture || owed[0].Subject != revision || owed[0].Decision != returned.Ref || owed[0].Reason != returned.Reason {
+			t.Fatal("owed", owed, "want", revision)
+		}
 	}
-	original, err := s.ArchitectureReturn(returned.Ref)
-	must(err)
-	if original.Session != architect || original.Revision != v1ref || original.Comparison.Reason != returned.Reason {
-		t.Fatal(original)
-	}
+	owes(v1ref)
 	// Dropping the original assignment or changing it temporarily must not
 	// hide the unresolved return when the very same basis resurfaces.
 	previous := v1ref
@@ -100,21 +106,10 @@ func TestArchitectureReview(t *testing.T) {
 			t.Fatal("unchanged returned assignment released")
 		}
 	}
-	_, err = s.TakeArchitectureReturn(original, t.TempDir())
-	want(err, ErrStale)
-	current, err := s.ArchitectureReturn(returned.Ref)
-	must(err)
-	if current.Revision != previous {
-		t.Fatal(current)
-	}
-	turn, err := s.TakeArchitectureReturn(current, t.TempDir())
-	must(err)
-	must(s.AttachInitial(turn, architect))
+	owes(previous)
 	v2 := ArchitectureOffer{Job: o.Job, Revision: v2ref, Trace: pin("trace2"), Rationale: pin("why2"), Previous: previous, Assignments: []DesignAssignment{{ID: "edit", Basis: pin("edit-2")}, o.Assignments[1]}}
 	must(s.offerArchitecture(architect, v2))
-	if _, err = s.ArchitectureReturn(returned.Ref); !errors.Is(err, ErrStale) {
-		t.Fatal("obsolete return", err)
-	}
+	owes("")
 	must(s.offerArchitecture(architect, o))
 	view, err := open().Architecture(v2ref)
 	must(err)

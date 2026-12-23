@@ -77,6 +77,11 @@ func (s *Store) OfferFunctional(actor project.Session, d FunctionalDesign) (Desi
 	if _, err := designer(s.db, actor, d.Review); err != nil {
 		return DesignReceipt{}, err
 	}
+	// Link the answer to what the manager returned.
+	var err error
+	if d.Return, err = lastReturn(s.db, d.Review); err != nil {
+		return DesignReceipt{}, err
+	}
 	data, err := json.Marshal(d)
 	if err != nil {
 		return DesignReceipt{}, err

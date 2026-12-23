@@ -129,7 +129,7 @@ func take(tx *sql.Tx, normal *normalOrder, ticket, revision string) (Assignment,
 		}
 	}
 	var charged int
-	if err = tx.QueryRow(`SELECT COUNT(*) FROM attempts WHERE submission IS NULL`).Scan(&charged); err != nil {
+	if err = tx.QueryRow(`SELECT COUNT(*) FROM attempts WHERE submission IS NULL AND ticket NOT IN (SELECT ticket FROM withdrawn)`).Scan(&charged); err != nil {
 		return a, err
 	}
 	if charged >= slots {

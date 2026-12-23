@@ -8,25 +8,24 @@ import (
 	"strings"
 
 	"gui2/internal/project"
-	"gui2/internal/sessions"
 	"gui2/internal/work"
 )
 
 // The architect supplies the assignment. Both delegates get the same material
 // and settings but have independent starts, evidence and output files.
-func (r Runner) Delegate(actor project.Session, pair work.ProposalPair, effort string) error {
+func (r Runner) Delegate(actor project.Session, pair work.ProposalPair) error {
 	calls, err := work.ProposalLaunches(r.Project, pair.Key)
 	if err != nil {
 		return err
 	}
 	role := interfaceDelegate()
-	start := func(call work.ProposalLaunch) error {
+	start := func(call work.Launch) error {
 		// A repeated handoff collects the original calls. ReserveProposal
 		// still serializes competing first starts at the launch boundary.
 		if call.Evidence != "" && call.NotStarted == "" {
 			return nil
 		}
-		_, err := r.startProposal(actor, pair.Parent, pair.Key, call.Job, role, effort)
+		_, err := r.startProposal(actor, pair.Parent, pair.Key, call.Job, role)
 		return err
 	}
 	first := make(chan error, 1)
@@ -35,37 +34,8 @@ func (r Runner) Delegate(actor project.Session, pair work.ProposalPair, effort s
 	return errors.Join(<-first, second)
 }
 
-// A distinct output keeps an earlier response available and cannot make
-// a later incomplete call look successful.
-func (r Runner) FollowProposal(s *work.Store, actor project.Session, c work.ProposalCall, key, assignment, effort string) (sessions.Outcome, error) {
-	t, err := s.ProposalTarget(c, key)
-	if err != nil {
-		return sessions.Outcome{}, err
-	}
-	msg, err := sessions.Assignment(actor, assignment)
-	if err != nil {
-		return sessions.Outcome{}, err
-	}
-	return r.runRole(t.Job, interfaceDelegate(), effort, &t.Session, func(_ *work.Store, evidence string) (roleInput, error) {
-		if err := quietRole(t.Session, t.Previous, r.Project.Workspace); err != nil {
-			return roleInput{}, err
-		}
-		envelope, err := msg.To(t.Session)
-		if err != nil {
-			return roleInput{}, err
-		}
-		data, err := json.Marshal(struct {
-			Assignment  json.RawMessage
-			Destination string
-		}{envelope, filepath.Join(evidence, "proposal.md")})
-		return roleInput{text: string(data)}, err
-	}, func(s *work.Store, evidence string) (work.Reservation, error) {
-		return s.TakeProposalTurn(c, t, evidence)
-	})
-}
-
 type ProposalResult struct {
-	work.ProposalLaunch
+	work.Launch
 	State       string
 	Destination string `json:",omitempty"`
 	Reply       string `json:",omitempty"`
@@ -85,7 +55,7 @@ func ProposalResults(p project.Project, key string) ([]ProposalResult, error) {
 	}
 	var results []ProposalResult
 	for _, call := range calls {
-		result := ProposalResult{ProposalLaunch: call, State: "uncertain"}
+		result := ProposalResult{Launch: call, State: "uncertain"}
 		if err := result.read(dir); err != nil {
 			result.Issue = err.Error()
 		}
@@ -99,11 +69,7 @@ func (r *ProposalResult) read(dir string) error {
 		r.State = "not started"
 		return nil
 	}
-	evidence := r.Evidence
-	if r.FollowUp != nil {
-		evidence = r.FollowUp.Evidence
-	}
-	r.Destination = filepath.Join(evidence, "proposal.md")
+	r.Destination = filepath.Join(r.Evidence, "proposal.md")
 	live, err := ownerLive(initialLock(dir, r.Job))
 	if err != nil {
 		return err
@@ -112,10 +78,7 @@ func (r *ProposalResult) read(dir string) error {
 		r.State = "in progress"
 		return nil
 	}
-	if r.FollowUp != nil && r.FollowUp.Confirmed == "" {
-		return errors.New("unconfirmed delegate follow-up")
-	}
-	data, err := os.ReadFile(filepath.Join(evidence, "result.json"))
+	data, err := os.ReadFile(filepath.Join(r.Evidence, "result.json"))
 	if err != nil {
 		return err
 	}

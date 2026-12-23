@@ -28,8 +28,8 @@ func run(args []string) error {
        gui2 open [--] WORKSPACE        show the association and record paths without starting a session
        gui2 prepared --help             private assisted handover operations
        gui2 production --help           bound manager assignment and authorized entry
-       gui2 pickup --help               run released design, planning or review work
-       gui2 continue WORKSPACE          look again for tickets to start or land; every recorded change does this too
+       gui2 pickup --help               run a due review or recheck
+       gui2 continue WORKSPACE          look again for work to start or land; every recorded change does this too
        gui2 architecture --help         private architecture offer, review and retrieval
        gui2 design --help               private functional design handoff
        gui2 plan --help                 private implementation planning
@@ -55,8 +55,8 @@ func run(args []string) error {
 		}
 		return execution.Receive(p, args[2])
 	}
-	// watch and ticket are the processes that continue starts.
-	if (args[0] == "continue" || args[0] == "watch") && len(args) == 2 || args[0] == "ticket" && len(args) == 3 {
+	// watch, job and ticket are the processes that continue starts.
+	if (args[0] == "continue" || args[0] == "watch") && len(args) == 2 || (args[0] == "job" || args[0] == "ticket") && len(args) == 3 {
 		p, err := project.Open(args[1])
 		if err != nil {
 			return err
@@ -68,6 +68,9 @@ func run(args []string) error {
 		r, q, err := clients(p)
 		if err != nil {
 			return err
+		}
+		if args[0] == "job" {
+			return r.Job(args[2])
 		}
 		if args[0] == "ticket" {
 			return r.Ticket(args[2], q.Base)

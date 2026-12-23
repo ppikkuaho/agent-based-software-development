@@ -35,16 +35,7 @@ CREATE UNIQUE INDEX IF NOT EXISTS one_initial_launch ON initial_launches(job) WH
 type Reservation struct {
 	job, evidence string
 	design        *DesignStart
-	returned      *DesignReturn
 	resume        project.Session
-}
-
-// The planner's existing receipts also carry its release and detail links.
-func (r Reservation) recallTable() string {
-	if r.job == Planner {
-		return "planner_recalls"
-	}
-	return "role_turns"
 }
 
 func (s *Store) ReserveInitial(candidate Entry, job, evidence string) (Reservation, error) {
@@ -106,7 +97,7 @@ func (s *Store) NotStarted(r Reservation, reason string) error {
 		var res sql.Result
 		var err error
 		if r.resume.ID != "" {
-			res, err = tx.Exec(`UPDATE `+r.recallTable()+` SET not_started=? WHERE evidence=? AND confirmed IS NULL AND not_started IS NULL`, reason, r.evidence)
+			res, err = tx.Exec(`UPDATE role_turns SET not_started=? WHERE evidence=? AND confirmed IS NULL AND not_started IS NULL`, reason, r.evidence)
 		} else {
 			res, err = tx.Exec(`UPDATE initial_launches SET not_started=? WHERE job=? AND evidence=? AND session IS NULL AND not_started IS NULL`, reason, r.job, r.evidence)
 		}
@@ -118,11 +109,8 @@ func (s *Store) NotStarted(r Reservation, reason string) error {
 		} else if n != 1 {
 			return ErrAttempt
 		}
-		if r.returned != nil {
-			return undoDesignReturn(tx, *r.returned)
-		}
-		if r.job == Planner {
-			_, err = tx.Exec(`DELETE FROM planner_assignments WHERE evidence=?`, r.evidence)
+		if r.job == Planner { // It never started, so it has only this assignment.
+			_, err = tx.Exec(`DELETE FROM planner_assignments`)
 			return err
 		}
 		// Preserve the failed launch and its evidence. Only remove the charge
@@ -206,7 +194,7 @@ func confirmRecall(tx *sql.Tx, r Reservation, ref project.Session) error {
 	if r.resume != ref {
 		return ErrAttempt
 	}
-	res, err := tx.Exec(`UPDATE `+r.recallTable()+` SET confirmed=coalesce(confirmed,?) WHERE evidence=? AND not_started IS NULL`, now(), r.evidence)
+	res, err := tx.Exec(`UPDATE role_turns SET confirmed=coalesce(confirmed,?) WHERE evidence=? AND not_started IS NULL`, now(), r.evidence)
 	if err != nil {
 		return err
 	}

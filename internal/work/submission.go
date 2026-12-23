@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"path/filepath"
 
 	"gui2/internal/project"
@@ -130,6 +131,11 @@ func (s *Store) Record(sub Submission, files string) (*Receipt, error) {
 		}
 		if _, err = target(tx, sub.Attempt); err != nil {
 			return err
+		}
+		if gone, e := isWithdrawn(tx, sub.Ticket); e != nil {
+			return e
+		} else if gone {
+			return fmt.Errorf("%w: ticket %s was withdrawn", ErrAttempt, sub.Ticket)
 		}
 		if pending, e := waiting(tx, sub.Attempt); e != nil {
 			return e

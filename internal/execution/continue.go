@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"syscall"
 	"time"
 
@@ -21,6 +22,9 @@ const (
 	// How soon a recorded change or the end of a landing is noticed. This is
 	// the queue client's own cadence (landing/submit.py:137).
 	cadence = 2 * time.Second
+	// How many orders the planner should have ready (owner, 2026-12-23:
+	// start with 4 and adjust). It is no grant of slots.
+	reserve = 4
 )
 
 // Settings are the project's production paths. They are recorded once when
@@ -150,7 +154,7 @@ type watcher struct {
 	dir            string
 	s              *work.Store
 	land           func(*work.Store, work.Attempt) error
-	running, tried map[string]bool // orders this process has started
+	running, tried map[string]bool // what this process has started
 	ended          chan string
 	checked        time.Time // the last regular check
 }
@@ -176,11 +180,11 @@ func (w *watcher) run(commits func() (int64, error)) (seen int64, err error) {
 		}
 		for n := seen; n == seen; {
 			select {
-			case ticket := <-w.ended:
+			case what := <-w.ended:
 				// Whatever it left is in the store. If it never started, only
 				// the regular check tries it again.
-				delete(w.running, ticket)
-				w.tried[ticket] = true
+				delete(w.running, what)
+				w.tried[what] = true
 				n = seen - 1
 				continue
 			case <-time.After(cadence):
@@ -206,11 +210,31 @@ func (w *watcher) look() (open, landing bool, problem error) {
 	if err != nil {
 		return false, false, err
 	}
+	changed, err := w.s.Affected()
+	if err != nil {
+		return false, false, err
+	}
+	undecided := map[string]bool{}
+	for _, a := range changed {
+		undecided[a.Ticket] = true
+		_, err = tell(w.Project, w.s, w.Project.Manager, "changed "+a.Ticket+" "+a.Basis, designChanged(a))
+		problem = errors.Join(problem, err)
+	}
+	decided, err := w.s.StartedDecisions()
+	problem = errors.Join(problem, err)
+	for worker, d := range decided {
+		_, err = tell(w.Project, w.s, worker, "decided "+d.Ticket+" "+d.Basis, startedDecision(d))
+		problem = errors.Join(problem, err)
+	}
 	for _, a := range unfinished {
+		if undecided[a.Ticket] {
+			open = open || a.Receipt == nil
+			continue // It stands still, and its worker cannot help that.
+		}
 		switch {
 		case a.Receipt == nil:
 			open = true
-			err = w.attend(a)
+			err = w.attendTicket(a)
 		case a.Observation != nil:
 			err = w.tellCoordinator("refused "+name(a.Attempt), notMerged(a.Attempt, a.Observation.Failure, evidence(w.dir, *a.Observation)))
 		default:
@@ -235,24 +259,102 @@ func (w *watcher) look() (open, landing bool, problem error) {
 		}
 		problem = errors.Join(problem, err)
 	}
-	ready, err := w.s.Ready(w.tried)
+	owed, err := w.s.Owed()
 	problem = errors.Join(problem, err)
+	for _, o := range owed {
+		open = true
+		problem = errors.Join(problem, w.attendRole(o))
+	}
+	handed, err := w.s.HandedIn()
+	problem = errors.Join(problem, err)
+	for _, h := range handed {
+		_, err = tell(w.Project, w.s, w.Project.Manager, h.Fact, handedIn(h, w.Project.Workspace))
+		problem = errors.Join(problem, err)
+	}
+	problem = errors.Join(problem, w.assign())
+	// In the middle of a turn the planner may already be preparing more. Look at
+	// its lock before the orders.
+	busy, err := ownerLive(initialLock(w.dir, work.Planner))
+	ready, more, problems := w.s.Ready(w.tried)
+	problem = errors.Join(problem, problems)
+	if !busy && err == nil && problems == nil {
+		problem = errors.Join(problem, w.replenish(len(ready)+more))
+	}
 	for _, order := range ready {
-		if w.running[order.Ticket] {
-			continue
-		}
-		cmd, err := detach(w.Project, "ticket", w.Project.Workspace, order.Ticket)
-		if err != nil {
-			problem = errors.Join(problem, err)
-			continue
-		}
-		w.running[order.Ticket] = true
-		go func() {
-			_ = cmd.Wait()
-			w.ended <- order.Ticket
-		}()
+		problem = errors.Join(problem, w.start("ticket", order.Ticket, order.Ticket))
 	}
 	return open, landing, problem
+}
+
+// start runs what is due in a process of its own, once until the next regular
+// check. That process makes the claim.
+func (w *watcher) start(kind, id, key string) error {
+	if w.running[key] || w.tried[key] {
+		return nil
+	}
+	cmd, err := detach(w.Project, kind, w.Project.Workspace, id)
+	if err != nil {
+		return err
+	}
+	w.running[key] = true
+	go func() {
+		_ = cmd.Wait()
+		w.ended <- key
+	}()
+	return nil
+}
+
+// assign follows the manager's decisions: the first roles, one design at a time
+// and one design for the planner at a time. An agent that is already there gets
+// its next assignment as a message, when the next look finds that it owes it.
+func (w *watcher) assign() error {
+	jobs, problem := w.s.EntryJobs()
+	designs, err := w.s.DesignsDue()
+	problem = errors.Join(problem, err)
+	for _, d := range designs {
+		if !d.Returned {
+			jobs = append(jobs, work.DesignJob(d.Decision))
+			break
+		}
+		if err = w.s.ReturnDesign(d.Decision); err == nil {
+			break
+		}
+		if !work.Refused(err) {
+			problem = errors.Join(problem, err)
+		}
+	}
+	plans, err := w.s.PlanningDue()
+	problem = errors.Join(problem, err)
+	if len(plans) != 0 {
+		if started, err := w.s.Started(work.Planner); err != nil {
+			problem = errors.Join(problem, err)
+		} else if !started {
+			jobs = append(jobs, work.Planner)
+		} else {
+			for _, request := range plans {
+				if err = w.s.AssignPlanning(request); err == nil {
+					break
+				}
+				if !work.Refused(err) {
+					problem = errors.Join(problem, err)
+				}
+			}
+		}
+	}
+	for _, job := range jobs {
+		problem = errors.Join(problem, w.start("job", job, "job "+job))
+	}
+	return problem
+}
+
+// replenish asks the planner for more orders, once until it answers.
+func (w *watcher) replenish(ready int) error {
+	d, err := w.s.Demand(ready, reserve)
+	if d == nil || err != nil {
+		return err
+	}
+	_, err = tell(w.Project, w.s, d.Planner, "orders "+d.Fact, wanted(*d, reserve))
+	return err
 }
 
 func name(a work.Attempt) string { return fmt.Sprintf("%s/%d", a.Ticket, a.Number) }
@@ -272,23 +374,64 @@ func idle(s *work.Store, dir string, a work.Outstanding) (bool, error) {
 	return err == nil, err
 }
 
-// attend reminds a worker that stopped once. If it stops again, or cannot be
-// reached, the coordinator decides. New help from an agent earns one new
-// reminder. A notice never does.
-func (w *watcher) attend(a work.Outstanding) error {
+// idleRole is the same for a role. A question it asked counts as waiting.
+func idleRole(s *work.Store, dir string, o work.Owed) (bool, error) {
+	live, err := ownerLive(initialLock(dir, o.Job))
+	if live || err != nil && !errors.Is(err, os.ErrNotExist) {
+		return false, err
+	}
+	owed, err := s.Owed()
+	if err != nil || !slices.ContainsFunc(owed, func(now work.Owed) bool { return now.Job == o.Job && now.Decision == o.Decision }) {
+		return false, err
+	}
+	if o.Session == nil {
+		return true, nil
+	}
+	asked, err := s.OwedAnswer(*o.Session)
+	return !asked, err
+}
+
+func (w *watcher) attendTicket(a work.Outstanding) error {
+	var worker *project.Session
+	if a.Target != nil {
+		worker = &a.Target.Session
+	}
+	if a.Number > 1 {
+		if _, err := Return(w.Project, w.s, a.Attempt, *worker); err != nil {
+			return err
+		}
+	}
 	if free, err := idle(w.s, w.dir, a); !free || err != nil {
 		return err
 	}
-	if a.Target == nil {
-		return w.tellCoordinator("unreachable "+name(a.Attempt), unreachable(a.Attempt, "its start did not confirm a session"))
+	return w.attend(name(a.Attempt), fmt.Sprintf("ticket %s (attempt %d)", a.Ticket, a.Number), worker, reminder(a.Attempt))
+}
+
+func (w *watcher) attendRole(o work.Owed) error {
+	if o.Session != nil && o.Decision != "" {
+		if _, err := tell(w.Project, w.s, *o.Session, "assigned "+o.Decision, assigned(o, w.Project.Workspace)); err != nil {
+			return err
+		}
 	}
-	worker := a.Target.Session
-	heard, err := w.s.Heard(worker)
+	if free, err := idleRole(w.s, w.dir, o); !free || err != nil {
+		return err
+	}
+	return w.attend(o.Job+" "+o.Decision, duty(o), o.Session, roleReminder(o))
+}
+
+// attend reminds an agent that stopped once. If it stops again, or cannot be
+// reached, the coordinator decides. New help from an agent earns one new
+// reminder. A notice never does.
+func (w *watcher) attend(name, what string, agent *project.Session, remind string) error {
+	if agent == nil {
+		return w.tellCoordinator("unreachable "+name, unreachable(what, "its start did not confirm a session"))
+	}
+	heard, err := w.s.Heard(*agent)
 	if err != nil {
 		return err
 	}
-	about := fmt.Sprintf("%s after %d", name(a.Attempt), heard)
-	held, err := w.s.Pending(worker)
+	about := fmt.Sprintf("%s after %d", name, heard)
+	held, err := w.s.Pending(*agent)
 	if err != nil {
 		return err
 	}
@@ -296,17 +439,12 @@ func (w *watcher) attend(a work.Outstanding) error {
 		if held[0].Problem == "" {
 			return nil // It is about to take this.
 		}
-		return w.tellCoordinator("unreachable "+about, unreachable(a.Attempt, held[0].Problem)+" "+transcript(worker))
+		return w.tellCoordinator("unreachable "+about, unreachable(what, held[0].Problem)+" "+transcript(*agent))
 	}
-	if a.Number > 1 {
-		if told, err := Return(w.Project, w.s, a.Attempt, worker); told || err != nil {
-			return err
-		}
-	}
-	if told, err := tell(w.Project, w.s, worker, "stopped "+about, reminder(a.Attempt)); told || err != nil {
+	if told, err := tell(w.Project, w.s, *agent, "stopped "+about, remind); told || err != nil {
 		return err
 	}
-	return w.tellCoordinator("stopped "+about, stoppedAgain(a.Attempt, worker))
+	return w.tellCoordinator("stopped "+about, stoppedAgain(what, *agent))
 }
 
 // Return tells the original implementer that its ticket came back.
@@ -333,11 +471,16 @@ func tell(p project.Project, s *work.Store, to project.Session, about, text stri
 	return told, err
 }
 
+// tellCoordinator reaches the manager as long as there is no coordinator.
 func (r Runner) tellCoordinator(s *work.Store, about, text string) error {
 	to, err := s.Coordinator()
-	if err == nil {
-		_, err = tell(r.Project, s, to, about, text)
+	if err != nil {
+		return err
 	}
+	if to == nil {
+		to = &r.Project.Manager
+	}
+	_, err = tell(r.Project, s, *to, about, text)
 	return err
 }
 
@@ -360,7 +503,7 @@ func (r Runner) Ticket(ticket string, base func() (string, error)) error {
 	run, err := r.Start(ticket, revision, base)
 	if err != nil && (run.NotStarted || run.Assignment.Ticket == "") {
 		if !work.Refused(err) {
-			err = errors.Join(err, r.tellCoordinator(s, "unstarted "+ticket+" "+revision, notStarted(ticket, err)))
+			err = errors.Join(err, r.tellCoordinator(s, "unstarted "+ticket+" "+revision, notStarted("Ticket "+ticket, err)))
 		}
 		return err
 	}
@@ -368,8 +511,8 @@ func (r Runner) Ticket(ticket string, base func() (string, error)) error {
 	return err
 }
 
-// Unattended tells a returning manager which tickets nobody is working on or
-// landing, when nobody is looking either. It starts nothing: opening a terminal
+// Unattended tells a returning manager what is unfinished with nobody at work
+// on it, when nobody is looking either. It starts nothing: opening a terminal
 // does not restart production.
 func Unattended(p project.Project) error {
 	if _, err := ReadSettings(p); errors.Is(err, os.ErrNotExist) {
@@ -394,12 +537,24 @@ func Unattended(p project.Project) error {
 		return err
 	}
 	defer s.Close()
+	var open []string
+	about := "unattended"
+	add := func(what string, agent *project.Session) error {
+		var heard int64
+		if agent != nil {
+			var err error
+			if heard, err = s.Heard(*agent); err != nil {
+				return err
+			}
+		}
+		open = append(open, what)
+		about += fmt.Sprintf(" %s after %d", what, heard)
+		return nil
+	}
 	unfinished, err := s.Unfinished()
 	if err != nil {
 		return err
 	}
-	var open []string
-	about := "unattended"
 	for _, a := range unfinished {
 		free, err := idle(s, dir, a)
 		if err != nil {
@@ -408,14 +563,28 @@ func Unattended(p project.Project) error {
 		if landing := a.Receipt != nil && a.Observation == nil; !landing && !free {
 			continue
 		}
-		open = append(open, name(a.Attempt))
-		about += " " + name(a.Attempt)
+		var worker *project.Session
 		if a.Target != nil {
-			heard, err := s.Heard(a.Target.Session)
-			if err != nil {
-				return err
-			}
-			about += fmt.Sprintf(" after %d", heard)
+			worker = &a.Target.Session
+		}
+		if err = add("ticket "+name(a.Attempt), worker); err != nil {
+			return err
+		}
+	}
+	owed, err := s.Owed()
+	if err != nil {
+		return err
+	}
+	for _, o := range owed {
+		free, err := idleRole(s, dir, o)
+		if err != nil {
+			return err
+		}
+		if !free {
+			continue
+		}
+		if err = add(duty(o), o.Session); err != nil {
+			return err
 		}
 	}
 	if len(open) == 0 {

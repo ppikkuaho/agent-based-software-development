@@ -4,8 +4,6 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
-
-	"gui2/internal/project"
 )
 
 // A revision needs the original design release and the manager's exact
@@ -41,104 +39,15 @@ func priorDesign(q queryer, review, output string) (DesignReceipt, error) {
 	return receipt, err
 }
 
-// A returned design is an assignment to its original designer. Pass the
-// manager's actual comparison, not a reconstruction of its reason.
-type DesignReturnCall struct {
-	TurnTarget
-	Return     DesignReturn
-	Comparison Comparison
-}
-
-func (s *Store) DesignReturnTarget(decision string) (DesignReturnCall, error) {
-	var c DesignReturnCall
+// ReturnDesign gives a returned output back to its designer, which counts as
+// the one design under way again. The earlier receipt moves into history.
+func (s *Store) ReturnDesign(decision string) error {
 	ref := DesignReturn{Decision: decision}
 	err := s.db.QueryRow(`SELECT source,output FROM planning_reviews WHERE ref=? AND decision='return'`, decision).Scan(&ref.Review, &ref.Output)
 	if errors.Is(err, sql.ErrNoRows) {
-		return c, ErrStale
-	}
-	if err != nil {
-		return c, err
-	}
-	c.Return = ref
-	c.TurnTarget, err = turnTarget(s.db, DesignJob(ref.Review), decision)
-	if err != nil {
-		return c, err
-	}
-	c.Comparison, err = s.comparison(decision)
-	return c, err
-}
-
-func (s *Store) StartDesignReturn(c DesignReturnCall, evidence string) (Reservation, error) {
-	if c.Job != DesignJob(c.Return.Review) || c.Request != c.Return.Decision {
-		return Reservation{}, ErrStale
-	}
-	err := s.claimDesignReturn(c.Session, c.Return, func(tx *sql.Tx) error { return c.reserve(tx, evidence) })
-	if err != nil {
-		return Reservation{}, err
-	}
-	r := c.reservation(evidence)
-	r.returned = &c.Return
-	return r, nil
-}
-
-// A synchronous exec failure never transferred the assignment. Restore the
-// previous held handoff, retaining the non-start in role_turns.
-func undoDesignReturn(tx *sql.Tx, ref DesignReturn) error {
-	res, err := tx.Exec(`UPDATE design_starts SET finished=(SELECT prior FROM design_returns WHERE decision=?)
- WHERE review=? AND finished IS NULL AND EXISTS (SELECT 1 FROM design_returns WHERE decision=? AND review=? AND output=? AND replacement IS NULL)`, ref.Decision, ref.Review, ref.Decision, ref.Review, ref.Output)
-	if err != nil {
-		return err
-	}
-	if n, err := res.RowsAffected(); err != nil {
-		return err
-	} else if n != 1 {
-		return ErrAttempt
-	}
-	_, err = tx.Exec(`DELETE FROM design_returns WHERE decision=?`, ref.Decision)
-	return err
-}
-
-// TakeDesignReturn is for the original session. It neither launches nor
-// wakes one. Preserve the earlier receipt before charging the slot again.
-func (s *Store) TakeDesignReturn(actor project.Session, ref DesignReturn) error {
-	return s.claimDesignReturn(actor, ref, nil)
-}
-
-func (s *Store) claimDesignReturn(actor project.Session, ref DesignReturn, reserve func(*sql.Tx) error) error {
-	if !completeRefs(ref.Review, ref.Output, ref.Decision) {
-		return ErrAttempt
-	}
-	old, err := designer(s.db, actor, ref.Review)
-	if err != nil {
-		return err
-	}
-	if old.Output != "" && old.Output != ref.Output {
-		return ErrStale
-	}
-	decision, err := latestPlanning(s.db, ref.Output)
-	if err != nil {
-		return err
-	}
-	if decision == nil || decision.Decision != "return" || decision.Ref != ref.Decision {
-		return ErrStale
-	}
-	// The output moves into history on claim. Select its immutable source
-	// by the manager's decision so an exact retry sees the same assignment.
-	var source DesignStart
-	err = s.db.QueryRow(`SELECT s.revision,s.assignment,a.basis,s.review,s.started
- FROM planning_reviews r JOIN design_starts s ON s.review=r.source
- JOIN design_assignments a USING(revision,assignment)
- WHERE r.ref=? AND s.review=?`, ref.Decision, ref.Review).Scan(&source.Revision, &source.ID, &source.Basis, &source.Review, &source.Started)
-	if errors.Is(err, sql.ErrNoRows) {
 		return ErrStale
 	}
 	if err != nil {
-		return err
-	}
-	if _, err = s.planningMaterial(*decision, source); err != nil {
-		return err
-	}
-	if _, err = s.project.Revision(ref.Decision); err != nil {
 		return err
 	}
 	return s.change(func(tx *sql.Tx) error {
@@ -149,53 +58,27 @@ func (s *Store) claimDesignReturn(actor project.Session, ref DesignReturn, reser
 		if paused {
 			return ErrPaused
 		}
-		receipt, err := designer(tx, actor, ref.Review)
-		if err != nil {
-			return err
-		}
-		if receipt.Output == "" {
-			if reserve != nil {
-				return ErrReserved
-			}
-			// Only acknowledge the same, still-current open return. A different
-			// return, first start or superseded release cannot inherit this claim.
-			var open bool
-			if err = tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM design_returns WHERE review=? AND output=? AND decision=? AND replacement IS NULL)`, ref.Review, ref.Output, ref.Decision).Scan(&open); err != nil {
-				return err
-			}
-			if !open {
-				return ErrStale
-			}
-			return checkDesignRelease(tx, source)
-		}
-		if receipt != old {
-			return ErrStale
-		}
 		latest, err := latestPlanning(tx, ref.Output)
 		if err != nil {
 			return err
 		}
-		if latest == nil || *latest != *decision {
+		if latest == nil || latest.Ref != decision {
 			return ErrStale
 		}
-		if err = checkPlanningSource(tx, *decision, source); err != nil {
-			return err
-		}
-		active, err := activeDesign(tx)
+		source, err := planningSource(tx, *latest)
 		if err != nil {
+			return err // Claimed before, or replaced.
+		}
+		if err = checkDesignRelease(tx, source); err != nil {
 			return err
 		}
-		if active != nil {
+		if active, err := activeDesign(tx); err != nil {
+			return err
+		} else if active != nil {
 			return ErrDesignerBusy
 		}
-		if reserve != nil {
-			if err = reserve(tx); err != nil {
-				return err
-			}
-		}
-		_, err = tx.Exec(`INSERT INTO design_returns(decision,review,output,prior,started)
-   SELECT ?,review,?,finished,? FROM design_starts WHERE review=? AND finished IS NOT NULL`, ref.Decision, ref.Output, now(), ref.Review)
-		if err != nil {
+		if _, err = tx.Exec(`INSERT INTO design_returns(decision,review,output,prior,started)
+   SELECT ?,review,?,finished,? FROM design_starts WHERE review=? AND finished IS NOT NULL`, decision, ref.Output, now(), ref.Review); err != nil {
 			return err
 		}
 		_, err = tx.Exec(`UPDATE design_starts SET finished=NULL WHERE review=?`, ref.Review)
@@ -203,24 +86,31 @@ func (s *Store) claimDesignReturn(actor project.Session, ref DesignReturn, reser
 	})
 }
 
+// lastReturn is what a designer answers with its next offer, or answered with
+// the last one if that offer is repeated.
+func lastReturn(q queryer, review string) (*DesignReturn, error) {
+	r := DesignReturn{Review: review}
+	err := q.QueryRow(`SELECT output,decision FROM design_returns WHERE review=? ORDER BY rowid DESC LIMIT 1`, review).Scan(&r.Output, &r.Decision)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	return &r, err
+}
+
 // A linked response is held for the manager to judge. A change to the
 // wording is neither required nor proof that a finding was resolved.
 func finishReturn(tx *sql.Tx, d FunctionalDesign, output string) error {
-	var old, decision string
-	err := tx.QueryRow(`SELECT output,decision FROM design_returns WHERE review=? AND replacement IS NULL`, d.Review).Scan(&old, &decision)
-	if errors.Is(err, sql.ErrNoRows) {
-		if d.Return != nil {
-			return ErrStale
-		}
+	if d.Return == nil {
 		return nil
 	}
+	res, err := tx.Exec(`UPDATE design_returns SET replacement=? WHERE decision=? AND review=? AND output=? AND replacement IS NULL`, output, d.Return.Decision, d.Review, d.Return.Output)
 	if err != nil {
 		return err
 	}
-	if d.Return == nil || d.Return.Output != old || d.Return.Decision != decision || d.Return.Review != d.Review {
+	n, err := res.RowsAffected()
+	if err == nil && n != 1 {
 		return ErrStale
 	}
-	_, err = tx.Exec(`UPDATE design_returns SET replacement=? WHERE decision=?`, output, decision)
 	return err
 }
 

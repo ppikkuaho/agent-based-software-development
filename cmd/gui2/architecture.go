@@ -13,11 +13,9 @@ import (
 	"gui2/internal/work"
 )
 
-const architectureUsage = `gui2 architecture ACTION WORKSPACE [REVISION | KEY | --detach]
-  delegate  attached architect: Job, Key, Brief, Inputs, Effort on stdin. Two independent proposals
-            on the same assignment. Append --detach after WORKSPACE to return after handoff.
-  follow    attached architect: Job (parent), Key (comparison), Call (delegate job),
-            Request (new request key), Assignment and Effort. Returns both latest results.
+const architectureUsage = `gui2 architecture ACTION WORKSPACE [REVISION | KEY]
+  delegate  attached architect: Job, Key, Brief, Inputs on stdin. Two independent proposals on the
+            same assignment. Returns with both. Follow up with gui2 message.
   results   append the comparison Key after WORKSPACE for both calls, replies and output paths.
   offer   from the attached architect; one JSON object on stdin:
           Job, Previous (prior output revision or empty), Architecture, Trace, Rationale,
@@ -44,7 +42,10 @@ func architecture(args []string) error {
 	}
 	enc := json.NewEncoder(os.Stdout)
 	if args[0] == "delegate" {
-		return delegate(p, args[2:])
+		if len(args) != 2 {
+			return errors.New(architectureUsage)
+		}
+		return delegate(p)
 	}
 	if len(args) == 3 {
 		switch args[0] {
@@ -70,7 +71,7 @@ func architecture(args []string) error {
 			return err
 		}
 		return enc.Encode(state.Architecture)
-	case "offer", "follow":
+	case "offer":
 		actor, err = sessions.Worker()
 	case "review":
 		actor, err = sessions.Current()
@@ -85,23 +86,6 @@ func architecture(args []string) error {
 		return err
 	}
 	defer s.Close()
-	if args[0] == "follow" {
-		var req struct{ Job, Key, Call, Request, Assignment, Effort string }
-		if err = input(&req); err != nil {
-			return err
-		}
-		call, err := s.Proposal(actor, req.Job, req.Key, req.Call)
-		if err != nil {
-			return err
-		}
-		bin, err := os.Executable()
-		if err != nil {
-			return err
-		}
-		r := execution.Runner{Project: p, Bin: filepath.Dir(bin), Settings: execution.Settings{Home: actor.Home}}
-		_, err = r.FollowProposal(s, actor, call, req.Request, req.Assignment, req.Effort)
-		return errors.Join(err, showProposals(p, req.Key))
-	}
 	if args[0] == "offer" {
 		var d work.ArchitectureDraft
 		if err = input(&d); err != nil {
@@ -111,6 +95,7 @@ func architecture(args []string) error {
 		if err != nil {
 			return err
 		}
+		execution.Continue(p)
 		return enc.Encode(o)
 	}
 	var comparison work.Comparison
@@ -121,25 +106,17 @@ func architecture(args []string) error {
 	if err != nil {
 		return err
 	}
+	execution.Continue(p)
 	return enc.Encode(r)
 }
 
-func delegate(p project.Project, mode []string) error {
+func delegate(p project.Project) error {
 	actor, err := sessions.Worker()
 	if err != nil {
 		return err
 	}
-	if len(mode) != 0 {
-		switch mode[0] {
-		case "--detach":
-			return dispatch(p, "architecture", "delegate")
-		case "--dispatch-child":
-		default:
-			return errors.New(architectureUsage)
-		}
-	}
 	var req struct {
-		Job, Key, Effort string
+		Job, Key string
 		work.ProposalInputs
 	}
 	if err = input(&req); err != nil {
@@ -158,13 +135,8 @@ func delegate(p project.Project, mode []string) error {
 	if err != nil {
 		return err
 	}
-	if len(mode) != 0 {
-		if err = acknowledgeDispatch(); err != nil {
-			return err
-		}
-	}
 	r := execution.Runner{Project: p, Bin: filepath.Dir(bin), Settings: execution.Settings{Home: actor.Home}}
-	err = r.Delegate(actor, pair, req.Effort)
+	err = r.Delegate(actor, pair)
 	return errors.Join(err, showProposals(p, req.Key))
 }
 

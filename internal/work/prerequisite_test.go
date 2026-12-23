@@ -57,13 +57,28 @@ func TestAcceptedPrerequisiteAfterRecheck(t *testing.T) {
 	must(err)
 	plan.Release = review(review(first, "hold"), "release")
 	plan.Previous = initial.Revision
-	target, err := s.PlannerTarget()
-	must(err)
-	next, err := s.TakeNextPlanning(target, plan.PlanningRequest, t.TempDir())
-	must(err)
-	must(s.AttachInitial(next, planner))
+	must(s.AssignPlanning(plan.PlanningRequest))
+	// Released again, the design needs the planner's comparison and then the
+	// manager's word for what rests on the earlier release. Nobody else would
+	// notice that the dependent work never starts.
+	confirm := func(want string) {
+		t.Helper()
+		handed, err := s.HandedIn()
+		must(err)
+		var got string
+		for _, h := range handed {
+			if h.Kind == work.Confirm {
+				got = h.Subject
+			}
+		}
+		if got != want {
+			t.Fatalf("to confirm %q, want %q", got, want)
+		}
+	}
+	confirm("")
 	latest, err := s.RecordPlan(planner, plan)
 	must(err)
+	confirm("stage read")
 	d.Ticket, d.Plans = "B", []string{latest.Revision}
 	d.RequiresStages = []work.StageRef{{Stage: "read", Revision: "wrong"}}
 	if _, err = s.Detail(planner, d); !errors.Is(err, work.ErrDependency) {
@@ -85,6 +100,7 @@ func TestAcceptedPrerequisiteAfterRecheck(t *testing.T) {
 	}
 	confirmed, err := s.ConfirmImpact(p.Manager, confirmation)
 	must(err)
+	confirm("")
 	run, err := s.Take("B", b.Revision)
 	must(err)
 	if len(run.Order.RequiresStages) != 1 || run.Order.RequiresStages[0] != ref {

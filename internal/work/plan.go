@@ -46,17 +46,14 @@ CREATE VIEW IF NOT EXISTS current_plans AS SELECT p.* FROM plans p
 -- correction creates a different job under the same design release. Only
 -- retire the older graph once a later assignment has recorded its plan.
 CREATE VIEW IF NOT EXISTS effective_plans AS ` + effectivePlans + `;
--- Consecutive narrative edits keep the same executable orders. Never
--- substitute a new release, ticket definition or sharing relationship.
-CREATE TABLE IF NOT EXISTS plan_continuity (
- revision TEXT PRIMARY KEY NOT NULL REFERENCES plans(revision), basis TEXT NOT NULL REFERENCES plans(revision)
-);
+-- What an order pinned about its own ticket can still hold in the current
+-- plan of the same job, whatever else that plan has changed. The ticket keeps
+-- its basis, and a plan that borrows it keeps exactly the same links.
 CREATE VIEW IF NOT EXISTS order_plans AS
- SELECT old.revision AS pinned, cur.revision AS current FROM plans old
- JOIN effective_plans cur USING(job)
- LEFT JOIN plan_continuity a ON a.revision=old.revision
- LEFT JOIN plan_continuity b ON b.revision=cur.revision
- WHERE coalesce(a.basis,old.revision)=coalesce(b.basis,cur.revision);`
+ SELECT old.revision AS pinned,v.ticket,cur.revision AS current FROM ticket_versions v JOIN plans old USING(revision)
+ JOIN effective_plans cur USING(job) JOIN ticket_versions n ON n.revision=cur.revision AND n.ticket=v.ticket AND n.basis=v.basis
+ UNION SELECT old.revision,l.ticket,cur.revision FROM ticket_links l JOIN plans old USING(revision)
+ JOIN effective_plans cur USING(job) JOIN ticket_links n ON n.revision=cur.revision AND n.ticket=l.ticket AND n.links=l.links;`
 
 // Read-only inspection must also work before a writable schema upgrade.
 const effectivePlans = `
@@ -71,7 +68,7 @@ func plannerFor(q queryer, actor project.Session, request PlanningRequest) error
 	err := q.QueryRow(`SELECT EXISTS(SELECT 1 FROM planner_turns a
  JOIN planning_reviews r ON a.release=r.ref JOIN initial_launches l ON l.job=?
  WHERE l.home=? AND l.session=? AND a.job=? AND a.release=? AND r.output=?
- AND (l.evidence=a.evidence OR EXISTS(SELECT 1 FROM planner_recalls c WHERE c.evidence=a.evidence AND c.confirmed IS NOT NULL)))`, Planner, actor.Home, actor.ID, request.Job, request.Release, request.Output).Scan(&ok)
+)`, Planner, actor.Home, actor.ID, request.Job, request.Release, request.Output).Scan(&ok)
 	if err == nil && !ok {
 		return ErrAuthority
 	}
@@ -164,7 +161,7 @@ func (s *Store) RecordPlan(actor project.Session, p ImplementationPlan) (PlanRec
 	if err = p.validate(d); err != nil {
 		return PlanReceipt{}, err
 	}
-	unchanged, sameOrders, err := s.unchangedTickets(p)
+	unchanged, err := s.unchangedTickets(p)
 	if err != nil {
 		return PlanReceipt{}, err
 	}
@@ -236,11 +233,6 @@ func (s *Store) RecordPlan(actor project.Session, p ImplementationPlan) (PlanRec
 				return err
 			}
 			if _, err = tx.Exec(`INSERT INTO plan_tickets(revision,ticket,stage,requires) VALUES(?,?,?,?)`, ref, item.Ticket, item.Stage, string(deps)); err != nil {
-				return err
-			}
-		}
-		if sameOrders {
-			if _, err = tx.Exec(`INSERT INTO plan_continuity(revision,basis) VALUES(?,coalesce((SELECT basis FROM plan_continuity WHERE revision=?2),?2))`, ref, p.Previous); err != nil {
 				return err
 			}
 		}

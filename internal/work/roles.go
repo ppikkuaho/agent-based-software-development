@@ -1,0 +1,231 @@
+package work
+
+import (
+	"crypto/sha256"
+	"database/sql"
+	"errors"
+	"fmt"
+	"strings"
+
+	"gui2/internal/project"
+)
+
+// These queries say what the recorded decisions before and around tickets make
+// due. None of them decides anything: a start still makes its own claim.
+
+const currentOffer = `(SELECT * FROM architecture_offers o WHERE NOT EXISTS (SELECT 1 FROM architecture_offers n WHERE n.previous=o.revision))`
+
+func strs(q interface {
+	Query(string, ...any) (*sql.Rows, error)
+}, query string, args ...any) ([]string, error) {
+	rows, err := q.Query(query, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var result []string
+	for rows.Next() {
+		var item string
+		if err = rows.Scan(&item); err != nil {
+			return nil, err
+		}
+		result = append(result, item)
+	}
+	return result, rows.Err()
+}
+
+// EntryJobs are the two roles that production begins with, until they started.
+func (s *Store) EntryJobs() ([]string, error) {
+	return strs(s.db, `SELECT job FROM (SELECT coordinator AS job FROM production_entry UNION ALL SELECT architecture FROM production_entry)
+ WHERE job NOT IN (SELECT job FROM initial_launches WHERE not_started IS NULL)`)
+}
+
+// DesignDue is a design the manager released, or one returned to its designer.
+type DesignDue struct {
+	Decision string
+	Returned bool
+}
+
+// DesignsDue lists them, oldest decision first, while no design is under way.
+func (s *Store) DesignsDue() ([]DesignDue, error) {
+	rows, err := s.db.Query(`SELECT ref,returned FROM (
+ SELECT r.ref,0 AS returned,r.reviewed FROM ` + currentOffer + ` JOIN design_state a USING(revision) JOIN design_reviews r ON r.ref=a.review
+  WHERE r.decision='release' AND NOT EXISTS(SELECT 1 FROM design_starts WHERE review=r.ref)
+ UNION ALL SELECT p.ref,1,p.reviewed FROM planning_reviews p JOIN design_starts s ON s.review=p.source AND json_extract(s.finished,'$.Output')=p.output
+  WHERE p.decision='return' AND NOT EXISTS(SELECT 1 FROM planning_reviews n WHERE n.output=p.output AND n.rowid>p.rowid))
+ WHERE NOT EXISTS(SELECT 1 FROM design_starts WHERE finished IS NULL) ORDER BY julianday(reviewed)`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var due []DesignDue
+	for rows.Next() {
+		var d DesignDue
+		if err = rows.Scan(&d.Decision, &d.Returned); err != nil {
+			return nil, err
+		}
+		due = append(due, d)
+	}
+	return due, rows.Err()
+}
+
+// ReleasedAssignment finds what a release of the current architecture covers.
+func (s *Store) ReleasedAssignment(review string) (revision, id string, err error) {
+	err = s.db.QueryRow(`SELECT revision,assignment FROM `+currentOffer+` JOIN design_state a USING(revision) WHERE a.review=?`, review).Scan(&revision, &id)
+	if errors.Is(err, sql.ErrNoRows) {
+		err = ErrStale
+	}
+	return revision, id, err
+}
+
+// Owed is an assignment that a role has not finished. Decision is what gave it
+// to a role that was already there; a role that started with it knows it.
+type Owed struct {
+	Job, Kind, Subject, Decision, Reason string
+	Session                              *project.Session // nil if its start was never confirmed
+}
+
+const (
+	Architecture = "architecture"
+	Design       = "design"
+	Planning     = "plan"
+	Confirm      = "confirm"
+)
+
+func (s *Store) Owed() ([]Owed, error) {
+	rows, err := s.db.Query(`WITH live AS (SELECT * FROM initial_launches WHERE not_started IS NULL)
+ SELECT job,'architecture','','','',home,session FROM live JOIN production_entry ON job=architecture WHERE NOT EXISTS(SELECT 1 FROM architecture_offers)
+ UNION ALL SELECT l.job,'architecture',o.revision,r.ref,r.reason,home,session FROM ` + currentOffer + ` o JOIN design_state a USING(revision)
+  JOIN design_reviews r ON r.ref=a.review JOIN live l USING(job) WHERE r.decision='return'
+ UNION ALL SELECT l.job,'design',coalesce(b.output,d.assignment),coalesce(b.decision,''),coalesce(p.reason,''),home,session FROM design_starts d
+  JOIN live l ON l.job='design-'||d.review LEFT JOIN design_returns b ON b.review=d.review AND b.replacement IS NULL
+  LEFT JOIN planning_reviews p ON p.ref=b.decision WHERE d.finished IS NULL
+ UNION ALL SELECT l.job,'plan',r.output,CASE WHEN o.first THEN '' ELSE o.release END,coalesce(o.previous,''),home,session FROM open_planning o
+  JOIN planning_reviews r ON r.ref=o.release JOIN live l ON l.job='` + Planner + `'`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var result []Owed
+	for rows.Next() {
+		var o Owed
+		var home, id sql.NullString
+		if err = rows.Scan(&o.Job, &o.Kind, &o.Subject, &o.Decision, &o.Reason, &home, &id); err != nil {
+			return nil, err
+		}
+		if id.Valid {
+			o.Session = &project.Session{Home: home.String, ID: id.String}
+		}
+		result = append(result, o)
+	}
+	return result, rows.Err()
+}
+
+// HandedIn is work that waits for the manager's judgment. Fact changes when
+// there is something new to judge, not with every wording.
+type HandedIn struct{ Kind, Revision, Subject, Fact string }
+
+func (s *Store) HandedIn() ([]HandedIn, error) {
+	rows, err := s.db.Query(`SELECT 'architecture',revision,(SELECT coalesce(group_concat(assignment,', '),'') FROM design_state WHERE revision=o.revision AND review IS NULL),revision FROM ` + currentOffer + ` o
+ UNION ALL SELECT 'design',output,assignment,output FROM (SELECT json_extract(finished,'$.Output') AS output,assignment FROM design_starts WHERE finished IS NOT NULL)
+  WHERE output NOT IN (SELECT output FROM planning_reviews)
+ UNION ALL SELECT 'plan',p.revision,p.previous,p.job||(SELECT group_concat(x,' ') FROM (SELECT ticket||'='||basis AS x FROM ticket_versions WHERE revision=p.revision
+  UNION ALL SELECT c.stage||'>'||c.ticket||'='||v.basis FROM shared_coverage c JOIN ticket_versions v ON v.revision=c.owner_plan AND v.ticket=c.ticket WHERE c.revision=p.revision ORDER BY 1))
+  FROM effective_plans p
+ UNION ALL SELECT * FROM (SELECT 'confirm',p.revision,(SELECT group_concat(x,', ') FROM (
+  SELECT 'ticket '||c.ticket AS x FROM normal_coverage c JOIN releases r ON r.stage=c.release_key AND r.revision=c.revision WHERE c.revision=v.output AND r.review<>v.ref
+   AND NOT EXISTS(SELECT 1 FROM acceptances a WHERE a.stage=r.stage AND a.revision=r.revision)
+  UNION SELECT 'ticket '||f.ticket FROM fix_authority f JOIN tickets USING(ticket) WHERE f.revision=v.output AND f.review<>v.ref AND completed IS NULL AND ticket IN (SELECT ticket FROM attempts)
+  UNION SELECT 'stage '||c.stage FROM normal_coverage c JOIN releases r ON r.stage=c.release_key AND r.revision=c.revision JOIN acceptances a ON a.stage=r.stage AND a.revision=r.revision
+   WHERE c.revision=v.output AND r.review<>v.ref AND NOT EXISTS(SELECT 1 FROM prerequisite_reviews q WHERE q.stage=r.stage AND q.revision=r.revision AND q.review=v.ref) ORDER BY 1)) AS rest,v.ref
+  FROM effective_plans p JOIN planner_turns t USING(job) JOIN planning_reviews v ON v.ref=t.release WHERE p.job NOT IN (SELECT job FROM open_planning)
+  AND NOT EXISTS(SELECT 1 FROM planning_reviews n WHERE n.output=v.output AND n.rowid>v.rowid)) WHERE rest IS NOT NULL`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var result []HandedIn
+	for rows.Next() {
+		var h HandedIn
+		if err = rows.Scan(&h.Kind, &h.Revision, &h.Subject, &h.Fact); err != nil {
+			return nil, err
+		}
+		h.Fact = fmt.Sprintf("%s %x", h.Kind, sha256.Sum256([]byte(h.Fact)))
+		result = append(result, h)
+	}
+	return result, rows.Err()
+}
+
+// Demand is a need for more orders than are prepared.
+type Demand struct {
+	Slots, Ready int
+	Unordered    []string // planned tickets without a current order
+	Planner      project.Session
+	Fact         string // changes with each answer of the planner
+}
+
+// supply is what the planner's word that it can prepare no more depends on.
+const supply = `(SELECT count(*) FROM tickets WHERE completed IS NOT NULL)||' '||coalesce((SELECT group_concat(revision,' ') FROM (SELECT revision FROM effective_plans ORDER BY revision)),'')`
+
+// Demand returns nil if enough is prepared, nothing is left to prepare, the
+// planner owes a plan first, or it has said that it can prepare no more yet.
+func (s *Store) Demand(ready, reserve int) (*Demand, error) {
+	tx, err := s.db.Begin()
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback()
+	d := Demand{Ready: ready}
+	if d.Slots, err = productionRoom(tx); err != nil || d.Slots == 0 || ready >= reserve {
+		if err != nil && Refused(err) {
+			err = nil
+		}
+		return nil, err
+	}
+	var done bool
+	err = tx.QueryRow(`SELECT home,session,(SELECT count(*) FROM ticket_details)||' '||(SELECT count(*) FROM exhausted),
+ EXISTS(SELECT 1 FROM open_planning) OR coalesce((SELECT supply FROM exhausted ORDER BY rowid DESC LIMIT 1)=`+supply+`,0)
+ FROM initial_launches WHERE job=? AND session IS NOT NULL`, Planner).Scan(&d.Planner.Home, &d.Planner.ID, &d.Fact, &done)
+	if errors.Is(err, sql.ErrNoRows) || err != nil || done {
+		if errors.Is(err, sql.ErrNoRows) {
+			err = nil
+		}
+		return nil, err
+	}
+	d.Unordered, err = strs(tx, `WITH prepared AS (`+currentDetails+`) SELECT DISTINCT t.ticket FROM plan_waits t JOIN effective_plans p ON p.revision=t.plan
+ WHERE t.ticket NOT IN (SELECT ticket FROM normal_claims) AND t.ticket NOT IN (SELECT ticket FROM prepared) ORDER BY t.ticket`)
+	if err != nil || len(d.Unordered) == 0 {
+		return nil, err
+	}
+	return &d, nil
+}
+
+// Exhausted records that the planner can prepare no more orders for now.
+func (s *Store) Exhausted(actor project.Session, reason string) error {
+	if strings.TrimSpace(reason) == "" {
+		return errors.New("reason required")
+	}
+	return s.change(func(tx *sql.Tx) error {
+		var allowed bool
+		if err := tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM initial_launches WHERE job=? AND home=? AND session=?)`, Planner, actor.Home, actor.ID).Scan(&allowed); err != nil {
+			return err
+		}
+		if !allowed {
+			return ErrAuthority
+		}
+		_, err := tx.Exec(`INSERT INTO exhausted(reason,supply,recorded) SELECT ?,`+supply+`,?`, reason, now())
+		return err
+	})
+}
+
+// OwedAnswer says that this conversation has sent something since it last took
+// a message. That is how a role waits: unlike a worker it has no command to.
+func (s *Store) OwedAnswer(session project.Session) (bool, error) {
+	heard, err := s.Heard(session)
+	if err != nil {
+		return false, err
+	}
+	var owed bool
+	err = s.db.QueryRow(`SELECT EXISTS(SELECT 1 FROM messages WHERE sender_home=? AND sender=? AND id>?)`, session.Home, session.ID, heard).Scan(&owed)
+	return owed, err
+}

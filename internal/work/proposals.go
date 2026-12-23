@@ -120,29 +120,6 @@ func (s *Store) ReserveProposal(c ProposalCall, evidence string) (Reservation, e
 	return s.reserveLaunch(c.ref, evidence, func(tx *sql.Tx) error { return s.checkProposal(tx, c) })
 }
 
-func (s *Store) ProposalTarget(c ProposalCall, request string) (TurnTarget, error) {
-	if !completeRefs(request) {
-		return TurnTarget{}, ErrChanged
-	}
-	return turnTarget(s.db, c.ref, request)
-}
-
-func (s *Store) TakeProposalTurn(c ProposalCall, t TurnTarget, evidence string) (Reservation, error) {
-	if t.Job != c.ref {
-		return Reservation{}, ErrAttempt
-	}
-	err := s.change(func(tx *sql.Tx) error {
-		if err := s.checkProposal(tx, c); err != nil {
-			return err
-		}
-		return t.reserve(tx, evidence)
-	})
-	if err != nil {
-		return Reservation{}, err
-	}
-	return t.reservation(evidence), nil
-}
-
 func proposalPairs(tx *sql.Tx) ([]ProposalPair, error) {
 	rows, err := tx.Query(`SELECT parent,name,material,first_call,second_call FROM interface_comparisons ORDER BY rowid`)
 	if err != nil {
@@ -160,15 +137,10 @@ func proposalPairs(tx *sql.Tx) ([]ProposalPair, error) {
 	return pairs, rows.Err()
 }
 
-type ProposalLaunch struct {
-	Launch
-	FollowUp *Turn `json:",omitempty"`
-}
-
 // ProposalLaunches returns the latest reservation of each call, including
 // definite non-starts. An unclaimed call has only its job identity.
-func ProposalLaunches(p project.Project, key string) ([2]ProposalLaunch, error) {
-	var calls [2]ProposalLaunch
+func ProposalLaunches(p project.Project, key string) ([2]Launch, error) {
+	var calls [2]Launch
 	dir, err := p.ExistingOperations()
 	if err != nil {
 		return calls, err
@@ -191,26 +163,10 @@ func ProposalLaunches(p project.Project, key string) ([2]ProposalLaunch, error) 
 		return calls, err
 	}
 	for i := range calls {
-		l := &calls[i].Launch
+		l := &calls[i]
 		err = scanLaunch(tx.QueryRow(launchQuery+` WHERE job=? ORDER BY rowid DESC LIMIT 1`, l.Job), l)
 		if err != nil && !errors.Is(err, sql.ErrNoRows) {
 			return calls, err
-		}
-	}
-	tables, err := existingTables(tx)
-	if err != nil {
-		return calls, err
-	}
-	if tables["role_turns"] {
-		for i := range calls {
-			var t Turn
-			t.Job = calls[i].Job
-			err = tx.QueryRow(`SELECT request,evidence,reserved,coalesce(confirmed,'') FROM role_turns WHERE launch=? AND not_started IS NULL ORDER BY rowid DESC LIMIT 1`, calls[i].Evidence).Scan(&t.Request, &t.Evidence, &t.Reserved, &t.Confirmed)
-			if err == nil {
-				calls[i].FollowUp = &t
-			} else if !errors.Is(err, sql.ErrNoRows) {
-				return calls, err
-			}
 		}
 	}
 	return calls, nil

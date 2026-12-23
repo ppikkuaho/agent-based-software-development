@@ -20,12 +20,12 @@ func (s *Store) Unfinished() ([]Outstanding, error) {
 		return nil, err
 	}
 	defer tx.Rollback()
-	return unfinished(tx, map[string]bool{"landings": true, "waits": true}, `AND ticket IN `+ordinary)
+	return unfinished(tx, map[string]bool{"landings": true, "waits": true}, `AND ticket IN `+ordinary+` AND ticket NOT IN (SELECT ticket FROM withdrawn)`)
 }
 
 // Refused says that a claim was considered and is not allowed now.
 func Refused(err error) bool {
-	for _, known := range []error{ErrOwned, ErrDependency, ErrCapacity, ErrStale, ErrPaused, ErrAuthority} {
+	for _, known := range []error{ErrOwned, ErrDependency, ErrCapacity, ErrStale, ErrPaused, ErrAuthority, ErrReserved, ErrDesignerBusy} {
 		if errors.Is(err, known) {
 			return true
 		}
@@ -34,16 +34,16 @@ func Refused(err error) bool {
 }
 
 // Ready returns the orders that could be claimed together now, oldest first,
-// leaving out those in skip.
+// leaving out those in skip, and how many more wait only for a free slot.
 // It makes the real claims and takes them all back, so that no rule has a
 // second version here. Each order is claimed again when it starts.
-func (s *Store) Ready(skip map[string]bool) ([]DetailReceipt, error) {
+func (s *Store) Ready(skip map[string]bool) (ready []DetailReceipt, more int, problem error) {
 	rows, err := s.db.Query(`SELECT * FROM (SELECT ticket,revision,recorded FROM ticket_details d
   WHERE rowid=(SELECT max(rowid) FROM ticket_details WHERE ticket=d.ticket) AND ticket NOT IN (SELECT ticket FROM tickets)
  UNION ALL SELECT ticket,revision,ordered FROM finding_fixes JOIN tickets USING(ticket) WHERE ticket NOT IN (SELECT ticket FROM attempts))
  ORDER BY julianday(recorded)`)
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 	defer rows.Close()
 	type candidate struct {
@@ -54,17 +54,15 @@ func (s *Store) Ready(skip map[string]bool) ([]DetailReceipt, error) {
 	for rows.Next() {
 		var c candidate
 		if err = rows.Scan(&c.Ticket, &c.Revision, &c.Recorded); err != nil {
-			return nil, err
+			return nil, 0, err
 		}
 		if !skip[c.Ticket] {
 			found = append(found, c)
 		}
 	}
 	if err = rows.Err(); err != nil || len(found) == 0 {
-		return nil, err
+		return nil, 0, err
 	}
-	var ready []DetailReceipt
-	var problem error
 	for i := range found {
 		// Orders are rebuilt from retained files before the write lock.
 		if found[i].order, err = s.normalOrder(found[i].Ticket, found[i].Revision); err != nil {
@@ -76,7 +74,7 @@ func (s *Store) Ready(skip map[string]bool) ([]DetailReceipt, error) {
 	}
 	tx, err := s.db.Begin()
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 	defer tx.Rollback()
 	for _, c := range found {
@@ -84,34 +82,39 @@ func (s *Store) Ready(skip map[string]bool) ([]DetailReceipt, error) {
 			continue
 		}
 		if _, err = tx.Exec(`SAVEPOINT claim`); err != nil {
-			return nil, err
+			return nil, 0, err
 		}
 		_, err = take(tx, c.order, c.Ticket, c.Revision)
-		if errors.Is(err, ErrCapacity) {
-			break
-		}
 		if err == nil {
 			ready = append(ready, c.DetailReceipt)
 			continue
 		}
-		if !Refused(err) {
+		if errors.Is(err, ErrCapacity) { // the last thing a claim checks
+			more++
+		} else if !Refused(err) {
 			problem = errors.Join(problem, err)
 		}
 		if _, err = tx.Exec(`ROLLBACK TO claim`); err != nil {
-			return nil, err
+			return nil, 0, err
 		}
 	}
-	return ready, problem
+	return ready, more, problem
 }
 
 // Coordinator is the project's coordinator once its session is known.
-func (s *Store) Coordinator() (project.Session, error) {
+func (s *Store) Coordinator() (*project.Session, error) {
 	var ref project.Session
 	err := s.db.QueryRow(`SELECT home,session FROM production_entry JOIN initial_launches ON job=coordinator WHERE session IS NOT NULL`).Scan(&ref.Home, &ref.ID)
 	if errors.Is(err, sql.ErrNoRows) {
-		err = errors.New("the coordinator has not started")
+		return nil, nil
 	}
-	return ref, err
+	return &ref, err
+}
+
+// Started says that the job has a launch that was not taken back.
+func (s *Store) Started(job string) (started bool, err error) {
+	err = s.db.QueryRow(`SELECT EXISTS(SELECT 1 FROM initial_launches WHERE job=? AND not_started IS NULL)`, job).Scan(&started)
+	return started, err
 }
 
 func (s *Store) Paused() (paused bool, err error) {

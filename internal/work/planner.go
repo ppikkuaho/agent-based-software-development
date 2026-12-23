@@ -3,6 +3,8 @@ package work
 import (
 	"database/sql"
 	"errors"
+	"fmt"
+	"strings"
 )
 
 // The process key is project-local, not the identity of a planning job. A
@@ -11,9 +13,24 @@ const Planner = "planner"
 
 const plannerSchema = `
 CREATE TABLE IF NOT EXISTS planner_assignments (
- job TEXT PRIMARY KEY NOT NULL, release TEXT NOT NULL REFERENCES planning_reviews(ref),
- evidence TEXT UNIQUE NOT NULL, started TEXT NOT NULL
-);`
+ job TEXT PRIMARY KEY NOT NULL, release TEXT NOT NULL REFERENCES planning_reviews(ref), started TEXT NOT NULL
+);
+-- One job for each design. A later release of the same design asks for the
+-- plan to be compared again, not for another job or a silent endorsement.
+CREATE TABLE IF NOT EXISTS planner_rechecks (
+ release TEXT PRIMARY KEY NOT NULL REFERENCES planning_reviews(ref), job TEXT NOT NULL REFERENCES planner_assignments(job),
+ previous TEXT NOT NULL REFERENCES plans(revision), started TEXT NOT NULL
+);
+CREATE VIEW IF NOT EXISTS planner_turns AS
+ SELECT a.job,coalesce(c.release,a.release) AS release,coalesce(c.started,a.started) AS started,c.previous
+ FROM planner_assignments a LEFT JOIN planner_rechecks c ON c.rowid=(SELECT max(rowid) FROM planner_rechecks WHERE job=a.job);
+-- The planner still owes these a plan, or a comparison of its earlier one.
+CREATE VIEW IF NOT EXISTS open_planning AS
+ SELECT t.*,(SELECT count(*) FROM planner_assignments)=1 AND t.previous IS NULL AS first FROM planner_turns t
+ LEFT JOIN current_plans p USING(job) WHERE p.revision IS NULL OR p.revision=t.previous;
+-- The planner said that it can prepare no more. This holds until a ticket is
+-- finished or a plan changes.
+CREATE TABLE IF NOT EXISTS exhausted (reason TEXT NOT NULL, supply TEXT NOT NULL, recorded TEXT NOT NULL);`
 
 type PlanningRequest struct{ Job, Output, Release string }
 
@@ -25,13 +42,11 @@ type PlannerInput struct {
 }
 
 type PlannerAssignment struct {
-	DetailTurn *DetailTurn `json:",omitempty"`
 	PlanningRequest
-	Evidence, Started string
+	Started           string
 	NeedsImpactReview bool
 	Superseded        bool         `json:",omitempty"`
 	RecheckPending    bool         `json:",omitempty"`
-	RecallPending     bool         `json:",omitempty"`
 	Plan              *PlanReceipt `json:",omitempty"`
 }
 
@@ -101,11 +116,43 @@ func (s *Store) TakeFirstPlanning(request PlanningRequest, evidence string) (Res
 		return Reservation{}, err
 	}
 	return s.reserveLaunch(Planner, evidence, func(tx *sql.Tx) error {
-		return s.assignPlanning(tx, request, start, evidence)
+		return s.assignPlanning(tx, request, start)
 	})
 }
 
-func (s *Store) assignPlanning(tx *sql.Tx, request PlanningRequest, start DesignStart, evidence string) error {
+// AssignPlanning gives the next released design to the planner, which keeps
+// its session. It has one design at a time.
+func (s *Store) AssignPlanning(request PlanningRequest) error {
+	_, start, err := s.preparePlanning(request)
+	if err != nil {
+		return err
+	}
+	return s.change(func(tx *sql.Tx) error {
+		var paused, busy bool
+		if err := tx.QueryRow(`SELECT paused,EXISTS(SELECT 1 FROM open_planning) FROM project_control`).Scan(&paused, &busy); err != nil {
+			return err
+		}
+		if paused {
+			return ErrPaused
+		}
+		if busy {
+			return ErrReserved
+		}
+		// The new plan of a replaced design would be refused while a started
+		// ticket of the old one waits for the manager.
+		waiting, err := strs(tx, `SELECT DISTINCT c.ticket FROM normal_coverage c JOIN tickets USING(ticket) JOIN planning_reviews old ON old.output=c.revision
+ JOIN planning_reviews new ON new.source=old.source WHERE new.ref=? AND c.revision<>new.output AND completed IS NULL AND ticket NOT IN (SELECT ticket FROM started_decisions)`, request.Release)
+		if err != nil {
+			return err
+		}
+		if len(waiting) != 0 {
+			return fmt.Errorf("%w: started on the design that this one replaces: %s", ErrOwned, strings.Join(waiting, ", "))
+		}
+		return s.assignPlanning(tx, request, start)
+	})
+}
+
+func (s *Store) assignPlanning(tx *sql.Tx, request PlanningRequest, start DesignStart) error {
 	e, err := entry(tx, s.project.Manager)
 	if err != nil {
 		return err
@@ -120,7 +167,16 @@ func (s *Store) assignPlanning(tx *sql.Tx, request PlanningRequest, start Design
 	if err = checkPlanningSource(tx, r, start); err != nil {
 		return err
 	}
-	res, err := tx.Exec(`INSERT INTO planner_assignments(job,release,evidence,started) VALUES(?,?,?,?) ON CONFLICT DO NOTHING`, request.Job, request.Release, evidence, now())
+	var assigned bool
+	if err = tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM planner_assignments WHERE job=?)`, request.Job).Scan(&assigned); err != nil {
+		return err
+	}
+	if !assigned {
+		_, err = tx.Exec(`INSERT INTO planner_assignments(job,release,started) VALUES(?,?,?)`, request.Job, request.Release, now())
+		return err
+	}
+	res, err := tx.Exec(`INSERT INTO planner_rechecks(release,job,previous,started) SELECT ?1,job,p.revision,?2 FROM current_plans p
+ WHERE job=?3 AND NOT EXISTS(SELECT 1 FROM planner_turns t WHERE t.job=p.job AND t.release=?1) ON CONFLICT DO NOTHING`, request.Release, now(), request.Job)
 	if err != nil {
 		return err
 	}
@@ -131,15 +187,32 @@ func (s *Store) assignPlanning(tx *sql.Tx, request PlanningRequest, start Design
 	return err
 }
 
+// PlanningDue lists the released designs the planner has not been given yet,
+// oldest release first, once it owes nothing else.
+func (s *Store) PlanningDue() ([]PlanningRequest, error) {
+	rows, err := s.db.Query(`SELECT job,output,ref FROM planning_reviews r WHERE decision='release'
+ AND NOT EXISTS(SELECT 1 FROM planning_reviews n WHERE n.output=r.output AND n.rowid>r.rowid)
+ AND NOT EXISTS(SELECT 1 FROM planner_turns t WHERE t.release=r.ref) AND NOT EXISTS(SELECT 1 FROM open_planning) ORDER BY r.rowid`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var due []PlanningRequest
+	for rows.Next() {
+		var r PlanningRequest
+		if err = rows.Scan(&r.Job, &r.Output, &r.Release); err != nil {
+			return nil, err
+		}
+		due = append(due, r)
+	}
+	return due, rows.Err()
+}
+
 // Inspect from the assignment side too: a return can move the original
 // output into history. Its started work must still be visible for review.
 func plannerAssignments(tx *sql.Tx, current ArchitectureView, tables map[string]bool) ([]PlannerAssignment, error) {
-	turns := `SELECT job,release,evidence,started,NULL AS previous FROM planner_assignments`
-	if tables["planner_rechecks"] {
-		turns = `SELECT * FROM planner_turns`
-	}
-	rows, err := tx.Query(`SELECT p.job,r.output,p.release,p.evidence,p.started,r.source,d.assignment,coalesce(p.previous,'')
- FROM (` + turns + `) p JOIN planner_assignments a USING(job) JOIN planning_reviews r ON r.ref=p.release
+	rows, err := tx.Query(`SELECT p.job,r.output,p.release,p.started,r.source,d.assignment,coalesce(p.previous,'')
+ FROM planner_turns p JOIN planner_assignments a USING(job) JOIN planning_reviews r ON r.ref=p.release
  JOIN design_reviews d ON d.ref=r.source ORDER BY a.rowid`)
 	if err != nil {
 		return nil, err
@@ -149,7 +222,7 @@ func plannerAssignments(tx *sql.Tx, current ArchitectureView, tables map[string]
 	for rows.Next() {
 		var a PlannerAssignment
 		var source, id, previous string
-		if err = rows.Scan(&a.Job, &a.Output, &a.Release, &a.Evidence, &a.Started, &source, &id, &previous); err != nil {
+		if err = rows.Scan(&a.Job, &a.Output, &a.Release, &a.Started, &source, &id, &previous); err != nil {
 			return nil, err
 		}
 		_, err = planningRelease(tx, a.PlanningRequest)
@@ -157,22 +230,11 @@ func plannerAssignments(tx *sql.Tx, current ArchitectureView, tables map[string]
 			return nil, err
 		}
 		a.NeedsImpactReview = err != nil || current.Reviews[id].Ref != source
-		if tables["planner_recalls"] {
-			if err = tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM planner_recalls WHERE evidence=? AND confirmed IS NULL AND not_started IS NULL)`, a.Evidence).Scan(&a.RecallPending); err != nil {
-				return nil, err
-			}
-		}
 		if tables["plans"] {
 			var r PlanReceipt
 			err = tx.QueryRow(inspectPlans+`SELECT job,revision,previous,recorded,NOT EXISTS(SELECT 1 FROM effective_plans e WHERE e.revision=p.revision) FROM current_plans p WHERE job=?`, a.Job).Scan(&r.Job, &r.Revision, &r.Previous, &r.Recorded, &a.Superseded)
 			if err == nil {
 				a.Plan = &r
-				if tables["detail_turns"] {
-					a.DetailTurn, err = latestDetailTurn(tx, r.Revision, tables["plan_continuity"])
-					if err != nil {
-						return nil, err
-					}
-				}
 				a.RecheckPending = r.Revision == previous
 				a.NeedsImpactReview = a.NeedsImpactReview || a.RecheckPending
 

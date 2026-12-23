@@ -25,11 +25,7 @@ func TestDetailPreservesReviewedWork(t *testing.T) {
 	reader := work.ImplementationPlan{PlanningRequest: read, Sequence: "read", Parallel: "none", Verification: "show text", Alignment: "checked", Tickets: []work.PlannedTicket{{Ticket: "T", Stage: "read", Title: "Load", Description: "Read text", Size: "small"}}}
 	owner, err := s.RecordPlan(planner, reader)
 	must(err)
-	target, err := s.PlannerTarget()
-	must(err)
-	second, err := s.TakeNextPlanning(target, edit, t.TempDir())
-	must(err)
-	must(s.AttachInitial(second, planner))
+	must(s.AssignPlanning(edit))
 	editor := work.ImplementationPlan{PlanningRequest: edit, Sequence: "after display", Parallel: "none", Verification: "verify edit", Alignment: "checked editor", Tickets: []work.PlannedTicket{{Ticket: "E", Stage: "edit", Title: "Edit", Description: "retain conflict", Size: "medium"}}}
 
 	initial, err := s.RecordPlan(planner, editor)

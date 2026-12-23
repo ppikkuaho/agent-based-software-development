@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 
+	"gui2/internal/execution"
 	"gui2/internal/project"
 	"gui2/internal/sessions"
 	"gui2/internal/work"
@@ -16,8 +17,7 @@ const designUsage = `gui2 design ACTION WORKSPACE [OUTPUT]
           Review (assigned release reference), Design, Trace, Planning (assignment text),
           Stages (array of Stage, Criteria and optional Requires: prerequisite stage names).
           Returns a retained output and held planning job, not acceptance or a planner start.
-  revise  original designer claims a returned output before correcting it; JSON Review (architecture release),
-          Output (returned design), Decision (manager return reference). Include this object as Return on the next offer, even if the text is unchanged.
+          After a return, offer again with the same Review, also if the text is unchanged.
   history list prior returned outputs and their linked replacement references
   review  from the bound manager, one JSON object on stdin:
           Revision (functional output), Assignment (planning job), Previous (prior planning review or empty),
@@ -71,8 +71,9 @@ func design(args []string) error {
 		if err != nil {
 			return err
 		}
+		execution.Continue(p)
 		return enc.Encode(review)
-	case "offer", "revise":
+	case "offer":
 		actor, err := sessions.Worker()
 		if err != nil {
 			return err
@@ -82,13 +83,6 @@ func design(args []string) error {
 			return err
 		}
 		defer s.Close()
-		if args[0] == "revise" {
-			var ref work.DesignReturn
-			if err = input(&ref); err != nil {
-				return err
-			}
-			return s.TakeDesignReturn(actor, ref)
-		}
 		var d work.FunctionalDesign
 		if err = input(&d); err != nil {
 			return err
@@ -97,6 +91,7 @@ func design(args []string) error {
 		if err != nil {
 			return err
 		}
+		execution.Continue(p)
 		return enc.Encode(receipt)
 	default:
 		return errors.New(designUsage)

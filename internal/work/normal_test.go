@@ -23,11 +23,7 @@ func TestPlannedOrderAdmission(t *testing.T) {
 	reader := work.ImplementationPlan{PlanningRequest: read, Sequence: "read", Parallel: "none", Verification: "show text", Alignment: "checked", Tickets: []work.PlannedTicket{{Ticket: "T", Stage: "read", Title: "Load", Description: "Read text", Size: "small"}, {Ticket: "I", Stage: "read", Title: "Index", Description: "Index text", Size: "small"}}}
 	owner, err := s.RecordPlan(planner, reader)
 	must(err)
-	target, err := s.PlannerTarget()
-	must(err)
-	second, err := s.TakeNextPlanning(target, edit, t.TempDir())
-	must(err)
-	must(s.AttachInitial(second, planner))
+	must(s.AssignPlanning(edit))
 	editor := work.ImplementationPlan{PlanningRequest: edit, Sequence: "same delivery", Parallel: "none", Verification: "verify edit", Alignment: "checked editor", Shared: []work.SharedCoverage{{Stage: "edit", Ticket: "T", Plan: owner.Revision}}}
 	shared, err := s.RecordPlan(planner, editor)
 	must(err)
@@ -48,12 +44,6 @@ func TestPlannedOrderAdmission(t *testing.T) {
 	editor.Previous, editor.Alignment = shared.Revision, "Checked editor."
 	shared, err = s.RecordPlan(planner, editor)
 	must(err)
-	for _, revision := range []string{owner.Revision, shared.Revision} {
-		need := work.DetailNeed{Key: "more", Plan: revision, Amount: "one", Reason: "capacity"}
-		if _, err = s.PrepareDetailTurn(need); !errors.Is(err, work.ErrStale) {
-			t.Fatal("already detailed after prose edit", err)
-		}
-	}
 	inspect := func() work.Inventory { v, err := work.Inspect(p); must(err); return v }
 	e := *inspect().Entry
 	must(s.AuthorizePrepared(p.Manager, "trial only", 1))
@@ -67,6 +57,9 @@ func TestPlannedOrderAdmission(t *testing.T) {
 		t.Fatal(err)
 	}
 	must(s.SetAllowance(p.Manager, e, "normal allowance", 1))
+	if d, err := s.Demand(0, 4); err != nil || d != nil {
+		t.Fatal("asked for orders again after an edit of the prose", d, err)
+	}
 	if err = s.SetAllowance(p.Manager, e, "normal allowance", 2); !errors.Is(err, work.ErrChanged) {
 		t.Fatal(err)
 	}
@@ -131,6 +124,16 @@ func TestPlannedOrderAdmission(t *testing.T) {
 		t.Fatal("changed started work")
 	}
 	reader.Tickets[0].Description = "Read text"
+	// An order stands or falls with its own ticket. If any edit of the plan
+	// made it stale, every new ticket would send the planner back to redo
+	// orders that did not change.
+	reader.Tickets = append(reader.Tickets, work.PlannedTicket{Ticket: "N", Stage: "read", Title: "Name", Description: "Name the note", Size: "small"})
+	more, err := s.RecordPlan(planner, reader)
+	must(err)
+	if _, err = s.Take("I", i.Revision); !errors.Is(err, work.ErrCapacity) {
+		t.Fatal("another ticket made the order stale", err)
+	}
+	reader.Previous, reader.Tickets = more.Revision, reader.Tickets[:2]
 	reader.Tickets[1].Description = "Index another field"
 	updated, err := s.RecordPlan(planner, reader)
 	must(err)
@@ -171,12 +174,8 @@ func TestPlannedOrderAdmission(t *testing.T) {
 	if _, err = s.ConfirmImpact(p.Manager, decision); err == nil {
 		t.Fatal("no rechecked plan")
 	}
-	target, err = s.PlannerTarget()
-	must(err)
 	editor.Release = released.Ref
-	turn, err := s.TakeNextPlanning(target, editor.PlanningRequest, t.TempDir())
-	must(err)
-	must(s.AttachInitial(turn, planner))
+	must(s.AssignPlanning(editor.PlanningRequest))
 	editor.Previous = shared.Revision
 	editor.Shared[0].Plan = updated.Revision
 	fresh, err := s.RecordPlan(planner, editor)

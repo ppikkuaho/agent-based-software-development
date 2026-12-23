@@ -12,15 +12,8 @@ import (
 )
 
 const pickupUsage = `gui2 pickup ACTION WORKSPACE [--detach] (manager or coordinator, JSON on stdin)
-  coordinate  bound manager only: Key, AssignmentRevision (retained operational assignment), Effort
-              Reuse Key only for the same request. The text may recur. No new allowance.
-  architecture  Decision (returned architecture assignment), Effort; original architect
-  design    Release (architecture review Ref), Effort
-  revise    Decision (manager return reference), Effort; claims for the original designer
-  plan      Release (planning review Ref), Effort; uses the project's original planner
-  detail    Key, Plan, Amount, Reason, Effort; request further detail from that planner
-  review    Job (functional-qa or code-review ID from review show), Effort
-  recheck   Decision (completed linked fix), Effort; returns to the original reviewer
+  review    Job (functional-qa or code-review ID from review show)
+  recheck   Decision (completed linked fix); returns to the original reviewer
 Use gui2 prepared inspect for the current references. Each action picks up existing work,
 not approval or a grant. With --detach the command returns a Dispatch directory; read
 result.json and stderr.log there and inspect original work before retrying. A role's
@@ -54,9 +47,6 @@ func pickup(args []string) error {
 	}
 	defer s.Close()
 	if actor != p.Manager {
-		if args[0] == "coordinate" {
-			return work.ErrAuthority
-		}
 		if err = s.CheckCoordinator(actor); err != nil {
 			return err
 		}
@@ -71,50 +61,18 @@ func pickup(args []string) error {
 	r.Home = actor.Home
 	var result sessions.Outcome
 	switch args[0] {
-	case "coordinate":
-		var req struct{ Key, AssignmentRevision, Effort string }
-		if err = dispatchInput(mode, &req); err != nil {
-			return err
-		}
-		result, err = r.Coordinate(s, actor, req.Key, req.AssignmentRevision, req.Effort)
-	case "design", "plan":
-		var req struct{ Release, Effort string }
-		if err = dispatchInput(mode, &req); err != nil {
-			return err
-		}
-		if args[0] == "design" {
-			result, err = r.Design(req.Release, req.Effort)
-		} else {
-			result, err = r.Plan(s, req.Release, req.Effort)
-		}
-	case "detail":
-		var req struct {
-			work.DetailNeed
-			Effort string
-		}
-		if err = dispatchInput(mode, &req); err != nil {
-			return err
-		}
-		result, err = r.Detail(s, req.DetailNeed, req.Effort)
 	case "review":
-		var req struct{ Job, Effort string }
+		var req struct{ Job string }
 		if err = dispatchInput(mode, &req); err != nil {
 			return err
 		}
-		result, err = r.Review(req.Job, req.Effort, q.FetchPublished)
-	case "recheck", "revise", "architecture":
-		var req struct{ Decision, Effort string }
+		result, err = r.Review(req.Job, q.FetchPublished)
+	case "recheck":
+		var req struct{ Decision string }
 		if err = dispatchInput(mode, &req); err != nil {
 			return err
 		}
-		switch args[0] {
-		case "architecture":
-			result, err = r.ReturnArchitecture(s, req.Decision, req.Effort)
-		case "revise":
-			result, err = r.Revise(s, req.Decision, req.Effort)
-		case "recheck":
-			result, err = r.Recheck(s, req.Decision, req.Effort, q.FetchPublished)
-		}
+		result, err = r.Recheck(s, req.Decision, q.FetchPublished)
 	default:
 		return errors.New(pickupUsage)
 	}

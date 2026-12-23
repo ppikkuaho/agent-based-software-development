@@ -24,11 +24,7 @@ func TestDesignsShareOneImplementation(t *testing.T) {
 	owner := work.ImplementationPlan{PlanningRequest: read, Sequence: "read and edit", Parallel: "none", Verification: "show and update text", Alignment: "checked", Tickets: []work.PlannedTicket{{Ticket: "T", Stage: "read", Title: "Note", Description: "Read and edit text", Size: "small"}}}
 	original, err := s.RecordPlan(planner, owner)
 	must(err)
-	target, err := s.PlannerTarget()
-	must(err)
-	second, err := s.TakeNextPlanning(target, edit, t.TempDir())
-	must(err)
-	must(s.AttachInitial(second, planner))
+	must(s.AssignPlanning(edit))
 	other := work.ImplementationPlan{PlanningRequest: edit, Sequence: "same change", Parallel: "none", Verification: "preserve conflict", Alignment: "checked", Shared: []work.SharedCoverage{{Stage: "edit", Ticket: "T", Plan: original.Revision}}}
 	bad := other
 	bad.Shared = []work.SharedCoverage{{Stage: "edit", Ticket: "no such ticket", Plan: original.Revision}}
@@ -106,11 +102,7 @@ func TestCorrectedDesignRetiresOnlySupersededPlanEdges(t *testing.T) {
 	must(s.AttachInitial(first, planner))
 	take := func(req work.PlanningRequest) {
 		t.Helper()
-		target, err := s.PlannerTarget()
-		must(err)
-		r, err := s.TakeNextPlanning(target, req, t.TempDir())
-		must(err)
-		must(s.AttachInitial(r, planner))
+		must(s.AssignPlanning(req))
 	}
 	owner := work.ImplementationPlan{PlanningRequest: read, Sequence: "read", Parallel: "none", Verification: "show", Alignment: "checked", Tickets: []work.PlannedTicket{{Ticket: "T", Stage: "read", Title: "Note", Description: "Read and edit", Size: "small"}}}
 	initial, err := s.RecordPlan(planner, owner)
@@ -125,9 +117,8 @@ func TestCorrectedDesignRetiresOnlySupersededPlanEdges(t *testing.T) {
 	must(err)
 	var design work.FunctionalDesign
 	must(json.Unmarshal([]byte(raw), &design))
-	design.Return = &work.DesignReturn{Review: design.Review, Output: edit.Output, Decision: returned.Ref}
 	editor := project.Session{Home: p.Manager.Home, ID: "editor"}
-	must(s.TakeDesignReturn(editor, *design.Return))
+	must(s.ReturnDesign(returned.Ref))
 	design.Design = "independent edit"
 	fixed, err := s.OfferFunctional(editor, design)
 	must(err)

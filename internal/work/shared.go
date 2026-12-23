@@ -27,25 +27,27 @@ CREATE TABLE IF NOT EXISTS shared_coverage (
  ticket TEXT NOT NULL, owner_plan TEXT NOT NULL,
  PRIMARY KEY(revision,stage,ticket),
  FOREIGN KEY(owner_plan,ticket) REFERENCES plan_tickets(revision,ticket)
-);`
+);
+CREATE VIEW IF NOT EXISTS ticket_links AS SELECT revision,ticket,group_concat(stage||' '||owner_plan ORDER BY stage) AS links
+ FROM shared_coverage GROUP BY revision,ticket;`
 
 // A change elsewhere in a plan must not invalidate an unchanged ticket.
 // Compare adjacent snapshots, so removing and later restoring a ticket
 // does not revive earlier links. Read the prior document outside the tx.
-func (s *Store) unchangedTickets(p ImplementationPlan) ([]string, bool, error) {
+func (s *Store) unchangedTickets(p ImplementationPlan) ([]string, error) {
 	if p.Previous == "" {
-		return nil, false, nil
+		return nil, nil
 	}
 	raw, err := s.project.Revision(p.Previous)
 	if err != nil {
-		return nil, false, err
+		return nil, err
 	}
 	var old ImplementationPlan
 	if err = json.Unmarshal([]byte(raw), &old); err != nil {
-		return nil, false, err
+		return nil, err
 	}
 	if old.Job != p.Job {
-		return nil, false, ErrStale
+		return nil, ErrStale
 	}
 	prior := map[string]PlannedTicket{}
 	for _, item := range old.Tickets {
@@ -58,8 +60,7 @@ func (s *Store) unchangedTickets(p ImplementationPlan) ([]string, bool, error) {
 			ids = append(ids, item.Ticket)
 		}
 	}
-	sameOrders := old.PlanningRequest == p.PlanningRequest && len(ids) == len(old.Tickets) && len(ids) == len(p.Tickets) && slices.Equal(old.Shared, p.Shared)
-	return ids, sameOrders, nil
+	return ids, nil
 }
 
 // Check the actual referenced version before the short transaction. The

@@ -106,11 +106,11 @@ func (in orderInputs) current(tx *sql.Tx, ticket, detail string) error {
 	if detail != latest {
 		return ErrStale
 	}
-	// Only the membership comparison follows narrative revisions. Keep
-	// the original plan references on the immutable order and claim.
+	// Only the membership comparison follows later plans. Keep the original
+	// plan references on the immutable order and claim.
 	refs := make([]string, len(in.Plans))
 	for i, pinned := range in.Plans {
-		if err := tx.QueryRow(`SELECT current FROM order_plans WHERE pinned=?`, pinned).Scan(&refs[i]); errors.Is(err, sql.ErrNoRows) {
+		if err := tx.QueryRow(`SELECT current FROM order_plans WHERE pinned=? AND ticket=?`, pinned, ticket).Scan(&refs[i]); errors.Is(err, sql.ErrNoRows) {
 			return ErrStale
 		} else if err != nil {
 			return err
@@ -190,64 +190,54 @@ func (o *normalOrder) bind(tx *sql.Tx) error {
 	return nil
 }
 
+// activeTicket says whether work on a started ticket may go on, and returns the
+// slots of the grant it uses.
 func activeTicket(tx *sql.Tx, ticket string) (int, error) {
-	var raw string
-	err := tx.QueryRow(`SELECT inputs FROM normal_claims WHERE ticket=?`, ticket).Scan(&raw)
-	if errors.Is(err, sql.ErrNoRows) {
-		// A coordinator-issued fix is scoped to the original published stage,
-		// not a planner claim or a grant for the prepared trial.
-		var decision, output, review string
-		err = tx.QueryRow(`SELECT decision,revision,review FROM fix_authority WHERE ticket=?`, ticket).Scan(&decision, &output, &review)
-		if errors.Is(err, sql.ErrNoRows) {
-			return active(tx)
-		}
-		if err != nil {
-			return 0, err
-		}
-		if err = currentFix(tx, decision); err != nil {
-			return 0, err
-		}
-		if err = currentNormalReview(tx, output, review); err != nil {
-			return 0, err
-		}
-		return productionRoom(tx)
-	}
+	inputs, err := claimInputs(tx, ticket)
 	if err != nil {
 		return 0, err
+	}
+	if inputs == nil {
+		return active(tx) // the separate grant for the prepared trial
 	}
 	slots, err := productionRoom(tx)
 	if err != nil {
 		return 0, err
 	}
-	var in orderInputs
-	if err = json.Unmarshal([]byte(raw), &in); err != nil {
+	if gone, err := isWithdrawn(tx, ticket); err != nil {
+		return 0, err
+	} else if gone {
+		return 0, fmt.Errorf("%w: ticket %s was withdrawn", ErrAttempt, ticket)
+	}
+	var decision string
+	if err = tx.QueryRow(`SELECT coalesce((SELECT decision FROM fix_authority WHERE ticket=?),'')`, ticket).Scan(&decision); err != nil {
 		return 0, err
 	}
-	// The claimed detail stays pinned. Only an explicit impact review can
-	// advance the release for a covered output. Do not renew external waits.
-	for i := range in.Plans {
-		req := &in.Requests[i]
-		if err = tx.QueryRow(`SELECT r.review FROM normal_coverage c JOIN releases r
-   ON r.stage=c.release_key AND r.revision=c.revision JOIN planning_reviews p ON p.ref=r.review
-   WHERE c.ticket=? AND c.revision=? ORDER BY p.rowid DESC LIMIT 1`, ticket, req.Output).Scan(&req.Release); err != nil {
+	if decision != "" {
+		if err = currentFix(tx, decision); err != nil {
 			return 0, err
 		}
 	}
-	return slots, checkOrderReleases(tx, in.Planner, len(in.Plans), in.Requests)
+	a, err := change(tx, ticket, inputs)
+	if err == nil && a != nil {
+		err = fmt.Errorf("%w: %s; the manager decides about ticket %s", ErrStale, a.Change, ticket)
+	}
+	return slots, err
 }
 
 // A plan may continue to evolve around started work. Its ticket content
 // and complete set of stage obligations cannot change under an implementer.
+// Finished and withdrawn tickets no longer count, nor does one the manager
+// decided to keep as it was ordered.
 func preserveClaims(tx *sql.Tx) error {
-	var ticket string
-	err := tx.QueryRow(`WITH coverage AS (
+	tickets, err := strs(tx, `WITH coverage AS (
   SELECT w.ticket,w.stage,w.output FROM plan_waits w JOIN effective_plans p ON p.revision=w.plan
   JOIN normal_claims n ON n.ticket=w.ticket
  ), lost AS (
   SELECT ticket,stage,revision FROM normal_coverage EXCEPT SELECT * FROM coverage
  ), added AS (
   SELECT * FROM coverage EXCEPT SELECT ticket,stage,revision FROM normal_coverage
- )
+ ), touched AS (
  SELECT w.ticket FROM plan_waits w JOIN effective_plans p ON p.revision=w.plan
  JOIN normal_coverage c ON c.stage=w.stage AND c.revision=w.output
  JOIN acceptances a ON a.stage=c.release_key AND a.revision=c.revision
@@ -256,12 +246,19 @@ func preserveClaims(tx *sql.Tx) error {
  SELECT n.ticket FROM normal_claims n JOIN json_each(n.inputs,'$.Plans') source
  JOIN ticket_versions pinned ON pinned.ticket=n.ticket AND pinned.revision=source.value
  WHERE NOT EXISTS(SELECT 1 FROM ticket_versions v JOIN effective_plans p USING(revision)
- WHERE v.ticket=n.ticket AND v.basis=pinned.basis)`).Scan(&ticket)
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil
-	}
+ WHERE v.ticket=n.ticket AND v.basis=pinned.basis))
+ SELECT DISTINCT ticket FROM touched LEFT JOIN tickets USING(ticket) WHERE completed IS NULL AND ticket NOT IN (SELECT ticket FROM withdrawn)`)
 	if err != nil {
 		return err
 	}
-	return fmt.Errorf("%w: review impact on started ticket %s", ErrOwned, ticket)
+	for _, ticket := range tickets {
+		var kept bool
+		if err = tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM started_decisions WHERE ticket=?)`, ticket).Scan(&kept); err != nil {
+			return err
+		}
+		if !kept {
+			return fmt.Errorf("%w: review impact on started ticket %s", ErrOwned, ticket)
+		}
+	}
+	return nil
 }

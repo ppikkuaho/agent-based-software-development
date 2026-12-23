@@ -98,41 +98,7 @@ func TestIndependentLaunches(t *testing.T) {
 		t.Fatal(v.Launches)
 	}
 	must(s.Pause(manager, false))
-	assignment, err := p.Retain("check current delivery")
-	must(err)
-	if _, err = s.CoordinatorTarget(architect, "first"); !errors.Is(err, work.ErrAuthority) {
-		t.Fatal("wrong sender", err)
+	if jobs, err := s.EntryJobs(); err != nil || len(jobs) != 0 {
+		t.Fatal("both roles have started", jobs, err)
 	}
-	c, err := restart.CoordinatorTarget(manager, "first")
-	must(err)
-	if c.Session != coordinator || c.Job != e.CoordinatorJob || c.Previous != v.Launches[0].Evidence {
-		t.Fatal(c)
-	}
-	next, err := s.TakeCoordination(manager, c, assignment, t.TempDir())
-	must(err)
-	if _, err = restart.TakeCoordination(manager, c, assignment, t.TempDir()); !errors.Is(err, work.ErrReserved) {
-		t.Fatal("duplicate", err)
-	}
-	must(s.AttachInitial(next, coordinator))
-	v, err = work.Inspect(p)
-	must(err)
-	if v.ProductionSlots != nil || len(v.Turns) != 1 || v.Turns[0].Request != "first" || v.Turns[0].Confirmed == "" {
-		t.Fatal(v)
-	}
-
-	// A later explicit request may repeat the exact same assignment text.
-	if _, err = s.CoordinatorTarget(manager, "first"); !errors.Is(err, work.ErrReserved) {
-		t.Fatal("same key replay", err)
-	}
-	repeated, err := s.CoordinatorTarget(manager, "second")
-	must(err)
-	if repeated.Previous != v.Turns[0].Evidence {
-		t.Fatal(repeated)
-	}
-	_, err = s.TakeCoordination(manager, repeated, assignment, t.TempDir())
-	must(err)
-	if _, err = s.CoordinatorTarget(manager, "third"); !errors.Is(err, work.ErrReserved) {
-		t.Fatal("uncertain previous turn", err)
-	}
-
 }
