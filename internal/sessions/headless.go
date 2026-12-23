@@ -29,6 +29,8 @@ type Outcome struct {
 	Usage                          json.RawMessage
 }
 
+// event has the fields of the two kinds that count, session and result. Others
+// use the same names for other things.
 type event struct {
 	Type, ID, Path, Session, Model, Status, Summary string
 	Resumed                                         bool
@@ -135,19 +137,27 @@ func (h Headless) observe(events *json.Decoder, attach func(project.Session) err
 		return out, err
 	}
 	for {
+		var raw json.RawMessage
 		var next event
-		err = events.Decode(&next)
+		err = events.Decode(&raw)
 		if errors.Is(err, io.EOF) && out.Status != "" {
 			return out, nil
 		}
 		if err != nil {
 			return out, fmt.Errorf("incomplete headless result: %w", err)
 		}
-		if next.Type == "session" || out.Status != "" {
+		var kind struct{ Type string }
+		if err = json.Unmarshal(raw, &kind); err != nil {
+			return out, fmt.Errorf("incomplete headless result: %w", err)
+		}
+		if kind.Type == "session" || out.Status != "" {
 			return out, errors.New("ambiguous headless result")
 		}
-		if next.Type != "result" {
+		if kind.Type != "result" {
 			continue
+		}
+		if err = json.Unmarshal(raw, &next); err != nil {
+			return out, fmt.Errorf("incomplete headless result: %w", err)
 		}
 		if next.Session != e.Path || next.Model != h.Model {
 			return out, errors.New("headless result mismatch")
