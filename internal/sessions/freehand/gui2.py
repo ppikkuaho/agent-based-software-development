@@ -158,8 +158,10 @@ def intake(agent: Agent, rollback: tuple[list[dict[str, Any]], bool] | None) -> 
 
 
 EMPTY = {"insufficient_quota", "quota_exceeded", "usage_limit_reached", "billing_hard_limit_reached"}
-# A failure inside a stream has HTTP status 200 and only a code. These say that the request itself was refused.
-REFUSED = {"invalid_request_error", "validation_error", "content_policy_violation", "model_not_found"}
+# A failure inside a stream has HTTP status 200 and only a code. These say that the request itself was refused, or that
+# the claude program did what claude.py does not know, which it would do again.
+REFUSED = {"invalid_request_error", "validation_error", "content_policy_violation", "model_not_found",
+           "unknown_behavior"}
 
 
 def unavailable(exc: Exception) -> bool:

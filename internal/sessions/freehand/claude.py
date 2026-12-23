@@ -72,6 +72,7 @@ import re  # noqa: E402
 import shlex  # noqa: E402
 import subprocess  # noqa: E402
 import tempfile  # noqa: E402
+import time  # noqa: E402
 import uuid  # noqa: E402
 from pathlib import Path  # noqa: E402
 from types import SimpleNamespace  # noqa: E402
@@ -100,9 +101,14 @@ def problem(cfg: dict[str, Any]) -> str | None:
     program, folder = str(given.get("program") or ""), given.get("config_dir")
     if not os.path.isabs(program) or not os.access(program, os.X_OK):
         return f'Claude needs "claude": {{"program": "/absolute/path"}} in config.json; found {program!r}.'
-    if folder and not os.path.isabs(str(folder)):
-        return f"The folder for Claude's own files must be an absolute path, not {folder!r}."
+    if not os.path.isabs(str(folder or "")):            # without it the program takes the person's own login and sessions
+        return f'Claude needs a folder of its own: "claude": {{"config_dir": "/absolute/path"}}; found {folder!r}.'
     return None
+
+
+def used_up() -> Path:
+    """Until when the plan is used up and an answer would be charged to paid credits. All agents share the plan."""
+    return auth.home() / "claude-plan-used-up-until"
 
 
 def environment(cfg: dict[str, Any]) -> dict[str, str]:
@@ -110,8 +116,7 @@ def environment(cfg: dict[str, Any]) -> dict[str, str]:
     env = {k: os.environ[k] for k in ("HOME", "PATH", "TMPDIR", "LANG", "LC_ALL", "LC_CTYPE", "TZ") if k in os.environ}
     # The Keychain entry of the login belongs to the account's name. GUI 2 gives its workers a neutral one.
     env["USER"] = env["LOGNAME"] = pwd.getpwuid(os.getuid()).pw_name
-    if folder := cfg["claude"].get("config_dir"):
-        env["CLAUDE_CONFIG_DIR"] = str(folder)
+    env["CLAUDE_CONFIG_DIR"] = str(cfg["claude"]["config_dir"])
     if limit := cfg.get("max_output_tokens"):
         env["CLAUDE_CODE_MAX_OUTPUT_TOKENS"] = str(limit)
     return {**env, **SETTINGS}
@@ -151,8 +156,7 @@ class Claude(providers.Anthropic):
         """What the session *held* still lacks, or None when it does not match the transcript."""
         if not held or held["print"] != compaction.fingerprint(agent.items[:held["items"]]):
             return None
-        folder = Path(agent.cfg["claude"].get("config_dir") or Path.home() / ".claude")
-        if not any(folder.glob(f"projects/*/{held['id']}.jsonl")):
+        if not any(Path(agent.cfg["claude"]["config_dir"]).glob(f"projects/*/{held['id']}.jsonl")):
             return None
         blocks = self.wire(agent, held["items"])
         results = [b for b in blocks if b["type"] == "tool_result"]
@@ -194,6 +198,10 @@ class Claude(providers.Anthropic):
         cfg = agent.cfg
         if trouble := problem(cfg):
             raise providers.HTTPStatusError(200, trouble)
+        with contextlib.suppress(OSError, ValueError):
+            if time.time() < (until := float(used_up().read_text())):
+                raise limit(f"The plan is used up until {time.strftime('%H:%M on %B %d', time.localtime(until))}. "
+                            "Until then an answer would use paid credits, so Claude is not asked.")
         once = agent._compacting                        # Freehand's own summary: no tools, and no session is left
         held = None if once else agent.meta.get("claude")
         new = self.unsent(agent, held)
@@ -217,15 +225,15 @@ class Claude(providers.Anthropic):
             except Unknown as exc:
                 if not once:
                     agent.meta["claude"] = None
-                raise providers.HTTPStatusError(200, json.dumps({"error": {"message":
-                    f"Claude Code {run.version} did something Freehand does not know, so nothing of this answer was "
-                    f"kept: {exc}"}})) from None
+                raise error(200, "unknown_behavior",
+                            f"Claude Code {run.version} did something Freehand does not know, so nothing of this "
+                            f"answer was kept: {exc}") from None
         agent._last_wire = None
         if once:
             return out
         items = agent.items + self.digest(out, bool(cfg.get("keep_reasoning_items", True)))[0]
-        agent.meta["claude"] = {"id": session, "items": len(items), "print": compaction.fingerprint(items),
-                                "call": out["call"], "at": run.at}
+        agent.meta["claude"] = None if run.cut else {
+            "id": session, "items": len(items), "print": compaction.fingerprint(items), "call": out["call"], "at": run.at}
         if run.window:
             agent.meta["claude_window"] = run.window
             self.apply_window(agent)
@@ -283,6 +291,7 @@ class Run:
         self.at: str | None = None                      # the last entry of the session that Freehand knows
         self.items: list[dict[str, Any]] = []           # the answer, as transcript items
         self.last, self.error = "", ""                  # the API's id of the message being read; its kind of failure
+        self.cut = ""                                   # why the answer ends too early
         self.ready = self.given = self.told = self.open = self.limited = False
         self.result: dict[str, Any] | None = None
         self.usage: dict[str, Any] = {}
@@ -315,6 +324,9 @@ class Run:
                             self.event(json.loads(line), kinds)
                     except (KeyError, TypeError, ValueError, AttributeError) as exc:
                         raise Unknown(f"its output has another form ({exc!r})") from None
+                    if self.cut:
+                        kill()                          # it would ask Claude for the rest; that is for Freehand to do
+                        break
                 code = proc.wait()
                 watch.ended()
         finally:
@@ -337,7 +349,10 @@ class Run:
             info = e.get("rate_limit_info") or {}
             self.limited = self.limited or info.get("status") == "rejected"
             if info.get("isUsingOverage"):
-                raise limit("The answer used paid credits instead of the plan, so it was stopped.")
+                if not (info.get("resetsAt") or 0) > time.time():
+                    raise Unknown("the answer used paid credits, and it does not say when the plan can be used again")
+                used_up().write_text(str(info["resetsAt"]))
+                raise limit("The plan is used up. The answer used paid credits, so it was stopped.")
         elif kind == "stream_event":
             part = e["event"]
             if part["type"] == "message_start":
@@ -348,6 +363,8 @@ class Run:
                 self.usage = dict(part["message"].get("usage") or {})
             elif part["type"] == "message_delta":
                 self.usage.update({k: v for k, v in (part.get("usage") or {}).items() if v is not None})
+                if part["delta"].get("stop_reason") in ("max_tokens", "model_context_window_exceeded"):
+                    self.cut = part["delta"]["stop_reason"]
             elif part["type"] == "message_stop":
                 self.open = False
             part = json.loads(json.dumps(part), object_hook=lambda d: SimpleNamespace(**d))
@@ -432,6 +449,10 @@ class Run:
 
     # ---- its end -------------------------------------------------------------------------------------------------- #
     def outcome(self, code: int, errors: str) -> dict[str, Any]:
+        if self.cut:                                    # half a tool call is none
+            said = [b for i in self.items if i["role"] == "assistant" for b in i["content"] if b["type"] != "tool_use"]
+            self.items = [{"role": "assistant", "content": said}] if said else []
+            return self.answer(self.cut, None)
         r = self.result
         if r is None:
             raise Unknown(f"it ended without a result (exit {code}). {errors}")
@@ -439,16 +460,18 @@ class Run:
             self.failure(r, errors)
         stop, call = r.get("stop_reason"), (r.get("deferred_tool_use") or {}).get("id")
         if code or not self.ready or not self.items or (stop == "tool_deferred") != bool(call) or stop not in (
-                "tool_deferred", "end_turn", "stop_sequence", "max_tokens", "model_context_window_exceeded", "refusal"):
+                "tool_deferred", "end_turn", "stop_sequence", "refusal"):
             raise Unknown(f"it ended with exit {code} and stop reason {stop!r}. {errors}")
         if stop != "refusal":
             self.settled(final=True, waiting=call)
         self.window = next((int(m.get("contextWindow") or 0) for name, m in (r.get("modelUsage") or {}).items()
                             if name.startswith(str(self.agent.cfg["model"]))), 0)
-        cut = stop in ("max_tokens", "model_context_window_exceeded")
+        return self.answer(stop, call)
+
+    def answer(self, stop: str, call: str | None) -> dict[str, Any]:
         return {"output": self.items, "call": call, "model": self.agent.cfg["model"], "stop_reason": stop,
-                "status": "incomplete" if cut else "completed",
-                "incomplete_details": {"reason": stop} if cut or stop == "refusal" else None,
+                "status": "incomplete" if self.cut else "completed",
+                "incomplete_details": {"reason": stop} if self.cut or stop == "refusal" else None,
                 "refusal": {"type": "refusal"} if stop == "refusal" else None,
                 "usage": self.provider.usage({"usage": self.usage})}
 
@@ -457,11 +480,10 @@ class Run:
         status = r.get("api_error_status")
         text = str(r.get("result") or "; ".join(r.get("errors") or []) or errors)
         if self.error == "authentication_failed" or status == 401:
-            folder = self.agent.cfg["claude"].get("config_dir")
+            given = self.agent.cfg["claude"]
             raise auth.NeedLogin(
                 f"Claude is not signed in ({text}). Sign in with the claude program itself: "
-                f"{f'CLAUDE_CONFIG_DIR={shlex.quote(folder)} ' if folder else ''}"
-                f"{shlex.quote(self.agent.cfg['claude']['program'])} auth login")
+                f"CLAUDE_CONFIG_DIR={shlex.quote(given['config_dir'])} {shlex.quote(given['program'])} auth login")
         if self.error == "billing_error" or status == 429 and (self.limited or re.search(LIMIT, text)):
             raise limit(text)
         if r.get("terminal_reason") == "prompt_too_long" or text.startswith("Prompt is too long"):

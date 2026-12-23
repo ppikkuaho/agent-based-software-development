@@ -303,8 +303,11 @@ class ClaudeProgram(unittest.TestCase):
                 agent = self.agent()
                 self.answers = answers or [call("true"), say("x")]
                 with patch.object(Agent, "tool_bash", lambda a, *_: a.items.append(a.provider.user(
-                        [{"type": "input_text", "text": "news"}])) or "ran"):
+                        [{"type": "input_text", "text": "news"}])) or "ran"), patch.object(
+                        gui2, "intake", return_value=[7]), patch.object(gui2, "acknowledge") as received:
                     summary = self.error(agent)
+                # Claude may have answered. A message still pending would pay for that again every minute.
+                self.assertEqual(received.call_args.args[1], [7])
                 self.assertRegex(summary, r"Claude Code (2\.1\.357|\(version unknown\)) did something Freehand does not know")
                 self.assertNotIn("'x'", str(agent.items))
                 self.assertIsNone(agent.meta["claude"])          # so the next call starts a new session
@@ -343,8 +346,8 @@ class ClaudeProgram(unittest.TestCase):
                    "ending": {"api_error_status": None}}, say("fine")], "replied", "fine", 2),
                 ([{"failed": "429", "words": limit}], "stopped_usage_limit", limit, 1),
                 ([{"failed": "429", "limits": [{"status": "rejected"}]}], "stopped_usage_limit", "scripted", 1),
-                ([say("paid", limits=[{"status": "allowed", "isUsingOverage": True}])], "stopped_usage_limit",
-                 "paid credits instead of the plan", 1)):
+                ([say("paid", limits=[{"status": "allowed", "isUsingOverage": True}])], "error",
+                 "paid credits", 1)):
             with self.subTest(answers=answers):
                 self.asked, self.answers = [], list(answers)
                 agent = self.agent()
@@ -353,9 +356,40 @@ class ClaudeProgram(unittest.TestCase):
                 self.assertEqual((got[0], len(self.asked)), (status, asked))
                 self.assertIn(words, got[1])
                 self.assertNotIn("'paid'", str(agent.items))
+        self.assertIn("folder", str(session.credentials_problem({"provider": "claude", "claude": {
+            "program": str(self.program)}})))                     # never the login and the sessions of the person
         (self.config / ".credentials.json").unlink()
         self.assertIn("Claude is not signed in (Not logged in", self.error(self.agent()))
         self.assertIn('needs "claude"', str(session.credentials_problem({"provider": "claude"})))
+
+    def test_no_answer_is_paid_for_twice(self) -> None:
+        # Protects the owner's money: messages wait and are offered every minute, to every agent, while the plan is
+        # used up. Each offer would be charged to paid credits, and nothing would show it.
+        until = time.time() + 3600
+        self.answers = [say("paid", limits=[{"status": "allowed", "isUsingOverage": True, "resetsAt": until}])]
+        for agent in (self.agent(), self.agent()):
+            for _ in range(2):
+                status, summary = agent.submit("go")
+                self.assertEqual(status, "stopped_usage_limit")
+                self.assertIn("paid credits", summary)
+        self.assertEqual(len(self.asked), 1)
+        with patch("time.time", return_value=until + 1):
+            self.assertEqual(agent.submit("go")[1], "ok")
+
+    def test_answer_at_the_output_limit_is_kept_as_cut_off(self) -> None:
+        # Recorded: the program asks for the rest by itself. Freehand has to decide that, and half a command must not run.
+        cut = {**call("rm -r x"), "stop_reason": "max_tokens"}
+        cut["content"].insert(0, {"type": "text", "text": "half an ans"})
+        self.answers = [cut, say("the rest")]
+        agent = self.agent()
+        with patch.object(Agent, "tool_bash") as ran:
+            self.assertEqual(agent.submit("go")[1], "the rest")
+        ran.assert_not_called()
+        self.assertEqual(len(self.asked), 2)
+        self.assertIn("half an ans", self.heard(self.asked[1]))
+        self.assertIn("the model response was cut off", self.heard(self.asked[1]))
+        self.assertNotIn("rm -r x", self.heard(self.asked[1]))
+        self.assertEqual(self.flags(), ["--session-id"])
 
     def test_stop_ends_the_program_at_once(self) -> None:
         # Protects the user's Esc: the program runs in a group of its own, so nothing else would stop it.

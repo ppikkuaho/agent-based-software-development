@@ -256,6 +256,10 @@ class Claude:
             self.answer(a)
             calls = [b for b in a["content"] if b["type"] == "tool_use"]
             waiting = None
+            if a["stop_reason"] == "max_tokens":                                # recorded: it asks for the rest itself
+                more = [{"type": "text", "text": "Output token limit hit. Resume directly."}]
+                self.say("user", more, self.emit("user", message={"role": "user", "content": more}))
+                continue
             for call in calls:
                 if call["name"] in self.tools and "command" not in call["input"] and call["name"].endswith("bash"):
                     refusal = "<tool_use_error>InputValidationError: command is missing</tool_use_error>"   # DOCUMENTED
