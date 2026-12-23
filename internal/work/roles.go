@@ -131,37 +131,26 @@ func (s *Store) Owed() ([]Owed, error) {
 	return result, rows.Err()
 }
 
-// HandedIn is work that waits for the manager's judgment. Fact changes when
+// handedIn is work that waits for the manager's judgment. Fact changes when
 // there is something new to judge, not with every wording.
-type HandedIn struct{ Kind, Revision, Subject, Fact string }
-
-func (s *Store) HandedIn() ([]HandedIn, error) {
-	rows, err := s.db.Query(`SELECT 'architecture',revision,(SELECT coalesce(group_concat(assignment,', '),'') FROM design_state WHERE revision=o.revision AND review IS NULL),revision FROM ` + currentOffer + ` o
- UNION ALL SELECT 'design',output,assignment,output FROM (SELECT json_extract(finished,'$.Output') AS output,assignment FROM design_starts WHERE finished IS NOT NULL)
+func handedIn(tx *sql.Tx) ([]Judgment, error) {
+	result, err := judgments(tx, `SELECT 'architecture','manager',revision,(SELECT coalesce(group_concat(assignment,', '),'') FROM design_state WHERE revision=o.revision AND review IS NULL),'','',revision,0 FROM `+currentOffer+` o
+ UNION ALL SELECT 'design','manager',output,assignment,'','',output,0 FROM (SELECT json_extract(finished,'$.Output') AS output,assignment FROM design_starts WHERE finished IS NOT NULL)
   WHERE output NOT IN (SELECT output FROM planning_reviews)
- UNION ALL SELECT 'plan',p.revision,p.previous,p.job||(SELECT group_concat(x,' ') FROM (SELECT ticket||'='||basis AS x FROM ticket_versions WHERE revision=p.revision
-  UNION ALL SELECT c.stage||'>'||c.ticket||'='||v.basis FROM shared_coverage c JOIN ticket_versions v ON v.revision=c.owner_plan AND v.ticket=c.ticket WHERE c.revision=p.revision ORDER BY 1))
-  FROM effective_plans p
- UNION ALL SELECT * FROM (SELECT 'confirm',p.revision,(SELECT group_concat(x,', ') FROM (
-  SELECT 'ticket '||ticket AS x FROM ` + resting + ` WHERE output=v.output AND review<>v.ref
+ UNION ALL SELECT 'plan','manager',p.job||(SELECT group_concat(x,' ') FROM (SELECT ticket||'='||basis AS x FROM ticket_versions WHERE revision=p.revision
+  UNION ALL SELECT c.stage||'>'||c.ticket||'='||v.basis FROM shared_coverage c JOIN ticket_versions v ON v.revision=c.owner_plan AND v.ticket=c.ticket WHERE c.revision=p.revision ORDER BY 1)),
+  p.previous,'','',p.revision,0 FROM effective_plans p
+ UNION ALL SELECT * FROM (SELECT 'confirm','manager',v.ref,(SELECT group_concat(x,', ') FROM (
+  SELECT 'ticket '||ticket AS x FROM `+resting+` WHERE output=v.output AND review<>v.ref
   UNION SELECT 'stage '||c.stage FROM normal_coverage c JOIN releases r ON r.stage=c.release_key AND r.revision=c.revision JOIN acceptances a ON a.stage=r.stage AND a.revision=r.revision
-   WHERE c.revision=v.output AND r.review<>v.ref AND NOT EXISTS(SELECT 1 FROM prerequisite_reviews q WHERE q.stage=r.stage AND q.revision=r.revision AND q.review=v.ref) ORDER BY 1)) AS rest,v.ref
+   WHERE c.revision=v.output AND r.review<>v.ref AND NOT EXISTS(SELECT 1 FROM prerequisite_reviews q WHERE q.stage=r.stage AND q.revision=r.revision AND q.review=v.ref) ORDER BY 1)) AS rest,'','',p.revision,0
   FROM effective_plans p JOIN planner_turns t USING(job) JOIN planning_reviews v ON v.ref=t.release WHERE p.job NOT IN (SELECT job FROM open_planning)
   AND NOT EXISTS(SELECT 1 FROM planning_reviews n WHERE n.output=v.output AND n.rowid>v.rowid)) WHERE rest IS NOT NULL`)
-	if err != nil {
-		return nil, err
+	for i, j := range result { // What identifies a plan is long.
+		_, basis, _ := strings.Cut(j.Fact, " ")
+		result[i].Fact = fmt.Sprintf("%s %x", j.Kind, sha256.Sum256([]byte(basis)))
 	}
-	defer rows.Close()
-	var result []HandedIn
-	for rows.Next() {
-		var h HandedIn
-		if err = rows.Scan(&h.Kind, &h.Revision, &h.Subject, &h.Fact); err != nil {
-			return nil, err
-		}
-		h.Fact = fmt.Sprintf("%s %x", h.Kind, sha256.Sum256([]byte(h.Fact)))
-		result = append(result, h)
-	}
-	return result, rows.Err()
+	return result, err
 }
 
 // ReviewsDue lists the independent reviews that an acceptance or the manager
@@ -182,8 +171,9 @@ func (s *Store) ReviewsDue() ([]string, error) {
 	return due, err
 }
 
-// Judgment is something a role has to decide or know about a stage. To names
-// that role and Fact identifies the matter.
+// Judgment is something a role has to decide or know. To names that role and
+// Fact identifies the matter. Stage says what it is about, which can also be a
+// review, a design assignment, an earlier plan or a list of tickets.
 type Judgment struct {
 	Kind, To, Fact, Stage, Design, Version, Revision string
 	Number                                           int
@@ -199,12 +189,18 @@ const (
 	Withdrawn  = "withdrawn"  // the manager withdrew a fix that had started
 )
 
+// Judgments lists what each role has to be told once. It is no list of what is
+// still open: some of it stays here after the matter is settled.
 func (s *Store) Judgments() ([]Judgment, error) {
 	tx, err := s.db.Begin()
 	if err != nil {
 		return nil, err
 	}
 	defer tx.Rollback()
+	handed, err := handedIn(tx)
+	if err != nil {
+		return nil, err
+	}
 	// A referred finding is the manager's from then on.
 	const referred = `EXISTS(SELECT 1 FROM finding_decisions o WHERE o.report=d.report AND o.number=d.number AND o.disposition='refer')`
 	result, err := judgments(tx, `SELECT 'accepted','manager',a.stage,c.stage,a.revision,a.integrated,'',0 FROM acceptances a
@@ -267,7 +263,7 @@ func (s *Store) Judgments() ([]Judgment, error) {
 		j.Fact += " at " + j.Version + " after " + strings.Join(append(slices.Compact(basis), review), " ")
 		result = append(result, j)
 	}
-	return result, nil
+	return append(handed, result...), nil
 }
 
 func judgments(tx *sql.Tx, query string) ([]Judgment, error) {

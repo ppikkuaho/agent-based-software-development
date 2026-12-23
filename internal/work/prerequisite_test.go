@@ -63,13 +63,9 @@ func TestAcceptedPrerequisiteAfterRecheck(t *testing.T) {
 	// notice that the dependent work never starts.
 	confirm := func(want string) {
 		t.Helper()
-		handed, err := s.HandedIn()
-		must(err)
 		var got string
-		for _, h := range handed {
-			if h.Kind == work.Confirm {
-				got = h.Subject
-			}
+		for _, j := range judged(t, s, work.Confirm) {
+			got = j.Stage
 		}
 		if got != want {
 			t.Fatalf("to confirm %q, want %q", got, want)

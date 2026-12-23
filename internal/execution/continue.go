@@ -265,12 +265,6 @@ func (w *watcher) look() (open, landing bool, problem error) {
 		open = true
 		problem = errors.Join(problem, w.attendRole(o))
 	}
-	handed, err := w.s.HandedIn()
-	problem = errors.Join(problem, err)
-	for _, h := range handed {
-		_, err = tell(w.Project, w.s, w.Project.Manager, h.Fact, handedIn(h, w.Project.Workspace))
-		problem = errors.Join(problem, err)
-	}
 	judged, err := w.s.Judgments()
 	problem = errors.Join(problem, err)
 	for _, j := range judged {

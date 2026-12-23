@@ -276,10 +276,8 @@ func checkWithdrawnTicket(t *testing.T, alone bool) {
 			must(err)
 		}
 	}
-	handed, err := s.HandedIn()
-	must(err)
-	if last := handed[len(handed)-1]; (last.Kind == work.Confirm) == alone || !alone && last.Subject != "ticket good" {
-		t.Fatal(last)
+	if rest := judged(t, s, work.Confirm); (len(rest) == 0) != alone || !alone && rest[0].Stage != "ticket good" {
+		t.Fatal(rest)
 	}
 	if !alone {
 		ready(0)

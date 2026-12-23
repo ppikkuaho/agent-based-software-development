@@ -17,27 +17,6 @@ func returned(t work.Attempt, l work.Landing, evidence string) string {
 	return fmt.Sprintf("Ticket %s is yours again, as attempt %d. The last one was not merged: %s. The investigation found: “%s”. %s", t.Ticket, t.Number, l.Observation.Failure, l.Cause, evidence)
 }
 
-func handedIn(h work.HandedIn, workspace string) string {
-	switch h.Kind {
-	case work.Architecture:
-		decided := "Its design assignments keep their earlier decisions."
-		if h.Subject != "" {
-			decided = "Design assignments without a decision: " + h.Subject + "."
-		}
-		return fmt.Sprintf("An architecture was handed in: %s. %s Read it with gui2 architecture show %s.", h.Revision, decided, workspace)
-	case work.Design:
-		return fmt.Sprintf("A design for %s was handed in: %s. It is not released for planning yet. Read it with gui2 design read %s %s.", h.Subject, h.Revision, workspace, h.Revision)
-	}
-	if h.Kind == work.Confirm {
-		return fmt.Sprintf("The planner compared its plan with the design after the new release: %s. This still rests on the earlier release: %s. gui2 plan confirm %s lets it count.", h.Revision, h.Subject, workspace)
-	}
-	order := "the first for its design"
-	if h.Subject != "" {
-		order = "replacing " + h.Subject
-	}
-	return fmt.Sprintf("A plan was recorded: %s, %s. Read it with gui2 plan read %s %s. Work is not waiting for you.", h.Revision, order, workspace, h.Revision)
-}
-
 func assigned(o work.Owed, workspace string) string {
 	if o.Kind == work.Review {
 		return fmt.Sprintf("The fix for one of your findings is on main at %s. It was to be closed when: “%s”. gui2 review checkout %s with Decision %s gives you its order and a separate copy. Record your check with gui2 review recheck %s.", o.Subject, o.Reason, workspace, o.Decision, workspace)
@@ -54,6 +33,22 @@ func assigned(o work.Owed, workspace string) string {
 
 func judgment(j work.Judgment, workspace string) string {
 	switch j.Kind {
+	case work.Architecture:
+		decided := "Its design assignments keep their earlier decisions."
+		if j.Stage != "" {
+			decided = "Design assignments without a decision: " + j.Stage + "."
+		}
+		return fmt.Sprintf("An architecture was handed in: %s. %s Read it with gui2 architecture show %s.", j.Revision, decided, workspace)
+	case work.Design:
+		return fmt.Sprintf("A design for %s was handed in: %s. It is not released for planning yet. Read it with gui2 design read %s %s.", j.Stage, j.Revision, workspace, j.Revision)
+	case work.Planning:
+		order := "the first for its design"
+		if j.Stage != "" {
+			order = "replacing " + j.Stage
+		}
+		return fmt.Sprintf("A plan was recorded: %s, %s. Read it with gui2 plan read %s %s. Work is not waiting for you.", j.Revision, order, workspace, j.Revision)
+	case work.Confirm:
+		return fmt.Sprintf("The planner compared its plan with the design after the new release: %s. This still rests on the earlier release: %s. gui2 plan confirm %s lets it count.", j.Revision, j.Stage, workspace)
 	case work.Assessable:
 		return fmt.Sprintf("Everything planned for stage %s of design %s is on main, the last of it at %s. The stage is not accepted yet. gui2 prepared stage %s shows its criteria and evidence, gui2 assess %s records your judgment.", j.Stage, j.Design, j.Version, workspace, workspace)
 	case work.Accepted:
