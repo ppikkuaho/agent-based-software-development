@@ -46,7 +46,7 @@ func judgment(j work.Judgment, workspace string) string {
 		if j.Subject != "" {
 			order = "replacing " + j.Subject
 		}
-		return fmt.Sprintf("A plan was recorded: %s, %s. Read it with gui2 plan read %s %s. Work is not waiting for you.", j.Revision, order, workspace, j.Revision)
+		return fmt.Sprintf("A plan was recorded: %s, %s. Read it with gui2 plan read %s %s. Work does not wait for your review.", j.Revision, order, workspace, j.Revision)
 	case work.Confirm:
 		return fmt.Sprintf("The planner compared its plan with the design after the new release: %s. This still rests on the earlier release: %s. gui2 plan confirm %s lets it count.", j.Revision, j.Subject, workspace)
 	case work.Assessable:
