@@ -3,16 +3,8 @@ package execution
 import (
 	"gui2/internal/development"
 	"gui2/internal/project"
-	"gui2/internal/sessions"
 	"gui2/internal/work"
 )
-
-func reviewRole(kind string) sessions.Role {
-	if kind == work.CodeReview {
-		return codeRole()
-	}
-	return qaRole()
-}
 
 type RecheckInput struct {
 	Decision, IntegratedVersion, Checkout string

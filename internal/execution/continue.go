@@ -276,7 +276,13 @@ func (w *watcher) look() (open, landing bool, problem error) {
 		}
 		problem = errors.Join(problem, err)
 	}
-	problem = errors.Join(problem, w.assign())
+	// An agent that is already there gets its next assignment as a message, when
+	// the next look finds that it owes it.
+	starts, err := w.s.Assign()
+	problem = errors.Join(problem, err)
+	for _, f := range starts {
+		problem = errors.Join(problem, w.start("job", f.Job, "job "+f.Job))
+	}
 	// In the middle of a turn the planner may already be preparing more. Look at
 	// its lock before the orders.
 	busy, err := ownerLive(initialLock(w.dir, work.Planner))
@@ -307,52 +313,6 @@ func (w *watcher) start(kind, id, key string) error {
 		w.ended <- key
 	}()
 	return nil
-}
-
-// assign follows recorded decisions: the first roles, one design at a time, one
-// design for the planner at a time, and the reviews of an accepted stage. An
-// agent that is already there gets its next assignment as a message, when the
-// next look finds that it owes it.
-func (w *watcher) assign() error {
-	jobs, problem := w.s.EntryJobs()
-	designs, err := w.s.DesignsDue()
-	problem = errors.Join(problem, err)
-	for _, d := range designs {
-		if !d.Returned {
-			jobs = append(jobs, work.DesignJob(d.Decision))
-			break
-		}
-		if err = w.s.ReturnDesign(d.Decision); err == nil {
-			break
-		}
-		if !work.Refused(err) {
-			problem = errors.Join(problem, err)
-		}
-	}
-	plans, err := w.s.PlanningDue()
-	problem = errors.Join(problem, err)
-	if len(plans) != 0 {
-		if started, err := w.s.Started(work.Planner); err != nil {
-			problem = errors.Join(problem, err)
-		} else if !started {
-			jobs = append(jobs, work.Planner)
-		} else {
-			for _, request := range plans {
-				if err = w.s.AssignPlanning(request); err == nil {
-					break
-				}
-				if !work.Refused(err) {
-					problem = errors.Join(problem, err)
-				}
-			}
-		}
-	}
-	reviews, err := w.s.ReviewsDue()
-	problem = errors.Join(problem, err)
-	for _, job := range append(jobs, reviews...) {
-		problem = errors.Join(problem, w.start("job", job, "job "+job))
-	}
-	return problem
 }
 
 // replenish asks the planner for more orders, once until it answers.

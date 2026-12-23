@@ -352,6 +352,20 @@ func checkWithdrawnFix(t *testing.T, p project.Project, s *work.Store, design wo
 	}
 }
 
+func starting(t *testing.T, s *work.Store, kinds ...string) (found []work.FirstStart) {
+	t.Helper()
+	all, err := s.FirstStarts()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range all {
+		if slices.Contains(kinds, f.Kind) {
+			found = append(found, f)
+		}
+	}
+	return found
+}
+
 func judged(t *testing.T, s *work.Store, kind string) (found []work.Judgment) {
 	t.Helper()
 	all, err := s.Judgments()

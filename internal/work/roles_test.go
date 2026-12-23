@@ -20,12 +20,20 @@ func TestPlannerGetsOneDesignAtATime(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	due := func(want ...work.PlanningRequest) {
+	first := func() {
 		t.Helper()
-		got, err := s.PlanningDue()
+		_, err := s.Assign() // Nobody is there to be given one.
 		must(err)
-		if !slices.Equal(got, want) {
-			t.Fatal("due", got, "want", want)
+		if due := starting(t, s, work.Planning); len(due) != 1 || due[0].Planning != read {
+			t.Fatal("the planner starts with the oldest release", due)
+		}
+	}
+	assign := func() {
+		t.Helper()
+		due, err := s.Assign()
+		must(err)
+		if slices.ContainsFunc(due, func(f work.FirstStart) bool { return f.Kind == work.Planning }) {
+			t.Fatal("a second planner", due)
 		}
 	}
 	owes := func(want ...work.Owed) {
@@ -47,17 +55,17 @@ func TestPlannerGetsOneDesignAtATime(t *testing.T) {
 			}
 		}
 	}
-	due(read, edit)
+	first()
 	planner := project.Session{Home: p.Manager.Home, ID: "planner"}
-	first, err := s.TakeFirstPlanning(read, t.TempDir())
+	launch, err := s.TakeFirstPlanning(read, t.TempDir())
 	must(err)
-	must(s.NotStarted(first, "exec failed"))
-	due(read, edit)
-	first, err = s.TakeFirstPlanning(read, t.TempDir())
+	must(s.NotStarted(launch, "exec failed"))
+	first()
+	launch, err = s.TakeFirstPlanning(read, t.TempDir())
 	must(err)
-	must(s.AttachInitial(first, planner))
+	must(s.AttachInitial(launch, planner))
+	assign()
 	owes(work.Owed{Subject: read.Output}) // Its first prompt had this one.
-	due()
 	if err = s.AssignPlanning(edit); !errors.Is(err, work.ErrReserved) {
 		t.Fatal("second design before the first plan", err)
 	}
@@ -65,7 +73,6 @@ func TestPlannerGetsOneDesignAtATime(t *testing.T) {
 	receipt, err := s.RecordPlan(planner, reader)
 	must(err)
 	owes()
-	due(edit)
 	must(s.Pause(p.Manager, true))
 	if err = s.AssignPlanning(edit); !errors.Is(err, work.ErrPaused) {
 		t.Fatal(err)
@@ -75,7 +82,7 @@ func TestPlannerGetsOneDesignAtATime(t *testing.T) {
 	if _, err = s.RecordPlan(planner, editor); !errors.Is(err, work.ErrAuthority) {
 		t.Fatal("plan for an unassigned design", err)
 	}
-	must(s.AssignPlanning(edit))
+	assign()
 	if err = s.AssignPlanning(edit); !errors.Is(err, work.ErrReserved) {
 		t.Fatal("assigned twice", err)
 	}
@@ -86,7 +93,8 @@ func TestPlannerGetsOneDesignAtATime(t *testing.T) {
 
 	hold, err := s.ReviewPlanning(p.Manager, work.Comparison{Revision: read.Output, Assignment: read.Job, Previous: read.Release, Decision: "hold", Reason: "clarify", Evidence: "line breaks"})
 	must(err)
-	due()
+	assign()
+	owes()
 	if err = s.AssignPlanning(read); !errors.Is(err, work.ErrStale) {
 		t.Fatal("assigned a held design", err)
 	}
@@ -94,8 +102,7 @@ func TestPlannerGetsOneDesignAtATime(t *testing.T) {
 	must(err)
 	next := read
 	next.Release = again.Ref
-	due(next)
-	must(s.AssignPlanning(next))
+	assign()
 	owes(work.Owed{Subject: read.Output, Decision: next.Release, Reason: receipt.Revision})
 	if replay, err := s.RecordPlan(planner, reader); err != nil || replay != receipt {
 		t.Fatal(replay, err)
@@ -104,8 +111,8 @@ func TestPlannerGetsOneDesignAtATime(t *testing.T) {
 	reader.PlanningRequest, reader.Previous = next, receipt.Revision
 	_, err = s.RecordPlan(planner, reader)
 	must(err)
+	assign()
 	owes()
-	due()
 
 	inv, err := work.Inspect(p)
 	must(err)
@@ -191,7 +198,7 @@ func TestStaleReleaseIsNotDue(t *testing.T) {
 	if _, err = s.ReviewComparison(p.Manager, work.Comparison{Revision: view.Offer.Revision, Assignment: "reader", Previous: view.Reviews["reader"].Ref, Decision: "hold", Reason: "question", Evidence: "asked"}); err != nil {
 		t.Fatal(err)
 	}
-	if due, err := s.PlanningDue(); err != nil || !slices.Equal(due, []work.PlanningRequest{edit}) {
-		t.Fatal(due, err)
+	if due := starting(t, s, work.Planning); len(due) != 1 || due[0].Planning != edit {
+		t.Fatal(due)
 	}
 }

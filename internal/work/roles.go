@@ -36,48 +36,121 @@ func strs(q interface {
 	return result, rows.Err()
 }
 
-// EntryJobs are the two roles that production begins with, until they started.
-func (s *Store) EntryJobs() ([]string, error) {
-	return strs(s.db, `SELECT job FROM (SELECT coordinator AS job FROM production_entry UNION ALL SELECT architecture FROM production_entry)
- WHERE job NOT IN (SELECT job FROM initial_launches WHERE not_started IS NULL)`)
+// FirstStart is a role that a recorded decision calls for and nobody has
+// started. Kind says which one, and what else is set.
+type FirstStart struct {
+	Job, Kind                     string
+	Entry                         Entry           // Coordinator and Architecture
+	Revision, Assignment, Release string          // Design, in the current architecture
+	Planning                      PlanningRequest // Planning
+	Review                        ReviewJob       // FunctionalQA and CodeReview
 }
 
-// DesignDue is a design the manager released, or one returned to its designer.
-type DesignDue struct {
-	Decision string
-	Returned bool
+// FirstStarts lists them: the two roles that production begins with, a designer
+// for the oldest release, the planner, and the reviews that an acceptance or the
+// manager asked for.
+func (s *Store) FirstStarts() (due []FirstStart, problem error) {
+	tx, err := s.db.Begin()
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback()
+	e, err := entry(tx, s.project.Manager)
+	if err != nil || e == nil {
+		return nil, err
+	}
+	started, err := strs(tx, `SELECT job FROM initial_launches WHERE not_started IS NULL`)
+	if err != nil {
+		return nil, err
+	}
+	add := func(f FirstStart) {
+		if !slices.Contains(started, f.Job) {
+			due = append(due, f)
+		}
+	}
+	add(FirstStart{Job: e.CoordinatorJob, Kind: Coordinator, Entry: *e})
+	add(FirstStart{Job: e.ArchitectureJob, Kind: Architecture, Entry: *e})
+	designs, err := designsDue(tx)
+	problem = errors.Join(problem, err)
+	if i := slices.IndexFunc(designs, func(d designDue) bool { return !d.returned }); i >= 0 {
+		d := designs[i]
+		add(FirstStart{Job: designJob(d.decision), Kind: Design, Revision: d.revision, Assignment: d.assignment, Release: d.decision})
+	}
+	plans, err := planningDue(tx)
+	problem = errors.Join(problem, err)
+	if len(plans) != 0 {
+		add(FirstStart{Job: Planner, Kind: Planning, Planning: plans[0]})
+	}
+	reviews, err := reviewJobs(tx, false, true)
+	for _, r := range reviews {
+		add(FirstStart{Job: r.Job, Kind: r.Kind, Review: r.ReviewJob})
+	}
+	return due, errors.Join(problem, err)
 }
 
-// DesignsDue lists them, oldest decision first, while no design is under way.
-func (s *Store) DesignsDue() ([]DesignDue, error) {
-	rows, err := s.db.Query(`SELECT ref,returned FROM (
- SELECT r.ref,0 AS returned,r.reviewed FROM ` + currentOffer + ` JOIN design_state a USING(revision) JOIN design_reviews r ON r.ref=a.review
+// Assign follows the recorded decisions. A designer or planner that is already
+// there gets its next assignment, one design at a time, and Owed has it from
+// then on. Assign returns the roles that need a first start.
+func (s *Store) Assign() ([]FirstStart, error) {
+	tx, err := s.db.Begin()
+	if err != nil {
+		return nil, err
+	}
+	designs, problem := designsDue(tx)
+	plans, err := planningDue(tx)
+	tx.Rollback() // Each claim below makes its own.
+	problem = errors.Join(problem, err, give(designs, func(d designDue) error {
+		if !d.returned {
+			return nil // It needs a first start.
+		}
+		return s.ReturnDesign(d.decision)
+	}), give(plans, s.AssignPlanning))
+	due, err := s.FirstStarts()
+	return due, errors.Join(problem, err)
+}
+
+// give goes through what is due until a claim holds. One that is refused does
+// not stand in front of the next.
+func give[T any](due []T, claim func(T) error) (problem error) {
+	for _, d := range due {
+		err := claim(d)
+		if err == nil {
+			break
+		}
+		if !Refused(err) {
+			problem = errors.Join(problem, err)
+		}
+	}
+	return problem
+}
+
+// designDue is a design the manager released, or one returned to its designer.
+type designDue struct {
+	decision, revision, assignment string
+	returned                       bool
+}
+
+// designsDue lists them, oldest decision first, while no design is under way.
+func designsDue(tx *sql.Tx) ([]designDue, error) {
+	rows, err := tx.Query(`SELECT ref,revision,assignment,returned FROM (
+ SELECT r.ref,a.revision,a.assignment,0 AS returned,r.reviewed FROM ` + currentOffer + ` JOIN design_state a USING(revision) JOIN design_reviews r ON r.ref=a.review
   WHERE r.decision='release' AND NOT EXISTS(SELECT 1 FROM design_starts WHERE review=r.ref)
- UNION ALL SELECT p.ref,1,p.reviewed FROM planning_reviews p JOIN design_starts s ON s.review=p.source AND json_extract(s.finished,'$.Output')=p.output
+ UNION ALL SELECT p.ref,'','',1,p.reviewed FROM planning_reviews p JOIN design_starts s ON s.review=p.source AND json_extract(s.finished,'$.Output')=p.output
   WHERE p.decision='return' AND NOT EXISTS(SELECT 1 FROM planning_reviews n WHERE n.output=p.output AND n.rowid>p.rowid))
  WHERE NOT EXISTS(SELECT 1 FROM design_starts WHERE finished IS NULL) ORDER BY julianday(reviewed)`)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var due []DesignDue
+	var due []designDue
 	for rows.Next() {
-		var d DesignDue
-		if err = rows.Scan(&d.Decision, &d.Returned); err != nil {
+		var d designDue
+		if err = rows.Scan(&d.decision, &d.revision, &d.assignment, &d.returned); err != nil {
 			return nil, err
 		}
 		due = append(due, d)
 	}
 	return due, rows.Err()
-}
-
-// ReleasedAssignment finds what a release of the current architecture covers.
-func (s *Store) ReleasedAssignment(review string) (revision, id string, err error) {
-	err = s.db.QueryRow(`SELECT revision,assignment FROM `+currentOffer+` JOIN design_state a USING(revision) WHERE a.review=?`, review).Scan(&revision, &id)
-	if errors.Is(err, sql.ErrNoRows) {
-		err = ErrStale
-	}
-	return revision, id, err
 }
 
 // Owed is an assignment that a role has not finished. Decision is what gave it
@@ -87,7 +160,9 @@ type Owed struct {
 	Session                              *project.Session // nil if its start was never confirmed
 }
 
+// What a role starts with, owes or judges.
 const (
+	Coordinator  = "coordinator"
 	Architecture = "architecture"
 	Design       = "design"
 	Planning     = "plan"
@@ -101,7 +176,7 @@ func (s *Store) Owed() ([]Owed, error) {
  UNION ALL SELECT l.job,'architecture',r.assignment,r.ref,r.reason,home,session FROM ` + currentOffer + ` o JOIN design_state a USING(revision)
   JOIN design_reviews r ON r.ref=a.review JOIN live l USING(job) WHERE r.decision='return'
  UNION ALL SELECT l.job,'design',coalesce(b.output,d.assignment),coalesce(b.decision,''),coalesce(p.reason,''),home,session FROM design_starts d
-  JOIN live l ON l.job='design-'||d.review LEFT JOIN design_returns b ON b.review=d.review AND b.replacement IS NULL
+  JOIN live l ON l.job='` + designJob("") + `'||d.review LEFT JOIN design_returns b ON b.review=d.review AND b.replacement IS NULL
   LEFT JOIN planning_reviews p ON p.ref=b.decision WHERE d.finished IS NULL
  UNION ALL SELECT l.job,'plan',r.output,CASE WHEN o.first THEN '' ELSE o.release END,coalesce(o.previous,''),home,session FROM open_planning o
   JOIN planning_reviews r ON r.ref=o.release JOIN live l ON l.job='` + Planner + `'
@@ -151,24 +226,6 @@ func handedIn(tx *sql.Tx) ([]Judgment, error) {
 		result[i].Fact = fmt.Sprintf("%s %x", j.Kind, sha256.Sum256([]byte(basis)))
 	}
 	return result, err
-}
-
-// ReviewsDue lists the independent reviews that an acceptance or the manager
-// asked for and nobody has started.
-func (s *Store) ReviewsDue() ([]string, error) {
-	tx, err := s.db.Begin()
-	if err != nil {
-		return nil, err
-	}
-	defer tx.Rollback()
-	reviews, err := reviewJobs(tx, false, true)
-	var due []string
-	for _, r := range reviews {
-		if r.Reserved == "" {
-			due = append(due, r.Job)
-		}
-	}
-	return due, err
 }
 
 // Judgment is something a role has to decide or know. To names that role and

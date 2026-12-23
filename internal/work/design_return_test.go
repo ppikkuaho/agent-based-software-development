@@ -21,20 +21,27 @@ func TestDesignReturnKeepsOriginalAuthority(t *testing.T) {
 	returned, err := s.ReviewPlanning(manager, cmp)
 	must(err)
 	link := work.DesignReturn{Review: d.Review, Output: original.Output, Decision: returned.Ref}
-	due := func(want ...work.DesignDue) {
+	// What Assign gives back shows in the designer's assignments, never as a
+	// first start of another designer.
+	owes := func(want ...string) {
 		t.Helper()
-		got, err := s.DesignsDue()
+		_, err := s.Assign()
 		must(err)
-		if !slices.Equal(got, want) {
-			t.Fatal("due", got, "want", want)
+		var got []string
+		owed, err := s.Owed()
+		must(err)
+		for _, o := range owed {
+			got = append(got, o.Decision)
+		}
+		if due := starting(t, s, work.Design); !slices.Equal(got, want) || len(due) != 0 {
+			t.Fatal("owed", got, "want", want, "due", due)
 		}
 	}
-	due(work.DesignDue{Decision: returned.Ref, Returned: true})
 	withdraw := cmp
 	withdraw.Previous, withdraw.Decision, withdraw.Reason = returned.Ref, "release", "original example covers this case"
 	released, err := s.ReviewPlanning(manager, withdraw)
 	must(err)
-	due()
+	owes()
 	if err = s.ReturnDesign(returned.Ref); !errors.Is(err, work.ErrStale) {
 		t.Fatal("gave back a withdrawn return", err)
 	}
@@ -46,9 +53,10 @@ func TestDesignReturnKeepsOriginalAuthority(t *testing.T) {
 	if err = s.ReturnDesign(returned.Ref); !errors.Is(err, work.ErrPaused) {
 		t.Fatal(err)
 	}
+	owes()
 	must(s.Pause(manager, false))
-	must(s.ReturnDesign(returned.Ref))
-	due()
+	owes(returned.Ref)
+	owes(returned.Ref)
 	if err = s.ReturnDesign(returned.Ref); !errors.Is(err, work.ErrStale) {
 		t.Fatal("gave the same return back twice", err)
 	}

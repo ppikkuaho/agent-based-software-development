@@ -210,8 +210,8 @@ func checkAssessment(t *testing.T, earlyReview bool) {
 	if ripe := judged(t, s, work.Assessable); len(ripe) != 1 || ripe[0].To != "coordinator" || ripe[0].Stage != ref.Stage || ripe[0].Design != ref.Revision || ripe[0].Version != "published-I" {
 		t.Fatal(ripe)
 	}
-	if due, err := s.ReviewsDue(); err != nil || len(due) != 0 {
-		t.Fatal("review before acceptance", due, err)
+	if due := starting(t, s, work.FunctionalQA, work.CodeReview); len(due) != 0 {
+		t.Fatal("review before acceptance", due)
 	}
 	if _, err = s.Assess(actor, assessment, covered); err == nil {
 		t.Fatal("missing publication")
@@ -230,8 +230,8 @@ func checkAssessment(t *testing.T, earlyReview bool) {
 	must(s.Pause(p.Manager, false))
 	receipt, err := s.Assess(actor, assessment, covered)
 	must(err)
-	if due, err := s.ReviewsDue(); err != nil || len(due) != 2 || len(judged(t, s, work.Assessable)) != 0 || len(judged(t, s, work.Accepted)) != 1 {
-		t.Fatal(due, err)
+	if due := starting(t, s, work.FunctionalQA, work.CodeReview); len(due) != 2 || len(judged(t, s, work.Assessable)) != 0 || len(judged(t, s, work.Accepted)) != 1 {
+		t.Fatal(due)
 	}
 	again, err := s.Assess(actor, assessment, covered)
 	must(err)

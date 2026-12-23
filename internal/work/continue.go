@@ -123,12 +123,6 @@ func (s *Store) Coordinator() (*project.Session, error) {
 	return &ref, err
 }
 
-// Started says that the job has a launch that was not taken back.
-func (s *Store) Started(job string) (started bool, err error) {
-	err = s.db.QueryRow(`SELECT EXISTS(SELECT 1 FROM initial_launches WHERE job=? AND not_started IS NULL)`, job).Scan(&started)
-	return started, err
-}
-
 func (s *Store) Paused() (paused bool, err error) {
 	err = s.db.QueryRow(`SELECT paused FROM project_control`).Scan(&paused)
 	return paused, err

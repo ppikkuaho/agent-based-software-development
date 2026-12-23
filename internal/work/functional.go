@@ -55,7 +55,7 @@ func (d FunctionalDesign) validate() error {
 func designer(q queryer, actor project.Session, review string) (DesignReceipt, error) {
 	var data sql.NullString
 	err := q.QueryRow(`SELECT s.finished FROM design_starts s JOIN initial_launches l ON l.job=?
- WHERE s.review=? AND l.home=? AND l.session=?`, DesignJob(review), review, actor.Home, actor.ID).Scan(&data)
+ WHERE s.review=? AND l.home=? AND l.session=?`, designJob(review), review, actor.Home, actor.ID).Scan(&data)
 	if errors.Is(err, sql.ErrNoRows) {
 		return DesignReceipt{}, ErrAuthority
 	}

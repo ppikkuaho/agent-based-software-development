@@ -104,7 +104,7 @@ type DesignStart struct {
 
 // A review is specific to one assignment and survives only an unchanged
 // basis. Use it to address the one process responsible for that release.
-func DesignJob(review string) string { return "design-" + review }
+func designJob(review string) string { return "design-" + review }
 
 // TakeDesign joins the active-designer charge and the launch reservation.
 // A superseding offer cannot silently retarget an active designer.
@@ -113,7 +113,7 @@ func (s *Store) TakeDesign(revision, id, review, evidence string) (DesignStart, 
 		return DesignStart{}, Reservation{}, err
 	}
 	var result DesignStart
-	reservation, err := s.reserveLaunch(DesignJob(review), evidence, func(tx *sql.Tx) error {
+	reservation, err := s.reserveLaunch(designJob(review), evidence, func(tx *sql.Tx) error {
 		e, err := entry(tx, s.project.Manager)
 		if err != nil {
 			return err

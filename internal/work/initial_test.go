@@ -98,7 +98,7 @@ func TestIndependentLaunches(t *testing.T) {
 		t.Fatal(v.Launches)
 	}
 	must(s.Pause(manager, false))
-	if jobs, err := s.EntryJobs(); err != nil || len(jobs) != 0 {
-		t.Fatal("both roles have started", jobs, err)
+	if due, err := s.FirstStarts(); err != nil || len(due) != 0 {
+		t.Fatal("both roles have started", due, err)
 	}
 }

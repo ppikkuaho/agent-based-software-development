@@ -119,22 +119,22 @@ func (s *Store) TakeFirstPlanning(request PlanningRequest, evidence string) (Res
 	})
 }
 
-// AssignPlanning gives the next released design to the planner, which keeps
-// its session. It has one design at a time.
+// AssignPlanning gives the next released design to the planner that is already
+// there and keeps its session. It has one design at a time.
 func (s *Store) AssignPlanning(request PlanningRequest) error {
 	_, start, err := s.preparePlanning(request)
 	if err != nil {
 		return err
 	}
 	return s.change(func(tx *sql.Tx) error {
-		var paused, busy bool
-		if err := tx.QueryRow(`SELECT paused,EXISTS(SELECT 1 FROM open_planning) FROM project_control`).Scan(&paused, &busy); err != nil {
+		var paused, free bool
+		if err := tx.QueryRow(`SELECT paused,EXISTS(SELECT 1 FROM initial_launches WHERE job=? AND not_started IS NULL) AND NOT EXISTS(SELECT 1 FROM open_planning) FROM project_control`, Planner).Scan(&paused, &free); err != nil {
 			return err
 		}
 		if paused {
 			return ErrPaused
 		}
-		if busy {
+		if !free {
 			return ErrReserved
 		}
 		// The new plan of a replaced design would be refused while a started
@@ -190,14 +190,9 @@ func (s *Store) assignPlanning(tx *sql.Tx, request PlanningRequest, start Design
 	return err
 }
 
-// PlanningDue lists the released designs the planner has not been given yet,
+// planningDue lists the released designs the planner has not been given yet,
 // oldest release first, once it owes nothing else.
-func (s *Store) PlanningDue() ([]PlanningRequest, error) {
-	tx, err := s.db.Begin()
-	if err != nil {
-		return nil, err
-	}
-	defer tx.Rollback()
+func planningDue(tx *sql.Tx) ([]PlanningRequest, error) {
 	return planningRequests(tx, `SELECT job,output,ref FROM planning_reviews r WHERE decision='release'
  AND NOT EXISTS(SELECT 1 FROM planning_reviews n WHERE n.output=r.output AND n.rowid>r.rowid)
  AND NOT EXISTS(SELECT 1 FROM planner_turns t WHERE t.release=r.ref) AND NOT EXISTS(SELECT 1 FROM open_planning) ORDER BY r.rowid`)

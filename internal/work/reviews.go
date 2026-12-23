@@ -177,22 +177,6 @@ func reviewJobs(tx *sql.Tx, haveReports, haveRequests bool) ([]ReviewStatus, err
 	return result, rows.Err()
 }
 
-// FindReview returns the review that a job stands for.
-func (s *Store) FindReview(job string) (ReviewJob, error) {
-	tx, err := s.db.Begin()
-	if err != nil {
-		return ReviewJob{}, err
-	}
-	defer tx.Rollback()
-	jobs, err := reviewJobs(tx, true, true)
-	for _, j := range jobs {
-		if j.Job == job {
-			return j.ReviewJob, nil
-		}
-	}
-	return ReviewJob{}, errors.Join(err, ErrStale)
-}
-
 // A request cannot imply acceptance or authorize a different version.
 func checkReviewJob(tx *sql.Tx, job ReviewJob) error {
 	if !slices.Contains(requiredReviews(), job.Kind) {
