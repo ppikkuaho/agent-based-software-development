@@ -34,6 +34,8 @@ type ProjectState struct {
 	Proposals          []ProposalPair      `json:",omitempty"`
 	Architecture       *ArchitectureView   `json:",omitempty"`
 	Entry              *Entry              `json:",omitempty"`
+	AssignmentChanges  []AssignmentChange  `json:",omitempty"`
+	AssignmentInForce  string              `json:",omitempty"`
 	Paused             bool
 	Slots              *int // how many implementers may work at once, null until it is set
 }
@@ -79,6 +81,13 @@ func Inspect(p project.Project) (Inventory, error) {
 		}
 	}
 	if inv.Entry != nil {
+		if tables["assignment_changes"] {
+			inv.AssignmentChanges, err = assignmentChanges(tx, 0)
+			if err != nil {
+				return inv, err
+			}
+		}
+		inv.AssignmentInForce = inv.Entry.inForce(inv.AssignmentChanges)
 		if tables["finding_decisions"] {
 			inv.FindingDecisions, err = findingDecisions(tx)
 			if err != nil {

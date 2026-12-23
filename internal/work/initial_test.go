@@ -39,7 +39,7 @@ func TestIndependentLaunches(t *testing.T) {
 	must(err)
 	stale := e
 	stale.AssignmentRevision = "other"
-	if _, err = s.ReserveInitial(stale, e.ArchitectureJob, home); !errors.Is(err, work.ErrAttempt) {
+	if _, err = s.ReserveInitial(stale, e.ArchitectureJob, home); !errors.Is(err, work.ErrStale) {
 		t.Fatal(err)
 	}
 	if _, err = s.ReserveInitial(e, "other", home); !errors.Is(err, work.ErrAttempt) {
