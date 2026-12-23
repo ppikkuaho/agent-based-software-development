@@ -11,7 +11,7 @@ import (
 	"gui2/internal/project"
 )
 
-type Role struct{ Model, Instruction string }
+type Role struct{ Model, Effort, Instruction string }
 
 // A manager's terminal belongs to a private tmux server, one per Freehand
 // home. A window only shows it, so closing the window leaves the manager
@@ -116,7 +116,7 @@ func start(p *project.Project, role Role, home, cwd, binary string) ([]string, e
 	for _, v := range env {
 		args = append(args, "-e", v)
 	}
-	args = append(args, "--", harness, "--model", role.Model)
+	args = append(args, "--", harness, "--model", role.Model, "--effort", role.Effort)
 	if p != nil {
 		args = append(args, "--resume", p.Manager.ID)
 	}
