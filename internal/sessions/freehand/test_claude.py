@@ -4,6 +4,7 @@ The stand-in follows recordings of the real program where there are any. These t
 that the program keeps its own is for a run of the real one to show."""
 from __future__ import annotations
 
+import contextlib
 import http.server
 import json
 import os
@@ -389,7 +390,7 @@ class ClaudeProgram(unittest.TestCase):
         for where in ("tool", "answer"):
             with self.subTest(where):
                 self.asked, agent, reached = [], self.agent(), threading.Event()
-                hang = lambda body: (reached.set(), time.sleep(3), say("late"))[-1]     # noqa: E731
+                hang = lambda body: (reached.set(), time.sleep(20), say("late"))[-1]    # noqa: E731
                 self.answers = [call("echo one"), call(f"touch {self.dir}/tool; sleep 60") if where == "tool" else hang]
                 victim = subprocess.Popen([sys.executable, "-c", script, str(agent.h)], stderr=subprocess.DEVNULL)
                 end = time.monotonic() + 60
@@ -400,7 +401,12 @@ class ClaudeProgram(unittest.TestCase):
                 victim.wait()
                 (self.dir / "tool").unlink(missing_ok=True)
                 subprocess.run(["/usr/bin/pkill", "-9", "-f", f"touch {self.dir}/tool"])
-                time.sleep(3.5 if where == "answer" else 0)
+                end = time.monotonic() + 10
+                with contextlib.suppress(ProcessLookupError, PermissionError):
+                    while time.monotonic() < end:       # an answer that nobody waits for ends too
+                        os.kill(self.runs()[-1]["pid"], 0)
+                        time.sleep(0.05)
+                self.assertLess(time.monotonic(), end)
                 self.answers = [say("done")]
                 again = self.restart(agent)
                 self.assertEqual(again.submit("resume", interactive=False)[1], "done")

@@ -12,11 +12,23 @@ The first part is what the program starts itself, by file name: the tool server 
 from __future__ import annotations
 
 import json
+import os
+import signal
 import sys
+import threading
+
+
+def watch(alive: str, program: int) -> None:
+    """End the program when Freehand is gone. Its late answer would cost allowance and get into the session that a
+    new Freehand goes on with."""
+    with open(alive, "rb") as f:
+        f.read()                                        # returns when Freehand no longer holds the other end
+    os.kill(program, signal.SIGKILL)
 
 
 def serve(plan: dict) -> None:
     """A minimal MCP server on standard input and output. It runs nothing, it only hands over a finished result."""
+    threading.Thread(target=watch, args=(plan["alive"], os.getppid()), daemon=True).start()
     for line in sys.stdin:
         request = json.loads(line)
         method, reply = request.get("method"), {}
@@ -55,11 +67,9 @@ if __name__ == "__main__":
 
 # ---- in Freehand ------------------------------------------------------------------------------------------------- #
 import contextlib  # noqa: E402
-import os  # noqa: E402
 import pwd  # noqa: E402
 import re  # noqa: E402
 import shlex  # noqa: E402
-import signal  # noqa: E402
 import subprocess  # noqa: E402
 import tempfile  # noqa: E402
 import uuid  # noqa: E402
@@ -118,7 +128,8 @@ class Claude(providers.Anthropic):
         if seen := agent.meta.get("claude_window"):
             agent.cfg["context_window"] = min(seen, agent.cfg.get("context_window") or seen)
 
-    def digest(self, resp: dict[str, Any], keep_reasoning: bool = True) -> tuple[list[dict[str, Any]], list[dict[str, Any]], str]:
+    def digest(self, resp: dict[str, Any], keep_reasoning: bool = True) -> tuple[
+            list[dict[str, Any]], list[dict[str, Any]], str]:
         """An answer can be several items here: a call that Claude Code refused stands with its refusal."""
         items = json.loads(json.dumps(resp["output"]))
         if not keep_reasoning:
@@ -130,7 +141,7 @@ class Claude(providers.Anthropic):
 
     # ---- what a run is given ------------------------------------------------------------------------------------- #
     def wire(self, agent: Any, start: int) -> list[dict[str, Any]]:
-        """The transcript from item *start* on, as content blocks of (role, block)."""
+        """The transcript from item *start* on, as content blocks that also carry the role."""
         items = self.sendable(imagefiles.outgoing(agent, self.name)[start:])
         items = self.materialize_images(items, agent.cfg.get("workdir") or "/")
         return [{"role": i["role"], **b} for i in items for b in (
@@ -151,10 +162,10 @@ class Claude(providers.Anthropic):
             return None
         if not held["call"]:
             return {"prompt": rest or [{"type": "text", "text": CONTINUE}]}
-        context = "\n\n".join(b.get("text", "") for b in rest)
-        if any(b["type"] != "text" for b in rest) or len(context) > CONTEXT_MAX or not isinstance(results[0]["content"], str):
+        result, context = results[0]["content"], "\n\n".join(b.get("text", "") for b in rest)
+        if any(b["type"] != "text" for b in rest) or len(context) > CONTEXT_MAX or not isinstance(result, str):
             return None
-        return {"call": held["call"], "result": results[0]["content"], "context": context}
+        return {"call": held["call"], "result": result, "context": context}
 
     def whole(self, agent: Any) -> list[dict[str, Any]]:
         """The prompt of a new session. Images stay images."""
@@ -167,7 +178,7 @@ class Claude(providers.Anthropic):
             if b["type"] == "tool_use":
                 text = f"[Assistant tool call]: {b['name']}({json.dumps(b['input'], ensure_ascii=False)})"
             elif b["type"] == "tool_result":
-                text = f"[Tool result]: {b['content'] if isinstance(b['content'], str) else compaction.text(b['content'])}"
+                text = f"[Tool result]: {compaction.text(b['content'])}"
             elif b["type"] == "text":
                 text = f"[{who}]: {b['text']}"
             elif b["type"] == "image":
@@ -240,7 +251,8 @@ class Claude(providers.Anthropic):
         if agent.tools:
             tools = [{"name": t["name"], "description": t["description"], "inputSchema": t["parameters"],
                       "_meta": {"anthropic/maxResultSizeChars": RESULT_MAX}} for t in agent.tools]
-            plan = put("plan.json", {"tools": tools, "call": None, **{k: v for k, v in new.items() if k != "prompt"}})
+            plan = put("plan.json", {"tools": tools, "alive": str(folder / "alive"), "call": new.get("call"),
+                                     "result": new.get("result"), "context": new.get("context")})
             child = [sys.executable, "-I", "-S", os.path.abspath(__file__)]
             hooks = [{"matcher": "", "hooks": [{"type": "command", "command": shlex.join([*child, "hook", plan])}]}]
             settings["hooks"] = {"PreToolUse": hooks, "PostToolUse": hooks}
@@ -256,8 +268,9 @@ class Claude(providers.Anthropic):
             argv += ["--session-id", session]
         blocks = [{k: v for k, v in b.items() if k != "role"} for b in new.get("prompt", [])]
         # client_composed: an application wrote this, so no /command is run and no @file read
-        put("prompt.jsonl", json.dumps({"type": "user", "message": {"role": "user", "content": blocks}, "session_id": session,
-                                        "parent_tool_use_id": None, "client_composed": True}) + "\n" if blocks else "")
+        prompt = {"type": "user", "message": {"role": "user", "content": blocks}, "session_id": session,
+                  "parent_tool_use_id": None, "client_composed": True}
+        put("prompt.jsonl", json.dumps(prompt) + "\n" if blocks else "")
         return argv
 
 
@@ -277,11 +290,14 @@ class Run:
     def read(self, argv: list[str], folder: Path) -> dict[str, Any]:
         agent = self.agent
         errors, kinds = folder / "errors.txt", {}
+        os.mkfifo(folder / "alive", 0o600)
+        alive = os.open(folder / "alive", os.O_RDWR)    # see watch()
         with (folder / "prompt.jsonl").open("rb") as given, errors.open("wb") as err:
             try:
                 proc = subprocess.Popen(argv, cwd=agent.cfg.get("workdir"), env=environment(agent.cfg), stdin=given,
                                         stdout=subprocess.PIPE, stderr=err, start_new_session=True)
             except OSError as exc:
+                os.close(alive)
                 raise Unknown(f"it did not start ({exc})") from None
 
         assert proc.stdout
@@ -305,6 +321,7 @@ class Run:
             kill()
             proc.wait()
             proc.stdout.close()
+            os.close(alive)
             agent._set_abort(None)
         agent._check_cancel()
         return self.outcome(code, errors.read_text(encoding="utf-8", errors="replace")[-600:].strip())
@@ -333,7 +350,8 @@ class Run:
                 self.usage.update({k: v for k, v in (part.get("usage") or {}).items() if v is not None})
             elif part["type"] == "message_stop":
                 self.open = False
-            self.provider.relay(self.agent, json.loads(json.dumps(part), object_hook=lambda d: SimpleNamespace(**d)), kinds)
+            part = json.loads(json.dumps(part), object_hook=lambda d: SimpleNamespace(**d))
+            self.provider.relay(self.agent, part, kinds)
         elif kind == "assistant":
             self.assistant(e)
         elif kind in ("user", "attachment") and not self.ready:
@@ -403,7 +421,8 @@ class Run:
         """Every call in the answer so far was refused, except the one that waits. Claude Code may ask Claude again in
         the same run only after rejecting a call as malformed, before any hook saw it."""
         refused = {b["tool_use_id"]: b["content"] for i in self.items if i["role"] == "user" for b in i["content"]}
-        calls = [b["id"] for i in self.items if i["role"] == "assistant" for b in i["content"] if b["type"] == "tool_use"]
+        said = [b for i in self.items if i["role"] == "assistant" for b in i["content"]]
+        calls = [b["id"] for b in said if b["type"] == "tool_use"]
         if {c for c in calls if c != waiting} != set(refused) or waiting and waiting not in calls:
             raise Unknown("a tool call was neither refused nor left to Freehand")
         if not final and self.items and not (calls and all("tool_use_error" in t for t in refused.values())):
@@ -459,7 +478,8 @@ class Run:
 # The words are the documented ones; the program gives these failures no field of their own.
 LIMIT = r"hit your .*limit|[Ss]pend limit|[Uu]sage credits|[Cc]redit balance"
 CONNECTION = (r"Unable to connect to API|Connection (refused|dropped|lost)|Can't reach the API|No internet route|"
-              r"Couldn't connect through your proxy|Request timed out|No response from API|computer (went to sleep|was asleep)")
+              r"Couldn't connect through your proxy|Request timed out|No response from API|"
+              r"computer (went to sleep|was asleep)")
 
 
 def error(status: int, kind: str, text: str) -> providers.HTTPStatusError:
