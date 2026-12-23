@@ -170,9 +170,19 @@ func (s *Store) HandedIn() ([]HandedIn, error) {
 // ReviewsDue lists the independent reviews that an acceptance or the manager
 // asked for and nobody has started.
 func (s *Store) ReviewsDue() ([]string, error) {
-	return strs(s.db, `SELECT job FROM (SELECT k.kind||':'||a.stage AS job FROM acceptances a, (SELECT '`+FunctionalQA+`' AS kind UNION ALL SELECT '`+CodeReview+`') k
-  WHERE a.stage IN (SELECT release_key FROM normal_coverage) UNION ALL SELECT job FROM code_requests)
- WHERE job NOT IN (SELECT job FROM initial_launches WHERE not_started IS NULL)`)
+	tx, err := s.db.Begin()
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback()
+	reviews, err := reviewJobs(tx, false, true)
+	var due []string
+	for _, r := range reviews {
+		if r.Reserved == "" {
+			due = append(due, r.Job)
+		}
+	}
+	return due, err
 }
 
 // Judgment is something a role has to decide or know about a stage. To names
