@@ -1,12 +1,12 @@
 # Factory production
 
-The factory turns agreed work into working software. Project intake precedes the recurring production process (D17, D18).
+The factory turns agreed work into working software. Project intake precedes the recurring production process (D17, D18). The north star applies to every handoff: agents direct the system (D198).
 
 ## Initial build
 
 For the first working milestone, the user asks Claude Code to start GUI 2. Freehand opens in a terminal window. The user can establish a project through conversation, use the shared steering documents and resume the project later. This milestone does not require an autonomous factory. Keep the core usable by a future graphical interface. Defer interaction design, including the graphical steering panel, until the core works and the user can produce work efficiently through it (D3, D159, D160).
 
-Design the architecture of the entire project in one initial job. Build session execution and persistence, shared steering, project management and basic job execution with the existing development environment. Once the minimal factory works, use it to continue building GUI 2 and improve it based on production experience (D41, D42, D55, D158).
+Design the architecture of the entire project in one initial job. Build session execution and persistence, shared steering, project management and basic job execution with the existing development environment. Test the factory on GUI 2’s own code. Keep testing separate from routine adoption until the whole process is in place (D41, D42, D55, D158, D192).
 
 ## Shared steering
 
@@ -56,6 +56,8 @@ The architect needs enough information to design the structure of the whole proj
 
 Start with one interactive project manager per project. The manager works with the user on design, answers questions, checks decisions with the user and makes sure the project delivers the intended outcome. The manager can consult any project agent directly. Reconsider sharing the manager across projects based on experience (D140, D142–D144).
 
+Closing the terminal disconnects the user, not the manager (D209). The same manager continues in the background, receives messages and acts within its delegated authority. Reconnecting shows the same conversation, including activity while the user was away. Only an explicit owner kill stops the manager by intent. Pausing production is a separate operation and still suspends autonomous activity.
+
 The production coordinator runs daily factory operations and resolves routine problems independently within its authority. It has no direct contact with the user. Its persistent session and context are separate from the project manager’s so production can continue during design discussions (D74, D139, D142, D143).
 
 Both agents consult the same project records and operational information. The project manager answers directly when these sources suffice, asks for clarification as needed and communicates user decisions for action. The coordinator can consult the agreed requirements, design, decision rationale, original discussion or project manager. Avoid routinely forwarding whole conversations, which can include ideas the user has not approved (D141–D143).
@@ -78,6 +80,24 @@ Configure cache refreshes separately for each role and independently of reviews.
 
 The coordinator judges whether to investigate a production stall or suspend routine reviews during inactivity. The manager assesses project-level inactivity. Keep the sessions when the caches expire (D130, D134, D147).
 
+## Software and agent responsibilities
+
+Apply the north star to each operation. The owner accepted this division on December 22 (D197–D198). The software preserves the work and enforces the constraints necessary to carry it out. Agents decide how to use those capabilities.
+
+| Software responsibility | Agent responsibility |
+|---|---|
+| Store a ticket | Decide what the ticket should contain |
+| Expose dependencies | Decide which dependencies are necessary |
+| Detect circular dependencies | Decide how to resolve them |
+| Provide a verification command | Decide what needs verification |
+| Record a failed check | Investigate why it failed |
+| Preserve an assignment | Decide how to proceed when blocked |
+| Provide communication tools | Decide whom to consult |
+| Record a review finding | Decide whether something is a defect |
+| Record a correction and its evidence | Decide whether the result meets the agreed standard |
+| Provide operational information | Decide whether to intervene |
+| Enforce delegated authority | Exercise judgment within that authority |
+
 ## What each role delivers
 
 A **stage** delivers a capability with acceptance criteria. A **ticket** gives an implementer a checkable part of that work. A stage can span several modules. Each role makes decisions within the agreed scope and design. Its method is guidance. Its responsibilities and handoffs are agreed (D21, D22).
@@ -91,7 +111,11 @@ A **stage** delivers a capability with acceptance criteria. A **ticket** gives a
 
 ## How jobs start
 
-The architect writes functional design assignments as jobs (D19, D22). Favor a shared runner. Check eligibility when relevant state changes, a worker exits or the factory starts or restarts. Keep runners independently changeable. Later routing could use eligibility rules (D33, D36, D58, D62, D67).
+Think of handing work to a capable colleague. **The assignment itself is the prompt** (D199). Supply the relevant context and tools with it. Do not require a separate role prompt that repeats the work (D195, D197–D198).
+
+For example, the system launches the architect with the authorized assignment. The architect does the design work, compares the two interface proposals and ends the turn by handing the architecture and functional design assignments back to the system. The system records the handoff for manager review. When the manager releases an assignment, the runner can start the designer. It does not choose the better interface or direct the architect’s reasoning (D19, D22, D61, D75).
+
+Favor a shared runner. Check eligibility when relevant state changes, a worker exits or the factory starts or restarts. Keep runners independently changeable (D33, D36, D58, D62, D67).
 
 The runner looks for pending jobs. Check that any dependencies are complete and that the role has capacity if a limit applies. For many jobs, pending status alone may suffice. The runner claims the job so another runner cannot start it, loads the predefined role and instructions, starts the agent with its inputs and records the outcome (D36, D59).
 
@@ -105,9 +129,11 @@ Keep each role’s behavior separate from dispatch. A change to the planner’s 
 
 ## Delegated sessions
 
-Use a small delegation command to start sessions and collect results or failures. Use Freehand and extend it where necessary (D162). The initial checks demonstrated separate headless sessions with scripted replies. Full delegation and sign-out still need verification. Give each session a narrow assignment and instructions for starting, working and signing out before it ends. Use a simple check for missing or incomplete sign-out. The user suggested a reminder if the agent tries to finish early (D69, D70).
+Use a small delegation command to start Freehand sessions and collect results or failures (D69, D162). The initial headless checks used scripted replies, not the full delegation process. Give each session a narrow assignment and instructions for starting, working and signing out. Keep the sign-out check simple. For an implementer, compare the receipt with the recorded submission, not Markdown formatting. A missing sign-out does not erase a submission. Investigate before retrying; do not add a separate reminder mechanism (D70, D178, D197).
 
-Give messaging only to agents that need it. An agent message wakes the recipient like a user message and clearly identifies its agent origin. For example, a delegate can consult the architect or manager about an unexpected problem. The manager can ask the original architect about design decisions. Retain all sessions so authorized agents, including the architect and manager, can follow up. The user mentioned 12 to 24 hours. The exact period needs confirmation (D71, D72).
+Use one message link from any session to any other session (D206). The sender addresses a session and supplies a message. The recipient gets it as if the user opened that same session and typed it. An idle session wakes; a busy one receives the message at the same safe input boundary as typed text. The system’s template identifies the message as coming from an agent, not the user. Delivery does not depend on the recipient’s role, the subject or the existence of another job. The existing session identity, pause and delivery rules still apply.
+
+Any agent on a project can message any other. The software does not restrict it; guidance says how to use messages, whom to contact usually (D165) and to use them only when necessary (D213, D214). A worker asking the original planner a question and a manager consulting the original architect use the same mechanism. Neither message creates a job or grants user authority. Retain sessions for follow-up; the user mentioned 12 to 24 hours but the exact period remains open (D72).
 
 ## Architecture handoff
 
@@ -248,7 +274,7 @@ A correction can start even when all ordinary implementation slots are occupied.
 | Incomplete functional design or a proposed change to an interface | The designer or architect supplies the relevant expertise. Refer significant departures to the project manager. |
 | Change to agreed architecture or user requirements | User approval required |
 
-Notify the recipient when a referral arrives. Sending a message alone does not start a job or change ticket state. If the agent needs the answer to continue, it retains the assignment and resumes when the answer arrives (D50, D53, D67, D165).
+Notify the recipient on referral. A message alone neither starts a job nor changes ticket state (D50, D53). If an answer is needed to continue, the implementer asks and registers a wait, retaining the assignment until the reply resumes it (D67, D165). Put this in the instruction, not extra guards (D194). D193 limits manager follow-up after an unregistered stop.
 
 Suggested message: source ticket, subject, problem or question, relevant context and effect on current work.
 
@@ -314,7 +340,7 @@ A corrective finding identifies the unmet condition, evidence and practical cons
 
 After integration, link a new corrective ticket to the original ticket or stage. The coordinator can assign a straightforward fix directly to an implementer. Prefer the original implementer when its retained context helps. Route larger changes through the planner or the appropriate design role. The implementer verifies the correction and submits it through normal integration (D125, D145).
 
-Set the condition for closing a finding when accepting it. After the fix lands, the original reviewer checks the finding and directly affected behavior. Close it once that condition holds. Assess new observations separately. If the problem persists, return the updated evidence to the coordinator for routine matters or the manager for escalated ones. Where closure requires judgment, decide against the agreed standard (D126, D127, D145).
+Set the condition for closing a finding when accepting it. After the fix lands, the original reviewer checks the finding and directly affected behavior. Close it once that condition holds. Assess new observations separately. If the problem persists, return the updated evidence to the coordinator for routine matters or the manager for escalated ones. Where closure requires judgment, the manager decides against the agreed standard. The reviewer’s evidence informs that decision (D126, D127, D145, D197).
 
 ## First stage: setup and resume
 
@@ -333,3 +359,21 @@ The user closes a session, edits the checklist and resumes the project. The firs
 Start collecting detailed operational data early, assuming low cost. Reconsider difficult or costly collection. The user suggested iCloud if local storage becomes significant. Track key performance indicators and retain enough detail to investigate changes beyond the initial metrics. The simulation can follow later to vary parameters, compare throughput and test hypotheses (D93, D94).
 
 Measure what each check finds, including checks before implementation. Drop checks that do not find significant issues (D96).
+
+## Handoff review
+
+This trace summarizes the preceding rules. Questions in the last column are unresolved. The review does not select a technical mechanism.
+
+| Handoff | What starts the work and who acts | Success, failure or remaining question |
+|---|---|---|
+| Discussion to production | The manager checks the design, reviews independent evidence and prepares the assignment. The user authorizes production in conversation (D150–D158, D164). | The manager submits the first assignment. The system starts the coordinator and architect. Without authorization, the assignment stays unsubmitted. |
+| Pending job to worker | The runner checks eligibility on state changes, worker exit and startup. It claims the job, starts or resumes the appropriate session and records the outcome (D36, D59, D63, D67–D72). | Investigate apparent inactivity and uncertain submission before retry. What is the delegated sign-out protocol and how long can a worker be recalled? |
+| Architecture to functional design | One architect compares the delegated proposals, checks coverage and issues assignments. The manager checks alignment before affected work proceeds (D33, D61, D73–D75). | Return drift to the architect. Refer justified departures to the user. Release unaffected work where independent. |
+| Functional design to planning | The designer checks the design and submits the planning job. The manager reviews the design before dependent planning starts (D78, D80). | A submitted job may still be waiting for release. Apply the same alignment and correction rules. |
+| Plan to executable work | The persistent planner checks coverage. The manager reviews the first plan and material revisions. The system requests preparation; the planner elaborates existing tickets (D46, D79, D82, D92, D95). | No routine ticket approval. What happens when no more independent work is available? Does overall plan review hold any starts? |
+| Ticket to submission | The runner starts a fresh implementer when dependencies and capacity permit. The implementer verifies the change and submits it once (D97–D110). | Route assignment questions to the planner, routine issues to the coordinator and questions about user intent to the manager. A waiting agent retains the assignment and resumes on reply (D165). |
+| Submission to landing | Release the slot. The queue checks the integrated version and reports observed failures. An agent investigates cause (D110–D117). | A pre-merge correction keeps the ticket. Resume promptly and count active corrections when admitting new tickets. The coordinator arranges investigation if the failing ticket is unclear (D145). |
+| Landing to capability | Record landing and release eligible work. The coordinator compares implementation and integration results with the stage’s functional acceptance criteria (D112, D166). | Request any missing evidence. Confirm stage completion when the integrated capability meets the criteria. Independent QA and code review follow. |
+| Stage to feedback | Stage completion starts QA and code review in parallel. The coordinator handles routine issues, the manager significant departures (D122–D128, D145). | Continue dependent work unless the manager pauses it. A post-merge fix gets a linked ticket. The original reviewer rechecks the agreed condition. |
+
+Operational settings such as ticket sampling, review intervals and batch size are separate from these handoffs. See current work for deferred choices.

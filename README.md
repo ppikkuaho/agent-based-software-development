@@ -30,6 +30,7 @@ Imports go one way: work → project; sessions → project; development → proj
 
 ## Documents
 
+- `docs/requirements.md` begins with the north star behind that question. Read it before you design anything.
 - `docs/requirements.md`, `docs/functional-design.md`, `docs/factory-design.md`, `docs/architecture.md`: what GUI 2 is for and how it is meant to work.
 - `docs/decisions.md`: the owner's decisions in their own words. `D` plus a number refers to them. Later ones change earlier ones.
 - `docs/planned-work.md`: what is planned and not built, what was dropped on purpose, and what is the owner's to decide.

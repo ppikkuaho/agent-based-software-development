@@ -1,3 +1,23 @@
+## North star
+
+**Simple machinery for sophisticated agents and sound software architecture are equally important** (D185, D198, D202).
+
+**How little software do intelligent, capable agents need to operate this factory effectively?**
+
+> We control the system through agents. We don’t control the agents through the system.
+
+Build a simple system operated by sophisticated agents. Assume they are already highly capable and reliable. Give them the context, tools and delegated authority to do their work. They decide how to do it and tell the system what to pick up next. The owner designs the agents. Keep interventions minimal: the more capable the agents, the less the software should prescribe (D195, D197–D198).
+
+**Give agents simple primitives they can combine for purposes we did not anticipate** (D206–D207). A primitive is one useful action with a clear result. The agent supplies what it wants done, not the steps the software must take. The agent decides why, when and how to combine actions. The software does the operation reliably and hides the mechanics.
+
+For example, send a message to a session. Supply the recipient and text. The system delivers it like typed input and marks it as coming from an agent, not the user. A new reason for contacting that session should need no new command, wake path or role-specific code. Asking a question and reporting a decision use the same link. A message is not itself an authorization.
+
+**If the agents were considerably more intelligent tomorrow, how much of the software I'm building today would become unnecessary?**
+
+Use this question to challenge complexity today. The assignment serving as the prompt is one handoff detail, not the guiding principle (D199, D202).
+
+**Deep modules, simple interfaces.** Give each changing rule one owner. A module should do substantial work while asking the caller to understand very little. Keep related decisions together and hide them so other parts can change independently and in parallel. Trace a change across the component boundaries: changing how a check runs should not require editing the planner. Under time pressure, reduce scope rather than compromise the architecture (D32, D57, D86–D87, D185, D202).
+
 ## Vision
 
 The user wants to direct several software projects through conversation, see what is happening and change direction while work continues. The factory should deliver the agreed software with little routine intervention, use limited compute efficiently and remain easy to change. Judge progress by working capabilities, the effort to change them and the rework they require. A large number of finished tickets by itself does not establish progress (GUI 1 D640–D641, D650–D658; GUI 2 D55, D85–D94, D129, D158–D160).
