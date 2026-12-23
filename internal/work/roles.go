@@ -238,6 +238,7 @@ type Judgment struct {
 const (
 	Assessable = "assessable" // every planned ticket of a stage is complete
 	Accepted   = "accepted"
+	Unstaffed  = "slots" // orders are ready and no implementer may start
 	Findings   = "findings"
 	Referred   = "referred"
 	ToCorrect  = "correct"    // the manager's decision, which the coordinator orders
@@ -261,6 +262,8 @@ func (s *Store) Judgments() ([]Judgment, error) {
 	const referred = `EXISTS(SELECT 1 FROM finding_decisions o WHERE o.report=d.report AND o.number=d.number AND o.disposition='refer')`
 	result, err := judgments(tx, `SELECT 'accepted','manager',a.stage,c.stage,a.revision,a.integrated,'',0 FROM acceptances a
   JOIN (SELECT DISTINCT release_key,stage FROM normal_coverage) c ON c.release_key=a.stage
+ UNION ALL SELECT 'slots','manager',coalesce(a.decision,''),coalesce(a.slots,'not set'),'','','',0 FROM production_entry LEFT JOIN production_allowance a USING(singleton)
+  WHERE coalesce(a.slots,0)=0 AND EXISTS(SELECT 1 FROM ticket_details WHERE ticket NOT IN (SELECT ticket FROM tickets))
  UNION ALL SELECT 'findings','coordinator',job,job,'','',revision,findings FROM review_reports WHERE findings>0
  UNION ALL SELECT 'referred','manager',d.revision,r.job,'','',d.report,d.number FROM finding_decisions d JOIN review_reports r ON r.revision=d.report
   WHERE d.disposition='refer' AND NOT EXISTS(SELECT 1 FROM finding_decisions n WHERE n.previous=d.revision)

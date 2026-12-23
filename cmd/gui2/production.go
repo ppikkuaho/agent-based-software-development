@@ -9,7 +9,6 @@ import (
 
 	"gui2/internal/execution"
 	"gui2/internal/project"
-	"gui2/internal/sessions"
 	"gui2/internal/work"
 )
 
@@ -19,7 +18,8 @@ const productionUsage = `gui2 production ACTION WORKSPACE (bound manager only)
                VerificationRef, AuthorizationRef
                Records the entry and the private delivery paths. The architect and the
                coordinator then start by themselves, and what follows is told to whoever decides.
-  allowance    how many implementers may work at once, also to change it later: AuthorizationRef, Decision and Slots (JSON)
+  allowance    how many implementers may work at once, now or changed later, JSON: Slots, and
+               Decision (what the number rests on). Until it is set, no ticket starts.
 Use gui2 prepared inspect for the entry, actual launches and outstanding work.`
 
 func production(args []string) error {
@@ -30,16 +30,13 @@ func production(args []string) error {
 	if len(args) != 2 {
 		return errors.New(productionUsage)
 	}
-	actor, err := sessions.Current()
-	if err != nil {
-		return err
-	}
 	p, err := project.Open(args[1])
 	if err != nil {
 		return err
 	}
-	if p.Manager != actor {
-		return work.ErrAuthority
+	actor, err := managing(p)
+	if err != nil {
+		return err
 	}
 	out := json.NewEncoder(os.Stdout)
 	switch args[0] {
@@ -55,25 +52,22 @@ func production(args []string) error {
 		return out.Encode(struct{ AssignmentRevision string }{ref})
 	case "allowance":
 		var req struct {
-			AuthorizationRef, Decision string
-			Slots                      *int
+			Decision         string
+			Slots            *int
+			AuthorizationRef string // begin has it. Repeating it here says nothing more.
 		}
 		if err = input(&req); err != nil {
 			return err
 		}
-		inv, err := work.Inspect(p)
-		if err != nil {
-			return err
-		}
-		if inv.Entry == nil || req.AuthorizationRef != inv.Entry.AuthorizationRef || req.Slots == nil {
-			return work.ErrAuthority
+		if req.Slots == nil {
+			return errors.New("Slots required: how many implementers may work at once")
 		}
 		s, err := work.Open(p)
 		if err != nil {
 			return err
 		}
 		defer s.Close()
-		err = s.SetAllowance(actor, *inv.Entry, req.Decision, *req.Slots)
+		err = s.SetAllowance(actor, req.Decision, *req.Slots)
 		if err == nil {
 			execution.Continue(p)
 		}

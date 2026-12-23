@@ -25,7 +25,7 @@ func TestAcceptedPrerequisiteAfterRecheck(t *testing.T) {
 	c, err := s.ReserveInitial(*inv.Entry, inv.Entry.CoordinatorJob, t.TempDir())
 	must(err)
 	must(s.AttachInitial(c, coord))
-	must(s.SetAllowance(p.Manager, *inv.Entry, "fixture", 1))
+	must(s.SetAllowance(p.Manager, "fixture", 1))
 	review := func(previous, decision string) string {
 		r, err := s.ReviewPlanning(p.Manager, work.Comparison{Revision: output.Output, Assignment: output.PlanningJob, Previous: previous, Decision: decision, Reason: "check edit", Evidence: "same reader"})
 		must(err)

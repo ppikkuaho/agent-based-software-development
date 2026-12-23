@@ -17,26 +17,19 @@ import (
 )
 
 const preparedUsage = `gui2 prepared ACTION WORKSPACE (one JSON object on stdin when indicated)
-From the bound manager during a locked turn:
-  authorize  Decision, Slots (explicit separate prepared-delivery authority)
-  release    Stage, Revision, Review, Previous (retained design and review references)
-  prepare    Ticket, Stage, Revision, Title, Goal, Size, Boundaries, Sources, Acceptance, Verification, Requires, RequiresStages (Stage and Revision pairs)
-             For a new fix on an accepted stage: PostAcceptance (Finding, Reviewer, ClosingCondition)
+From the manager:
   pause      nothing new starts, lands or is told; running agents finish their turn
   resume     continue production, after a pause or when everything has stopped
-  correct    Ticket, Number, Cause (returns the failure to its original implementer)
-  accept     Stage, Revision, IntegratedVersion, Criteria, Evidence, Assessor (assisted judgment)
-  complete   Ticket, Number, Evidence (verification of the landed ticket, not stage acceptance)
-For private local operation:
-  stage      Stage, Revision (show reviewed ticket criteria and attempts and any recorded acceptance)
+From anyone:
   inspect    show outstanding attempts and recovery evidence; do not start or repair work
+  stage      Stage, Revision (show ticket criteria and attempts and any recorded acceptance)
   policy     print the required landing.toml; do not install or activate anything
-  deliver    Ticket, Revision (one prepared order, from its start to its checked landing)
-  reconcile  Ticket, Number (land a prepared submission without starting another worker)
-Ordinary production starts and lands tickets by itself. The coordinator returns what was not merged.
-Delivery uses the private gui2-freehand, dev and gui2-gate beside this executable.
-Set FREEHAND_HOME, GUI2_GO_SDK, GUI2_GO_MODULES, GUI2_AUTHORITY and GUI2_QUEUE_STATE to absolute paths.
-production begin records them once in settings.json, beside the project's operations.`
+  reconcile  Ticket, Number (land a submission again whose landing could not be started or confirmed)
+Production starts and lands tickets by itself. The coordinator returns what was not merged.
+gui2 production --help begins it and sets how many implementers may work.
+It uses gui2-freehand, dev and gui2-gate beside this executable. Before production begins, set FREEHAND_HOME,
+GUI2_GO_SDK, GUI2_GO_MODULES, GUI2_AUTHORITY and GUI2_QUEUE_STATE to absolute paths. They are recorded once in
+settings.json, beside the project's operations.`
 
 func input(v any) error {
 	d := json.NewDecoder(os.Stdin)
@@ -64,175 +57,111 @@ func delivery(scope string, args []string) error {
 		fmt.Println(usage)
 		return nil
 	}
-	action := args[0]
-	if len(args) != 2 || (scope == "coordinate" && action != "correct") {
+	if len(args) != 2 || (scope == "coordinate" && args[0] != "correct") {
 		return errors.New(usage)
 	}
 	p, err := project.Open(args[1])
 	if err != nil {
 		return err
 	}
-	var actor project.Session
-	switch action {
-	case "authorize", "release", "prepare", "pause", "resume", "complete", "correct", "accept":
-		if scope == "coordinate" {
-			actor, err = sessions.Worker()
-		} else {
-			actor, err = sessions.Current()
-			if err == nil && actor != p.Manager {
-				return work.ErrAuthority
-			}
-		}
-		if err != nil {
-			return err
-		}
+	if scope == "coordinate" {
+		return correct(p)
+	}
+	out := json.NewEncoder(os.Stdout)
+	switch args[0] {
 	case "stage":
 		var req struct{ Stage, Revision string }
 		if err = input(&req); err != nil {
 			return err
 		}
-		view, e := work.Stage(p, req.Stage, req.Revision)
-		if e != nil {
-			return e
+		view, err := work.Stage(p, req.Stage, req.Revision)
+		if err != nil {
+			return err
 		}
-		return json.NewEncoder(os.Stdout).Encode(view)
+		return out.Encode(view)
 	case "inspect":
-		state, e := execution.Inspect(p)
-		if e != nil {
-			return e
+		state, err := execution.Inspect(p)
+		if err != nil {
+			return err
 		}
-		return json.NewEncoder(os.Stdout).Encode(state)
-	case "policy", "deliver", "reconcile":
-	default:
-		return errors.New(preparedUsage)
-	}
-	if action == "policy" {
-		_, q, e := clients(p)
-		if e != nil {
-			return e
+		return out.Encode(state)
+	case "policy":
+		_, q, err := clients(p)
+		if err != nil {
+			return err
 		}
 		fmt.Print(q.Policy())
 		return nil
+	case "pause", "resume", "reconcile":
+	default:
+		return errors.New(usage)
 	}
 	s, err := work.Open(p)
 	if err != nil {
 		return err
 	}
 	defer s.Close()
-	if scope == "coordinate" {
-		if err = s.CheckCoordinator(actor); err != nil {
-			return err
-		}
-	}
-	switch action {
-	case "authorize":
-		var req struct {
-			Decision string
-			Slots    *int
-		}
-		if err = input(&req); err != nil {
-			return err
-		}
-		if req.Slots == nil {
-			return errors.New("explicit ordinary capacity required")
-		}
-		return s.AuthorizePrepared(actor, req.Decision, *req.Slots)
-	case "release":
-		var r work.Release
-		if err = input(&r); err != nil {
-			return err
-		}
-		return s.Release(actor, r)
-	case "prepare":
-		var o work.Order
-		if err = input(&o); err != nil {
-			return err
-		}
-		return s.Prepare(actor, o)
-	case "pause":
-		return s.Pause(actor, true)
-	case "resume":
-		return execution.Resume(p, s, actor)
-	case "complete":
-		var req struct {
-			work.Attempt
-			Evidence string
-		}
-		if err = input(&req); err != nil {
-			return err
-		}
-		return s.Complete(actor, req.Attempt, req.Evidence)
-	case "correct":
-		var req struct {
-			work.Attempt
-			Cause string
-		}
-		if err = input(&req); err != nil {
-			return err
-		}
-		next, err := s.Correct(actor, req.Attempt, req.Cause)
+	if args[0] == "reconcile" {
+		_, q, err := clients(p)
 		if err != nil {
 			return err
 		}
-		_, err = execution.Return(p, s, next.Attempt, next.Session)
-		execution.Continue(p)
-		return errors.Join(err, json.NewEncoder(os.Stdout).Encode(next.Attempt))
-	}
-	runner, q, err := clients(p)
-	if err != nil {
-		return err
-	}
-	out := json.NewEncoder(os.Stdout)
-	switch action {
-	case "accept":
-		var a work.Assessment
-		if err = input(&a); err != nil {
-			return err
-		}
-		view, e := work.Stage(p, a.Stage, a.Revision)
-		if e != nil {
-			return e
-		}
-		covered, e := q.Coverage(view, a.IntegratedVersion)
-		if e != nil {
-			return e
-		}
-		return s.AcceptPrepared(actor, a, covered)
-	case "deliver":
-		var req struct{ Ticket, Revision string }
-		if err = input(&req); err != nil {
-			return err
-		}
-		run, err := runner.Start(req.Ticket, req.Revision, q.Base)
-		return finishDelivery(q, s, run, err)
-	case "reconcile":
 		var a work.Attempt
 		if err = input(&a); err != nil {
 			return err
 		}
-		o, e := q.Deliver(s, a)
-		if e != nil {
-			return e
+		o, err := q.Deliver(s, a)
+		if err != nil {
+			return err
 		}
 		return out.Encode(o)
 	}
-	return errors.New(preparedUsage)
-}
-
-func finishDelivery(q integration.Queue, s *work.Store, run execution.Run, err error) error {
-	out := json.NewEncoder(os.Stdout)
-	if run.Receipt == nil {
-		if run.Assignment.Ticket != "" {
-			return errors.Join(err, out.Encode(run)) // Preserve the session and blocker for follow-up.
-		}
+	actor, err := managing(p)
+	if err != nil {
 		return err
 	}
-	// A missing sign-out is a separate follow-up, not a lost submission.
-	observed, landingErr := q.Deliver(s, run.Receipt.Attempt)
-	return errors.Join(err, landingErr, out.Encode(struct {
-		Run     execution.Run
-		Landing work.Observation
-	}{run, observed}))
+	if args[0] == "pause" {
+		return s.Pause(actor, true)
+	}
+	return execution.Resume(p, s, actor)
+}
+
+// managing is the calling conversation if it is the project's manager.
+func managing(p project.Project) (project.Session, error) {
+	actor, err := sessions.Current()
+	if err == nil && actor != p.Manager {
+		err = fmt.Errorf("%w: only the project's manager does this", work.ErrAuthority)
+	}
+	return actor, err
+}
+
+func correct(p project.Project) error {
+	actor, err := sessions.Worker()
+	if err != nil {
+		return err
+	}
+	s, err := work.Open(p)
+	if err != nil {
+		return err
+	}
+	defer s.Close()
+	if err = s.CheckCoordinator(actor); err != nil {
+		return err
+	}
+	var req struct {
+		work.Attempt
+		Cause string
+	}
+	if err = input(&req); err != nil {
+		return err
+	}
+	next, err := s.Correct(actor, req.Attempt, req.Cause)
+	if err != nil {
+		return err
+	}
+	_, err = execution.Return(p, s, next.Attempt, next.Session)
+	execution.Continue(p)
+	return errors.Join(err, json.NewEncoder(os.Stdout).Encode(next.Attempt))
 }
 
 func clients(p project.Project) (execution.Runner, integration.Queue, error) {

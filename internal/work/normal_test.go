@@ -2,6 +2,7 @@ package work_test
 
 import (
 	"errors"
+	"slices"
 	"testing"
 
 	"gui2/internal/project"
@@ -45,23 +46,32 @@ func TestPlannedOrderAdmission(t *testing.T) {
 	shared, err = s.RecordPlan(planner, editor)
 	must(err)
 	inspect := func() work.Inventory { v, err := work.Inspect(p); must(err); return v }
-	e := *inspect().Entry
 	must(s.AuthorizePrepared(p.Manager, "trial only", 1))
 	if _, err = s.Take("T", r.Revision); !errors.Is(err, work.ErrAuthority) {
 		t.Fatal("borrowed trial allowance", err)
 	}
-	if err = s.SetAllowance(p.Manager, e, "trial only", 1); !errors.Is(err, work.ErrAuthority) {
+	// Without a number of implementers nothing can start, and only the manager
+	// can set one. In a real run it believed that it had, and nobody was told.
+	unstaffed := func() bool {
+		all, err := s.Judgments()
+		must(err)
+		return slices.ContainsFunc(all, func(j work.Judgment) bool { return j.Kind == work.Unstaffed && j.To == "manager" })
+	}
+	if !unstaffed() {
+		t.Fatal("the manager is not told that nobody may start")
+	}
+	if err = s.SetAllowance(planner, "normal allowance", 1); !errors.Is(err, work.ErrAuthority) {
 		t.Fatal(err)
 	}
-	if err = s.SetAllowance(planner, e, "normal allowance", 1); !errors.Is(err, work.ErrAuthority) {
-		t.Fatal(err)
+	must(s.SetAllowance(p.Manager, "try two", 2)) // The later number counts.
+	must(s.SetAllowance(p.Manager, "normal allowance", 1))
+	if unstaffed() {
+		t.Fatal("told although one may start")
 	}
-	must(s.SetAllowance(p.Manager, e, "try two", 2)) // The later number counts.
-	must(s.SetAllowance(p.Manager, e, "normal allowance", 1))
 	if d, err := s.Demand(work.Supply{}, 4); err != nil || d != nil {
 		t.Fatal("asked for orders again after an edit of the prose", d, err)
 	}
-	if err = s.SetAllowance(p.Manager, e, "", 2); !errors.Is(err, work.ErrAuthority) {
+	if err = s.SetAllowance(p.Manager, "", 2); err == nil {
 		t.Fatal(err)
 	}
 	if _, err = s.Take("T", previous.Revision); !errors.Is(err, work.ErrStale) {

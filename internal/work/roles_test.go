@@ -116,7 +116,7 @@ func TestPlannerGetsOneDesignAtATime(t *testing.T) {
 
 	inv, err := work.Inspect(p)
 	must(err)
-	must(s.SetAllowance(p.Manager, *inv.Entry, "fixture allowance", 1))
+	must(s.SetAllowance(p.Manager, "fixture allowance", 1))
 	want := func(needed bool) string {
 		t.Helper()
 		d, err := s.Demand(work.Supply{}, 4)

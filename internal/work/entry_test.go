@@ -41,13 +41,6 @@ func TestProductionEntry(t *testing.T) {
 	brief, err := p.Retain("project assignment")
 	must(err)
 	req := work.Production{AssignmentRevision: brief, VerificationRef: "comparison", AuthorizationRef: "normal"}
-	for _, ref := range []string{"", "trial", " trial "} {
-		bad := req
-		bad.AuthorizationRef = ref
-		if _, err = s.Begin(manager, bad); !errors.Is(err, work.ErrAuthority) {
-			t.Fatal("invalid authority", err)
-		}
-	}
 	if _, err = s.Begin(project.Session{Home: home, ID: "other"}, req); !errors.Is(err, work.ErrAuthority) {
 		t.Fatal("wrong manager", err)
 	}
@@ -55,6 +48,11 @@ func TestProductionEntry(t *testing.T) {
 	bad.VerificationRef = ""
 	if _, err = s.Begin(manager, bad); err == nil {
 		t.Fatal("missing verification")
+	}
+	bad = req
+	bad.AuthorizationRef = " "
+	if _, err = s.Begin(manager, bad); err == nil {
+		t.Fatal("began without a go-ahead")
 	}
 	must(s.Pause(manager, true))
 	if _, err = s.Begin(manager, req); !errors.Is(err, work.ErrPaused) {

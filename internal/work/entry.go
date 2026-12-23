@@ -55,11 +55,11 @@ func entry(q queryer, manager project.Session) (*Entry, error) {
 // identities, even after a pause. A changed assignment needs review, not a
 // second production start. No agent or external operation runs in this tx.
 func (s *Store) Begin(manager project.Session, p Production) (Entry, error) {
-	if manager != s.project.Manager || strings.TrimSpace(p.AuthorizationRef) == "" {
+	if manager != s.project.Manager {
 		return Entry{}, ErrAuthority
 	}
-	if strings.TrimSpace(p.AssignmentRevision) == "" || strings.TrimSpace(p.VerificationRef) == "" {
-		return Entry{}, errors.New("reviewed assignment revision and verification reference required")
+	if strings.TrimSpace(p.AssignmentRevision) == "" || strings.TrimSpace(p.VerificationRef) == "" || strings.TrimSpace(p.AuthorizationRef) == "" {
+		return Entry{}, errors.New("reviewed assignment revision, verification reference and the user's go-ahead (AuthorizationRef) required")
 	}
 	// Do not let a label stand in for the reviewed assignment. Read outside
 	// the transaction, but honor a prior receipt even if the material was lost.
@@ -77,17 +77,12 @@ func (s *Store) Begin(manager project.Session, p Production) (Entry, error) {
 			result = *old
 			return nil
 		}
-		var decision string
 		var paused bool
-		err = tx.QueryRow(`SELECT coalesce(decision,''),project_control.paused FROM project_control LEFT JOIN authority USING(singleton)`).Scan(&decision, &paused)
-		if err != nil {
+		if err = tx.QueryRow(`SELECT paused FROM project_control`).Scan(&paused); err != nil {
 			return err
 		}
 		if paused {
 			return ErrPaused
-		}
-		if strings.TrimSpace(decision) == strings.TrimSpace(p.AuthorizationRef) {
-			return ErrAuthority
 		}
 		if assignmentErr != nil {
 			return fmt.Errorf("production assignment: %w", assignmentErr)

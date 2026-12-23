@@ -53,6 +53,8 @@ func judgment(j work.Judgment, workspace string) string {
 		return fmt.Sprintf("Everything planned for stage %s of design %s is on main, the last of it at %s. The stage is not accepted yet. gui2 prepared stage %s shows its criteria and evidence, gui2 assess %s records your judgment.", j.Subject, j.Design, j.Version, workspace, workspace)
 	case work.Accepted:
 		return fmt.Sprintf("The coordinator accepted stage %s of design %s at %s. QA and code review of that version start now.", j.Subject, j.Design, j.Version)
+	case work.Unstaffed:
+		return fmt.Sprintf("Orders are ready, but no implementer may start: the number of implementers is %s. gui2 production allowance %s sets it.", j.Subject, workspace)
 	case work.Findings:
 		return fmt.Sprintf("%s reported %d findings. Read them with gui2 review read %s %s. gui2 review decide %s records what is to be done about each.", j.Subject, j.Number, workspace, j.Revision, workspace)
 	case work.Referred:

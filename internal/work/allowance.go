@@ -3,14 +3,14 @@ package work
 import (
 	"database/sql"
 	"errors"
+	"fmt"
 	"strings"
 
 	"gui2/internal/project"
 )
 
-// The project authorization, resource allowance and any assisted trial
-// grant are separate facts. Absence of a normal allowance is not zero or
-// permission to borrow the prepared trial's slots.
+// The go-ahead for production and the number of implementers are separate
+// decisions. No number yet is not zero, but nothing starts in either case.
 const allowanceSchema = `
 CREATE TABLE IF NOT EXISTS production_allowance (
  singleton INTEGER PRIMARY KEY CHECK(singleton=1) REFERENCES production_entry(singleton),
@@ -20,28 +20,21 @@ CREATE TABLE IF NOT EXISTS production_allowance (
 // SetAllowance records how many implementers may work at once in a particular
 // authorized project, and the decision behind it. A later number replaces it.
 // Fewer slots end no work under way; nothing new starts until there is room.
-func (s *Store) SetAllowance(manager project.Session, approved Entry, decision string, slots int) error {
+func (s *Store) SetAllowance(manager project.Session, decision string, slots int) error {
 	decision = strings.TrimSpace(decision)
-	if manager != s.project.Manager || decision == "" || slots < 0 {
+	if manager != s.project.Manager {
 		return ErrAuthority
 	}
+	if decision == "" || slots < 0 {
+		return errors.New("a number of implementers and the decision it rests on required")
+	}
 	return s.change(func(tx *sql.Tx) error {
-		e, err := entry(tx, manager)
-		if err != nil {
+		if e, err := entry(tx, manager); err != nil {
 			return err
+		} else if e == nil {
+			return fmt.Errorf("%w: production has not begun, gui2 production begin comes first", ErrAuthority)
 		}
-		if e == nil || *e != approved {
-			return ErrAuthority
-		}
-		var trial string
-		err = tx.QueryRow(`SELECT decision FROM authority`).Scan(&trial)
-		if err != nil && !errors.Is(err, sql.ErrNoRows) {
-			return err
-		}
-		if decision == strings.TrimSpace(trial) {
-			return ErrAuthority
-		}
-		_, err = tx.Exec(`INSERT INTO production_allowance(singleton,decision,slots) VALUES(1,?1,?2)
+		_, err := tx.Exec(`INSERT INTO production_allowance(singleton,decision,slots) VALUES(1,?1,?2)
  ON CONFLICT DO UPDATE SET decision=?1,slots=?2 WHERE decision<>?1 OR slots<>?2`, decision, slots)
 		return err
 	})

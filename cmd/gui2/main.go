@@ -28,7 +28,7 @@ func run(args []string) error {
        gui2 stop [--] WORKSPACE        stop that manager until you resume it; production is unaffected
        gui2 establish [--] WORKSPACE   bind this Freehand conversation and prepare drafts
        gui2 open [--] WORKSPACE        show the association and record paths without starting a session
-       gui2 prepared --help             private assisted handover operations
+       gui2 prepared --help             pause, resume and inspect production
        gui2 production --help           bound manager assignment and authorized entry
        gui2 continue WORKSPACE          look again for work to start or land; every recorded change does this too
        gui2 architecture --help         private architecture offer, review and retrieval
