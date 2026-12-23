@@ -20,9 +20,17 @@ import (
 	"gui2/internal/work"
 )
 
-const usage = `dev check | dev result RUN | dev submit REVISION RUN (full commit ID, not HEAD)
+const usage = `dev check | dev check [--on mac] [--input NAME]... -- COMMAND... | dev result RUN
+dev submit REVISION RUN (full commit ID, not HEAD)
 dev check          go build, vet and test ./... on Linux, for the commit; the same check runs again before it is merged
-                   it can wait long for a free machine; after a timeout, the same command goes on with that check
+dev check -- COMMAND...
+                   any command at the commit, on Linux or with --on mac on the pool's Mac; it does not count for dev submit
+                   it starts without a shell in a clean checkout (one commit, no history), with an empty home, Go and the
+                   project's modules but no download, and one CPU; what needs over 2 GiB of memory (Mac: 4) is unavailable
+                   --input NAME sends a file of the folder that holds the Go SDK; the command finds it in $OFFLOAD_INPUTS
+                   exit 0 is a pass, any other a failure; killed, a full disk or no machine is unavailable, neither of them
+A check can wait long for a free machine; after a timeout, the same command goes on with that check.
+dev result RUN     the result, or how far the check is
 dev wait MESSAGE    keep this assignment until a message you sent is answered, then end the turn
 Ask with gui2 message send planner|coordinator|manager (order, routine operations, user intent).
 Submit reads a JSON report on stdin: Changes, Verification, Tests (including prior rationale), Refactoring, Limits, OpenIssues.`
@@ -35,7 +43,11 @@ func main() {
 }
 
 func run(args []string) error {
-	if len(args) == 0 || slices.Contains(args, "--help") {
+	own := args
+	if i := slices.Index(args, "--"); i >= 0 {
+		own = args[:i] // what follows belongs to the command that is checked
+	}
+	if len(args) == 0 || slices.Contains(own, "--help") {
 		fmt.Println(usage)
 		return nil
 	}
@@ -82,11 +94,15 @@ func run(args []string) error {
 			return err
 		}
 		return out.Encode(struct{ Waiting bool }{open})
-	case args[0] == "check" && len(args) == 1:
+	case args[0] == "check":
+		what, err := command(args[1:])
+		if err != nil {
+			return err
+		}
 		if err = store.MayRun(a); err != nil {
 			return err
 		}
-		r, err := checks.Check(w)
+		r, err := checks.Check(w, what)
 		if r.Run != "" {
 			if e := out.Encode(r); e != nil {
 				return e
@@ -96,7 +112,7 @@ func run(args []string) error {
 			return err
 		}
 		if r.Outcome != "pass" {
-			return errors.New("check failed")
+			return fmt.Errorf("check: %s", r.Outcome)
 		}
 		return nil
 	case args[0] == "result" && len(args) == 2:
@@ -123,6 +139,36 @@ func run(args []string) error {
 	default:
 		return errors.New(usage)
 	}
+}
+
+// command reads [--on PLACE] [--input NAME]... -- COMMAND..., or nothing for
+// the check that is required.
+func command(args []string) (c development.Command, err error) {
+	for len(args) > 0 {
+		if args[0] == "--" && len(args) > 1 {
+			c.Run = args[1:]
+			return c, nil
+		}
+		if len(args) < 2 {
+			break
+		}
+		switch args[0] {
+		case "--on":
+			if c.On != "" || args[1] != "mac" {
+				return c, fmt.Errorf("unknown place %q: --on mac, or leave it out for any Linux machine", args[1])
+			}
+			c.On = args[1]
+		case "--input":
+			c.Inputs = append(c.Inputs, args[1])
+		default:
+			return c, errors.New(usage)
+		}
+		args = args[2:]
+	}
+	if len(args) > 0 || c.On != "" || c.Inputs != nil {
+		return c, errors.New("give the command after --\n" + usage)
+	}
+	return c, nil
 }
 
 // report refuses a key it does not know. A submission is final, so the text
