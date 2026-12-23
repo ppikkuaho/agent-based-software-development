@@ -163,7 +163,15 @@
              moved = where != self.cwd and where.is_dir()
 --- a/src/freehand/runtime/agent.py
 +++ b/src/freehand/runtime/agent.py
-@@ -43,7 +43,9 @@
+@@ -30,6 +30,7 @@
+ import os
+ import random
+ import re
++import shlex
+ import shutil
+ import signal
+ import socket
+@@ -43,7 +44,9 @@
  import urllib.request
  import uuid
  from pathlib import Path
@@ -174,7 +182,7 @@
 
  try:
      import fcntl
-@@ -728,6 +730,7 @@
+@@ -728,6 +731,7 @@
              d.mkdir(parents=True, exist_ok=True)
          self.cfg: dict[str, Any] = dict(DEFAULT_CONFIG)
          self.prompt: str = ""
@@ -182,7 +190,7 @@
          self.items: list[dict[str, Any]] = []
          self.transcript_sha: str = ""
          self.saved_len: int = 0             # number of items in the transcript.json we last wrote
-@@ -783,6 +786,9 @@
+@@ -783,6 +787,9 @@
 
      @property
      def tools(self) -> list[dict[str, Any]]:
@@ -192,7 +200,7 @@
          return tool_specs(self.user, interactive=self._interactive)
 
      # ---- files -------------------------------------------------------------------------------------------------- #
-@@ -1197,7 +1203,11 @@
+@@ -1197,7 +1204,11 @@
          self._response_started = False
          self._last_transport = "http"
          try:
@@ -205,7 +213,7 @@
          except BaseException as exc:
              self._outcome(False, latency_s=round(now() - t1, 3), error_type=type(exc).__name__,
                            status=getattr(exc, "status", None), code=getattr(exc, "code", None),
-@@ -1571,6 +1581,8 @@
+@@ -1571,6 +1582,8 @@
          write_json(archive, {"items": original})
          self.trace.edit(self.meta["turn"], "compaction", original, replacement)
          self.items = replacement
@@ -214,7 +222,7 @@
          self.request_ends = []
          self.meta.pop("compaction_usage", None)
          self.context_est = _compaction.context_tokens(self)
-@@ -1586,10 +1598,13 @@
+@@ -1586,10 +1599,13 @@
      def out_path(self, k: int) -> Path:
          return self.out_dir / f"t{self.meta['turn']:03d}_c{k}.txt"
 
@@ -229,7 +237,16 @@
          cmd = str(args.get("command") or "")
          raw_timeout = args.get("timeout_s") if args.get("timeout_s") is not None else (
              self.cfg.get("bash_timeout_s") or 120)
-@@ -1780,6 +1795,8 @@
+@@ -1614,6 +1630,8 @@
+             f.write(f"$ {cmd}\n".encode())
+             f.flush()
+             argv = [shell, "-lc", cmd]
++            if self.gui2 is not None or os.environ.get("GUI2_BRIDGE"):     # a profile can put another gui2 or dev first
++                argv[-1] = f"export PATH={shlex.quote(env['PATH'])}; {cmd}"
+             p = subprocess.Popen(argv, cwd=cwd, stdout=f, stderr=subprocess.STDOUT,
+                                  stdin=subprocess.DEVNULL, start_new_session=True, env=env)
+             with self._cancel_lock:
+@@ -1780,6 +1798,8 @@
      def start(self) -> bool:
          """Load state, config and prompt. Returns whether an earlier run of this session was resumed."""
          resumed = self.load_state()
@@ -238,7 +255,7 @@
          self.state_loaded = True
          self.load_config()
          previous = getattr(self, "provider", None)
-@@ -1835,8 +1852,10 @@
+@@ -1835,8 +1855,10 @@
                  self._check_cancel()
                  self.load_transcript_if_edited(when="between turns")    # e.g. edited by the person with /context
                  self.flush_notes()
@@ -251,7 +268,7 @@
                  self.meta["status"] = "running"
                  self.save_transcript()
                  status, summary = self.run_turn(interactive=interactive)
-@@ -1846,6 +1865,8 @@
+@@ -1846,6 +1868,8 @@
                  # Saved while the lock is still held: once it is free another process may start a turn, and a save
                  # from here after that would put this process's older transcript over that turn's.
                  (on_cancel or self.interrupted)()
@@ -260,7 +277,7 @@
                  raise
              self.meta["status"] = "idle" if status in ("replied", "done") else status
              self.meta["finish_summary"] = None if status in ("replied", "done") else summary
-@@ -1877,6 +1898,7 @@
+@@ -1877,6 +1901,7 @@
          empty_replies = 0
          progress = _progress.Reminder() if self.cfg.get("progress_updates") is True else None
          rollback: tuple[list[dict[str, Any]], bool] | None = None
@@ -268,7 +285,7 @@
          while True:
              m = self.meta
              if m["turn"] - start_turn >= int(self.cfg.get("max_turns") or 10**9):
-@@ -1891,6 +1913,8 @@
+@@ -1891,6 +1916,8 @@
                  self.items = frozen
                  self.save_transcript()
              self.flush_notes()
@@ -277,7 +294,7 @@
              for text, images in self.take_pending():
                  message = self.provider.user([{"type": "input_text", "text": text}, *images])
                  self.items.append(message)
-@@ -1915,7 +1939,8 @@
+@@ -1915,7 +1942,8 @@
              self.observe("model_call", turn=m["turn"])
              checkpoint = _compaction.usage_checkpoint(self) if _compaction.settings(self.cfg)["enabled"] else None
              try:
@@ -287,7 +304,7 @@
              except ModelError as exc:
                  # An effort validation error cannot be repaired by rewriting the conversation or dropping thinking.
                  if exc.status == 400 and re.search(r"\beffort\b|\breasoning_effort\b", exc.body, re.I):
-@@ -2045,6 +2070,9 @@
+@@ -2045,6 +2073,9 @@
                      try:
                          if name == "bash":
                              result = self.tool_bash(args, k)

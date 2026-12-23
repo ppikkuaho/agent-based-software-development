@@ -211,6 +211,21 @@ class ManagerContext(unittest.TestCase):
                     self.assertTrue(Path(pwd).samefile(home))
                     self.assertEqual([e.kwargs["cwd"] for e in events.call_args_list], [Path(home), Path(home)])
 
+    def test_commands_keep_the_path_of_gui2(self) -> None:
+        # Freehand starts login shells, and a profile puts its own folders first. An agent would then silently use
+        # another gui2 or dev than the one it works for, and production would record that path for everything later.
+        with tempfile.TemporaryDirectory() as home:
+            given = f"{home}/build:/opt/homebrew/bin:/usr/bin:/bin"
+            (Path(home) / ".bash_profile").write_text('PATH="/elsewhere:$PATH"\n')
+            with patch.dict(os.environ, {"HOME": home, "FREEHAND_HOME": str(Path(home) / "freehand"), "PATH": given}):
+                for bridge, manager, path in (("fixture", None, given), ("", Manager("fixture", "", False), given),
+                                              ("", None, "/elsewhere:")):
+                    os.environ["GUI2_BRIDGE"] = bridge
+                    agent = Agent(session.create(Path(home), interactive=False, overrides={}))
+                    agent.gui2 = manager
+                    agent.start()
+                    self.assertTrue(agent.tool_bash({"command": 'echo "$PATH"'}, 0).startswith(path))
+
     def test_message_stays_pending_only_while_nobody_is_answered(self) -> None:
         # Freehand's error codes decide this. A mistake shows nowhere: work stands still for good after an outage,
         # or a conversation that the service refuses, or that the user stopped, is sent again every minute.

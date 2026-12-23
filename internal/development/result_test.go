@@ -1,6 +1,9 @@
 package development
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 func TestPackageFailureBeforeNamedTests(t *testing.T) {
 	const start = `{"Action":"start","Package":"fixture"}`
@@ -71,6 +74,8 @@ func TestPassNeedsEveryStartedPackageToFinish(t *testing.T) {
 `
 	for _, tc := range []struct{ name, log, want string }{
 		{"whole", started + `{"Action":"pass","Package":"fix/noise","Elapsed":0.1}`, "pass"},
+		// The first state of a new project. Agents had to add a test to satisfy the check.
+		{"no test yet", whole[:strings.Index(whole, `{"Action":"start","Package":"fix/cached"}`)], "pass"},
 		{"cut after start", whole + `{"Action":"start","Package":"fix/noise"}`, "unavailable"},
 		{"cut after output", started, "unavailable"},
 	} {

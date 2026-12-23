@@ -20,6 +20,7 @@ import (
 )
 
 const usage = `dev check | dev result RUN | dev submit REVISION RUN (full commit ID, not HEAD)
+dev check          can wait long for a free machine; after a timeout, the same command goes on with that check
 dev wait MESSAGE    keep this assignment until a message you sent is answered, then end the turn
 Ask with gui2 message send planner|coordinator|manager (order, routine operations, user intent).
 Submit reads a JSON report on stdin: Changes, Verification, Tests (including prior rationale), Refactoring, Limits, OpenIssues.`

@@ -117,9 +117,7 @@ func summarize(phase string, code int, log string, r *Result) error {
 				}
 			case "pass", "skip":
 				delete(pending, e.Package)
-				if e.Action == "pass" {
-					packages++
-				}
+				packages++ // Skipped is one without tests, which a new project begins with.
 			case "fail":
 				if code == 0 {
 					return errors.New("package failed despite successful test exit")
