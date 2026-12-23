@@ -6,18 +6,23 @@ import (
 	"gui2/internal/work"
 )
 
-// Base pins the authority's tip without relying on a shared FETCH_HEAD.
-// Fetch only from the same private authority checked against local policy.
+// Base is main's tip in the private authority checked against local policy.
 func (q Queue) Base() (string, error) {
-	if err := q.preflight("HEAD"); err != nil {
+	if err := q.preflight(); err != nil {
 		return "", err
 	}
-	base, err := output(q.Authority, "git", "rev-parse", "--verify", "refs/heads/main")
+	return fetchMain(q.Checkout, q.Authority)
+}
+
+// fetchMain pins the authority's tip and makes it available in dir, without
+// moving a ref or relying on a shared FETCH_HEAD.
+func fetchMain(dir, authority string) (string, error) {
+	tip, err := output(authority, "git", "rev-parse", "--verify", "refs/heads/main")
 	if err != nil {
 		return "", err
 	}
-	_, err = output(q.Checkout, "git", "fetch", "--no-tags", "--no-write-fetch-head", q.Authority, base)
-	return base, err
+	_, err = output(dir, "git", "fetch", "--no-tags", "--no-write-fetch-head", authority, tip)
+	return tip, err
 }
 
 // Deliver follows the local train until its terminal record. The shared

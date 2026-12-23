@@ -39,7 +39,7 @@ func (q Queue) Coverage(view work.StageEvidence, version string) (work.Coverage,
 }
 
 func (q Queue) MainlineAt(version string) ([]string, error) {
-	if err := q.preflight("HEAD"); err != nil {
+	if err := q.preflight(); err != nil {
 		return nil, err
 	}
 	// A side-branch commit can be an ancestor even if no user ever got

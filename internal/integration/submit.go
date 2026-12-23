@@ -42,5 +42,14 @@ func Submit(store *work.Store, target work.Target, checks development.GoCheck, s
 	if err != nil {
 		return nil, err
 	}
+	// The queue would never be offered such a commit. Refuse it while its
+	// implementer can still correct it, not after it counts as submitted.
+	authority, err := output(target.Root, "git", "remote", "get-url", "origin")
+	if err != nil {
+		return nil, err
+	}
+	if err = keepsPolicy(target.Root, authority, sub.Revision); err != nil {
+		return nil, err
+	}
 	return store.Record(sub, files)
 }
