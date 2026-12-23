@@ -23,6 +23,10 @@ type Activity struct {
 func Inspect(ref project.Session, root string) (Activity, error) {
 	var a Activity
 	dir := filepath.Join(ref.Home, "sessions", ref.ID)
+	// Whoever wrote to this session reads this as the reason it was not taken.
+	if _, err := os.Lstat(dir); errors.Is(err, os.ErrNotExist) {
+		return a, fmt.Errorf("this session no longer exists on this machine: %s is gone", dir)
+	}
 	actual, err := filepath.EvalSymlinks(dir)
 	if err != nil {
 		return a, err
