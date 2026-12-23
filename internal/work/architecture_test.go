@@ -74,7 +74,7 @@ func TestArchitectureReview(t *testing.T) {
 		if revision == "" && len(owed) == 0 {
 			return
 		}
-		if len(owed) != 1 || *owed[0].Session != architect || owed[0].Kind != Architecture || owed[0].Subject != revision || owed[0].Decision != returned.Ref || owed[0].Reason != returned.Reason {
+		if len(owed) != 1 || *owed[0].Session != architect || owed[0].Kind != Architecture || owed[0].Subject != "edit" || owed[0].Decision != returned.Ref || owed[0].Reason != returned.Reason {
 			t.Fatal("owed", owed, "want", revision)
 		}
 	}
@@ -100,13 +100,17 @@ func TestArchitectureReview(t *testing.T) {
 		if state.Reviews["edit"] != returned || state.Reviews["read"] != read {
 			t.Fatal("lost prior finding or unrelated release", state)
 		}
-		retry := DesignReview{Assignment: "edit", Decision: "release", Reason: "reread"}
-		retry.Revision, retry.Previous, retry.Ref = rev, returned.Ref, "retry-"+rev
-		if err = s.reviewDesign(manager, retry); err == nil {
-			t.Fatal("unchanged returned assignment released")
-		}
 	}
 	owes(previous)
+	// The manager can take a return back, and return it once more.
+	release := DesignReview{Ref: pin(`{"Assignment":"edit","Decision":"release","Reason":"reread"}`), Revision: previous, Assignment: "edit", Previous: returned.Ref, Decision: "release", Reason: "reread"}
+	must(s.reviewDesign(manager, release))
+	owes("")
+	original := returned
+	returned.Ref, returned.Revision, returned.Previous = pin(`{"Assignment":"edit","Decision":"return","Reason":"after all"}`), previous, release.Ref
+	must(s.reviewDesign(manager, returned))
+	owes(previous)
+	returned = original
 	v2 := ArchitectureOffer{Job: o.Job, Revision: v2ref, Trace: pin("trace2"), Rationale: pin("why2"), Previous: previous, Assignments: []DesignAssignment{{ID: "edit", Basis: pin("edit-2")}, o.Assignments[1]}}
 	must(s.offerArchitecture(architect, v2))
 	owes("")

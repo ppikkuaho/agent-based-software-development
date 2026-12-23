@@ -112,7 +112,7 @@ func TestPlannerGetsOneDesignAtATime(t *testing.T) {
 	must(s.SetAllowance(p.Manager, *inv.Entry, "fixture allowance", 1))
 	want := func(needed bool) string {
 		t.Helper()
-		d, err := s.Demand(0, 4)
+		d, err := s.Demand(work.Supply{}, 4)
 		must(err)
 		if (d != nil) != needed || (needed && (d.Slots != 1 || !slices.Equal(d.Unordered, []string{"T", "U"}) || d.Planner != planner)) {
 			t.Fatal(needed, d)
@@ -137,5 +137,61 @@ func TestPlannerGetsOneDesignAtATime(t *testing.T) {
 	must(err)
 	if want(true) == fact {
 		t.Fatal("the same question after an answer")
+	}
+
+	// An order counts as prepared only while it can be claimed, and the planner
+	// is asked only for what it can prepare now.
+	supply := func(ready, stale, unordered []string) {
+		t.Helper()
+		got, err := s.Ready(nil)
+		must(err)
+		var names []string
+		for _, r := range got.Ready {
+			names = append(names, r.Ticket)
+		}
+		d, err := s.Demand(got, 4)
+		must(err)
+		if d == nil {
+			t.Fatal("nothing asked for")
+		}
+		if !slices.Equal(names, ready) || !slices.Equal(got.Stale, stale) || !slices.Equal(d.Unordered, unordered) {
+			t.Fatal("ready", names, "stale", got.Stale, "asked for", d.Unordered)
+		}
+	}
+	plan := inv.PlannerAssignments[0].Plan.Revision
+	order := work.TicketDetail{Ticket: "T", Plans: []string{plan}, Goal: "test", Boundaries: "fixture", Sources: "notes", Verification: "verify"}
+	prepared, err := s.Detail(planner, order)
+	must(err)
+	supply([]string{"T"}, nil, []string{"U"})
+	hold, err = s.ReviewPlanning(p.Manager, work.Comparison{Revision: read.Output, Assignment: read.Job, Previous: next.Release, Decision: "hold", Reason: "clarify", Evidence: "line breaks"})
+	must(err)
+	supply(nil, []string{"T"}, []string{"U"})
+	again, err = s.ReviewPlanning(p.Manager, work.Comparison{Revision: read.Output, Assignment: read.Job, Previous: hold.Ref, Decision: "release", Reason: "resolved", Evidence: "CRLF"})
+	must(err)
+	reader.Release, reader.Previous = again.Ref, plan
+	must(s.AssignPlanning(reader.PlanningRequest))
+	same, err := s.RecordPlan(planner, reader)
+	must(err)
+	supply(nil, []string{"T"}, []string{"T", "U"})
+	order.Plans, order.Previous = []string{same.Revision}, prepared.Revision
+	_, err = s.Detail(planner, order)
+	must(err)
+	supply([]string{"T"}, nil, []string{"U"})
+}
+
+// A release that lost its architecture cannot be planned. It must not stand in
+// front of one that can, or the first planner never starts.
+func TestStaleReleaseIsNotDue(t *testing.T) {
+	p, s, _, edit := planningPair(t)
+	inv, err := work.Inspect(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	view := inv.Architecture
+	if _, err = s.ReviewComparison(p.Manager, work.Comparison{Revision: view.Offer.Revision, Assignment: "reader", Previous: view.Reviews["reader"].Ref, Decision: "hold", Reason: "question", Evidence: "asked"}); err != nil {
+		t.Fatal(err)
+	}
+	if due, err := s.PlanningDue(); err != nil || !slices.Equal(due, []work.PlanningRequest{edit}) {
+		t.Fatal(due, err)
 	}
 }

@@ -3,6 +3,7 @@ package work
 import (
 	"crypto/sha256"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -95,7 +96,7 @@ const (
 func (s *Store) Owed() ([]Owed, error) {
 	rows, err := s.db.Query(`WITH live AS (SELECT * FROM initial_launches WHERE not_started IS NULL)
  SELECT job,'architecture','','','',home,session FROM live JOIN production_entry ON job=architecture WHERE NOT EXISTS(SELECT 1 FROM architecture_offers)
- UNION ALL SELECT l.job,'architecture',o.revision,r.ref,r.reason,home,session FROM ` + currentOffer + ` o JOIN design_state a USING(revision)
+ UNION ALL SELECT l.job,'architecture',r.assignment,r.ref,r.reason,home,session FROM ` + currentOffer + ` o JOIN design_state a USING(revision)
   JOIN design_reviews r ON r.ref=a.review JOIN live l USING(job) WHERE r.decision='return'
  UNION ALL SELECT l.job,'design',coalesce(b.output,d.assignment),coalesce(b.decision,''),coalesce(p.reason,''),home,session FROM design_starts d
   JOIN live l ON l.job='design-'||d.review LEFT JOIN design_returns b ON b.review=d.review AND b.replacement IS NULL
@@ -134,8 +135,9 @@ func (s *Store) HandedIn() ([]HandedIn, error) {
   FROM effective_plans p
  UNION ALL SELECT * FROM (SELECT 'confirm',p.revision,(SELECT group_concat(x,', ') FROM (
   SELECT 'ticket '||c.ticket AS x FROM normal_coverage c JOIN releases r ON r.stage=c.release_key AND r.revision=c.revision WHERE c.revision=v.output AND r.review<>v.ref
-   AND NOT EXISTS(SELECT 1 FROM acceptances a WHERE a.stage=r.stage AND a.revision=r.revision)
+   AND c.ticket NOT IN (SELECT ticket FROM withdrawn) AND NOT EXISTS(SELECT 1 FROM acceptances a WHERE a.stage=r.stage AND a.revision=r.revision)
   UNION SELECT 'ticket '||f.ticket FROM fix_authority f JOIN tickets USING(ticket) WHERE f.revision=v.output AND f.review<>v.ref AND completed IS NULL AND ticket IN (SELECT ticket FROM attempts)
+   AND ticket NOT IN (SELECT ticket FROM withdrawn)
   UNION SELECT 'stage '||c.stage FROM normal_coverage c JOIN releases r ON r.stage=c.release_key AND r.revision=c.revision JOIN acceptances a ON a.stage=r.stage AND a.revision=r.revision
    WHERE c.revision=v.output AND r.review<>v.ref AND NOT EXISTS(SELECT 1 FROM prerequisite_reviews q WHERE q.stage=r.stage AND q.revision=r.revision AND q.review=v.ref) ORDER BY 1)) AS rest,v.ref
   FROM effective_plans p JOIN planner_turns t USING(job) JOIN planning_reviews v ON v.ref=t.release WHERE p.job NOT IN (SELECT job FROM open_planning)
@@ -167,23 +169,23 @@ type Demand struct {
 // supply is what the planner's word that it can prepare no more depends on.
 const supply = `(SELECT count(*) FROM tickets WHERE completed IS NOT NULL)||' '||coalesce((SELECT group_concat(revision,' ') FROM (SELECT revision FROM effective_plans ORDER BY revision)),'')`
 
-// Demand returns nil if enough is prepared, nothing is left to prepare, the
+// Demand returns nil if enough is prepared, nothing can be prepared now, the
 // planner owes a plan first, or it has said that it can prepare no more yet.
-func (s *Store) Demand(ready, reserve int) (*Demand, error) {
+func (s *Store) Demand(have Supply, reserve int) (*Demand, error) {
 	tx, err := s.db.Begin()
 	if err != nil {
 		return nil, err
 	}
 	defer tx.Rollback()
-	d := Demand{Ready: ready}
-	if d.Slots, err = productionRoom(tx); err != nil || d.Slots == 0 || ready >= reserve {
+	d := Demand{Ready: len(have.Ready) + have.More}
+	if d.Slots, err = productionRoom(tx); err != nil || d.Slots == 0 || d.Ready >= reserve {
 		if err != nil && Refused(err) {
 			err = nil
 		}
 		return nil, err
 	}
 	var done bool
-	err = tx.QueryRow(`SELECT home,session,(SELECT count(*) FROM ticket_details)||' '||(SELECT count(*) FROM exhausted),
+	err = tx.QueryRow(`SELECT home,session,(SELECT count(*) FROM ticket_details)||' '||(SELECT count(*) FROM exhausted)||' '||`+supply+`,
  EXISTS(SELECT 1 FROM open_planning) OR coalesce((SELECT supply FROM exhausted ORDER BY rowid DESC LIMIT 1)=`+supply+`,0)
  FROM initial_launches WHERE job=? AND session IS NOT NULL`, Planner).Scan(&d.Planner.Home, &d.Planner.ID, &d.Fact, &done)
 	if errors.Is(err, sql.ErrNoRows) || err != nil || done {
@@ -192,11 +194,27 @@ func (s *Store) Demand(ready, reserve int) (*Demand, error) {
 		}
 		return nil, err
 	}
-	d.Unordered, err = strs(tx, `WITH prepared AS (`+currentDetails+`) SELECT DISTINCT t.ticket FROM plan_waits t JOIN effective_plans p ON p.revision=t.plan
- WHERE t.ticket NOT IN (SELECT ticket FROM normal_claims) AND t.ticket NOT IN (SELECT ticket FROM prepared) ORDER BY t.ticket`)
+	// Nobody can order from a design that is held, returned or replaced.
+	plans, err := planningRequests(tx, `SELECT p.job,r.output,t.release FROM effective_plans p JOIN planner_turns t USING(job) JOIN planning_reviews r ON r.ref=t.release`)
+	if err != nil {
+		return nil, err
+	}
+	released, err := json.Marshal(plans)
+	if err != nil {
+		return nil, err
+	}
+	stale, err := json.Marshal(have.Stale)
+	if err != nil {
+		return nil, err
+	}
+	d.Unordered, err = strs(tx, `WITH prepared AS (`+currentDetails+`) SELECT t.ticket FROM plan_waits t JOIN effective_plans p ON p.revision=t.plan
+ WHERE CASE WHEN t.ticket IN (SELECT ticket FROM normal_claims) THEN t.ticket IN (SELECT ticket FROM withdrawn)
+  ELSE t.ticket NOT IN (SELECT ticket FROM prepared) OR t.ticket IN (SELECT value FROM json_each(?)) END
+ GROUP BY t.ticket HAVING min(p.job IN (SELECT json_extract(value,'$.Job') FROM json_each(?))) ORDER BY t.ticket`, string(stale), string(released))
 	if err != nil || len(d.Unordered) == 0 {
 		return nil, err
 	}
+	d.Fact = fmt.Sprintf("%x", sha256.Sum256([]byte(d.Fact+" "+strings.Join(d.Unordered, " "))))
 	return &d, nil
 }
 
@@ -218,7 +236,7 @@ func (s *Store) Exhausted(actor project.Session, reason string) error {
 	})
 }
 
-// OwedAnswer says that this conversation has sent something since it last took
+// OwedAnswer says that this conversation has asked something since it last took
 // a message. That is how a role waits: unlike a worker it has no command to.
 func (s *Store) OwedAnswer(session project.Session) (bool, error) {
 	heard, err := s.Heard(session)
@@ -226,6 +244,6 @@ func (s *Store) OwedAnswer(session project.Session) (bool, error) {
 		return false, err
 	}
 	var owed bool
-	err = s.db.QueryRow(`SELECT EXISTS(SELECT 1 FROM messages WHERE sender_home=? AND sender=? AND id>?)`, session.Home, session.ID, heard).Scan(&owed)
+	err = s.db.QueryRow(`SELECT EXISTS(SELECT 1 FROM messages WHERE sender_home=? AND sender=? AND id>? AND reply_to IS NULL)`, session.Home, session.ID, heard).Scan(&owed)
 	return owed, err
 }

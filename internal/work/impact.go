@@ -124,10 +124,10 @@ func (s *Store) ConfirmImpact(actor project.Session, decision ImpactReview) (str
 		// neither candidates for renewal nor a veto on independent work.
 		rows, err := tx.Query(`SELECT c.ticket,n.detail,c.stage FROM normal_coverage c
     JOIN normal_claims n USING(ticket) JOIN releases r ON r.stage=c.release_key AND r.revision=c.revision
-    WHERE c.revision=?1 AND r.review=?2 AND NOT EXISTS
+    WHERE c.revision=?1 AND r.review=?2 AND c.ticket NOT IN (SELECT ticket FROM withdrawn) AND NOT EXISTS
      (SELECT 1 FROM acceptances a WHERE a.stage=r.stage AND a.revision=r.revision)
     UNION ALL SELECT f.ticket,f.decision,NULL FROM fix_authority f JOIN tickets t USING(ticket)
-    WHERE f.revision=?1 AND f.review=?2 AND t.completed IS NULL
+    WHERE f.revision=?1 AND f.review=?2 AND t.completed IS NULL AND f.ticket NOT IN (SELECT ticket FROM withdrawn)
     AND EXISTS(SELECT 1 FROM attempts WHERE ticket=f.ticket)`, plan.Output, decision.Previous)
 		if err != nil {
 			return err

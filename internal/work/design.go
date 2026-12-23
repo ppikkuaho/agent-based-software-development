@@ -60,12 +60,8 @@ func (s *Store) reviewDesign(manager project.Session, r DesignReview) error {
 		if !errors.Is(err, sql.ErrNoRows) {
 			return err
 		}
-		_, previous, err := reviewedBasis(tx, r.Revision, r.Assignment, r.Previous)
-		if err != nil {
+		if _, _, err = reviewedBasis(tx, r.Revision, r.Assignment, r.Previous); err != nil {
 			return err
-		}
-		if previous == "return" {
-			return errors.New("returned assignment requires a revised basis")
 		}
 		_, err = tx.Exec(`INSERT INTO design_reviews(ref,revision,assignment,previous,decision,reason,reviewed) VALUES(?,?,?,nullif(?,''),?,?,?)`, r.Ref, r.Revision, r.Assignment, r.Previous, r.Decision, r.Reason, now())
 		return err

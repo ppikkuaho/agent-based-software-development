@@ -29,7 +29,7 @@ func handedIn(h work.HandedIn, workspace string) string {
 		return fmt.Sprintf("A design for %s was handed in: %s. It is not released for planning yet. Read it with gui2 design read %s %s.", h.Subject, h.Revision, workspace, h.Revision)
 	}
 	if h.Kind == work.Confirm {
-		return fmt.Sprintf("The planner compared its plan with the design after the new release: %s. This still rests on the earlier release: %s. gui2 plan confirm lets it count.", h.Revision, h.Subject)
+		return fmt.Sprintf("The planner compared its plan with the design after the new release: %s. This still rests on the earlier release: %s. gui2 plan confirm %s lets it count.", h.Revision, h.Subject, workspace)
 	}
 	order := "the first for its design"
 	if h.Subject != "" {
@@ -40,20 +40,21 @@ func handedIn(h work.HandedIn, workspace string) string {
 
 func assigned(o work.Owed, workspace string) string {
 	if o.Kind != work.Planning {
-		return fmt.Sprintf("The manager returned your %s %s. The manager wrote: “%s”. The whole comparison: gui2 %s read %s %s. Your assignment is open again.", o.Kind, o.Subject, o.Reason, o.Kind, workspace, o.Decision)
+		return fmt.Sprintf("The manager returned %s. The manager wrote: “%s”. The whole comparison: gui2 %s read %s %s. Your assignment is open again.", duty(o), o.Reason, o.Kind, workspace, o.Decision)
 	}
+	read := fmt.Sprintf("gui2 plan show %s has the assignment, gui2 design read %s %s the design and gui2 architecture show %s the architecture.", workspace, workspace, o.Subject, workspace)
 	if o.Reason != "" {
-		return fmt.Sprintf("Design %s was released again after your plan %s. Compare the two and record the plan again, changed or not. gui2 plan show %s has the assignment.", o.Subject, o.Reason, workspace)
+		return fmt.Sprintf("Design %s was released again after your plan %s. Compare the two and record the plan again, changed or not. %s", o.Subject, o.Reason, read)
 	}
-	return fmt.Sprintf("Design %s was released for planning. gui2 plan show %s has the assignment, gui2 design read %s %s the design.", o.Subject, workspace, workspace, o.Subject)
+	return fmt.Sprintf("Design %s was released for planning. %s", o.Subject, read)
 }
 
-func wanted(d work.Demand, reserve int) string {
-	return fmt.Sprintf("%d more orders are wanted. %d are ready, for %d slots. Planned tickets without a current order: %s. If nothing more can be prepared yet, record that with gui2 plan exhausted.", reserve-d.Ready, d.Ready, d.Slots, strings.Join(d.Unordered, ", "))
+func wanted(d work.Demand, reserve int, workspace string) string {
+	return fmt.Sprintf("%d more orders are wanted. %d are ready, for %d slots. Planned tickets without a current order: %s. If nothing more can be prepared yet, record that with gui2 plan exhausted %s.", reserve-d.Ready, d.Ready, d.Slots, strings.Join(d.Unordered, ", "), workspace)
 }
 
-func designChanged(a work.Affected) string {
-	return fmt.Sprintf("Ticket %s has started, and since then %s. It cannot be checked or landed, and a new plan for the design waits, until you decide whether it goes on as ordered or is withdrawn: gui2 plan keep or gui2 plan withdraw. If the same design is released again, you hear when the plan was compared, and gui2 plan confirm then covers all its tickets.", a.Ticket, a.Change)
+func designChanged(a work.Affected, workspace string) string {
+	return fmt.Sprintf("Ticket %s has started, and since then %s. It cannot be checked or landed, and a new plan for the design waits, until you decide whether it goes on as ordered or is withdrawn: gui2 plan keep %s or gui2 plan withdraw %s.", a.Ticket, a.Change, workspace, workspace)
 }
 
 func startedDecision(d work.StartedDecision) string {
@@ -80,6 +81,8 @@ func duty(o work.Owed) string {
 	switch {
 	case o.Subject == "":
 		return "the " + o.Kind
+	case o.Kind == work.Architecture:
+		return "the design assignment " + o.Subject
 	case o.Kind == work.Planning:
 		return "the plan for design " + o.Subject
 	}
@@ -91,11 +94,11 @@ func stoppedAgain(what string, session project.Session) string {
 }
 
 func unreachable(what, reason string) string {
-	return fmt.Sprintf("Still assigned: %s. Its agent could not be reached: %s. Nothing is running for it.", what, reason)
+	return fmt.Sprintf("Still assigned: %s. Its agent could not be reached: %s.", what, reason)
 }
 
-func notStarted(what string, err error) string {
-	return fmt.Sprintf("%s could not be started: %v. Nothing is running for it.", what, err)
+func notStarted(what string, err error, workspace string) string {
+	return fmt.Sprintf("%s could not be started: %v. Nothing is running for it. It is tried again every minute while other work goes on, and at once with gui2 continue %s.", what, err, workspace)
 }
 
 func notMerged(a work.Attempt, failure, evidence string) string {
@@ -110,8 +113,8 @@ func unconfirmed(a work.Attempt, err error, workspace string) string {
 	return fmt.Sprintf("The merge of ticket %s, attempt %d, could not be confirmed: %v. It may or may not be on main, and it will not be repeated. gui2 continue %s checks again.", a.Ticket, a.Number, err, workspace)
 }
 
-func unattended(open []string) string {
-	return fmt.Sprintf("This is unfinished and nobody is working on it: %s. Production has not been restarted. gui2 prepared resume continues it.", strings.Join(open, ", "))
+func unattended(open []string, workspace string) string {
+	return fmt.Sprintf("This is unfinished and nobody is working on it: %s. Production has not been restarted. gui2 prepared resume %s continues it.", strings.Join(open, ", "), workspace)
 }
 
 func transcript(session project.Session) string {

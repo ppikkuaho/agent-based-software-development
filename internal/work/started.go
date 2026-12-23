@@ -32,10 +32,12 @@ type Affected struct{ Ticket, Basis, Change string }
 
 // claimInputs returns the design releases a started ordinary ticket rests on,
 // or none for a prepared one. Only an explicit impact review can advance the
-// release for a covered output. Do not renew external waits.
+// release for a covered output. Do not renew external waits. A finished ticket
+// has none: the assessment of its stage checks the stages it was built on.
 func claimInputs(tx *sql.Tx, ticket string) ([]PlanningRequest, error) {
 	var raw string
-	err := tx.QueryRow(`SELECT inputs FROM normal_claims WHERE ticket=?`, ticket).Scan(&raw)
+	var finished bool
+	err := tx.QueryRow(`SELECT inputs,completed IS NOT NULL FROM normal_claims JOIN tickets USING(ticket) WHERE ticket=?`, ticket).Scan(&raw, &finished)
 	if errors.Is(err, sql.ErrNoRows) {
 		// A coordinator's fix is scoped to the original published stage.
 		var in PlanningRequest
@@ -60,7 +62,25 @@ func claimInputs(tx *sql.Tx, ticket string) ([]PlanningRequest, error) {
 			return nil, err
 		}
 	}
+	if finished {
+		return in.Requests[:len(in.Plans)], nil
+	}
 	return in.Requests, nil
+}
+
+// settled says that the manager has decided that this ticket goes on as
+// ordered, and that nothing under it has changed since.
+func settled(tx *sql.Tx, ticket string) (bool, error) {
+	var decided bool
+	if err := tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM started_decisions WHERE ticket=?)`, ticket).Scan(&decided); err != nil || !decided {
+		return false, err
+	}
+	inputs, err := claimInputs(tx, ticket)
+	if err != nil {
+		return false, err
+	}
+	a, err := change(tx, ticket, inputs)
+	return a == nil, err
 }
 
 // change compares what a ticket rests on with today's decisions. It is empty

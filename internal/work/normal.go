@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 
 	"gui2/internal/project"
 )
@@ -225,40 +226,65 @@ func activeTicket(tx *sql.Tx, ticket string) (int, error) {
 	return slots, err
 }
 
-// A plan may continue to evolve around started work. Its ticket content
-// and complete set of stage obligations cannot change under an implementer.
-// Finished and withdrawn tickets no longer count, nor does one the manager
-// decided to keep as it was ordered.
-func preserveClaims(tx *sql.Tx) error {
-	tickets, err := strs(tx, `WITH coverage AS (
+// A plan may continue to evolve around started work. Its ticket content and
+// complete set of stage obligations cannot change under an implementer. The
+// plan may only drop a ticket that is finished, was withdrawn or goes on as
+// ordered by the manager's decision. Work that was ordered for something else
+// never fills a new stage, so its name cannot be planned again.
+func preserveClaims(tx *sql.Tx, p ImplementationPlan) error {
+	names := map[string]bool{}
+	for _, t := range p.Tickets {
+		names[t.Ticket] = true
+	}
+	for _, link := range p.Shared {
+		names[link.Ticket] = true
+	}
+	for ticket := range names {
+		if gone, err := isWithdrawn(tx, ticket); err != nil {
+			return err
+		} else if gone {
+			return fmt.Errorf("ticket %s was withdrawn; plan what is still needed under a new name", ticket)
+		}
+	}
+	const planned = `WITH coverage AS (
   SELECT w.ticket,w.stage,w.output FROM plan_waits w JOIN effective_plans p ON p.revision=w.plan
   JOIN normal_claims n ON n.ticket=w.ticket
- ), lost AS (
-  SELECT ticket,stage,revision FROM normal_coverage EXCEPT SELECT * FROM coverage
- ), added AS (
-  SELECT * FROM coverage EXCEPT SELECT ticket,stage,revision FROM normal_coverage
- ), touched AS (
+ ) `
+	added, err := strs(tx, planned+`SELECT DISTINCT ticket FROM (SELECT * FROM coverage EXCEPT SELECT ticket,stage,revision FROM normal_coverage)`)
+	if err != nil {
+		return err
+	}
+	if len(added) != 0 {
+		return fmt.Errorf("already ordered without this stage: %s; plan what is still needed under a new name", strings.Join(added, ", "))
+	}
+	const open = `completed IS NULL AND ticket NOT IN (SELECT ticket FROM withdrawn)`
+	changed, err := strs(tx, planned+`, touched AS (
  SELECT w.ticket FROM plan_waits w JOIN effective_plans p ON p.revision=w.plan
  JOIN normal_coverage c ON c.stage=w.stage AND c.revision=w.output
  JOIN acceptances a ON a.stage=c.release_key AND a.revision=c.revision
  WHERE NOT EXISTS(SELECT 1 FROM normal_coverage prior WHERE prior.ticket=w.ticket AND prior.stage=w.stage AND prior.revision=w.output)
- UNION ALL SELECT ticket FROM lost UNION ALL SELECT ticket FROM added UNION ALL
- SELECT n.ticket FROM normal_claims n JOIN json_each(n.inputs,'$.Plans') source
+ UNION ALL SELECT n.ticket FROM normal_claims n JOIN json_each(n.inputs,'$.Plans') source
  JOIN ticket_versions pinned ON pinned.ticket=n.ticket AND pinned.revision=source.value
- WHERE NOT EXISTS(SELECT 1 FROM ticket_versions v JOIN effective_plans p USING(revision)
+ WHERE n.ticket IN (SELECT ticket FROM coverage) AND NOT EXISTS(SELECT 1 FROM ticket_versions v JOIN effective_plans p USING(revision)
  WHERE v.ticket=n.ticket AND v.basis=pinned.basis))
- SELECT DISTINCT ticket FROM touched LEFT JOIN tickets USING(ticket) WHERE completed IS NULL AND ticket NOT IN (SELECT ticket FROM withdrawn)`)
+ SELECT DISTINCT ticket FROM touched LEFT JOIN tickets USING(ticket) WHERE `+open)
 	if err != nil {
 		return err
 	}
-	for _, ticket := range tickets {
-		var kept bool
-		if err = tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM started_decisions WHERE ticket=?)`, ticket).Scan(&kept); err != nil {
+	dropped, err := strs(tx, planned+`SELECT DISTINCT ticket FROM (SELECT ticket,stage,revision FROM normal_coverage EXCEPT SELECT * FROM coverage)
+ JOIN tickets USING(ticket) WHERE `+open)
+	if err != nil {
+		return err
+	}
+	for _, ticket := range dropped {
+		if ok, err := settled(tx, ticket); err != nil {
 			return err
+		} else if !ok {
+			changed = append(changed, ticket)
 		}
-		if !kept {
-			return fmt.Errorf("%w: review impact on started ticket %s", ErrOwned, ticket)
-		}
+	}
+	if len(changed) != 0 {
+		return fmt.Errorf("%w: review impact on started ticket %s", ErrOwned, strings.Join(changed, ", "))
 	}
 	return nil
 }

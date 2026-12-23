@@ -112,7 +112,10 @@ func (s *Store) Detail(actor project.Session, d TicketDetail) (DetailReceipt, er
 			return err
 		}
 		if started {
-			return ErrOwned
+			if gone, err := isWithdrawn(tx, d.Ticket); err != nil || !gone {
+				return errors.Join(ErrOwned, err)
+			}
+			return fmt.Errorf("ticket %s was withdrawn; record the plan without it, and what is still needed under a new name", d.Ticket)
 		}
 		if d.Previous != current {
 			return ErrStale

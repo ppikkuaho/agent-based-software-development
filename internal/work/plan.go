@@ -248,7 +248,7 @@ func (s *Store) RecordPlan(actor project.Session, p ImplementationPlan) (PlanRec
 		if err = indexPlanWaits(tx, ref, p, d); err != nil {
 			return err
 		}
-		if err = preserveClaims(tx); err != nil {
+		if err = preserveClaims(tx, p); err != nil {
 			return err
 		}
 		return planDependencies(tx)

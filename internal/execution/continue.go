@@ -217,7 +217,7 @@ func (w *watcher) look() (open, landing bool, problem error) {
 	undecided := map[string]bool{}
 	for _, a := range changed {
 		undecided[a.Ticket] = true
-		_, err = tell(w.Project, w.s, w.Project.Manager, "changed "+a.Ticket+" "+a.Basis, designChanged(a))
+		_, err = tell(w.Project, w.s, w.Project.Manager, "changed "+a.Ticket+" "+a.Basis, designChanged(a, w.Project.Workspace))
 		problem = errors.Join(problem, err)
 	}
 	decided, err := w.s.StartedDecisions()
@@ -275,12 +275,12 @@ func (w *watcher) look() (open, landing bool, problem error) {
 	// In the middle of a turn the planner may already be preparing more. Look at
 	// its lock before the orders.
 	busy, err := ownerLive(initialLock(w.dir, work.Planner))
-	ready, more, problems := w.s.Ready(w.tried)
+	ready, problems := w.s.Ready(w.tried)
 	problem = errors.Join(problem, problems)
 	if !busy && err == nil && problems == nil {
-		problem = errors.Join(problem, w.replenish(len(ready)+more))
+		problem = errors.Join(problem, w.replenish(ready))
 	}
-	for _, order := range ready {
+	for _, order := range ready.Ready {
 		problem = errors.Join(problem, w.start("ticket", order.Ticket, order.Ticket))
 	}
 	return open, landing, problem
@@ -348,12 +348,12 @@ func (w *watcher) assign() error {
 }
 
 // replenish asks the planner for more orders, once until it answers.
-func (w *watcher) replenish(ready int) error {
+func (w *watcher) replenish(ready work.Supply) error {
 	d, err := w.s.Demand(ready, reserve)
 	if d == nil || err != nil {
 		return err
 	}
-	_, err = tell(w.Project, w.s, d.Planner, "orders "+d.Fact, wanted(*d, reserve))
+	_, err = tell(w.Project, w.s, d.Planner, "orders "+d.Fact, wanted(*d, reserve, w.Project.Workspace))
 	return err
 }
 
@@ -503,7 +503,7 @@ func (r Runner) Ticket(ticket string, base func() (string, error)) error {
 	run, err := r.Start(ticket, revision, base)
 	if err != nil && (run.NotStarted || run.Assignment.Ticket == "") {
 		if !work.Refused(err) {
-			err = errors.Join(err, r.tellCoordinator(s, "unstarted "+ticket+" "+revision, notStarted("Ticket "+ticket, err)))
+			err = errors.Join(err, r.tellCoordinator(s, "unstarted "+ticket+" "+revision, notStarted("Ticket "+ticket, err, r.Project.Workspace)))
 		}
 		return err
 	}
@@ -590,6 +590,6 @@ func Unattended(p project.Project) error {
 	if len(open) == 0 {
 		return nil
 	}
-	_, err = tell(p, s, p.Manager, about, unattended(open))
+	_, err = tell(p, s, p.Manager, about, unattended(open, p.Workspace))
 	return err
 }

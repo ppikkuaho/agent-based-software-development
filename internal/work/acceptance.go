@@ -104,7 +104,8 @@ func (s *Store) AcceptPrepared(manager project.Session, a Assessment, covered Co
 // the same tickets, including coverage shared across designs.
 func stageTickets(normal, haveFixes bool) string {
 	if normal {
-		selection := `EXISTS(SELECT 1 FROM normal_coverage c WHERE (c.ticket=t.ticket OR (c.release_key=t.stage AND c.revision=t.revision)) AND c.stage=? AND c.revision=?)`
+		selection := `EXISTS(SELECT 1 FROM normal_coverage c WHERE (c.ticket=t.ticket OR (c.release_key=t.stage AND c.revision=t.revision)) AND c.stage=? AND c.revision=?)
+ AND t.ticket NOT IN (SELECT ticket FROM withdrawn)`
 		// A withdrawn, never started early fix is not a delivery obligation.
 		if haveFixes {
 			selection += ` AND NOT (json_type(t.details,'$.BeforeAcceptance') IS NOT NULL AND

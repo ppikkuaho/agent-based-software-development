@@ -4,7 +4,6 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
-	"strings"
 )
 
 // The process key is project-local, not the identity of a planning job. A
@@ -140,13 +139,17 @@ func (s *Store) AssignPlanning(request PlanningRequest) error {
 		}
 		// The new plan of a replaced design would be refused while a started
 		// ticket of the old one waits for the manager.
-		waiting, err := strs(tx, `SELECT DISTINCT c.ticket FROM normal_coverage c JOIN tickets USING(ticket) JOIN planning_reviews old ON old.output=c.revision
- JOIN planning_reviews new ON new.source=old.source WHERE new.ref=? AND c.revision<>new.output AND completed IS NULL AND ticket NOT IN (SELECT ticket FROM started_decisions)`, request.Release)
+		started, err := strs(tx, `SELECT DISTINCT c.ticket FROM normal_coverage c JOIN tickets USING(ticket) JOIN planning_reviews old ON old.output=c.revision
+ JOIN planning_reviews new ON new.source=old.source WHERE new.ref=? AND c.revision<>new.output AND completed IS NULL AND ticket NOT IN (SELECT ticket FROM withdrawn)`, request.Release)
 		if err != nil {
 			return err
 		}
-		if len(waiting) != 0 {
-			return fmt.Errorf("%w: started on the design that this one replaces: %s", ErrOwned, strings.Join(waiting, ", "))
+		for _, ticket := range started {
+			if ok, err := settled(tx, ticket); err != nil {
+				return err
+			} else if !ok {
+				return fmt.Errorf("%w: started on the design that this one replaces: %s", ErrOwned, ticket)
+			}
 		}
 		return s.assignPlanning(tx, request, start)
 	})
@@ -190,22 +193,43 @@ func (s *Store) assignPlanning(tx *sql.Tx, request PlanningRequest, start Design
 // PlanningDue lists the released designs the planner has not been given yet,
 // oldest release first, once it owes nothing else.
 func (s *Store) PlanningDue() ([]PlanningRequest, error) {
-	rows, err := s.db.Query(`SELECT job,output,ref FROM planning_reviews r WHERE decision='release'
+	tx, err := s.db.Begin()
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback()
+	return planningRequests(tx, `SELECT job,output,ref FROM planning_reviews r WHERE decision='release'
  AND NOT EXISTS(SELECT 1 FROM planning_reviews n WHERE n.output=r.output AND n.rowid>r.rowid)
  AND NOT EXISTS(SELECT 1 FROM planner_turns t WHERE t.release=r.ref) AND NOT EXISTS(SELECT 1 FROM open_planning) ORDER BY r.rowid`)
+}
+
+// planningRequests keeps those whose design is still released for planning, on
+// an architecture that still stands.
+func planningRequests(tx *sql.Tx, query string) ([]PlanningRequest, error) {
+	rows, err := tx.Query(query)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var due []PlanningRequest
+	var found, current []PlanningRequest
 	for rows.Next() {
 		var r PlanningRequest
 		if err = rows.Scan(&r.Job, &r.Output, &r.Release); err != nil {
 			return nil, err
 		}
-		due = append(due, r)
+		found = append(found, r)
 	}
-	return due, rows.Err()
+	if err = rows.Err(); err != nil {
+		return nil, err
+	}
+	for _, r := range found {
+		if err = checkCurrentPlanning(tx, r); err == nil {
+			current = append(current, r)
+		} else if !errors.Is(err, ErrStale) {
+			return nil, err
+		}
+	}
+	return current, nil
 }
 
 // Inspect from the assignment side too: a return can move the original

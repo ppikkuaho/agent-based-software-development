@@ -57,7 +57,7 @@ func TestPlannedOrderAdmission(t *testing.T) {
 		t.Fatal(err)
 	}
 	must(s.SetAllowance(p.Manager, e, "normal allowance", 1))
-	if d, err := s.Demand(0, 4); err != nil || d != nil {
+	if d, err := s.Demand(work.Supply{}, 4); err != nil || d != nil {
 		t.Fatal("asked for orders again after an edit of the prose", d, err)
 	}
 	if err = s.SetAllowance(p.Manager, e, "normal allowance", 2); !errors.Is(err, work.ErrChanged) {

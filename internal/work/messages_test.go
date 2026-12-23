@@ -112,7 +112,7 @@ func TestOnlyTheReplyEndsAWait(t *testing.T) {
 	must(s.Undelivered(worker.Session, "not running"))
 	_, err = s.Unfinished()
 	must(err)
-	_, _, err = s.Ready(nil)
+	_, err = s.Ready(nil)
 	must(err)
 	if after, err := commits(); err != nil || after != before {
 		t.Fatal("a repeated look recorded something", before, after, err)

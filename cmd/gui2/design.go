@@ -22,7 +22,7 @@ const designUsage = `gui2 design ACTION WORKSPACE [OUTPUT]
   review  from the bound manager, one JSON object on stdin:
           Revision (functional output), Assignment (planning job), Previous (prior planning review or empty),
           Decision (release, hold, return), Reason, Evidence (comparison with the original requirements and sources).
-          A later decision can withdraw an unclaimed return; a claimed return needs a linked offer.
+          You can take a return back until the designer has been told of it. After that it needs a new offer.
           This reviews a proposal to plan, not the resulting plan or stage acceptance.
   show    list planning handoffs and recorded reviews; NeedsImpactReview overrides an old release
   read    retrieve the exact retained JSON for an output reference`

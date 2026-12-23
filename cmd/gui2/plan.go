@@ -32,7 +32,8 @@ const planUsage = `gui2 plan ACTION WORKSPACE [REVISION]
            Prerequisites: unaffected stage names mapped to their accepted integrated versions
            on the original release. This confirms dependency use only, not a new acceptance.
   keep | withdraw  from the bound manager, about a started ticket whose design changed: Ticket, Reason.
-           Kept, it goes on as ordered. Withdrawn, it frees its slot and will not land.
+           Kept, it goes on as ordered. Withdrawn, it frees its slot and will not land,
+           and the plan has to do without it.
   orders   latest detail receipts, not proof of current eligibility
   show     list assignments, current plan receipts and any release impact
   read     retrieve the retained plan at a revision`

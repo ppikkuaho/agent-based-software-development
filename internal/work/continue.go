@@ -33,17 +33,25 @@ func Refused(err error) bool {
 	return false
 }
 
-// Ready returns the orders that could be claimed together now, oldest first,
-// leaving out those in skip, and how many more wait only for a free slot.
+// Supply is what the recorded orders are good for now. Ready can be claimed
+// together, oldest first. More wait only for a free slot. Stale name tickets
+// whose order no longer fits what it was made from.
+type Supply struct {
+	Ready []DetailReceipt
+	More  int
+	Stale []string
+}
+
+// Ready sorts the orders that nobody has started, leaving out those in skip.
 // It makes the real claims and takes them all back, so that no rule has a
 // second version here. Each order is claimed again when it starts.
-func (s *Store) Ready(skip map[string]bool) (ready []DetailReceipt, more int, problem error) {
+func (s *Store) Ready(skip map[string]bool) (supply Supply, problem error) {
 	rows, err := s.db.Query(`SELECT * FROM (SELECT ticket,revision,recorded FROM ticket_details d
   WHERE rowid=(SELECT max(rowid) FROM ticket_details WHERE ticket=d.ticket) AND ticket NOT IN (SELECT ticket FROM tickets)
  UNION ALL SELECT ticket,revision,ordered FROM finding_fixes JOIN tickets USING(ticket) WHERE ticket NOT IN (SELECT ticket FROM attempts))
  ORDER BY julianday(recorded)`)
 	if err != nil {
-		return nil, 0, err
+		return Supply{}, err
 	}
 	defer rows.Close()
 	type candidate struct {
@@ -54,27 +62,29 @@ func (s *Store) Ready(skip map[string]bool) (ready []DetailReceipt, more int, pr
 	for rows.Next() {
 		var c candidate
 		if err = rows.Scan(&c.Ticket, &c.Revision, &c.Recorded); err != nil {
-			return nil, 0, err
+			return Supply{}, err
 		}
 		if !skip[c.Ticket] {
 			found = append(found, c)
 		}
 	}
 	if err = rows.Err(); err != nil || len(found) == 0 {
-		return nil, 0, err
+		return Supply{}, err
 	}
 	for i := range found {
 		// Orders are rebuilt from retained files before the write lock.
 		if found[i].order, err = s.normalOrder(found[i].Ticket, found[i].Revision); err != nil {
-			found[i].Ticket = ""
-			if !Refused(err) {
+			if errors.Is(err, ErrStale) {
+				supply.Stale = append(supply.Stale, found[i].Ticket)
+			} else if !Refused(err) {
 				problem = errors.Join(problem, err)
 			}
+			found[i].Ticket = ""
 		}
 	}
 	tx, err := s.db.Begin()
 	if err != nil {
-		return nil, 0, err
+		return Supply{}, err
 	}
 	defer tx.Rollback()
 	for _, c := range found {
@@ -82,23 +92,25 @@ func (s *Store) Ready(skip map[string]bool) (ready []DetailReceipt, more int, pr
 			continue
 		}
 		if _, err = tx.Exec(`SAVEPOINT claim`); err != nil {
-			return nil, 0, err
+			return Supply{}, err
 		}
 		_, err = take(tx, c.order, c.Ticket, c.Revision)
 		if err == nil {
-			ready = append(ready, c.DetailReceipt)
+			supply.Ready = append(supply.Ready, c.DetailReceipt)
 			continue
 		}
 		if errors.Is(err, ErrCapacity) { // the last thing a claim checks
-			more++
+			supply.More++
+		} else if errors.Is(err, ErrStale) {
+			supply.Stale = append(supply.Stale, c.Ticket)
 		} else if !Refused(err) {
 			problem = errors.Join(problem, err)
 		}
 		if _, err = tx.Exec(`ROLLBACK TO claim`); err != nil {
-			return nil, 0, err
+			return Supply{}, err
 		}
 	}
-	return ready, more, problem
+	return supply, problem
 }
 
 // Coordinator is the project's coordinator once its session is known.

@@ -33,7 +33,7 @@ For private local operation:
   policy     print the required landing.toml; do not install or activate anything
   deliver    Ticket, Revision (one prepared order, from its start to its checked landing)
   reconcile  Ticket, Number (land a prepared submission without starting another worker)
-Ordinary production starts, lands and returns tickets by itself.
+Ordinary production starts and lands tickets by itself. The coordinator returns what was not merged.
 Delivery uses the private gui2-freehand, dev and gui2-gate beside this executable.
 Set FREEHAND_HOME, GUI2_GO_SDK, GUI2_GO_MODULES, GUI2_AUTHORITY and GUI2_QUEUE_STATE to absolute paths.
 production begin records them once in settings.json, beside the project's operations.`

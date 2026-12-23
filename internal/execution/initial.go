@@ -196,7 +196,7 @@ func (r Runner) Job(job string) error {
 	}
 	if err != nil && !out.ProcessStarted {
 		if !work.Refused(err) {
-			err = errors.Join(err, r.tellCoordinator(s, "unstarted "+job, notStarted("Job "+job, err)))
+			err = errors.Join(err, r.tellCoordinator(s, "unstarted "+job, notStarted("Job "+job, err, r.Project.Workspace)))
 		}
 		return err
 	}

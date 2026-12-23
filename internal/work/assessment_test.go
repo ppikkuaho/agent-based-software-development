@@ -48,10 +48,10 @@ func checkAssessment(t *testing.T, earlyReview bool) {
 	ready := func(skip string, want ...string) {
 		t.Helper()
 		for range 2 {
-			orders, _, err := s.Ready(map[string]bool{skip: true})
+			supply, err := s.Ready(map[string]bool{skip: true})
 			must(err)
 			var got []string
-			for _, o := range orders {
+			for _, o := range supply.Ready {
 				got = append(got, o.Ticket)
 			}
 			if !slices.Equal(got, want) {
