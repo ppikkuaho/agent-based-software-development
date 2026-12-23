@@ -21,16 +21,23 @@ type Queue struct {
 	Checks                           development.GoCheck
 }
 
-// The private Python contract needs patched stock and a built bridge. It
-// runs separately from the Linux Go gate, not under ordinary pytest.
+// No file name contains "/", so the queue judges no test file. Which checks a
+// change needs is the project's own matter, not the policy's.
+const noCollection = `[collection]
+patterns = ["/"]
+`
+
+// Projects set up earlier may keep this text, or goPolicy without an addition.
 const freehandContract = `[collection.manual]
 "internal/sessions/freehand/test_context.py" = "Run separately in private patched Freehand with GUI2_TEST_BIN set to the matching bridge"
 "internal/sessions/freehand/test_claude.py" = "Run separately in private patched Freehand"
 `
 
-// Policy pins one command gate for all paths, including records. Submitted
-// code cannot change its own gate. Changing policy requires separate setup.
-func (q Queue) Policy() string { return q.goPolicy() + freehandContract }
+// Policy says where the queue is and pins one command gate for all paths,
+// including records. It names no file of the project, so it stays the same
+// when the project's checks change. Submitted code cannot change its own gate.
+// Changing policy requires separate setup.
+func (q Queue) Policy() string { return q.goPolicy() + noCollection }
 
 func (q Queue) goPolicy() string {
 	args, _ := json.Marshal([]string{q.Gate, q.Checks.SDK, q.Checks.Modules, q.Checks.Runs})
@@ -60,7 +67,8 @@ func output(dir, bin string, args ...string) (string, error) {
 	return strings.TrimSuffix(string(data), "\n"), err
 }
 
-func (q Queue) preflight(rev string) error {
+// preflight requires the project folder and main to agree on a valid policy.
+func (q Queue) preflight() error {
 	if !filepath.IsAbs(q.Authority) || !filepath.IsAbs(q.State) || !filepath.IsAbs(q.Gate) {
 		return errors.New("local landing paths required")
 	}
@@ -77,19 +85,38 @@ func (q Queue) preflight(rev string) error {
 	if err != nil {
 		return err
 	}
-	// Earlier Go-only queues have no manual entry. Require exact agreement
-	// between checkout, authority and candidate for either installed policy.
-	if string(local) != q.Policy() && string(local) != q.goPolicy() {
+	switch string(local) {
+	case q.Policy(), q.goPolicy(), q.goPolicy() + freehandContract:
+	default:
 		return errors.New("unexpected checkout landing policy")
 	}
-	for dir, ref := range map[string]string{q.Authority: "refs/heads/main", q.Checkout: rev} {
-		config, err := output(dir, "git", "show", ref+":landing.toml")
-		if err != nil {
-			return err
-		}
-		if config != strings.TrimSuffix(string(local), "\n") {
-			return errors.New("unqualified landing policy")
-		}
+	config, err := output(q.Authority, "git", "show", "refs/heads/main:landing.toml")
+	if err != nil {
+		return err
+	}
+	if config != strings.TrimSuffix(string(local), "\n") {
+		return errors.New("unqualified landing policy")
+	}
+	return nil
+}
+
+// keepsPolicy refuses a commit that changed landing.toml since it left main.
+// The commit may still have an older text: the merge then takes main's.
+func keepsPolicy(dir, authority, rev string) error {
+	tip, err := fetchMain(dir, authority)
+	if err != nil {
+		return err
+	}
+	left, err := output(dir, "git", "merge-base", tip, rev)
+	if err != nil {
+		return fmt.Errorf("where %s left main: %w", rev, err)
+	}
+	changed, err := output(dir, "git", "diff-tree", "-r", "--name-only", left, rev, "--", "landing.toml")
+	if err != nil {
+		return err
+	}
+	if changed != "" {
+		return fmt.Errorf("a ticket cannot change landing.toml, and %s did since it left main at %s; restore the file from that commit", rev, left)
 	}
 	return nil
 }
@@ -121,7 +148,10 @@ func (q Queue) Enqueue(s *work.Store, a work.Attempt) (string, error) {
 	if r == nil {
 		return "", work.ErrAttempt
 	}
-	if err = q.preflight(r.Revision); err != nil {
+	if err = q.preflight(); err != nil {
+		return "", err
+	}
+	if err = keepsPolicy(q.Checkout, q.Authority, r.Revision); err != nil {
 		return "", err
 	}
 	// A manager's shell can resolve a different interpreter than the train.
