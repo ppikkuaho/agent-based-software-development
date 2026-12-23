@@ -1,6 +1,7 @@
 """Offline contract test. Run in the private Freehand environment with GUI2_TEST_BIN set."""
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import shlex
@@ -15,8 +16,8 @@ from typing import Any
 from unittest.mock import patch
 
 from freehand import cli, hooks, session, ui
-from freehand.runtime import compaction, providers
-from freehand.runtime.agent import Agent
+from freehand.runtime import compaction, gui2, providers
+from freehand.runtime.agent import Agent, Cancelled, StreamFailure
 from freehand.runtime.gui2 import Manager
 
 
@@ -209,6 +210,44 @@ class ManagerContext(unittest.TestCase):
                     pwd = app.agent.tool_bash({"command": "pwd"}, 0).splitlines()[0]
                     self.assertTrue(Path(pwd).samefile(home))
                     self.assertEqual([e.kwargs["cwd"] for e in events.call_args_list], [Path(home), Path(home)])
+
+    def test_message_stays_pending_only_while_nobody_is_answered(self) -> None:
+        # Freehand's error codes decide this. A mistake shows nowhere: work stands still for good after an outage,
+        # or a conversation that the service refuses, or that the user stopped, is sent again every minute.
+        text = "[Agent message from manager m · message 7]\nhello"
+        answer = {"status": "completed", "output": [{
+            "type": "message", "role": "assistant", "content": [{"type": "output_text", "text": "ok"}]}]}
+
+        def error(code: str) -> str:
+            return json.dumps({"error": {"code": code, "message": "x"}})
+
+        for where, failure, received in (
+                ("_send_once", providers.HTTPStatusError(429, error("subscription_sharing_usage_limit_exceeded")), False),
+                ("_send_once", StreamFailure("server_error", error("server_error")), False),
+                ("_send_once", providers.HTTPStatusError(503, "down"), False),
+                ("_send_once", providers.HTTPStatusError(500, error("context_length_exceeded")), True),
+                ("_send_once", providers.HTTPStatusError(400, error("invalid_request_error")), True),
+                ("_send_once", StreamFailure("invalid_request_error", error("invalid_request_error")), True),
+                ("_send_once", Cancelled(), True), ("compact_context", Cancelled(), True)):
+            pending = [{"ID": 7, "Text": text}]
+
+            def call(bridge: str, agent: Agent, operation: str, data: bytes) -> list[dict[str, Any]]:
+                pending[:] = [m for m in pending if m["ID"] not in json.loads(data)]
+                return list(pending)
+
+            with (self.subTest(where=where, failure=repr(failure)), tempfile.TemporaryDirectory() as home,
+                  patch.dict(os.environ, {"HOME": home, "FREEHAND_HOME": str(Path(home) / "freehand"),
+                                          "GUI2_BRIDGE": "fixture"}),
+                  patch.object(gui2, "call", call), patch.object(Agent, "credentials", return_value=(None, "local")),
+                  patch.object(providers, "_post", return_value=answer)):
+                agent = Agent(session.create(Path(home), interactive=False, overrides={
+                    "request_max_retries": 0, "stream_max_retries": 0}))
+                agent.start()
+                with patch.object(Agent, where, side_effect=failure), contextlib.suppress(Cancelled):
+                    self.assertNotEqual(agent.submit(text)[0], "replied")
+                self.assertEqual(pending == [], received)
+                self.assertEqual(agent.submit(text)[0], "replied")
+                self.assertEqual((pending, str(agent.items).count("hello")), ([], 1))
 
 
 if __name__ == "__main__":

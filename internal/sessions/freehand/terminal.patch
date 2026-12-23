@@ -242,16 +242,35 @@
                  self.meta["status"] = "running"
                  self.save_transcript()
                  status, summary = self.run_turn(interactive=interactive)
-@@ -1891,6 +1910,8 @@
+@@ -1846,6 +1865,8 @@
+                 # Saved while the lock is still held: once it is free another process may start a turn, and a save
+                 # from here after that would put this process's older transcript over that turn's.
+                 (on_cancel or self.interrupted)()
++                from .gui2 import acknowledge
++                acknowledge(self)
+                 raise
+             self.meta["status"] = "idle" if status in ("replied", "done") else status
+             self.meta["finish_summary"] = None if status in ("replied", "done") else summary
+@@ -1891,6 +1912,8 @@
                  self.items = frozen
                  self.save_transcript()
              self.flush_notes()
-+            from .gui2 import intake
-+            intake(self, rollback)
++            from .gui2 import intake, receipt
++            taken = intake(self, rollback)
              for text, images in self.take_pending():
                  message = self.provider.user([{"type": "input_text", "text": text}, *images])
                  self.items.append(message)
-@@ -2045,6 +2066,9 @@
+@@ -1915,7 +1938,8 @@
+             self.observe("model_call", turn=m["turn"])
+             checkpoint = _compaction.usage_checkpoint(self) if _compaction.settings(self.cfg)["enabled"] else None
+             try:
+-                resp = self.call_model()
++                with receipt(self, taken):
++                    resp = self.call_model()
+             except ModelError as exc:
+                 # An effort validation error cannot be repaired by rewriting the conversation or dropping thinking.
+                 if exc.status == 400 and re.search(r"\beffort\b|\breasoning_effort\b", exc.body, re.I):
+@@ -2045,6 +2069,9 @@
                      try:
                          if name == "bash":
                              result = self.tool_bash(args, k)

@@ -9,7 +9,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Iterator
 
-from . import compaction
+from . import auth, compaction
 
 if TYPE_CHECKING:
     from .agent import Agent
@@ -130,13 +130,16 @@ def saved(agent: Agent, text: str) -> bool:
         compaction.text(item.get("content")).endswith(text) for item in agent.items)
 
 
-def intake(agent: Agent, rollback: tuple[list[dict[str, Any]], bool] | None) -> None:
-    """Take agent messages where Freehand takes queued typing, and acknowledge them once they are saved."""
+def session_input(agent: Agent, taken: list[int]) -> list[dict[str, Any]]:
+    """Acknowledge these messages and return those still pending."""
     bridge = agent.gui2.bridge if agent.gui2 is not None else os.environ.get("GUI2_BRIDGE")
-    if not bridge:
-        return
+    return call(bridge, agent, "session-input", json.dumps(taken).encode()) if bridge else []
+
+
+def intake(agent: Agent, rollback: tuple[list[dict[str, Any]], bool] | None) -> list[int]:
+    """Take agent messages where Freehand takes queued typing. They stay pending until receipt()."""
     try:
-        pending = call(bridge, agent, "session-input", b"[]")
+        pending = session_input(agent, [])
         for message in pending:
             if saved(agent, message["Text"]):
                 continue
@@ -148,9 +151,50 @@ def intake(agent: Agent, rollback: tuple[list[dict[str, Any]], bool] | None) -> 
             agent.observe("gui2_input", text=message["Text"])
         if pending:
             agent.save_transcript()
-            call(bridge, agent, "session-input", json.dumps([m["ID"] for m in pending]).encode())
+        return [m["ID"] for m in pending]
     except (OSError, ValueError) as exc:
         agent.log(f"agent messages not available, still pending: {exc}")   # the current work goes on
+        return []
+
+
+EMPTY = {"insufficient_quota", "quota_exceeded", "usage_limit_reached", "billing_hard_limit_reached"}
+# A failure inside a stream has HTTP status 200 and only a code. These say that the request itself was refused.
+REFUSED = {"invalid_request_error", "validation_error", "content_policy_violation", "model_not_found"}
+
+
+def unavailable(exc: Exception) -> bool:
+    """No allowance, sign-in or service, whatever the conversation says. A later attempt can succeed."""
+    from .agent import ModelError, image_input_error
+
+    if not isinstance(exc, ModelError) or compaction.overflow(exc):
+        return isinstance(exc, auth.NeedLogin)
+    if exc.status == 200:
+        return exc.code not in REFUSED and not image_input_error(exc.body)
+    return exc.status in (0, 401, 402, 408, 429) or exc.status >= 500 or exc.code in EMPTY
+
+
+@contextmanager
+def receipt(agent: Agent, taken: list[int]) -> Iterator[None]:
+    """Acknowledge messages once the model was asked with them, but not if it could answer nobody."""
+    try:
+        yield
+    except Exception as exc:
+        if unavailable(exc):
+            taken = []
+        raise
+    finally:
+        acknowledge(agent, taken)
+
+
+def acknowledge(agent: Agent, taken: list[int] | None = None) -> None:
+    """Say that these messages are received. A turn that the user stopped has received all that it saved."""
+    try:
+        if taken is None:
+            taken = [m["ID"] for m in session_input(agent, []) if saved(agent, m["Text"])]
+        if taken:
+            session_input(agent, taken)
+    except (OSError, ValueError) as exc:
+        agent.log(f"agent messages not acknowledged, still pending: {exc}")
 
 
 def listen(app: Any) -> None:

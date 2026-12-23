@@ -127,8 +127,8 @@ func detach(p project.Project, args ...string) (*exec.Cmd, error) {
 var errLooking = errors.New("another process is looking")
 
 // Watch is the one process that looks at a project. It stays while an
-// assignment is open or a landing is under way. Each ticket runs in a process
-// of its own, so nothing here ends a worker.
+// assignment is open, a landing is under way or a message is not taken yet.
+// Each ticket runs in a process of its own, so nothing here ends a worker.
 func (r Runner) Watch(land func(*work.Store, work.Attempt) error) error {
 	dir, err := r.Project.Operations()
 	if err != nil {
@@ -191,11 +191,12 @@ func (w *watcher) run(commits func() (int64, error)) (seen int64, err error) {
 			err = notifyAll(w.Project, w.s)
 		}
 		open, landing, problem := w.look()
-		err = errors.Join(err, problem)
+		held, unread := w.s.PendingRecipients()
+		err = errors.Join(err, problem, unread)
 		if err != nil {
 			fmt.Fprintln(os.Stderr, time.Now().Format(time.RFC3339), err)
 		}
-		if !open && !landing && len(w.running) == 0 {
+		if !open && !landing && len(w.running) == 0 && len(held) == 0 {
 			return seen, nil
 		}
 		for n := seen; n == seen; {
