@@ -55,9 +55,13 @@ func Inspect(ref project.Session, root string) (Activity, error) {
 		return a, err
 	}
 	var meta struct{ Status string }
-	// On a first-turn interruption the tool journal can already exist
-	// before the first metadata save. Keep both pieces of evidence.
+	// Freehand saves the task before the first request, a journal from the
+	// first answer on, and a status when a turn ends. Without a status the
+	// first turn was cut short. What the journal shows still counts.
 	metaErr := readJSON(filepath.Join(dir, ".state", "meta.json"), &meta)
+	if errors.Is(metaErr, os.ErrNotExist) {
+		metaErr = nil
+	}
 	a.Status = meta.Status
 	_, transcriptErr := os.Stat(filepath.Join(dir, "transcript.json"))
 	return a.withJournal(dir, errors.Join(metaErr, transcriptErr))
@@ -65,6 +69,9 @@ func Inspect(ref project.Session, root string) (Activity, error) {
 
 func (a Activity) withJournal(dir string, prior error) (Activity, error) {
 	journal, err := os.Open(filepath.Join(dir, "log", "journal.jsonl"))
+	if errors.Is(err, os.ErrNotExist) && a.Status == "" {
+		return a, prior // No answer yet, so no command either.
+	}
 	if err != nil {
 		return a, errors.Join(prior, err)
 	}
