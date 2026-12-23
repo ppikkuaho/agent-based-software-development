@@ -43,6 +43,16 @@ const resting = `(SELECT c.revision AS output,r.review,c.ticket,n.detail,c.stage
  UNION ALL SELECT f.revision,f.review,f.ticket,f.decision,NULL FROM fix_authority f JOIN tickets t USING(ticket)
   WHERE t.completed IS NULL AND f.ticket NOT IN (SELECT ticket FROM withdrawn) AND f.ticket IN (SELECT ticket FROM attempts))`
 
+// unconfirmed lists the tickets and accepted stages that rest on an earlier
+// release of a design than the one its current plan was compared with.
+const unconfirmed = `(WITH released AS (SELECT v.ref,v.output,v.reviewed,p.revision AS plan FROM effective_plans p JOIN planner_turns t USING(job)
+  JOIN planning_reviews v ON v.ref=t.release WHERE p.job NOT IN (SELECT job FROM open_planning)
+  AND NOT EXISTS(SELECT 1 FROM planning_reviews n WHERE n.output=v.output AND n.rowid>v.rowid))
+ SELECT v.ref,v.plan,v.reviewed,'ticket' AS kind,x.ticket AS name FROM released v JOIN ` + resting + ` x ON x.output=v.output AND x.review<>v.ref
+ UNION SELECT v.ref,v.plan,v.reviewed,'stage',c.stage FROM released v JOIN normal_coverage c ON c.revision=v.output
+  JOIN releases r ON r.stage=c.release_key AND r.revision=c.revision AND r.review<>v.ref JOIN acceptances a ON a.stage=r.stage AND a.revision=r.revision
+  WHERE NOT EXISTS(SELECT 1 FROM prerequisite_reviews q WHERE q.stage=r.stage AND q.revision=r.revision AND q.review=v.ref))`
+
 // ConfirmImpact is a manager decision, not a side effect of recording a plan.
 // A prior receipt can be read again but never reinstates obsolete authority.
 func (s *Store) ConfirmImpact(actor project.Session, decision ImpactReview) (string, error) {

@@ -163,7 +163,7 @@ func (o *normalOrder) bind(tx *sql.Tx) error {
 			_, err = tx.Exec(`INSERT INTO releases(stage,revision,review,previous) VALUES(?,?,?,'')`, key, stage.Revision, review)
 		case recorded.String == review:
 		case live:
-			err = fmt.Errorf("%w: work on stage %s rests on an earlier release until the manager confirms it", ErrDependency, stage.Stage)
+			err = unmet{Confirm, stage.Stage, "work on stage " + stage.Stage + " rests on an earlier release until the manager confirms it"}
 		default: // Everything on the earlier release was withdrawn.
 			_, err = tx.Exec(`UPDATE releases SET review=? WHERE stage=?`, review, key)
 		}

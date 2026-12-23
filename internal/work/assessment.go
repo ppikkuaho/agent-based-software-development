@@ -250,7 +250,7 @@ func acceptedPrerequisite(tx *sql.Tx, ref StageRef) (*Acceptance, error) {
 		return nil, err
 	}
 	if confirmed == "" {
-		return nil, fmt.Errorf("%w: the design of stage %s changed, and the manager has not confirmed the stage", ErrDependency, ref.Stage)
+		return nil, unmet{Confirm, ref.Stage, "the design of stage " + ref.Stage + " changed, and the manager has not confirmed the stage"}
 	}
 	return acceptance(tx, StageRef{stageKey(ref), ref.Revision})
 }
@@ -259,8 +259,9 @@ func acceptedPrerequisite(tx *sql.Tx, ref StageRef) (*Acceptance, error) {
 func acceptedStage(tx *sql.Tx, ref StageRef) (*Acceptance, error) {
 	key := stageKey(ref)
 	review, err := normalReview(tx, ref)
+	missing := unmet{NeedsStage, ref.Stage, "stage " + ref.Stage + " not accepted"}
 	if errors.Is(err, sql.ErrNoRows) {
-		return nil, ErrDependency
+		return nil, missing
 	}
 	if err != nil {
 		return nil, err
@@ -273,7 +274,7 @@ func acceptedStage(tx *sql.Tx, ref StageRef) (*Acceptance, error) {
 		return nil, err
 	}
 	if prior == nil {
-		return nil, fmt.Errorf("%w: stage %s not accepted", ErrDependency, ref.Stage)
+		return nil, missing
 	}
 	return prior, nil
 }

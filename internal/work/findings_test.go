@@ -303,6 +303,10 @@ func checkFindingDecisions(t *testing.T, p project.Project, s *work.Store, recei
 	if told := judged(t, s, work.Unresolved); len(told) != 1 || told[0].To != "manager" {
 		t.Fatal(told)
 	}
+	open := ask(t, p, (*work.Store).OpenFindings)
+	if len(open) != 1 || open[0].Number != 2 || open[0].State != work.CorrectionUnresolved || open[0].Decider != work.Manager {
+		t.Fatal(open)
+	}
 }
 
 // A withdrawn correction gets no recheck, and must not hold its finding.

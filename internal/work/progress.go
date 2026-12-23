@@ -47,16 +47,20 @@ type AttemptEvidence struct {
 // Stage reads one consistent revision, including attempts no longer visible
 // in the outstanding-work inventory. Counts alone cannot establish acceptance.
 func Stage(p project.Project, stage, revision string) (StageEvidence, error) {
-	var view StageEvidence
 	dir, err := p.ExistingOperations()
 	if err != nil {
-		return view, err
+		return StageEvidence{}, err
 	}
 	s, err := openStore(p, dir, false)
 	if err != nil {
-		return view, err
+		return StageEvidence{}, err
 	}
 	defer s.Close()
+	return s.Stage(stage, revision)
+}
+
+func (s *Store) Stage(stage, revision string) (StageEvidence, error) {
+	var view StageEvidence
 	tx, err := s.db.Begin()
 	if err != nil {
 		return view, err

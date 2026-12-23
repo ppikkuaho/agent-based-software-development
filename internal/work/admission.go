@@ -14,6 +14,13 @@ var (
 	ErrAttempt    = errors.New("not the active assignment")
 )
 
+// unmet is a dependency of a refused claim. It names what the claim waits for,
+// so that whoever shows the reason does not have to look for it again.
+type unmet struct{ kind, name, text string }
+
+func (u unmet) Error() string { return ErrDependency.Error() + ": " + u.text }
+func (u unmet) Unwrap() error { return ErrDependency }
+
 type Attempt struct {
 	Ticket string
 	Number int
@@ -107,7 +114,7 @@ func take(tx *sql.Tx, normal *normalOrder, ticket, revision string) (Assignment,
 			return a, err
 		}
 		if !ready {
-			return a, fmt.Errorf("%w: %s", ErrDependency, dep)
+			return a, unmet{NeedsTicket, dep, dep}
 		}
 	}
 	for _, ref := range a.Order.RequiresStages {
@@ -128,8 +135,8 @@ func take(tx *sql.Tx, normal *normalOrder, ticket, revision string) (Assignment,
 			return a, fmt.Errorf("%w: stage %s at %s not accepted", ErrDependency, ref.Stage, ref.Revision)
 		}
 	}
-	var charged int
-	if err = tx.QueryRow(`SELECT COUNT(*) FROM attempts WHERE submission IS NULL AND ticket NOT IN (SELECT ticket FROM withdrawn)`).Scan(&charged); err != nil {
+	charged, err := taken(tx)
+	if err != nil {
 		return a, err
 	}
 	if charged >= slots {
@@ -140,6 +147,12 @@ func take(tx *sql.Tx, normal *normalOrder, ticket, revision string) (Assignment,
 	a.launch = &launchClaim{a.Attempt, a.Started}
 	_, err = tx.Exec(`INSERT INTO attempts(ticket,attempt,started) VALUES(?,?,?)`, ticket, a.Number, a.Started)
 	return a, err
+}
+
+// taken counts the implementer places in use.
+func taken(tx *sql.Tx) (n int, err error) {
+	err = tx.QueryRow(`SELECT COUNT(*) FROM attempts WHERE submission IS NULL AND ticket NOT IN (SELECT ticket FROM withdrawn)`).Scan(&n)
+	return n, err
 }
 
 // MayRun rechecks an existing assignment immediately before launch or wake.

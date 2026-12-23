@@ -43,74 +43,84 @@ type Supply struct {
 }
 
 // Ready sorts the orders that nobody has started, leaving out those in skip.
-// It makes the real claims and takes them all back, so that no rule has a
-// second version here. Each order is claimed again when it starts.
 func (s *Store) Ready(skip map[string]bool) (supply Supply, problem error) {
-	rows, err := s.db.Query(`SELECT * FROM (SELECT ticket,revision,recorded FROM ticket_details d
-  WHERE rowid=(SELECT max(rowid) FROM ticket_details WHERE ticket=d.ticket) AND ticket NOT IN (SELECT ticket FROM tickets)
- UNION ALL SELECT ticket,revision,ordered FROM finding_fixes JOIN tickets USING(ticket) WHERE ticket NOT IN (SELECT ticket FROM attempts))
- ORDER BY julianday(recorded)`)
+	claims, err := s.tryClaims(skip)
 	if err != nil {
 		return Supply{}, err
 	}
-	defer rows.Close()
-	type candidate struct {
-		DetailReceipt
-		order *normalOrder
+	for _, c := range claims {
+		switch {
+		case c.refusal == nil:
+			supply.Ready = append(supply.Ready, c.DetailReceipt)
+		case errors.Is(c.refusal, ErrCapacity): // the last thing a claim checks
+			supply.More++
+		case errors.Is(c.refusal, ErrStale):
+			supply.Stale = append(supply.Stale, c.Ticket)
+		case !Refused(c.refusal):
+			problem = errors.Join(problem, c.refusal)
+		}
 	}
-	var found []candidate
+	return supply, problem
+}
+
+// triedClaim is an order that nobody has started, and why it cannot start now.
+type triedClaim struct {
+	DetailReceipt
+	correction bool
+	order      *normalOrder
+	refusal    error
+}
+
+// tryClaims makes the real claims, oldest first, and takes them all back, so
+// that no rule has a second version here. Each one counts for those after it.
+// Each order is claimed again when it starts.
+func (s *Store) tryClaims(skip map[string]bool) ([]triedClaim, error) {
+	rows, err := s.db.Query(`SELECT * FROM (SELECT ticket,revision,recorded,0 FROM ticket_details d
+  WHERE rowid=(SELECT max(rowid) FROM ticket_details WHERE ticket=d.ticket) AND ticket NOT IN (SELECT ticket FROM tickets)
+ UNION ALL SELECT ticket,revision,ordered,1 FROM finding_fixes JOIN tickets USING(ticket) WHERE ticket NOT IN (SELECT ticket FROM attempts))
+ ORDER BY julianday(recorded)`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var found []triedClaim
 	for rows.Next() {
-		var c candidate
-		if err = rows.Scan(&c.Ticket, &c.Revision, &c.Recorded); err != nil {
-			return Supply{}, err
+		var c triedClaim
+		if err = rows.Scan(&c.Ticket, &c.Revision, &c.Recorded, &c.correction); err != nil {
+			return nil, err
 		}
 		if !skip[c.Ticket] {
 			found = append(found, c)
 		}
 	}
 	if err = rows.Err(); err != nil || len(found) == 0 {
-		return Supply{}, err
+		return nil, err
 	}
 	for i := range found {
 		// Orders are rebuilt from retained files before the write lock.
-		if found[i].order, err = s.normalOrder(found[i].Ticket, found[i].Revision); err != nil {
-			if errors.Is(err, ErrStale) {
-				supply.Stale = append(supply.Stale, found[i].Ticket)
-			} else if !Refused(err) {
-				problem = errors.Join(problem, err)
-			}
-			found[i].Ticket = ""
-		}
+		found[i].order, found[i].refusal = s.normalOrder(found[i].Ticket, found[i].Revision)
 	}
 	tx, err := s.db.Begin()
 	if err != nil {
-		return Supply{}, err
+		return nil, err
 	}
 	defer tx.Rollback()
-	for _, c := range found {
-		if c.Ticket == "" {
+	for i := range found {
+		c := &found[i]
+		if c.refusal != nil {
 			continue
 		}
 		if _, err = tx.Exec(`SAVEPOINT claim`); err != nil {
-			return Supply{}, err
+			return nil, err
 		}
-		_, err = take(tx, c.order, c.Ticket, c.Revision)
-		if err == nil {
-			supply.Ready = append(supply.Ready, c.DetailReceipt)
+		if _, c.refusal = take(tx, c.order, c.Ticket, c.Revision); c.refusal == nil {
 			continue
 		}
-		if errors.Is(err, ErrCapacity) { // the last thing a claim checks
-			supply.More++
-		} else if errors.Is(err, ErrStale) {
-			supply.Stale = append(supply.Stale, c.Ticket)
-		} else if !Refused(err) {
-			problem = errors.Join(problem, err)
-		}
 		if _, err = tx.Exec(`ROLLBACK TO claim`); err != nil {
-			return Supply{}, err
+			return nil, err
 		}
 	}
-	return supply, problem
+	return found, nil
 }
 
 // Coordinator is the project's coordinator once its session is known.

@@ -49,22 +49,26 @@ type Inventory struct {
 // Inspect must also work before the first production operation. It never
 // creates authority, repairs a missing target, or reissues an external call.
 func Inspect(p project.Project) (Inventory, error) {
-	var inv Inventory
 	dir, err := p.ExistingOperations()
 	if err == nil {
 		_, err = os.Stat(filepath.Join(dir, "work.sqlite"))
 	}
 	if errors.Is(err, os.ErrNotExist) {
-		return inv, nil
+		return Inventory{}, nil
 	}
 	if err != nil {
-		return inv, err
+		return Inventory{}, err
 	}
 	s, err := openStore(p, dir, false)
 	if err != nil {
-		return inv, err
+		return Inventory{}, err
 	}
 	defer s.Close()
+	return s.Inspect()
+}
+
+func (s *Store) Inspect() (Inventory, error) {
+	var inv Inventory
 	tx, err := s.db.Begin()
 	if err != nil {
 		return inv, err
@@ -75,7 +79,7 @@ func Inspect(p project.Project) (Inventory, error) {
 		return inv, err
 	}
 	if tables["production_entry"] {
-		inv.Entry, err = entry(tx, p.Manager)
+		inv.Entry, err = entry(tx, s.project.Manager)
 		if err != nil {
 			return inv, err
 		}

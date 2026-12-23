@@ -218,12 +218,7 @@ func handedIn(tx *sql.Tx) ([]Judgment, error) {
  UNION ALL SELECT 'plan','manager',p.job||(SELECT group_concat(x,' ') FROM (SELECT ticket||'='||basis AS x FROM ticket_versions WHERE revision=p.revision
   UNION ALL SELECT c.stage||'>'||c.ticket||'='||v.basis FROM shared_coverage c JOIN ticket_versions v ON v.revision=c.owner_plan AND v.ticket=c.ticket WHERE c.revision=p.revision ORDER BY 1)),
   p.previous,'','',p.revision,0 FROM effective_plans p
- UNION ALL SELECT * FROM (SELECT 'confirm','manager',v.ref,(SELECT group_concat(x,', ') FROM (
-  SELECT 'ticket '||ticket AS x FROM `+resting+` WHERE output=v.output AND review<>v.ref
-  UNION SELECT 'stage '||c.stage FROM normal_coverage c JOIN releases r ON r.stage=c.release_key AND r.revision=c.revision JOIN acceptances a ON a.stage=r.stage AND a.revision=r.revision
-   WHERE c.revision=v.output AND r.review<>v.ref AND NOT EXISTS(SELECT 1 FROM prerequisite_reviews q WHERE q.stage=r.stage AND q.revision=r.revision AND q.review=v.ref) ORDER BY 1)) AS rest,'','',p.revision,0
-  FROM effective_plans p JOIN planner_turns t USING(job) JOIN planning_reviews v ON v.ref=t.release WHERE p.job NOT IN (SELECT job FROM open_planning)
-  AND NOT EXISTS(SELECT 1 FROM planning_reviews n WHERE n.output=v.output AND n.rowid>v.rowid)) WHERE rest IS NOT NULL`)
+ UNION ALL SELECT 'confirm','manager',ref,group_concat(kind||' '||name,', ' ORDER BY kind||' '||name),'','',plan,0 FROM `+unconfirmed+` GROUP BY ref,plan`)
 	for i, j := range result { // What identifies a plan is long.
 		_, basis, _ := strings.Cut(j.Fact, " ")
 		result[i].Fact = fmt.Sprintf("%s %x", j.Kind, sha256.Sum256([]byte(basis)))
@@ -281,6 +276,12 @@ func (s *Store) Judgments() ([]Judgment, error) {
 	if err != nil {
 		return nil, err
 	}
+	ripe, err := assessable(tx)
+	return append(append(handed, result...), ripe...), err
+}
+
+// assessable lists the stages that the coordinator can judge now.
+func assessable(tx *sql.Tx) (result []Judgment, err error) {
 	// A stage can be judged once nothing planned or ordered for it is open.
 	open, err := judgments(tx, `SELECT DISTINCT 'assessable','coordinator','design:'||w.output||':'||w.stage,w.stage,w.output,'','',0 FROM plan_waits w JOIN effective_plans p ON p.revision=w.plan
  WHERE NOT EXISTS(SELECT 1 FROM acceptances a WHERE a.stage='design:'||w.output||':'||w.stage)`)
@@ -325,7 +326,7 @@ func (s *Store) Judgments() ([]Judgment, error) {
 		j.Fact += " at " + j.Version + " after " + strings.Join(append(slices.Compact(basis), review), " ")
 		result = append(result, j)
 	}
-	return append(handed, result...), nil
+	return result, nil
 }
 
 func judgments(tx *sql.Tx, query string) ([]Judgment, error) {
