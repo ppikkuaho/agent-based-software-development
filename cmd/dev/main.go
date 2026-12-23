@@ -2,6 +2,7 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -107,7 +108,7 @@ func run(args []string) error {
 		if err != nil {
 			return err
 		}
-		if err = json.Unmarshal(data, &sub.Report); err != nil {
+		if sub.Report, err = report(data); err != nil {
 			return err
 		}
 		receipt, err := integration.Submit(store, t, checks, sub)
@@ -119,4 +120,15 @@ func run(args []string) error {
 	default:
 		return errors.New(usage)
 	}
+}
+
+// report refuses a key it does not know. A submission is final, so the text
+// under that key would be lost for good.
+func report(data []byte) (r work.Report, err error) {
+	if err = json.Unmarshal(data, &r); err != nil {
+		return r, err
+	}
+	d := json.NewDecoder(bytes.NewReader(data))
+	d.DisallowUnknownFields()
+	return r, d.Decode(&r)
 }
