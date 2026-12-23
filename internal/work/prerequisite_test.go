@@ -65,7 +65,7 @@ func TestAcceptedPrerequisiteAfterRecheck(t *testing.T) {
 		t.Helper()
 		var got string
 		for _, j := range judged(t, s, work.Confirm) {
-			got = j.Stage
+			got = j.Subject
 		}
 		if got != want {
 			t.Fatalf("to confirm %q, want %q", got, want)

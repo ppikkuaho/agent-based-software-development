@@ -207,7 +207,7 @@ func checkAssessment(t *testing.T, earlyReview bool) {
 		t.Fatal("judged with work left", early)
 	}
 	deliverReader("I")
-	if ripe := judged(t, s, work.Assessable); len(ripe) != 1 || ripe[0].To != "coordinator" || ripe[0].Stage != ref.Stage || ripe[0].Design != ref.Revision || ripe[0].Version != "published-I" {
+	if ripe := judged(t, s, work.Assessable); len(ripe) != 1 || ripe[0].To != "coordinator" || ripe[0].Subject != ref.Stage || ripe[0].Design != ref.Revision || ripe[0].Version != "published-I" {
 		t.Fatal(ripe)
 	}
 	if due := starting(t, s, work.FunctionalQA, work.CodeReview); len(due) != 0 {

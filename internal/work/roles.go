@@ -229,11 +229,10 @@ func handedIn(tx *sql.Tx) ([]Judgment, error) {
 }
 
 // Judgment is something a role has to decide or know. To names that role and
-// Fact identifies the matter. Stage says what it is about, which can also be a
-// review, a design assignment, an earlier plan or a list of tickets.
+// Fact identifies the matter, which concerns Subject.
 type Judgment struct {
-	Kind, To, Fact, Stage, Design, Version, Revision string
-	Number                                           int
+	Kind, To, Fact, Subject, Design, Version, Revision string
+	Number                                             int
 }
 
 const (
@@ -283,7 +282,7 @@ func (s *Store) Judgments() ([]Judgment, error) {
 		return nil, err
 	}
 	for _, j := range open {
-		ref := StageRef{j.Stage, j.Design}
+		ref := StageRef{j.Subject, j.Design}
 		// Which version has everything is for the assessment to verify. The
 		// stage can be judged again when what it rests on was confirmed again.
 		var basis []string
@@ -332,7 +331,7 @@ func judgments(tx *sql.Tx, query string) ([]Judgment, error) {
 	var result []Judgment
 	for rows.Next() {
 		var j Judgment
-		if err = rows.Scan(&j.Kind, &j.To, &j.Fact, &j.Stage, &j.Design, &j.Version, &j.Revision, &j.Number); err != nil {
+		if err = rows.Scan(&j.Kind, &j.To, &j.Fact, &j.Subject, &j.Design, &j.Version, &j.Revision, &j.Number); err != nil {
 			return nil, err
 		}
 		j.Fact = j.Kind + " " + j.Fact

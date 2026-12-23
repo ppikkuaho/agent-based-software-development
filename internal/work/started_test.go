@@ -276,7 +276,7 @@ func checkWithdrawnTicket(t *testing.T, alone bool) {
 			must(err)
 		}
 	}
-	if rest := judged(t, s, work.Confirm); (len(rest) == 0) != alone || !alone && rest[0].Stage != "ticket good" {
+	if rest := judged(t, s, work.Confirm); (len(rest) == 0) != alone || !alone && rest[0].Subject != "ticket good" {
 		t.Fatal(rest)
 	}
 	if !alone {
@@ -437,7 +437,7 @@ func checkDependentOrder(t *testing.T, withdraw bool) {
 	}
 	land(u, "two")
 	ripe := judged(t, s, work.Assessable)
-	if len(ripe) != 1 || ripe[0].Stage != "edit" {
+	if len(ripe) != 1 || ripe[0].Subject != "edit" {
 		t.Fatal(ripe)
 	}
 	releaseAgain(current)
@@ -487,7 +487,7 @@ func TestSharedTicketCountsForEachDesignAlone(t *testing.T) {
 	must(s.Observe(a.Attempt, work.Observation{Base: "base", QueueID: "queue", Combined: "main", Evidence: "check"}))
 	_, err = s.ReviewPlanning(p.Manager, work.Comparison{Revision: edit.Output, Assignment: edit.Job, Previous: edit.Release, Decision: "return", Reason: "edit differently", Evidence: "new case"})
 	must(err)
-	if told := judged(t, s, work.Assessable); len(told) != 1 || told[0].Stage != "read" {
+	if told := judged(t, s, work.Assessable); len(told) != 1 || told[0].Subject != "read" {
 		t.Fatal(told)
 	}
 	_, err = s.Assess(coordinator, work.StageAssessment{StageRef: work.StageRef{Stage: "read", Revision: read.Output}, IntegratedVersion: "main", Evidence: "shown"}, work.Coverage{Version: "main", Publications: map[string]string{"T": "main"}})

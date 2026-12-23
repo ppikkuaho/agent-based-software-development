@@ -35,35 +35,35 @@ func judgment(j work.Judgment, workspace string) string {
 	switch j.Kind {
 	case work.Architecture:
 		decided := "Its design assignments keep their earlier decisions."
-		if j.Stage != "" {
-			decided = "Design assignments without a decision: " + j.Stage + "."
+		if j.Subject != "" {
+			decided = "Design assignments without a decision: " + j.Subject + "."
 		}
 		return fmt.Sprintf("An architecture was handed in: %s. %s Read it with gui2 architecture show %s.", j.Revision, decided, workspace)
 	case work.Design:
-		return fmt.Sprintf("A design for %s was handed in: %s. It is not released for planning yet. Read it with gui2 design read %s %s.", j.Stage, j.Revision, workspace, j.Revision)
+		return fmt.Sprintf("A design for %s was handed in: %s. It is not released for planning yet. Read it with gui2 design read %s %s.", j.Subject, j.Revision, workspace, j.Revision)
 	case work.Planning:
 		order := "the first for its design"
-		if j.Stage != "" {
-			order = "replacing " + j.Stage
+		if j.Subject != "" {
+			order = "replacing " + j.Subject
 		}
 		return fmt.Sprintf("A plan was recorded: %s, %s. Read it with gui2 plan read %s %s. Work is not waiting for you.", j.Revision, order, workspace, j.Revision)
 	case work.Confirm:
-		return fmt.Sprintf("The planner compared its plan with the design after the new release: %s. This still rests on the earlier release: %s. gui2 plan confirm %s lets it count.", j.Revision, j.Stage, workspace)
+		return fmt.Sprintf("The planner compared its plan with the design after the new release: %s. This still rests on the earlier release: %s. gui2 plan confirm %s lets it count.", j.Revision, j.Subject, workspace)
 	case work.Assessable:
-		return fmt.Sprintf("Everything planned for stage %s of design %s is on main, the last of it at %s. The stage is not accepted yet. gui2 prepared stage %s shows its criteria and evidence, gui2 assess %s records your judgment.", j.Stage, j.Design, j.Version, workspace, workspace)
+		return fmt.Sprintf("Everything planned for stage %s of design %s is on main, the last of it at %s. The stage is not accepted yet. gui2 prepared stage %s shows its criteria and evidence, gui2 assess %s records your judgment.", j.Subject, j.Design, j.Version, workspace, workspace)
 	case work.Accepted:
-		return fmt.Sprintf("The coordinator accepted stage %s of design %s at %s. QA and code review of that version start now.", j.Stage, j.Design, j.Version)
+		return fmt.Sprintf("The coordinator accepted stage %s of design %s at %s. QA and code review of that version start now.", j.Subject, j.Design, j.Version)
 	case work.Findings:
-		return fmt.Sprintf("%s reported %d findings. Read them with gui2 review read %s %s. gui2 review decide %s records what is to be done about each.", j.Stage, j.Number, workspace, j.Revision, workspace)
+		return fmt.Sprintf("%s reported %d findings. Read them with gui2 review read %s %s. gui2 review decide %s records what is to be done about each.", j.Subject, j.Number, workspace, j.Revision, workspace)
 	case work.Referred:
-		return fmt.Sprintf("The coordinator referred finding %d of %s to you. Read the report with gui2 review read %s %s, and the coordinator's reason with gui2 review decisions %s. gui2 review decide %s records your decision.", j.Number, j.Stage, workspace, j.Revision, workspace, workspace)
+		return fmt.Sprintf("The coordinator referred finding %d of %s to you. Read the report with gui2 review read %s %s, and the coordinator's reason with gui2 review decisions %s. gui2 review decide %s records your decision.", j.Number, j.Subject, workspace, j.Revision, workspace, workspace)
 	case work.ToCorrect:
-		return fmt.Sprintf("The manager decided that finding %d of %s is to be corrected. gui2 review decisions %s has the reason and the closing condition, gui2 review fix %s orders the correction.", j.Number, j.Stage, workspace, workspace)
+		return fmt.Sprintf("The manager decided that finding %d of %s is to be corrected. gui2 review decisions %s has the reason and the closing condition, gui2 review fix %s orders the correction.", j.Number, j.Subject, workspace, workspace)
 	}
 	if j.Kind == work.Withdrawn {
-		return fmt.Sprintf("The manager withdrew the fix for finding %d of %s after its design changed. gui2 review decide %s records what is to be done now.", j.Number, j.Stage, workspace)
+		return fmt.Sprintf("The manager withdrew the fix for finding %d of %s after its design changed. gui2 review decide %s records what is to be done now.", j.Number, j.Subject, workspace)
 	}
-	return fmt.Sprintf("The reviewer checked the fix for finding %d of %s. Its closing condition is not met. Read the check with gui2 review read %s %s.", j.Number, j.Stage, workspace, j.Revision)
+	return fmt.Sprintf("The reviewer checked the fix for finding %d of %s. Its closing condition is not met. Read the check with gui2 review read %s %s.", j.Number, j.Subject, workspace, j.Revision)
 }
 
 func wanted(d work.Demand, reserve int, workspace string) string {
