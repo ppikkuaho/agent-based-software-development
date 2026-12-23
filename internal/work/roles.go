@@ -40,7 +40,7 @@ func strs(q interface {
 // started. Kind says which one, and what else is set.
 type FirstStart struct {
 	Job, Kind                     string
-	Entry                         Entry           // Coordinator and Architecture
+	Entry                         Entry           // Coordinator and Architecture, with the assignment in force
 	Revision, Assignment, Release string          // Design, in the current architecture
 	Planning                      PlanningRequest // Planning
 	Review                        ReviewJob       // FunctionalQA and CodeReview
@@ -67,6 +67,9 @@ func (s *Store) FirstStarts() (due []FirstStart, problem error) {
 		if !slices.Contains(started, f.Job) {
 			due = append(due, f)
 		}
+	}
+	if e.AssignmentRevision, err = assignmentInForce(tx, *e); err != nil {
+		return nil, err
 	}
 	add(FirstStart{Job: e.CoordinatorJob, Kind: Coordinator, Entry: *e})
 	add(FirstStart{Job: e.ArchitectureJob, Kind: Architecture, Entry: *e})

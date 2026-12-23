@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"reflect"
 	"slices"
 
 	"gui2/internal/project"
@@ -206,11 +207,19 @@ type ReviewInput struct {
 	Tickets                                     []string
 	Architecture                                string `json:",omitempty"`
 	Request                                     string `json:",omitempty"`
+	// Only if the assignment changed after the stage's design was released.
+	AssignmentWhenDesigned *DesignedUnder     `json:",omitempty"`
+	ChangesSinceDesigned   []AssignmentChange `json:",omitempty"`
 }
+
+type DesignedUnder struct{ AssignmentRevision, Assignment string }
 
 // Like a proposal call, the runner receives the verified input and the
 // reservation uses the same job, not a reconstruction of its materials.
-type ReviewCall struct{ input ReviewInput }
+type ReviewCall struct {
+	input ReviewInput
+	direction
+}
 
 func (c ReviewCall) Input() ReviewInput { return c.input }
 
@@ -221,8 +230,13 @@ func (s *Store) PrepareReview(job ReviewJob, mainline []string) (ReviewCall, err
 	if len(mainline) == 0 || mainline[0] != job.IntegratedVersion {
 		return ReviewCall{}, ErrStale
 	}
+	var current direction
 	if err := s.change(func(tx *sql.Tx) error {
 		if err := checkReviewJob(tx, job); err != nil {
+			return err
+		}
+		var err error
+		if current, err = s.direction(tx, job.Revision); err != nil {
 			return err
 		}
 		var reserved, paused bool
@@ -252,8 +266,9 @@ func (s *Store) PrepareReview(job ReviewJob, mainline []string) (ReviewCall, err
 		return ReviewCall{}, err
 	}
 	// Follow the accepted output back to the release the designer saw.
-	// A later offer or hold must not substitute today's assignment or design.
-	in := ReviewInput{ReviewJob: job, Design: d.Design, Trace: d.Trace}
+	// A later offer or hold must not substitute today's design. The original
+	// requirement is the assignment in force.
+	in := ReviewInput{ReviewJob: job, AssignmentRevision: current.inForce, Design: d.Design, Trace: d.Trace}
 	if job.Accepted == "" {
 		ref, err := reviewRequest(s.db, job)
 		if err != nil {
@@ -269,10 +284,10 @@ func (s *Store) PrepareReview(job ReviewJob, mainline []string) (ReviewCall, err
 		in.Criteria = v.Acceptance.Criteria
 	}
 	var architecture, basis string
-	err = s.db.QueryRow(`SELECT e.assignment,r.revision,a.basis FROM design_reviews r
+	err = s.db.QueryRow(`SELECT r.revision,a.basis FROM design_reviews r
  JOIN design_assignments a USING(revision,assignment)
  JOIN architecture_offers o USING(revision) JOIN production_entry e ON e.architecture=o.job
- WHERE r.ref=? AND r.decision='release'`, d.Review).Scan(&in.AssignmentRevision, &architecture, &basis)
+ WHERE r.ref=? AND r.decision='release'`, d.Review).Scan(&architecture, &basis)
 	if err != nil {
 		return ReviewCall{}, err
 	}
@@ -299,6 +314,13 @@ func (s *Store) PrepareReview(job ReviewJob, mainline []string) (ReviewCall, err
 	if in.Assignment, err = s.project.Revision(in.AssignmentRevision); err != nil {
 		return ReviewCall{}, fmt.Errorf("review project assignment: %w", err)
 	}
+	if len(current.since) != 0 {
+		under := DesignedUnder{AssignmentRevision: current.since[0].Previous}
+		if under.Assignment, err = s.project.Revision(under.AssignmentRevision); err != nil {
+			return ReviewCall{}, fmt.Errorf("assignment when designed: %w", err)
+		}
+		in.AssignmentWhenDesigned, in.ChangesSinceDesigned = &under, current.since
+	}
 	if in.DesignBasis, err = s.project.Revision(basis); err != nil {
 		return ReviewCall{}, fmt.Errorf("review design assignment: %w", err)
 	}
@@ -313,12 +335,23 @@ func (s *Store) PrepareReview(job ReviewJob, mainline []string) (ReviewCall, err
 		}
 		in.Architecture = draft.Architecture
 	}
-	return ReviewCall{in}, nil
+	return ReviewCall{in, current}, nil
 }
 
+// TakeReview refuses an input made before the direction changed. The next look
+// makes a new one.
 func (s *Store) TakeReview(call ReviewCall, evidence string) (Reservation, error) {
 	job := call.input.ReviewJob
-	return s.reserveLaunch(job.Job, evidence, func(tx *sql.Tx) error { return checkReviewJob(tx, job) })
+	return s.reserveLaunch(job.Job, evidence, func(tx *sql.Tx) error {
+		if err := checkReviewJob(tx, job); err != nil {
+			return err
+		}
+		current, err := s.direction(tx, job.Revision)
+		if err == nil && !reflect.DeepEqual(current, call.direction) {
+			err = fmt.Errorf("%w: the project's assignment has changed", ErrStale)
+		}
+		return err
+	})
 }
 
 func reviewReceipt(q queryer, job string) (*ReviewReceipt, error) {

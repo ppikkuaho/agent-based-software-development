@@ -102,7 +102,7 @@ func openStore(p project.Project, dir string, create bool) (*Store, error) {
 	return &Store{db, p}, nil
 }
 
-const definitions = schema + messageSchema + acceptanceSchema + entrySchema + launchSchema + architectureSchema + proposalSchema + planningSchema + designReturnSchema + plannerSchema + planSchema + sharedSchema + detailSchema + waitSchema + allowanceSchema + normalSchema + startedSchema + reviewSchema + findingSchema + fixSchema + recheckSchema + designStartsSchema
+const definitions = schema + messageSchema + acceptanceSchema + entrySchema + directionSchema + launchSchema + architectureSchema + proposalSchema + planningSchema + designReturnSchema + plannerSchema + planSchema + sharedSchema + detailSchema + waitSchema + allowanceSchema + normalSchema + startedSchema + reviewSchema + findingSchema + fixSchema + recheckSchema + designStartsSchema
 
 const columns = `SELECT m.name||'.'||c.name FROM sqlite_master m JOIN pragma_table_info(m.name) c WHERE m.type='table'`
 

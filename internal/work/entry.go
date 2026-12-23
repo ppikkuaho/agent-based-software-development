@@ -52,7 +52,7 @@ func entry(q queryer, manager project.Session) (*Entry, error) {
 }
 
 // Begin commits the normal handoff once. A replay returns the original job
-// identities, even after a pause. A changed assignment needs review, not a
+// identities, even after a pause. A later assignment is a Change, not a
 // second production start. No agent or external operation runs in this tx.
 func (s *Store) Begin(manager project.Session, p Production) (Entry, error) {
 	if manager != s.project.Manager {
@@ -72,7 +72,7 @@ func (s *Store) Begin(manager project.Session, p Production) (Entry, error) {
 		}
 		if old != nil {
 			if old.Production != p {
-				return ErrChanged
+				return fmt.Errorf("%w: production has begun; gui2 production change records a changed assignment", ErrChanged)
 			}
 			result = *old
 			return nil

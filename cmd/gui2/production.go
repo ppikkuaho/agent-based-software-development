@@ -18,9 +18,16 @@ const productionUsage = `gui2 production ACTION WORKSPACE (bound manager only)
                VerificationRef, AuthorizationRef
                Records the entry and the private delivery paths. The architect and the
                coordinator then start by themselves, and what follows is told to whoever decides.
+  change       record that another retained assignment is in force from now on, JSON:
+               AssignmentRevision, Previous (the one in force, see prepared inspect), Decision
+               (the words it rests on, and where they are recorded; a reviewer may see nothing else
+               of it). It can go back to an earlier text, with a decision of its own.
+               Reviews that start later judge against it. It starts, stops and releases nothing
+               and tells nobody: write to the architect if the architecture has to follow, and
+               release a design again if it still fits.
   allowance    how many implementers may work at once, now or changed later, JSON: Slots, and
                Decision (what the number rests on). Until it is set, no ticket starts.
-Use gui2 prepared inspect for the entry, actual launches and outstanding work.`
+Use gui2 prepared inspect for the entry, the assignment in force, actual launches and outstanding work.`
 
 func production(args []string) error {
 	if len(args) == 0 || args[0] == "--help" {
@@ -50,6 +57,21 @@ func production(args []string) error {
 			return err
 		}
 		return out.Encode(struct{ AssignmentRevision string }{ref})
+	case "change":
+		var req struct{ AssignmentRevision, Previous, Decision string }
+		if err = input(&req); err != nil {
+			return err
+		}
+		s, err := work.Open(p)
+		if err != nil {
+			return err
+		}
+		defer s.Close()
+		change, err := s.ChangeAssignment(actor, work.AssignmentChange{AssignmentRevision: req.AssignmentRevision, Previous: req.Previous, Decision: req.Decision})
+		if err != nil {
+			return err
+		}
+		return out.Encode(change)
 	case "allowance":
 		var req struct {
 			Decision         string
