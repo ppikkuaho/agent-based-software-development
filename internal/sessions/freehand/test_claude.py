@@ -254,28 +254,47 @@ class ClaudeProgram(unittest.TestCase):
                           for b in m["content"] if b["type"] == "image"], [png])
 
     def test_several_calls_in_one_answer(self) -> None:
-        # Protects the match of transcript and session when the program refuses all calls but one.
+        # Protects that no call is lost: the program leaves one pending and refuses the others.
         agent = self.agent()
-        self.answers = [call("echo first", "echo second", "echo third"), call("echo second"), say("done")]
+        self.answers = [call("echo first", "echo second", "echo third"), say("done")]
         self.assertEqual(agent.submit("go")[1], "done")
         self.assertEqual(agent.provider.open_calls(agent.items), [])
-        self.assertEqual(str(agent.items).count("Make it again after that one finishes"), 2)
+        self.assertNotIn("Make it again", str(agent.items))
         self.assertEqual([b["type"] for b in agent.items[1]["content"]], ["tool_use"] * 3)
         self.assertEqual(self.flags(), ["--resume"])
         journal = [json.loads(line) for line in (agent.log_dir / "journal.jsonl").read_text().splitlines()]
-        self.assertEqual([e["count"] for e in journal if e["kind"] == "claude_repeated_calls"], [2])
         self.assertEqual([json.loads(e["args"])["command"] for e in journal if e["kind"] == "tool_call"],
-                         ["echo first", "echo second"])
+                         ["echo first", "echo second", "echo third"])
+        heard = self.heard(self.asked[-1])
+        self.assertLess(heard.index("[1]\\nfirst"), heard.index("[2]\\nsecond"))
+        self.assertIn("[3]\\nthird", heard)
+        self.assertEqual(len(self.asked), 2)
 
-    def test_rejected_call_stays_in_the_transcript(self) -> None:
-        # Protects the same when the program rejects a malformed call and asks Claude again within one run.
-        agent = self.agent()
-        bad = call("x")
+    def test_mistaken_call_does_not_end_the_turn(self) -> None:
+        # Protects a long conversation from a slip of Claude's. A tool that does not exist is answered by the program,
+        # which asks again within the run; a missing argument by Freehand. In a real run the first ended the turn, and
+        # the next call paid for the whole conversation again.
+        missing, bad = call("x"), call("x")
+        missing["content"][0]["name"] = "mcho__placeholder"
         bad["content"][0]["input"] = {"cmd": "x"}
-        self.answers = [bad, call("echo right"), say("done")]
-        self.assertEqual(agent.submit("go")[1], "done")
-        self.assertIn("InputValidationError", str(agent.items))
-        self.assertEqual((len(self.runs()), self.flags()), (2, ["--resume"]))
+        both = call("x", "echo right")
+        both["content"][0]["name"] = "bash"
+        before = 0
+        for name, answers, said, runs in (
+                ("missing tool", [missing, call("echo right")], "No such tool available: mcho__placeholder", 2),
+                ("beside a good call", [both], "No such tool available: bash", 2),
+                ("missing argument", [bad, call("echo right")], "command", 3)):
+            with self.subTest(name):
+                agent = self.agent()
+                self.answers = [*answers, say("done")]
+                self.assertEqual(agent.submit("go")[1], "done")
+                self.assertIn(said, str(agent.items))
+                self.assertEqual(agent.provider.open_calls(agent.items), [])
+                self.assertEqual((len(self.runs()) - before, self.flags()), (runs, ["--resume"]))
+                before += runs
+                results = [b["content"] for m in self.asked[-1]["messages"] if isinstance(m["content"], list)
+                           for b in m["content"] if b["type"] == "tool_result" and not b.get("is_error")]
+                self.assertRegex(json.dumps(results[-1]), r'"right\\n')      # the good call ran and was answered
 
     def test_unknown_behaviour_fails_and_names_the_version(self) -> None:
         # Protects against an update of the program: what this design does not know must never pass for an answer.
@@ -291,8 +310,8 @@ class ClaudeProgram(unittest.TestCase):
         for name, change, answers in (
                 ("tool run without us", script('if "defer" in word:', "if False:"), [call("true"), say("x")]),
                 ("own tool offered", script("return BUILT_IN if", "return BUILT_IN if 1 or"), None),
-                ("own tool used", lambda: None, [{**call("true"), "content": [
-                    {"type": "tool_use", "id": "toolu_x", "name": "Bash", "input": {}}]}]),
+                ("own tool used", script('[t for t in self.o.tools.split(",") if t]', '["EndConversation"]'), [{
+                    **call("true"), "content": [{"type": "tool_use", "id": "toolu_x", "name": "EndConversation", "input": {}}]}]),
                 ("message not passed on", script("if extra:", "if False:"), None),
                 ("silent end", script("a = self.ask()", "sys.exit(0)"), None),
                 ("unknown stop", lambda: None, [say("x", stop_reason="paused")]),

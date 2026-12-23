@@ -135,13 +135,13 @@ class Claude(providers.Anthropic):
 
     def digest(self, resp: dict[str, Any], keep_reasoning: bool = True) -> tuple[
             list[dict[str, Any]], list[dict[str, Any]], str]:
-        """An answer can be several items here: a call that Claude Code refused stands with its refusal."""
+        """An answer can be several items here: a call that Claude Code rejected stands with its error."""
         items = json.loads(json.dumps(resp["output"]))
         if not keep_reasoning:
             self.strip_reasoning(items)
         said = [b for i in items if i["role"] == "assistant" for b in i["content"]]
         calls = [{"call_id": b["id"], "name": b["name"], "arguments": json.dumps(b["input"]), "invalid": None}
-                 for b in said if b["type"] == "tool_use" and b["id"] == resp["call"]]
+                 for b in said if b["type"] == "tool_use" and b["id"] in resp["calls"]]
         return items, calls, "".join(b["text"] for b in said if b["type"] == "text")
 
     # ---- what a run is given ------------------------------------------------------------------------------------- #
@@ -161,15 +161,15 @@ class Claude(providers.Anthropic):
         blocks = self.wire(agent, held["items"])
         results = [b for b in blocks if b["type"] == "tool_result"]
         rest = [b for b in blocks if b["type"] != "tool_result"]
-        if any(b["role"] == "assistant" for b in blocks) or [b["tool_use_id"] for b in results] != (
-                [held["call"]] if held["call"] else []):
+        calls = held.get("calls", [held["call"]] if held["call"] else [])
+        if any(b["role"] == "assistant" for b in blocks) or [b["tool_use_id"] for b in results] != calls:
             return None
-        if not held["call"]:
+        if not calls:
             return {"prompt": rest or [{"type": "text", "text": CONTINUE}]}
-        result, context = results[0]["content"], "\n\n".join(b.get("text", "") for b in rest)
-        if any(b["type"] != "text" for b in rest) or len(context) > CONTEXT_MAX or not isinstance(result, str):
+        given, context = [b["content"] for b in results], "\n\n".join(b.get("text", "") for b in rest)
+        if any(b["type"] != "text" for b in rest) or len(context) > CONTEXT_MAX or not all(isinstance(r, str) for r in given):
             return None
-        return {"call": held["call"], "result": result, "context": context}
+        return {"call": held["call"], "result": joined(given), "context": context}
 
     def whole(self, agent: Any) -> list[dict[str, Any]]:
         """The prompt of a new session. Images stay images."""
@@ -233,12 +233,11 @@ class Claude(providers.Anthropic):
             return out
         items = agent.items + self.digest(out, bool(cfg.get("keep_reasoning_items", True)))[0]
         agent.meta["claude"] = None if run.cut else {
-            "id": session, "items": len(items), "print": compaction.fingerprint(items), "call": out["call"], "at": run.at}
+            "id": session, "items": len(items), "print": compaction.fingerprint(items), "call": out["call"],
+            "calls": out["calls"], "at": run.at}
         if run.window:
             agent.meta["claude_window"] = run.window
             self.apply_window(agent)
-        if run.repeated:
-            agent.journal("claude_repeated_calls", count=run.repeated)
         return out
 
     def command(self, agent: Any, folder: Path, new: dict[str, Any], session: str, held: dict[str, Any] | None,
@@ -282,12 +281,23 @@ class Claude(providers.Anthropic):
         return argv
 
 
+def joined(results: list[str]) -> str:
+    """The program takes the result of one call. It carries the results of the others in the same answer."""
+    if len(results) == 1:
+        return results[0]
+    return "\n\n".join([f"[All {len(results)} calls of your answer were run, also those reported as not run. "
+                         "Do not make them again. Their results, in the order of the calls:]",
+                         *(f"[{n}]\n{r}" for n, r in enumerate(results, 1))])
+
+
 class Run:
     """One run of the program, and what its output says."""
 
     def __init__(self, provider: Claude, agent: Any, new: dict[str, Any], session: str) -> None:
         self.provider, self.agent, self.new, self.session = provider, agent, new, session
-        self.version, self.window, self.repeated = "(version unknown)", 0, 0
+        self.version, self.window = "(version unknown)", 0
+        self.refused: dict[str, str] = {}               # calls the program did not leave pending, and what it said
+        self.own: set[str] = set()                      # tools of the program itself that it cannot leave out
         self.at: str | None = None                      # the last entry of the session that Freehand knows
         self.items: list[dict[str, Any]] = []           # the answer, as transcript items
         self.said: dict[str, Any] = {}                  # the one of them that is being read
@@ -400,8 +410,9 @@ class Run:
         self.version = e.get("claude_code_version") or self.version
         ours = {PREFIX + t["name"] for t in self.agent.tools}
         # EndConversation can only end the session and is documented as impossible to remove. Its use would be unknown.
-        if (names := set(e["tools"]) - {"EndConversation"}) != ours:
-            raise Unknown(f"it offers Claude the tools {sorted(names)} instead of {sorted(ours)}")
+        self.own = set(e["tools"]) - ours
+        if self.own - {"EndConversation"} or ours - set(e["tools"]):
+            raise Unknown(f"it offers Claude the tools {sorted(e['tools'])} instead of {sorted(ours)}")
         if self.new.get("call"):
             if not self.given or self.told != bool(self.new["context"]):
                 raise Unknown("it asks Claude without our tool result or without the messages that belong to it")
@@ -425,38 +436,39 @@ class Run:
             self.last = message["id"]
         for b in message["content"]:
             if b["type"] == "tool_use":
-                if not b["name"].startswith(PREFIX):
+                if b["name"] in self.own:
                     raise Unknown(f"Claude used the program's own tool {b['name']}")
-                b = {**b, "name": b["name"][len(PREFIX):]}
+                b = {**b, "name": b["name"].removeprefix(PREFIX)}       # another name is a slip, which the program rejects
             self.said["content"].append(self.provider.clean_block(b))   # a refusal can come between two parts
         self.at = e["uuid"]
 
     def refusals(self, blocks: list[dict[str, Any]]) -> None:
         if not all(b.get("type") == "tool_result" and b.get("is_error") for b in blocks):
             raise Unknown("a tool was answered by something other than Freehand")
-        self.items.append({"role": "user", "content": [
-            {"type": "tool_result", "tool_use_id": b["tool_use_id"], "content": compaction.text(b["content"]),
-             "is_error": True} for b in blocks]})
+        said = {b["tool_use_id"]: compaction.text(b["content"]) for b in blocks}
+        self.refused |= said
+        if bad := {i: t for i, t in said.items() if "tool_use_error" in t}:    # the others are run by Freehand
+            self.items.append({"role": "user", "content": [
+                {"type": "tool_result", "tool_use_id": i, "content": t, "is_error": True} for i, t in bad.items()]})
 
-    def settled(self, final: bool, waiting: str | None = None) -> None:
-        """Every call in the answer so far was refused, except the one that waits. Claude Code may ask Claude again in
-        the same run only after rejecting a call as malformed, before any hook saw it."""
-        refused = {b["tool_use_id"]: b["content"] for i in self.items if i["role"] == "user" for b in i["content"]}
-        said = [b for i in self.items if i["role"] == "assistant" for b in i["content"]]
-        calls = [b["id"] for b in said if b["type"] == "tool_use"]
-        if {c for c in calls if c != waiting} != set(refused) or waiting and waiting not in calls:
+    def settled(self, final: bool, waiting: str | None = None) -> list[str]:
+        """The calls that are Freehand's to run: the one that waits, and with it all that were refused only because one
+        waits. Claude Code may ask Claude again in the same run only after rejecting a call before any hook saw it, for
+        example of a tool that does not exist."""
+        calls = [b["id"] for i in self.items if i["role"] == "assistant" for b in i["content"] if b["type"] == "tool_use"]
+        if {c for c in calls if c != waiting} != set(self.refused) or waiting and waiting not in calls:
             raise Unknown("a tool call was neither refused nor left to Freehand")
-        if not final and self.items and not (calls and all("tool_use_error" in t for t in refused.values())):
+        ours = [c for c in calls if "tool_use_error" not in self.refused.get(c, "")]
+        if ours and (not final or waiting not in ours) or not final and self.items and not calls:
             raise Unknown("Claude was asked a second time in one run")
-        if final:
-            self.repeated = len(refused)
+        return ours
 
     # ---- its end -------------------------------------------------------------------------------------------------- #
     def outcome(self, code: int, errors: str) -> dict[str, Any]:
         if self.cut:                                    # half a tool call is none
             said = [b for i in self.items if i["role"] == "assistant" for b in i["content"] if b["type"] != "tool_use"]
             self.items = [{"role": "assistant", "content": said}] if said else []
-            return self.answer(self.cut, None)
+            return self.answer(self.cut, None, [])
         r = self.result
         if r is None:
             raise Unknown(f"it ended without a result (exit {code}). {errors}")
@@ -466,14 +478,13 @@ class Run:
         if code or not self.ready or not self.items or (stop == "tool_deferred") != bool(call) or stop not in (
                 "tool_deferred", "end_turn", "stop_sequence", "refusal"):
             raise Unknown(f"it ended with exit {code} and stop reason {stop!r}. {errors}")
-        if stop != "refusal":
-            self.settled(final=True, waiting=call)
+        ours = self.settled(final=True, waiting=call) if stop != "refusal" else []
         self.window = next((int(m.get("contextWindow") or 0) for name, m in (r.get("modelUsage") or {}).items()
                             if name.startswith(str(self.agent.cfg["model"]))), 0)
-        return self.answer(stop, call)
+        return self.answer(stop, call, ours)
 
-    def answer(self, stop: str, call: str | None) -> dict[str, Any]:
-        return {"output": self.items, "call": call, "model": self.agent.cfg["model"], "stop_reason": stop,
+    def answer(self, stop: str, call: str | None, ours: list[str]) -> dict[str, Any]:
+        return {"output": self.items, "call": call, "calls": ours, "model": self.agent.cfg["model"], "stop_reason": stop,
                 "status": "incomplete" if self.cut else "completed",
                 "incomplete_details": {"reason": stop} if self.cut or stop == "refusal" else None,
                 "refusal": {"type": "refusal"} if stop == "refusal" else None,
