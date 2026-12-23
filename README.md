@@ -27,6 +27,7 @@ Imports go one way: work → project; sessions → project; development → proj
 - `./build.sh FOLDER` makes a complete build, with Freehand and its patches, in a new folder. It needs `FREEHAND` and `PYTHON`; see its head.
 - `internal/sessions/freehand/test.sh FOLDER` runs the tests of our changes to Freehand against such a build. The check on Linux does not. Run them after every change in that folder.
 - The build that runs this project is not the one in the worktree. A change takes effect only when a new build is put into use.
+- Never run a build from a worktree on this project, or on any other that is in use. Opening a project converts its records to that build, under the one that is working with them. Try changes on a throwaway project with a `HOME` of its own, as the tests do.
 
 ## Documents
 
