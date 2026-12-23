@@ -18,7 +18,7 @@ func (r Runner) Delegate(actor project.Session, pair work.ProposalPair) error {
 	if err != nil {
 		return err
 	}
-	role := interfaceDelegate()
+	role := r.role("delegate", "")
 	start := func(call work.Launch) error {
 		// A repeated handoff collects the original calls. ReserveProposal
 		// still serializes competing first starts at the launch boundary.

@@ -1,0 +1,64 @@
+package execution
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"gui2/internal/project"
+)
+
+// Models, efforts and the reserve are compared by editing this file between
+// runs. An edit that is silently ignored would credit one setting with the
+// results of another.
+func TestEditedSettingsApplyOrAreRefused(t *testing.T) {
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	must(err)
+	t.Setenv("HOME", root)
+	must(os.Mkdir(filepath.Join(root, "project"), 0700))
+	p, err := project.Establish(project.Session{Home: root, ID: "manager"}, "test", filepath.Join(root, "project"))
+	must(err)
+	_, err = p.Operations()
+	must(err)
+	must(Settings{Home: root}.Record(p))
+	name, err := settingsPath(p)
+	must(err)
+	data, err := os.ReadFile(name)
+	must(err)
+	set, err := ReadSettings(p)
+	must(err)
+	designer, planner := set.role("designer", ""), set.role("planner", "")
+	edit := func(from, to string) (Settings, error) {
+		t.Helper()
+		if !strings.Contains(string(data), from) {
+			t.Fatal("not recorded: ", from, string(data))
+		}
+		must(os.WriteFile(name, []byte(strings.Replace(string(data), from, to, 1)), 0600))
+		return ReadSettings(p)
+	}
+	set, err = edit(`"designer": {
+      "Model": "`+designer.Model+`"`, `"designer": {
+      "Model": "another"`)
+	must(err)
+	if got := set.role("designer", ""); got.Model != "another" || got.Effort != designer.Effort {
+		t.Fatal(got)
+	}
+	if got := set.role("planner", ""); got != planner {
+		t.Fatal("changed another role", got)
+	}
+	if set, err = edit(`"OrdersAhead": 4`, `"OrdersAhead": 7`); err != nil || set.OrdersAhead != 7 {
+		t.Fatal(set.OrdersAhead, err)
+	}
+	for from, to := range map[string]string{`"designer"`: `"desinger"`, `"OrdersAhead"`: `"OrdersAhaed"`, `"Effort"`: `"Efort"`} {
+		if _, err = edit(from, to); err == nil {
+			t.Fatal("ignored ", to)
+		}
+	}
+}

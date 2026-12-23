@@ -1,6 +1,7 @@
 package execution
 
 import (
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -27,10 +28,16 @@ const (
 	reserve = 4
 )
 
-// Settings are the project's production paths. They are recorded once when
-// production begins, so that any agent's command can set off the next step, in
-// the same environment and not in that agent's own.
-type Settings struct{ Home, SDK, Modules, Authority, QueueState, Path string }
+// Settings are the project's production paths and what can be tuned while it
+// runs. They are recorded once when production begins, so that any agent's
+// command can set off the next step, in the same environment and not in that
+// agent's own. The file can be edited; the next start reads it.
+type Settings struct {
+	Home, SDK, Modules, Authority, QueueState, Path string
+
+	Roles       map[string]RoleSetting `json:",omitempty"`
+	OrdersAhead int                    `json:",omitempty"`
+}
 
 func settingsPath(p project.Project) (string, error) {
 	dir, err := p.ExistingOperations()
@@ -43,11 +50,23 @@ func ReadSettings(p project.Project) (Settings, error) {
 	if err != nil {
 		return set, err
 	}
-	data, err := os.ReadFile(name)
+	f, err := os.Open(name)
 	if err != nil {
 		return set, err
 	}
-	return set, json.Unmarshal(data, &set)
+	defer f.Close()
+	// Results are compared by these settings, so a misspelt one is no detail.
+	d := json.NewDecoder(f)
+	d.DisallowUnknownFields()
+	if err = d.Decode(&set); err != nil {
+		return set, fmt.Errorf("%s: %w", name, err)
+	}
+	for role := range set.Roles {
+		if _, ok := standard()[role]; !ok {
+			return set, fmt.Errorf("%s: there is no role %q", name, role)
+		}
+	}
+	return set, nil
 }
 
 // Record keeps the first settings. Changing them later is an edit of the file.
@@ -59,6 +78,7 @@ func (set Settings) Record(p project.Project) error {
 	if _, err = os.Stat(name); !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
+	set.Roles, set.OrdersAhead = standard(), reserve
 	return saveJSON(filepath.Dir(name), filepath.Base(name), set)
 }
 
@@ -317,11 +337,16 @@ func (w *watcher) start(kind, id, key string) error {
 
 // replenish asks the planner for more orders, once until it answers.
 func (w *watcher) replenish(ready work.Supply) error {
-	d, err := w.s.Demand(ready, reserve)
+	set, err := ReadSettings(w.Project)
+	if err != nil {
+		return err
+	}
+	ahead := cmp.Or(set.OrdersAhead, reserve)
+	d, err := w.s.Demand(ready, ahead)
 	if d == nil || err != nil {
 		return err
 	}
-	_, err = tell(w.Project, w.s, d.Planner, "orders "+d.Fact, wanted(*d, reserve, w.Project.Workspace))
+	_, err = tell(w.Project, w.s, d.Planner, "orders "+d.Fact, wanted(*d, ahead, w.Project.Workspace))
 	return err
 }
 

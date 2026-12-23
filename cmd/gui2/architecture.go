@@ -135,7 +135,11 @@ func delegate(p project.Project) error {
 	if err != nil {
 		return err
 	}
-	r := execution.Runner{Project: p, Bin: filepath.Dir(bin), Settings: execution.Settings{Home: actor.Home}}
+	set, err := execution.ReadSettings(p)
+	if err != nil {
+		return err
+	}
+	r := execution.Runner{Project: p, Bin: filepath.Dir(bin), Settings: set}
 	err = r.Delegate(actor, pair)
 	return errors.Join(err, showProposals(p, req.Key))
 }

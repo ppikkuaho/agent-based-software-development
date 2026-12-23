@@ -124,7 +124,7 @@ func run(args []string) error {
 		return json.NewEncoder(os.Stdout).Encode(pair)
 	}
 	if args[0] == "start" && flags.NArg() == 0 {
-		return sessions.Open(nil, execution.Manager())
+		return sessions.Open(nil, execution.Settings{}.Manager())
 	}
 	if flags.NArg() != 1 || flags.Arg(0) == "" || flags.Arg(0) == "-" {
 		return errors.New(usage)
@@ -145,7 +145,11 @@ func run(args []string) error {
 			if err = execution.Unattended(p); err != nil {
 				fmt.Fprintln(os.Stderr, "gui2: could not check for open assignments:", err)
 			}
-			return sessions.Open(&p, execution.Manager())
+			set, err := execution.ReadSettings(p)
+			if err != nil && !errors.Is(err, os.ErrNotExist) {
+				return err
+			}
+			return sessions.Open(&p, set.Manager())
 		}
 		if err == nil && args[0] == "stop" {
 			return sessions.Stop(p.Manager)

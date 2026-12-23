@@ -61,7 +61,7 @@ func (r Runner) firstTurn(f work.FirstStart, published func(string) ([]string, e
 	case work.Coordinator:
 		// It works from the project's charter and current work, not from the
 		// architect's instructions.
-		return r.runRole(f.Job, coordinatorRole(), func(*work.Store, string) (any, string, error) {
+		return r.runRole(f.Job, r.role("coordinator", ""), func(*work.Store, string) (any, string, error) {
 			pair, err := r.Project.ReadSteering()
 			return struct {
 				Job, ArchitectureAssignmentRevision string
@@ -70,7 +70,7 @@ func (r Runner) firstTurn(f work.FirstStart, published func(string) ([]string, e
 			}{f.Job, f.Entry.AssignmentRevision, pair, r.Project.Records}, r.Project.Workspace, err
 		}, entry)
 	case work.Architecture:
-		return r.runRole(f.Job, architectRole(), func(*work.Store, string) (any, string, error) {
+		return r.runRole(f.Job, r.role("architect", ""), func(*work.Store, string) (any, string, error) {
 			text, err := r.Project.Revision(f.Entry.AssignmentRevision)
 			return struct {
 				Job, AssignmentRevision, Assignment string
@@ -78,7 +78,7 @@ func (r Runner) firstTurn(f work.FirstStart, published func(string) ([]string, e
 			}{f.Job, f.Entry.AssignmentRevision, text, r.Project.Records}, r.Project.Workspace, err
 		}, entry)
 	case work.Design:
-		return r.runRole(f.Job, designerRole(), func(s *work.Store, _ string) (any, string, error) {
+		return r.runRole(f.Job, r.role("designer", ""), func(s *work.Store, _ string) (any, string, error) {
 			input, err := s.DesignInput(f.Revision, f.Assignment, f.Release)
 			return input, r.Project.Workspace, err
 		}, func(s *work.Store, evidence string) (work.Reservation, error) {
@@ -86,16 +86,16 @@ func (r Runner) firstTurn(f work.FirstStart, published func(string) ([]string, e
 			return reservation, err
 		})
 	case work.Planning:
-		return r.runRole(f.Job, plannerRole(), func(s *work.Store, _ string) (any, string, error) {
+		return r.runRole(f.Job, r.role("planner", ""), func(s *work.Store, _ string) (any, string, error) {
 			input, err := s.PlannerInput(f.Planning)
 			return input, r.Project.Workspace, err
 		}, func(s *work.Store, evidence string) (work.Reservation, error) {
 			return s.TakeFirstPlanning(f.Planning, evidence)
 		})
 	case work.FunctionalQA:
-		return r.startReview(f.Review, qaRole(), published)
+		return r.startReview(f.Review, r.role("qa", ""), published)
 	case work.CodeReview:
-		return r.startReview(f.Review, codeRole(), published)
+		return r.startReview(f.Review, r.role("code", ""), published)
 	}
 	return sessions.Outcome{}, fmt.Errorf("no role for %s", f.Kind)
 }

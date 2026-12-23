@@ -157,7 +157,7 @@ func (r Runner) headless(role sessions.Role, effort, root string) sessions.Headl
 
 func (r Runner) launch(s *work.Store, run *Run) error {
 	a, w := run.Assignment, run.Workspace
-	role := Implementer()
+	role := r.Implementer()
 	log, err := os.Create(filepath.Join(run.Evidence, "stderr.log"))
 	if err != nil {
 		return err

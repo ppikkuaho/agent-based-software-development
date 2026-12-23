@@ -5,8 +5,12 @@ package work
 import (
 	"database/sql"
 	"errors"
+	"fmt"
+	"hash/crc32"
 	"net/url"
 	"path/filepath"
+	"slices"
+	"strings"
 	"time"
 
 	_ "github.com/mattn/go-sqlite3"
@@ -81,7 +85,7 @@ func openStore(p project.Project, dir string, create bool) (*Store, error) {
 		return nil, err
 	}
 	if create {
-		if _, err = db.Exec(schema + messageSchema + acceptanceSchema + entrySchema + launchSchema + architectureSchema + proposalSchema + planningSchema + designReturnSchema + plannerSchema + planSchema + sharedSchema + detailSchema + waitSchema + allowanceSchema + normalSchema + startedSchema + reviewSchema + findingSchema + fixSchema + recheckSchema); err != nil {
+		if err = upgrade(db); err != nil {
 			db.Close()
 			return nil, err
 		}
@@ -95,14 +99,68 @@ func openStore(p project.Project, dir string, create bool) (*Store, error) {
 		db.Close()
 		return nil, err
 	}
-	store := &Store{db, p}
-	if create {
-		if err = store.change(ensureDesignStarts); err != nil {
-			db.Close()
-			return nil, err
+	return &Store{db, p}, nil
+}
+
+const definitions = schema + messageSchema + acceptanceSchema + entrySchema + launchSchema + architectureSchema + proposalSchema + planningSchema + designReturnSchema + plannerSchema + planSchema + sharedSchema + detailSchema + waitSchema + allowanceSchema + normalSchema + startedSchema + reviewSchema + findingSchema + fixSchema + recheckSchema + designStartsSchema
+
+const columns = `SELECT m.name||'.'||c.name FROM sqlite_master m JOIN pragma_table_info(m.name) c WHERE m.type='table'`
+
+// upgrade brings a store to this build's definitions, once per build. Views
+// hold no data and are made anew. A build that needs another column has to add
+// it here itself. If that was forgotten, the store stays as it was and does not
+// open, instead of failing later in the middle of the work.
+func upgrade(db *sql.DB) error {
+	want := int64(crc32.ChecksumIEEE([]byte(definitions)) >> 1)
+	var have int64
+	if err := db.QueryRow(`PRAGMA user_version`).Scan(&have); err != nil || have == want {
+		return err
+	}
+	fresh, err := sql.Open("sqlite3", ":memory:")
+	if err != nil {
+		return err
+	}
+	defer fresh.Close()
+	fresh.SetMaxOpenConns(1)
+	if _, err = fresh.Exec(definitions); err != nil {
+		return err
+	}
+	needed, err := strs(fresh, columns)
+	if err != nil {
+		return err
+	}
+	tx, err := db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	views, err := strs(tx, `SELECT name FROM sqlite_master WHERE type='view'`)
+	if err != nil {
+		return err
+	}
+	for _, view := range views {
+		if _, err = tx.Exec(`DROP VIEW "` + view + `"`); err != nil {
+			return err
 		}
 	}
-	return store, nil
+	if err = ensureDesignStarts(tx); err != nil {
+		return err
+	}
+	if _, err = tx.Exec(definitions); err != nil {
+		return err
+	}
+	present, err := strs(tx, columns)
+	if err != nil {
+		return err
+	}
+	needed = slices.DeleteFunc(needed, func(c string) bool { return slices.Contains(present, c) })
+	if len(needed) != 0 {
+		return fmt.Errorf("this build needs %s, which this project's store does not have; the store was not changed", strings.Join(needed, ", "))
+	}
+	if _, err = tx.Exec(fmt.Sprintf(`PRAGMA user_version=%d`, want)); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 func (s *Store) Workspace() string { return s.project.Workspace }
