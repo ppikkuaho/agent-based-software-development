@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"gui2/internal/project"
 	"gui2/internal/work"
@@ -234,15 +235,19 @@ func TestAskingLeavesTheProjectAsItIs(t *testing.T) {
 			}
 		}
 	}()
+	var slowest time.Duration
 	for range 30 {
+		began := time.Now()
 		s, err := work.Snapshot(f.p)
 		f.must(err)
+		slowest = max(slowest, time.Since(began))
 		_, err = s.Orders()
 		f.must(err)
 		f.must(s.Close())
 	}
 	close(stop)
 	f.must(<-wrote)
+	t.Log("slowest copy", slowest)
 
 	unused, err := project.Establish(project.Session{Home: f.p.Manager.Home, ID: "other"}, "unused", filepath.Join(t.TempDir(), "unused"))
 	f.must(err)

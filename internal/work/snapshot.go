@@ -1,6 +1,7 @@
 package work
 
 import (
+	"context"
 	"crypto/rand"
 	"database/sql"
 	"errors"
@@ -39,14 +40,13 @@ func Snapshot(p project.Project) (*Store, error) {
 	if _, err = rand.Read(id[:]); err != nil {
 		return nil, err
 	}
-	copied := fmt.Sprintf("file:/snapshot-%x?vfs=memdb", id)
-	db, err := sql.Open("sqlite3", copied+"&_txlock=immediate&_foreign_keys=on")
+	db, err := sql.Open("sqlite3", fmt.Sprintf("file:/snapshot-%x?vfs=memdb&_txlock=immediate&_foreign_keys=on", id))
 	if err != nil {
 		return nil, err
 	}
 	// The copy lasts as long as a connection to it is open.
 	if err = db.Ping(); err == nil && exists {
-		err = copyRecords(file, copied)
+		err = copyRecords(file, db)
 	}
 	if err != nil {
 		db.Close()
@@ -65,18 +65,21 @@ func Snapshot(p project.Project) (*Store, error) {
 
 // copyRecords waits for a process that is just recording something. That takes
 // milliseconds, and so does the copy, during which nothing can be recorded.
-func copyRecords(file, to string) error {
+//
+// SQLite's own waiting looks every 100 ms. If others record one thing after the
+// other on a slow disk, it misses each short moment between them. VACUUM INTO
+// needs several such moments for one copy, a backup one.
+func copyRecords(file string, to *sql.DB) error {
 	u := url.URL{Scheme: "file", Path: file, RawQuery: "mode=ro&_busy_timeout=0"}
 	db, err := sql.Open("sqlite3", u.String())
 	if err != nil {
 		return err
 	}
 	defer db.Close()
-	// SQLite's own waiting looks every 100 ms. If others record one thing after
-	// the other on a slow disk, it can miss each short moment between them.
+	db.SetMaxOpenConns(1) // Opening one again would need another such moment.
 	var failed sqlite3.Error
 	for end := time.Now().Add(30 * time.Second); ; time.Sleep(time.Millisecond) {
-		_, err = db.Exec(`VACUUM INTO ?`, to)
+		err = backup(db, to)
 		if !errors.As(err, &failed) || failed.Code != sqlite3.ErrBusy || time.Now().After(end) {
 			break
 		}
@@ -85,4 +88,31 @@ func copyRecords(file, to string) error {
 		return fmt.Errorf("a process was stopped while it was recording something, and the next command that records repairs that, for example gui2 continue: %w", err)
 	}
 	return err
+}
+
+func backup(from, to *sql.DB) error {
+	source, err := from.Conn(context.Background())
+	if err != nil {
+		return err
+	}
+	defer source.Close()
+	dest, err := to.Conn(context.Background())
+	if err != nil {
+		return err
+	}
+	defer dest.Close()
+	return source.Raw(func(source any) error {
+		return dest.Raw(func(dest any) error {
+			b, err := dest.(*sqlite3.SQLiteConn).Backup("main", source.(*sqlite3.SQLiteConn), "main")
+			if err != nil {
+				return err
+			}
+			done, err := b.Step(-1)
+			err = errors.Join(err, b.Finish())
+			if err == nil && !done { // The binding reports a busy source this way.
+				err = sqlite3.Error{Code: sqlite3.ErrBusy}
+			}
+			return err
+		})
+	})
 }
