@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"slices"
 
 	"gui2/internal/execution"
 	"gui2/internal/project"
@@ -38,6 +39,9 @@ func run(args []string) error {
        gui2 coordinate --help           private coordinator correction
        gui2 assess --help               private coordinator assessment
        gui2 review --help               private independent review jobs and reports`
+	if len(args) > 1 && slices.Contains(args, "--help") {
+		args = []string{args[0], "--help"} // Agents ask at the action they need.
+	}
 	if len(args) == 0 || args[0] == "-h" || args[0] == "--help" {
 		fmt.Println(usage)
 		return nil

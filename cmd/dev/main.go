@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 
 	"gui2/internal/development"
@@ -33,7 +34,7 @@ func main() {
 }
 
 func run(args []string) error {
-	if len(args) == 0 || args[0] == "--help" {
+	if len(args) == 0 || slices.Contains(args, "--help") {
 		fmt.Println(usage)
 		return nil
 	}
