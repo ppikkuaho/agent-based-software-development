@@ -117,13 +117,16 @@ func run(args []string) error {
 	}
 	// Private handoff from the selected Freehand request builder. Derive
 	// identity from the same locked session as establish, never an argument.
-	if (args[0] == "manager-context" || args[0] == "manager-save") && flags.NArg() == 0 {
+	if (args[0] == "manager-context" || args[0] == "manager-save" || args[0] == "manager-notice") && flags.NArg() == 0 {
 		current, err := sessions.Current()
 		if err != nil {
 			return err
 		}
 		if args[0] == "manager-save" {
 			return managerSave(current)
+		}
+		if args[0] == "manager-notice" {
+			return managerNotice(current)
 		}
 		pair, err := project.ForRequest(current)
 		if err != nil {
@@ -195,6 +198,30 @@ func managerSave(current project.Session) error {
 		return err
 	}
 	return json.NewEncoder(os.Stdout).Encode(saved)
+}
+
+// managerNotice gets the revisions the manager knows. Without an edit, or
+// without words for it, Text is empty and the manager is told nothing.
+func managerNotice(current project.Session) error {
+	var known map[string]string
+	if err := json.NewDecoder(os.Stdin).Decode(&known); err != nil {
+		return err
+	}
+	edits, err := project.Edited(current, known)
+	if err != nil {
+		return err
+	}
+	var notice struct {
+		Text  string
+		Edits []project.Edit
+	}
+	notice.Edits = edits
+	if len(edits) > 0 {
+		if text := execution.SteeringEdited(edits); text != "" {
+			notice.Text = sessions.Attributed("GUI 2", 0, 0, text)
+		}
+	}
+	return json.NewEncoder(os.Stdout).Encode(notice)
 }
 
 func printRevision(p project.Project, ref string) error {

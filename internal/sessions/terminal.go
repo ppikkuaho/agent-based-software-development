@@ -61,7 +61,7 @@ func Open(p *project.Project, role Role) error {
 	var args []string
 	if p != nil && tmux(terminals(home, "has-session", "-t", "="+p.Manager.ID)).Run() == nil {
 		// Coming back reads the current steering again, as a new start would.
-		if err = SignalInput(p.Manager); err != nil {
+		if err = SignalReturn(p.Manager); err != nil {
 			return err
 		}
 		args = terminals(home, "attach-session", "-t", "="+p.Manager.ID)
