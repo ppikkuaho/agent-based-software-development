@@ -62,12 +62,13 @@ type TicketHistory struct {
 type AttemptHistory struct {
 	Number                                int
 	Started, Submitted, Offered, Observed time.Time
-	Run                                   string // the check it was submitted with
+	Taken                                 time.Time // from its implementer, for another one
+	Run                                   string    // the check it was submitted with
 	Failure, Evidence, Cause              string
 	session                               *project.Session
 }
 
-// Question is a wait for an answer: until it was taken, or the wait was over.
+// Question is a wait for an answer, until something was taken or the wait was over.
 type Question struct{ Asked, Answered time.Time }
 
 type ReviewHistory struct {
@@ -280,12 +281,9 @@ func (s *Store) pastDirection(tx *sql.Tx, h *History) (err error) {
 		output string
 	}
 	plans, err := list(tx, func(r *sql.Rows, p *plan) error {
-		return r.Scan(&p.output, moment{&p.Started}, moment{&p.Ended}, &p.Unasked, &p.Replaced)
-	}, `WITH turns AS (SELECT a.job,a.release,a.started,'' AS previous FROM planner_assignments a UNION ALL SELECT job,release,started,previous FROM planner_rechecks)
- SELECT r.output,t.started,coalesce(p.recorded,''),0,p.revision IS NULL AND t.newer FROM (SELECT *,EXISTS(SELECT 1 FROM planner_rechecks n WHERE n.job=turns.job AND n.previous=turns.previous AND julianday(n.started)>julianday(turns.started)) AS newer FROM turns) t
-  JOIN planning_reviews r ON r.ref=t.release LEFT JOIN plans p ON p.job=t.job AND p.previous=t.previous AND NOT t.newer
- UNION ALL SELECT r.output,'',p.recorded,1,0 FROM plans p JOIN planner_assignments a USING(job) JOIN planning_reviews r ON r.ref=a.release
-  WHERE NOT EXISTS(SELECT 1 FROM turns t WHERE t.job=p.job AND t.previous=p.previous)`)
+		return r.Scan(&p.output, moment{&p.Started}, moment{&p.Ended}, &p.Unasked)
+	}, `SELECT r.output,iif(coalesce(p.previous,'')='',a.started,''),coalesce(p.recorded,''),coalesce(p.previous,'')<>''
+ FROM planner_assignments a JOIN planning_reviews r ON r.ref=a.release LEFT JOIN plans p USING(job) ORDER BY 4,a.rowid,p.rowid`)
 	if err != nil {
 		return err
 	}
@@ -347,7 +345,7 @@ func (s *Store) pastTickets(tx *sql.Tx, h *History) (err error) {
 func pastAttempts(tx *sql.Tx, ticket string) ([]AttemptHistory, error) {
 	return list(tx, func(r *sql.Rows, a *AttemptHistory) error {
 		var observation, home, id sql.NullString
-		err := r.Scan(&a.Number, moment{&a.Started}, moment{&a.Submitted}, &a.Run, moment{&a.Offered}, moment{&a.Observed}, &observation, &a.Cause, &home, &id)
+		err := r.Scan(&a.Number, moment{&a.Started}, moment{&a.Submitted}, &a.Run, moment{&a.Offered}, moment{&a.Observed}, moment{&a.Taken}, &observation, &a.Cause, &home, &id)
 		if err == nil && observation.Valid {
 			var o Observation
 			err = json.Unmarshal([]byte(observation.String), &o)
@@ -357,8 +355,8 @@ func pastAttempts(tx *sql.Tx, ticket string) ([]AttemptHistory, error) {
 			a.session = &project.Session{Home: home.String, ID: id.String}
 		}
 		return err
-	}, `SELECT attempt,a.started,coalesce(a.submitted,''),coalesce(json_extract(a.submission,'$.Run'),''),coalesce(l.started,''),coalesce(l.observed,''),l.observation,coalesce(l.cause,''),x.home,x.session
- FROM attempts a LEFT JOIN landings l USING(ticket,attempt) LEFT JOIN targets x USING(ticket,attempt) WHERE a.ticket=? ORDER BY attempt`, ticket)
+	}, `SELECT attempt,a.started,coalesce(a.submitted,''),coalesce(json_extract(a.submission,'$.Run'),''),coalesce(l.started,''),coalesce(l.observed,''),coalesce(k.recorded,''),l.observation,coalesce(l.cause,''),x.home,x.session
+ FROM attempts a LEFT JOIN landings l USING(ticket,attempt) LEFT JOIN targets x USING(ticket,attempt) LEFT JOIN taken k USING(ticket,attempt) WHERE a.ticket=? ORDER BY attempt`, ticket)
 }
 
 // questions joins waits that overlap, so that no moment counts twice. A wait
@@ -370,7 +368,7 @@ func questions(tx *sql.Tx, t TicketHistory) ([]Question, error) {
 	}
 	waits, err := list(tx, func(r *sql.Rows, w *wait) error {
 		return r.Scan(&w.attempt, moment{&w.Asked}, moment{&w.Answered})
-	}, `SELECT attempt,registered,coalesce((SELECT accepted FROM messages r WHERE r.reply_to=w.message AND accepted IS NOT NULL ORDER BY julianday(accepted) LIMIT 1),'')
+	}, `SELECT attempt,registered,coalesce(`+news+`,'')
  FROM waits w WHERE ticket=? ORDER BY julianday(registered)`, t.Ticket)
 	if err != nil {
 		return nil, err
@@ -378,7 +376,7 @@ func questions(tx *sql.Tx, t TicketHistory) ([]Question, error) {
 	var result []Question
 	for _, w := range waits {
 		i := slices.IndexFunc(t.Attempts, func(a AttemptHistory) bool { return a.Number == w.attempt })
-		for _, end := range []time.Time{t.Attempts[i].Submitted, t.Withdrawn} {
+		for _, end := range []time.Time{t.Attempts[i].Submitted, t.Attempts[i].Taken, t.Withdrawn} {
 			if !end.IsZero() && (w.Answered.IsZero() || end.Before(w.Answered)) {
 				w.Answered = end
 			}

@@ -57,7 +57,7 @@ func TestFinishedWorkerIsNotIdle(t *testing.T) {
 	p, s, read := working(t, root)
 	dir, err := p.Operations()
 	must(err)
-	lock, err := lockJob(lockPath(dir, "T"), work.ErrOwned)
+	lock, err := lockJob(lockPath(dir, root), work.ErrOwned)
 	must(err)
 	check := func(want bool) {
 		t.Helper()
@@ -137,7 +137,7 @@ func TestEndOfABackgroundCheckIsToldOnce(t *testing.T) {
 			t.Fatalf("told %q, want %q", got, want)
 		}
 	}
-	must(os.WriteFile(lockPath(dir, "T"), nil, 0600)) // The implementer has stopped.
+	must(os.WriteFile(lockPath(dir, root), nil, 0600)) // The implementer has stopped.
 	first := begin()
 	said()
 	if !w.running["follow "+first] {

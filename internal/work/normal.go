@@ -13,7 +13,7 @@ import (
 
 // Tickets, attempts, capacity charges, submissions and landings have one
 // home. The normal claim adds the exact planner inputs for later rechecks.
-const normalSchema = impactSchema + `
+const normalSchema = `
 CREATE TABLE IF NOT EXISTS normal_claims (
  ticket TEXT PRIMARY KEY NOT NULL REFERENCES tickets(ticket),
  detail TEXT NOT NULL REFERENCES ticket_details(revision), inputs TEXT NOT NULL
@@ -47,6 +47,16 @@ func (s *Store) ProductionOrder(ticket string) (string, error) {
 		return "", ErrAuthority
 	}
 	return revision, err
+}
+
+// unstartedOrder is nil for a correction and for a ticket that was started before.
+func (s *Store) unstartedOrder(ticket, revision string) (*normalOrder, error) {
+	var claimed bool
+	err := s.db.QueryRow(`SELECT EXISTS(SELECT 1 FROM tickets WHERE ticket=?)`, ticket).Scan(&claimed)
+	if err != nil || claimed {
+		return nil, err
+	}
+	return s.normalOrder(ticket, revision)
 }
 
 // Read and verify retained files before taking the write lock. Rebuild
@@ -146,26 +156,18 @@ func (o *normalOrder) bind(tx *sql.Tx) error {
 			return ErrStale
 		}
 		review := o.inputs.Requests[i].Release
-		var collision, live bool
-		var recorded sql.NullString
+		var collision, known bool
 		err := tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM releases WHERE (stage=?1 AND revision=?2) OR (stage=?3 AND revision<>?2))
    OR EXISTS(SELECT 1 FROM releases WHERE stage=?3 AND NOT EXISTS(SELECT 1 FROM normal_coverage WHERE release_key=?3)),
-   (SELECT review FROM releases WHERE stage=?3),
-   EXISTS(SELECT 1 FROM normal_coverage WHERE release_key=?3 AND ticket NOT IN (SELECT ticket FROM withdrawn))`, stage.Stage, stage.Revision, key).Scan(&collision, &recorded, &live)
+   EXISTS(SELECT 1 FROM releases WHERE stage=?3)`, stage.Stage, stage.Revision, key).Scan(&collision, &known)
 		if err != nil {
 			return err
 		}
 		if collision {
 			return ErrChanged
 		}
-		switch {
-		case !recorded.Valid:
+		if !known {
 			_, err = tx.Exec(`INSERT INTO releases(stage,revision,review,previous) VALUES(?,?,?,'')`, key, stage.Revision, review)
-		case recorded.String == review:
-		case live:
-			err = unmet{Confirm, stage.Stage, "work on stage " + stage.Stage + " rests on an earlier release until the manager confirms it"}
-		default: // Everything on the earlier release was withdrawn.
-			_, err = tx.Exec(`UPDATE releases SET review=? WHERE stage=?`, review, key)
 		}
 		if err != nil {
 			return err
@@ -203,11 +205,9 @@ func (o *normalOrder) bind(tx *sql.Tx) error {
 // activeTicket says whether work on a started ticket may go on, and returns the
 // slots of the grant it uses.
 func activeTicket(tx *sql.Tx, ticket string) (int, error) {
-	inputs, err := claimInputs(tx, ticket)
-	if err != nil {
+	if normal, err := normalTicket(tx, ticket); err != nil {
 		return 0, err
-	}
-	if inputs == nil {
+	} else if !normal {
 		return active(tx) // the separate grant for the prepared trial
 	}
 	slots, err := productionRoom(tx)
@@ -228,17 +228,12 @@ func activeTicket(tx *sql.Tx, ticket string) (int, error) {
 			return 0, err
 		}
 	}
-	a, err := change(tx, ticket, inputs)
-	if err == nil && a != nil {
-		err = fmt.Errorf("%w: %s; the manager decides about ticket %s", ErrStale, a.Change, ticket)
-	}
-	return slots, err
+	return slots, mayGoOn(tx, ticket)
 }
 
 // A plan may continue to evolve around started work. Its ticket content and
 // complete set of stage obligations cannot change under an implementer. The
-// plan may only drop a ticket that is finished, was withdrawn or goes on as
-// ordered by the manager's decision. Work that was ordered for something else
+// plan can leave it out, and it goes on. Work that was ordered for something else
 // never fills a new stage, so its name cannot be planned again.
 func preserveClaims(tx *sql.Tx, p ImplementationPlan) error {
 	names := map[string]bool{}
@@ -279,18 +274,6 @@ func preserveClaims(tx *sql.Tx, p ImplementationPlan) error {
  SELECT DISTINCT ticket FROM touched LEFT JOIN tickets USING(ticket) WHERE `+open)
 	if err != nil {
 		return err
-	}
-	dropped, err := strs(tx, planned+`SELECT DISTINCT ticket FROM (SELECT ticket,stage,revision FROM normal_coverage EXCEPT SELECT * FROM coverage)
- JOIN tickets USING(ticket) WHERE `+open)
-	if err != nil {
-		return err
-	}
-	for _, ticket := range dropped {
-		if ok, err := settled(tx, ticket); err != nil {
-			return err
-		} else if !ok {
-			changed = append(changed, ticket)
-		}
 	}
 	if len(changed) != 0 {
 		return fmt.Errorf("%w: review impact on started ticket %s", ErrOwned, strings.Join(changed, ", "))

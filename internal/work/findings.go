@@ -179,11 +179,6 @@ func (s *Store) DecideFinding(actor project.Session, d FindingDecision) (Finding
 		if _, err = productionRoom(tx); err != nil {
 			return err
 		}
-		if d.Disposition == "correct" {
-			if err = correctionAuthority(tx, report); err != nil {
-				return err
-			}
-		}
 		result = FindingReceipt{FindingRef: d.FindingRef, Revision: ref, Previous: d.Previous, Disposition: d.Disposition, DecidedBy: actor.ID, Recorded: now()}
 		_, err = tx.Exec(`INSERT INTO finding_decisions(revision,report,number,previous,disposition,decided_by,recorded) VALUES(?,?,?,?,?,?,?)`, ref, d.Report, d.Number, d.Previous, d.Disposition, actor.ID, result.Recorded)
 		return err

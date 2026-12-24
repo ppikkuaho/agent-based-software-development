@@ -187,15 +187,6 @@ func decisions(t *testing.T, p project.Project, want ...string) {
 	}
 }
 
-// waitsForConfirmation checks that the only order waits for the manager's word
-// on a stage whose design was released again.
-func waitsForConfirmation(t *testing.T, p project.Project, stage string) {
-	t.Helper()
-	if o := ask(t, p, (*work.Store).Orders).Orders; len(o) != 1 || o[0].Needs != work.Confirm || o[0].Name != stage {
-		t.Fatal(o)
-	}
-}
-
 // Asking must not convert or touch the project, which a newer build would
 // otherwise do under the one that is running it.
 func TestAskingLeavesTheProjectAsItIs(t *testing.T) {
@@ -207,9 +198,9 @@ func TestAskingLeavesTheProjectAsItIs(t *testing.T) {
 	db, err := sql.Open("sqlite3", filepath.Join(dir, "work.sqlite"))
 	f.must(err)
 	defer db.Close()
-	// What a build before this one left: no table for changed assignments, an
-	// older view and no index of what a plan waits for.
-	_, err = db.Exec(`DROP TABLE assignment_changes; DELETE FROM plan_waits; DELETE FROM detail_waits;
+	// What a build before this one left: no table for changed assignments or
+	// taken tickets, an older view and no index of what a plan waits for.
+	_, err = db.Exec(`DROP TABLE assignment_changes; DROP TABLE taken; DELETE FROM plan_waits; DELETE FROM detail_waits;
  DROP VIEW withdrawn; CREATE VIEW withdrawn AS SELECT ticket FROM tickets; PRAGMA user_version=1`)
 	f.must(err)
 	f.waits("T", "", "", "", nil)
@@ -400,23 +391,12 @@ func TestStageIsClosedOnlyWhenNothingOfItIsOpen(t *testing.T) {
 	f.must(f.s.Accept(target.Session, []int64{answer.ID}))
 	stands(work.InWork, "acceptance", "ticket Title T")
 
-	// A hold stops the ticket until the manager has decided about both.
+	// A hold stops the ticket. After the next release nobody has to decide.
 	held := f.review(f.read, f.read.Release, "hold")
 	ticket(work.Halted, `the design "reader" is held`)
-	decisions(t, f.p, "manager: design held reader", "manager: halted Title T")
+	decisions(t, f.p, "manager: design held reader")
 	release := f.review(f.read, held, "release")
-	decisions(t, f.p, "manager: halted Title T")
-	f.must(f.s.DecideStarted(f.p.Manager, work.StartedDecision{Ticket: "T", Decision: "keep", Reason: "the same"}))
-	decisions(t, f.p)
-	compared := f.read
-	compared.Release = release
-	f.must(f.s.AssignPlanning(compared))
-	second := f.plan(compared, "read", reader, "T")
-	decisions(t, f.p, "manager: confirm Title T")
-	inv, err := work.Inspect(f.p)
-	f.must(err)
-	_, err = f.s.ConfirmImpact(f.p.Manager, work.ImpactReview{Plan: second, Previous: f.read.Release, Evidence: "the same", Orders: map[string]string{"T": inv.Details[0].Revision}})
-	f.must(err)
+	ticket(work.Assigned, "")
 	decisions(t, f.p)
 
 	f.land(target.Attempt, "checks")
@@ -435,7 +415,7 @@ func TestStageIsClosedOnlyWhenNothingOfItIsOpen(t *testing.T) {
 	decisions(t, f.p)
 	stands(work.Accepted, "review functional-qa", "review code-review")
 
-	inv, err = work.Inspect(f.p)
+	inv, err := work.Inspect(f.p)
 	f.must(err)
 	f.report(inv.Reviews[0].ReviewJob, "qa")
 	stands(work.Accepted, "review code-review")
@@ -507,9 +487,9 @@ func TestStageIsClosedOnlyWhenNothingOfItIsOpen(t *testing.T) {
 	decisions(t, f.p, "coordinator: correction not ordered read")
 	_, revision = fix("K")
 	f.start("K", revision)
-	held = f.review(compared, release, "hold")
-	f.must(f.s.DecideStarted(f.p.Manager, work.StartedDecision{Ticket: "K", Decision: "withdraw", Reason: "the wrong way"}))
-	compared.Release = f.review(compared, held, "release")
+	held = f.review(f.read, release, "hold")
+	f.must(f.s.End(f.p.Manager, work.Ended{Ticket: "K", Reason: "the wrong way"}, false))
+	f.review(f.read, held, "release")
 	stands(work.Accepted, "finding last line") // A withdrawn ticket is not open, its finding is.
 	decisions(t, f.p, "manager: correction withdrawn read")
 	decide(f.p.Manager, "dismiss")

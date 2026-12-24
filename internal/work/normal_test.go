@@ -182,53 +182,12 @@ func TestPlannedOrderAdmission(t *testing.T) {
 	if len(inspect().Attempts) != 1 {
 		t.Fatal("lost claim")
 	}
-	released, err := s.ReviewPlanning(p.Manager, work.Comparison{Revision: edit.Output, Assignment: edit.Job, Previous: held.Ref, Decision: "release", Reason: "resolved", Evidence: "checked"})
-	must(err)
-	view, err := work.Stage(p, "edit", edit.Output)
-	must(err)
-	if view.Current || view.Release.Review != edit.Release || len(view.Tickets) != 1 {
-		t.Fatal("old review became current", view)
-	}
-	decision := work.ImpactReview{Plan: shared.Revision, Previous: edit.Release, Orders: map[string]string{"T": r.Revision}, Evidence: "same editing criteria and exact order"}
-	if _, err = s.ConfirmImpact(p.Manager, decision); err == nil {
-		t.Fatal("no rechecked plan")
-	}
-	editor.Release = released.Ref
-	must(s.AssignPlanning(editor.PlanningRequest))
-	editor.Previous = shared.Revision
-	editor.Shared[0].Plan = updated.Revision
-	fresh, err := s.RecordPlan(planner, editor)
-	must(err)
-	if err = s.MayRun(win.a.Attempt); err == nil {
-		t.Fatal("planner restored authority")
-	}
-	decision.Plan = fresh.Revision
-	if _, err = s.ConfirmImpact(planner, decision); !errors.Is(err, work.ErrAuthority) {
-		t.Fatal(err)
-	}
-	decision.Orders["T"] = previous.Revision
-	if _, err = s.ConfirmImpact(p.Manager, decision); !errors.Is(err, work.ErrStale) {
-		t.Fatal("wrong detail", err)
-	}
-	decision.Orders["T"] = r.Revision
-	must(s.Pause(p.Manager, true))
-	if _, err = s.ConfirmImpact(p.Manager, decision); !errors.Is(err, work.ErrPaused) {
-		t.Fatal(err)
-	}
-	must(s.Pause(p.Manager, false))
-	ref, err := s.ConfirmImpact(p.Manager, decision)
+	_, err = s.ReviewPlanning(p.Manager, work.Comparison{Revision: edit.Output, Assignment: edit.Job, Previous: held.Ref, Decision: "release", Reason: "resolved", Evidence: "checked"})
 	must(err)
 	must(s.MayRun(win.a.Attempt))
-	view, err = work.Stage(p, "edit", edit.Output)
+	view, err := work.Stage(p, "edit", edit.Output)
 	must(err)
-	if !view.Current || view.Release.Review != released.Ref || view.ImpactReview != ref || view.Tickets[0].Attempts[0].Started != win.a.Started || len(inspect().Attempts) != 1 {
+	if !view.Current || view.Tickets[0].Attempts[0].Started != win.a.Started || len(inspect().Attempts) != 1 {
 		t.Fatal("lost claim or decision", view)
-	}
-	_, err = s.ReviewPlanning(p.Manager, work.Comparison{Revision: edit.Output, Assignment: edit.Job, Previous: released.Ref, Decision: "hold", Reason: "new example", Evidence: "question"})
-	must(err)
-	replay, err := s.ConfirmImpact(p.Manager, decision)
-	must(err)
-	if replay != ref || s.MayRun(win.a.Attempt) == nil {
-		t.Fatal("replay reinstated obsolete permission")
 	}
 }

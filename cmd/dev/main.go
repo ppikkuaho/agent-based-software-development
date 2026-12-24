@@ -44,7 +44,8 @@ dev check --background ...
                    names the same run while it is unfinished. It counts for dev submit like any other.
                    A project pause holds back a check that was not sent yet
 dev result RUN     the result, or how far the check is
-dev wait MESSAGE    keep this assignment until a message you sent is answered, then end the turn
+dev wait MESSAGE   after asking with that message: you are not reminded of the ticket until you have taken a message
+                   from another agent. Then end the turn; the message gives you a new one. You can check and submit all the same
 Ask with gui2 message send planner|coordinator|manager (order, routine operations, user intent).
 Submit reads a JSON report on stdin: Changes, Verification, Tests (including prior rationale), Refactoring, Limits, OpenIssues.`
 

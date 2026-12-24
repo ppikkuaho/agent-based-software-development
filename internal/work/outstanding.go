@@ -186,6 +186,9 @@ func (s *Store) Inspect() (Inventory, error) {
 // Inspection may precede the first writable open after an upgrade. Do not
 // migrate an old database just to find its outstanding submission.
 func unfinished(tx *sql.Tx, tables map[string]bool, only string) ([]Outstanding, error) {
+	if tables["taken"] {
+		only += ` AND ` + notTaken
+	}
 	rows, err := tx.Query(`SELECT a.ticket,a.attempt,a.started,t.root,t.base,t.home,t.session
 	FROM attempts a JOIN tickets USING(ticket) LEFT JOIN targets t USING(ticket,attempt)
 	WHERE completed IS NULL AND a.attempt=(SELECT MAX(attempt) FROM attempts WHERE ticket=a.ticket) ` + only + ` ORDER BY a.ticket`)

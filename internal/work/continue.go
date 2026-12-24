@@ -20,7 +20,11 @@ func (s *Store) Unfinished() ([]Outstanding, error) {
 		return nil, err
 	}
 	defer tx.Rollback()
-	return unfinished(tx, map[string]bool{"landings": true, "waits": true}, `AND ticket IN `+ordinary+` AND ticket NOT IN (SELECT ticket FROM withdrawn)`)
+	return underWay(tx)
+}
+
+func underWay(tx *sql.Tx) ([]Outstanding, error) {
+	return unfinished(tx, map[string]bool{"landings": true, "waits": true, "taken": true}, `AND ticket IN `+ordinary+` AND ticket NOT IN (SELECT ticket FROM withdrawn)`)
 }
 
 // Refused says that a claim was considered and is not allowed now.
@@ -42,7 +46,10 @@ type Supply struct {
 	Stale []string
 }
 
-// Ready sorts the orders that nobody has started, leaving out those in skip.
+// Key names one start of an order. A reassigned ticket gets another.
+func (r DetailReceipt) Key() string { return r.Ticket + " " + r.Recorded }
+
+// Ready sorts the orders that nobody has started, leaving out the keys in skip.
 func (s *Store) Ready(skip map[string]bool) (supply Supply, problem error) {
 	claims, err := s.tryClaims(skip)
 	if err != nil {
@@ -64,6 +71,7 @@ func (s *Store) Ready(skip map[string]bool) (supply Supply, problem error) {
 }
 
 // triedClaim is an order that nobody has started, and why it cannot start now.
+// That of a ticket that was taken from its implementer has no revision.
 type triedClaim struct {
 	DetailReceipt
 	correction bool
@@ -77,7 +85,9 @@ type triedClaim struct {
 func (s *Store) tryClaims(skip map[string]bool) ([]triedClaim, error) {
 	rows, err := s.db.Query(`SELECT * FROM (SELECT ticket,revision,recorded,0 FROM ticket_details d
   WHERE rowid=(SELECT max(rowid) FROM ticket_details WHERE ticket=d.ticket) AND ticket NOT IN (SELECT ticket FROM tickets)
- UNION ALL SELECT ticket,revision,ordered,1 FROM finding_fixes JOIN tickets USING(ticket) WHERE ticket NOT IN (SELECT ticket FROM attempts))
+ UNION ALL SELECT ticket,revision,ordered,1 FROM finding_fixes JOIN tickets USING(ticket) WHERE ticket NOT IN (SELECT ticket FROM attempts) AND ticket NOT IN ` + superseded + `
+ UNION ALL SELECT a.ticket,'',k.recorded,a.ticket IN (SELECT ticket FROM finding_fixes) FROM taken k JOIN attempts a USING(ticket,attempt) JOIN tickets USING(ticket)
+  WHERE completed IS NULL AND ticket NOT IN (SELECT ticket FROM withdrawn) AND attempt=(SELECT max(attempt) FROM attempts WHERE ticket=a.ticket))
  ORDER BY julianday(recorded)`)
 	if err != nil {
 		return nil, err
@@ -89,7 +99,7 @@ func (s *Store) tryClaims(skip map[string]bool) ([]triedClaim, error) {
 		if err = rows.Scan(&c.Ticket, &c.Revision, &c.Recorded, &c.correction); err != nil {
 			return nil, err
 		}
-		if !skip[c.Ticket] {
+		if !skip[c.Key()] {
 			found = append(found, c)
 		}
 	}
@@ -98,7 +108,7 @@ func (s *Store) tryClaims(skip map[string]bool) ([]triedClaim, error) {
 	}
 	for i := range found {
 		// Orders are rebuilt from retained files before the write lock.
-		found[i].order, found[i].refusal = s.normalOrder(found[i].Ticket, found[i].Revision)
+		found[i].order, found[i].refusal = s.unstartedOrder(found[i].Ticket, found[i].Revision)
 	}
 	tx, err := s.db.Begin()
 	if err != nil {
@@ -145,4 +155,10 @@ func (s *Store) Commits() (func() (int64, error), error) {
 		err = conn.QueryRowContext(context.Background(), `PRAGMA data_version`).Scan(&n)
 		return n, err
 	}, err
+}
+
+// Attempts counts those of a ticket, also of implementers it was taken from.
+func (s *Store) Attempts(ticket string) (n int, err error) {
+	err = s.db.QueryRow(`SELECT count(*) FROM attempts WHERE ticket=?`, ticket).Scan(&n)
+	return n, err
 }

@@ -31,7 +31,14 @@ type Assignment struct {
 	launch *launchClaim
 	Attempt
 	Order   Order
+	Earlier []Earlier // implementers it was taken from
 	Started string
+}
+
+// Earlier is where the work of an implementer is that no longer has the ticket.
+type Earlier struct {
+	Worktree string `json:",omitempty"` // empty if its start was never confirmed
+	Reason   string
 }
 
 func active(tx *sql.Tx) (int, error) {
@@ -53,7 +60,7 @@ func active(tx *sql.Tx) (int, error) {
 // Take is called while Execution holds the ticket lock. An outstanding
 // assignment is itself the charge, including during waits and after crashes.
 func (s *Store) Take(ticket, revision string) (Assignment, error) {
-	normal, err := s.normalOrder(ticket, revision)
+	normal, err := s.unstartedOrder(ticket, revision)
 	if err != nil {
 		return Assignment{}, err
 	}
@@ -88,7 +95,8 @@ func take(tx *sql.Tx, normal *normalOrder, ticket, revision string) (Assignment,
 		}
 		var stage, details string
 		var taken bool
-		err = tx.QueryRow(`SELECT stage,details, EXISTS(SELECT 1 FROM attempts WHERE ticket=?) FROM tickets WHERE ticket=?`, ticket, ticket).Scan(&stage, &details, &taken)
+		var before int
+		err = tx.QueryRow(`SELECT stage,details,EXISTS(SELECT 1 FROM attempts a WHERE ticket=?1 AND `+notTaken+`),(SELECT count(*) FROM attempts WHERE ticket=?1) FROM tickets WHERE ticket=?1`, ticket).Scan(&stage, &details, &taken, &before)
 		if errors.Is(err, sql.ErrNoRows) {
 			return a, errors.New("no prepared order")
 		}
@@ -101,38 +109,22 @@ func take(tx *sql.Tx, normal *normalOrder, ticket, revision string) (Assignment,
 		if err = json.Unmarshal([]byte(details), &a.Order); err != nil {
 			return a, err
 		}
-		if revision != a.Order.Revision {
-			return a, ErrStale
+		if before != 0 { // What it needs was there at its first start.
+			a.Number = before
+			a.Earlier, err = list(tx, func(r *sql.Rows, e *Earlier) error { return r.Scan(&e.Worktree, &e.Reason) },
+				`SELECT coalesce(root,''),reason FROM taken LEFT JOIN targets USING(ticket,attempt) WHERE ticket=? ORDER BY attempt`, ticket)
+		} else if revision != a.Order.Revision {
+			err = ErrStale
+		} else {
+			err = current(tx, stage, revision)
 		}
-		if err = current(tx, stage, revision); err != nil {
+		if err != nil {
 			return a, err
 		}
 	}
-	for _, dep := range a.Order.Requires {
-		var ready bool
-		if err = tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM tickets WHERE ticket=? AND completed IS NOT NULL)`, dep).Scan(&ready); err != nil {
+	if a.Number == 0 {
+		if err = prerequisites(tx, a.Order, normal != nil); err != nil {
 			return a, err
-		}
-		if !ready {
-			return a, unmet{NeedsTicket, dep, dep}
-		}
-	}
-	for _, ref := range a.Order.RequiresStages {
-		if normal != nil {
-			if _, err = acceptedPrerequisite(tx, ref); err != nil {
-				return a, err
-			}
-			continue
-		}
-		if err = current(tx, ref.Stage, ref.Revision); err != nil {
-			return a, err
-		}
-		accepted, e := acceptance(tx, ref)
-		if e != nil {
-			return a, e
-		}
-		if accepted == nil {
-			return a, fmt.Errorf("%w: stage %s at %s not accepted", ErrDependency, ref.Stage, ref.Revision)
 		}
 	}
 	charged, err := taken(tx)
@@ -142,22 +134,56 @@ func take(tx *sql.Tx, normal *normalOrder, ticket, revision string) (Assignment,
 	if charged >= slots {
 		return a, ErrCapacity
 	}
-	a.Attempt = Attempt{ticket, 1}
+	a.Attempt = Attempt{ticket, a.Number + 1}
 	a.Started = now()
 	a.launch = &launchClaim{a.Attempt, a.Started}
 	_, err = tx.Exec(`INSERT INTO attempts(ticket,attempt,started) VALUES(?,?,?)`, ticket, a.Number, a.Started)
 	return a, err
 }
 
+func prerequisites(tx *sql.Tx, o Order, normal bool) error {
+	for _, dep := range o.Requires {
+		var ready bool
+		if err := tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM tickets WHERE ticket=? AND completed IS NOT NULL)`, dep).Scan(&ready); err != nil {
+			return err
+		}
+		if !ready {
+			return unmet{NeedsTicket, dep, dep}
+		}
+	}
+	for _, ref := range o.RequiresStages {
+		if normal {
+			if _, err := acceptedPrerequisite(tx, ref); err != nil {
+				return err
+			}
+			continue
+		}
+		if err := current(tx, ref.Stage, ref.Revision); err != nil {
+			return err
+		}
+		accepted, err := acceptance(tx, ref)
+		if err != nil {
+			return err
+		}
+		if accepted == nil {
+			return fmt.Errorf("%w: stage %s at %s not accepted", ErrDependency, ref.Stage, ref.Revision)
+		}
+	}
+	return nil
+}
+
 // taken counts the implementer places in use.
 func taken(tx *sql.Tx) (n int, err error) {
-	err = tx.QueryRow(`SELECT COUNT(*) FROM attempts WHERE submission IS NULL AND ticket NOT IN (SELECT ticket FROM withdrawn)`).Scan(&n)
+	err = tx.QueryRow(`SELECT COUNT(*) FROM attempts a WHERE submission IS NULL AND ticket NOT IN (SELECT ticket FROM withdrawn) AND ` + notTaken).Scan(&n)
 	return n, err
 }
 
 // MayRun rechecks an existing assignment immediately before launch or wake.
 func (s *Store) MayRun(a Attempt) error {
 	return s.change(func(tx *sql.Tx) error {
+		if err := stillIts(tx, a); err != nil {
+			return err
+		}
 		if _, err := activeTicket(tx, a.Ticket); err != nil {
 			return err
 		}
@@ -168,13 +194,6 @@ func (s *Store) MayRun(a Attempt) error {
 		}
 		if !open {
 			return ErrAttempt
-		}
-		q, e := waiting(tx, a)
-		if e != nil {
-			return e
-		}
-		if q != 0 {
-			return ErrWaiting
 		}
 		return nil
 	})

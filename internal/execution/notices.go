@@ -66,9 +66,6 @@ func assigned(o work.Owed, workspace string) string {
 		return fmt.Sprintf("The manager returned %s. The manager wrote: “%s”. The whole comparison: gui2 %s read %s %s. Your assignment is open again. %s", duty(o), o.Reason, o.Kind, workspace, o.Decision, ending(o, workspace))
 	}
 	read := fmt.Sprintf("gui2 plan show %s has the assignment, gui2 design read %s %s the design and gui2 architecture show %s the architecture. %s", workspace, workspace, o.Subject, workspace, ending(o, workspace))
-	if o.Reason != "" {
-		return fmt.Sprintf("Design %s was released again after your plan %s. Compare the two and record the plan again, changed or not. %s", o.Subject, o.Reason, read)
-	}
 	return fmt.Sprintf("Design %s was released for planning. %s", o.Subject, read)
 }
 
@@ -88,8 +85,6 @@ func judgment(j work.Judgment, workspace string) string {
 			order = "replacing " + j.Subject
 		}
 		return fmt.Sprintf("A plan was recorded: %s, %s. Read it with gui2 plan read %s %s. Work does not wait for your review.", j.Revision, order, workspace, j.Revision)
-	case work.Confirm:
-		return fmt.Sprintf("The planner compared its plan with the design after the new release: %s. This still rests on the earlier release: %s. gui2 plan confirm %s lets it count.", j.Revision, j.Subject, workspace)
 	case work.Assessable:
 		return fmt.Sprintf("Everything planned for stage %s of design %s is on main, the last of it at %s. The stage is not accepted yet. gui2 prepared stage %s shows its criteria and evidence, gui2 assess %s records your judgment.", j.Subject, j.Design, j.Version, workspace, workspace)
 	case work.Accepted:
@@ -103,9 +98,6 @@ func judgment(j work.Judgment, workspace string) string {
 	case work.ToCorrect:
 		return fmt.Sprintf("The manager decided that finding %d of %s is to be corrected. gui2 review decisions %s has the reason and the closing condition, gui2 review fix %s orders the correction.", j.Number, j.Subject, workspace, workspace)
 	}
-	if j.Kind == work.Withdrawn {
-		return fmt.Sprintf("The manager withdrew the fix for finding %d of %s after its design changed. gui2 review decide %s records what is to be done now.", j.Number, j.Subject, workspace)
-	}
 	return fmt.Sprintf("The reviewer checked the fix for finding %d of %s. Its closing condition is not met. Read the check with gui2 review read %s %s.", j.Number, j.Subject, workspace, j.Revision)
 }
 
@@ -113,16 +105,9 @@ func wanted(d work.Demand, reserve int, workspace string) string {
 	return fmt.Sprintf("%d more orders are wanted. %d are ready, for %d slots. Planned tickets without a current order: %s. If nothing more can be prepared yet, record that with gui2 plan exhausted %s.", reserve-d.Ready, d.Ready, d.Slots, strings.Join(d.Unordered, ", "), workspace)
 }
 
-func designChanged(a work.Affected, workspace string) string {
-	return fmt.Sprintf("Ticket %s has started, and since then %s. It cannot be checked or landed, and a new plan for the design waits, until you decide whether it goes on as ordered or is withdrawn: gui2 plan keep %s or gui2 plan withdraw %s.", a.Ticket, a.Change, workspace, workspace)
-}
-
-func startedDecision(d work.StartedDecision) string {
-	then := "Go on as ordered."
-	if d.Decision == "withdraw" {
-		then = "Ticket " + d.Ticket + " is withdrawn, and nothing more is needed on it."
-	}
-	return fmt.Sprintf("The design behind ticket %s changed after you started. The manager decided and wrote: “%s”. %s", d.Ticket, d.Reason, then)
+// taken has the owner's words (2026-12-24).
+func taken(l work.Lost) string {
+	return fmt.Sprintf("Ticket %s was taken from you: “%s”. Nothing more is needed on it.", l.Ticket, l.Reason)
 }
 
 func reminder(a work.Attempt) string {

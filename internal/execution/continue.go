@@ -244,8 +244,8 @@ func (w *watcher) tidy() error {
 	done, problem := w.s.Done()
 	for _, d := range done {
 		root, lock := development.ReviewRoot(d.Evidence), initialLock(w.dir, d.Job)
-		if d.Ticket != "" {
-			root, lock = development.TicketRoot(w.dir, d.Ticket), lockPath(w.dir, d.Ticket)
+		if d.Root != "" {
+			root, lock = d.Root, lockPath(w.dir, d.Root)
 		} else if d.Decision != "" {
 			root = development.RecheckRoot(w.dir, d.Decision)
 		}
@@ -278,32 +278,23 @@ func (w *watcher) look() (open, landing bool, problem error) {
 	if err != nil {
 		return false, false, err
 	}
-	changed, err := w.s.Affected()
-	if err != nil {
-		return false, false, err
-	}
-	undecided := map[string]bool{}
-	for _, a := range changed {
-		undecided[a.Ticket] = true
-		_, err = tell(w.Project, w.s, w.Project.Manager, aboutChanged(a), designChanged(a, w.Project.Workspace))
-		problem = errors.Join(problem, err)
-	}
-	decided, err := w.s.StartedDecisions()
+	lost, err := w.s.Lost()
 	problem = errors.Join(problem, err)
-	for worker, d := range decided {
-		_, err = tell(w.Project, w.s, worker, aboutDecided(d), startedDecision(d))
+	for _, l := range lost {
+		_, err = tell(w.Project, w.s, l.Worker, aboutLost(l), taken(l))
 		problem = errors.Join(problem, err)
 	}
 	for _, a := range unfinished {
-		if undecided[a.Ticket] {
-			open = open || a.Receipt == nil
-			continue // It stands still, and its worker cannot help that.
-		}
 		switch {
 		case a.Receipt == nil:
 			open = true
 			err = w.attendTicket(a)
 		case a.Observation != nil:
+			// It could not be returned to its implementer before the next release.
+			if halted, e := w.s.Halted(a.Ticket); halted || e != nil {
+				problem = errors.Join(problem, e)
+				continue
+			}
 			err = w.tellCoordinator(aboutRefused(a.Attempt), notMerged(a.Attempt, a.Observation.Failure, evidence(w.dir, *a.Observation)))
 		default:
 			key := "landing " + name(a.Attempt)
@@ -315,8 +306,8 @@ func (w *watcher) look() (open, landing bool, problem error) {
 				landing = true
 				continue
 			}
-			if errors.Is(err, work.ErrPaused) {
-				continue
+			if errors.Is(err, work.ErrPaused) || errors.Is(err, work.ErrHalted) {
+				continue // The end of either is a change.
 			}
 			if _, e := w.s.Landing(a.Attempt); errors.Is(e, work.ErrNotQueued) {
 				w.tried[key], open = true, true
@@ -360,7 +351,7 @@ func (w *watcher) look() (open, landing bool, problem error) {
 		problem = errors.Join(problem, w.replenish(ready))
 	}
 	for _, order := range ready.Ready {
-		problem = errors.Join(problem, w.start("ticket", order.Ticket, order.Ticket))
+		problem = errors.Join(problem, w.start("ticket", order.Ticket, order.Key()))
 	}
 	return open, landing, problem
 }
@@ -403,10 +394,9 @@ func demand(p project.Project, s *work.Store, ready work.Supply) (d *work.Demand
 }
 
 // What a notice is about, so that a look and Untold mean the same one.
-func aboutChanged(a work.Affected) string        { return "changed " + a.Ticket + " " + a.Basis }
-func aboutDecided(d work.StartedDecision) string { return "decided " + d.Ticket + " " + d.Basis }
-func aboutRefused(a work.Attempt) string         { return "refused " + name(a) }
-func aboutOrders(d *work.Demand) string          { return "orders " + d.Fact }
+func aboutLost(l work.Lost) string       { return "taken " + l.Ticket }
+func aboutRefused(a work.Attempt) string { return "refused " + name(a) }
+func aboutOrders(d *work.Demand) string  { return "orders " + d.Fact }
 
 // Untold says whether a look would tell somebody something new, bring a waiting
 // message or give a role its next assignment. It asks a snapshot, and last: it
@@ -435,28 +425,21 @@ func Untold(p project.Project, s *work.Store) (bool, error) {
 		about string
 	}
 	var due []notice
-	changed, err := s.Affected()
+	lost, err := s.Lost()
 	if err != nil {
 		return false, err
 	}
-	undecided := map[string]bool{}
-	for _, a := range changed {
-		undecided[a.Ticket] = true
-		due = append(due, notice{p.Manager, aboutChanged(a)})
-	}
-	decided, err := s.StartedDecisions()
-	if err != nil {
-		return false, err
-	}
-	for worker, d := range decided {
-		due = append(due, notice{worker, aboutDecided(d)})
+	for _, l := range lost {
+		due = append(due, notice{l.Worker, aboutLost(l)})
 	}
 	unfinished, err := s.Unfinished()
 	if err != nil {
 		return false, err
 	}
 	for _, a := range unfinished {
-		if a.Observation != nil && !undecided[a.Ticket] {
+		if halted, err := s.Halted(a.Ticket); err != nil {
+			return false, err
+		} else if a.Observation != nil && !halted {
 			due = append(due, notice{*coordinator, aboutRefused(a.Attempt)})
 		}
 	}
@@ -498,15 +481,19 @@ func name(a work.Attempt) string { return fmt.Sprintf("%s/%d", a.Ticket, a.Numbe
 // not waiting. Its worker stopped, or it and its runner died. Ask Work after the
 // lock: a runner lets go only when what its worker did is recorded.
 func idle(s *work.Store, dir string, a work.Outstanding) (bool, error) {
-	live, err := ownerLive(lockPath(dir, a.Ticket))
+	live, err := ownerLive(lockPath(dir, rootOf(dir, a)))
 	if live || err != nil && !errors.Is(err, os.ErrNotExist) {
 		return false, err
 	}
 	err = s.MayRun(a.Attempt)
-	if work.Refused(err) || errors.Is(err, work.ErrAttempt) || errors.Is(err, work.ErrWaiting) {
+	if work.Refused(err) || errors.Is(err, work.ErrAttempt) {
 		return false, nil
 	}
-	return err == nil, err
+	if err != nil {
+		return false, err
+	}
+	message, err := s.Waiting(a.Attempt)
+	return message == 0, err
 }
 
 // idleRole is the same for a role. A question it asked counts as waiting.
@@ -531,8 +518,13 @@ func (w *watcher) attendTicket(a work.Outstanding) error {
 	if a.Target != nil {
 		worker = &a.Target.Session
 	}
-	if a.Number > 1 {
-		if _, err := Return(w.Project, w.s, a.Attempt, *worker); err != nil {
+	if a.Number > 1 && worker != nil {
+		// The attempt before can be that of somebody it was taken from.
+		_, err := w.s.Target(work.Attempt{Ticket: a.Ticket, Number: a.Number - 1}, *worker)
+		if err == nil {
+			_, err = Return(w.Project, w.s, a.Attempt, *worker)
+		}
+		if err != nil && !errors.Is(err, work.ErrAttempt) {
 			return err
 		}
 	}
@@ -573,7 +565,7 @@ func (w *watcher) background(a work.Outstanding) (busy bool, err error) {
 		if work.Refused(open) || errors.Is(open, work.ErrAttempt) {
 			return true, err
 		}
-		if open != nil && !errors.Is(open, work.ErrWaiting) {
+		if open != nil {
 			return true, errors.Join(err, open)
 		}
 		told, e := tell(w.Project, w.s, a.Target.Session, "checked "+b.Run, checkEnded(b))
@@ -704,7 +696,7 @@ func (r Runner) Ticket(ticket string, base func() (string, error)) error {
 	}
 	run, err := r.Start(ticket, revision, base)
 	if err != nil && (run.NotStarted || run.Assignment.Ticket == "") {
-		if work.Refused(err) {
+		if work.Refused(err) || errors.Is(err, work.ErrAttempt) { // Or it was taken before its agent started.
 			return refused("ticket "+ticket, err)
 		}
 		return errors.Join(err, r.tellCoordinator(s, "unstarted "+ticket+" "+revision, notStarted("Ticket "+ticket, err, r.Project.Workspace)))

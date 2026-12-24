@@ -195,7 +195,7 @@ func TestFirstLineIsRightWhileWorkingAfterACrashAndAtTheEnd(t *testing.T) {
 		must(err)
 		a, err := s.Take(ticket, order.Revision)
 		must(err)
-		must(s.Attach(work.Target{Attempt: a.Attempt, Root: t.TempDir(), Base: "main", Session: agent("worker-" + ticket)}))
+		must(s.Attach(work.Target{Attempt: a.Attempt, Root: filepath.Join(home, ticket), Base: "main", Session: agent("worker-" + ticket)}))
 		return a.Attempt
 	}
 	submit := func(a work.Attempt) work.Landing {
@@ -230,7 +230,7 @@ func TestFirstLineIsRightWhileWorkingAfterACrashAndAtTheEnd(t *testing.T) {
 	}
 
 	one, two := begin("T"), begin("U")
-	lock, err := os.Create(filepath.Join(dir, fmt.Sprintf("ticket-%x.lock", sha256.Sum256([]byte("T")))))
+	lock, err := os.Create(filepath.Join(dir, "ticket-T.lock"))
 	must(err)
 	defer lock.Close()
 	must(syscall.Flock(int(lock.Fd()), syscall.LOCK_EX))
@@ -283,7 +283,7 @@ func TestFirstLineIsRightWhileWorkingAfterACrashAndAtTheEnd(t *testing.T) {
 	must(os.WriteFile(filepath.Join(dir, "settings.json"), []byte(`{"Authorty":"x"}`), 0600))
 	page(finished, "The merge queue could not be read: "+dir) // A long reason is cut short.
 
-	// The planner has to compare its plan with the design that was released again.
+	// A design that is released again gives nobody anything to do.
 	draft.Previous = offer.Revision
 	draft.Assignments = append(draft.Assignments, work.DesignAssignment{ID: "editor", Basis: "b"})
 	_, err = s.OfferDraft(agent("architect"), draft)
@@ -291,7 +291,7 @@ func TestFirstLineIsRightWhileWorkingAfterACrashAndAtTheEnd(t *testing.T) {
 	tell()
 	page(decide)
 	judge(judge(request.Release, "hold"), "release")
-	page(stopped, `Release the part "editor"`)
+	page(decide, `Release the part "editor"`)
 }
 
 // A person sees that a check is under way and since when, also while the pool
