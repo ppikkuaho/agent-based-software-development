@@ -21,12 +21,14 @@ func planning(f facts) Figure {
 		}
 		return 0
 	}
-	r.Missing = append(r.Missing, "pauses and places before "+since.Local().Format("2006-01-02 15:04")+", so the free places leave out that time")
+	if f.from.Before(since) {
+		r.Missing = append(r.Missing, "pauses and places before "+since.Local().Format("2006-01-02 15:04")+", so the free places leave out that time")
+	}
 
 	var sizes []row
-	unexpected := 0
+	unexpected, merges := 0, f.all().Merges
 	for _, t := range f.Tickets {
-		i := slices.IndexFunc(f.Merges, func(m work.MergeHistory) bool { return m.Ticket == t.Ticket && m.Outcome == work.Merged })
+		i := slices.IndexFunc(merges, func(m work.MergeHistory) bool { return m.Ticket == t.Ticket && m.Outcome == work.Merged })
 		switch {
 		case !t.Merged:
 		case t.ExpectedLines == nil || *t.ExpectedLines == 0: // Nothing is so many times as large as 0.
@@ -35,7 +37,7 @@ func planning(f facts) Figure {
 			r.Missing = append(r.Missing, "the merge of "+t.Title)
 		default:
 			lines := 0
-			err := f.changed(f.Merges[i].Main, func(name string, changed int) {
+			err := f.changed(merges[i].Main, func(name string, changed int) {
 				if !tests.MatchString(name) {
 					lines += changed
 				}
@@ -66,22 +68,23 @@ type stretch struct {
 	held, open, free int // tickets at work, planned ones, and places while not paused
 }
 
-// stretches are in order and without a gap, from the first record until now.
+// stretches are in order and without a gap, from the first record until now, or
+// those of the span.
 func (f facts) stretches() (result []stretch) {
 	var held []work.Span
-	for _, t := range f.Tickets {
+	for _, t := range f.all().Tickets {
 		for _, a := range t.Attempts {
 			held = append(held, work.Span{From: a.Started, To: f.placeLeft(t, a)})
 		}
 	}
-	times := []time.Time{f.now}
+	times := []time.Time{f.from, f.now}
 	for _, c := range f.changes {
 		times = append(times, c.When)
 	}
 	for _, s := range slices.Concat(held, f.open) {
 		times = append(times, s.From, s.To)
 	}
-	times = slices.DeleteFunc(times, func(t time.Time) bool { return t.IsZero() || t.After(f.now) })
+	times = slices.DeleteFunc(times, func(t time.Time) bool { return t.IsZero() || t.Before(f.from) || t.After(f.now) })
 	slices.SortFunc(times, time.Time.Compare)
 	for i := 1; i < len(times); i++ {
 		from, to := times[i-1], times[i]

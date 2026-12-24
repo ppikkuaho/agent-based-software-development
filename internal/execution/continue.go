@@ -1,7 +1,6 @@
 package execution
 
 import (
-	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -28,9 +27,6 @@ const (
 	regular = time.Minute
 	// How soon a recorded change is noticed.
 	cadence = 2 * time.Second
-	// How many orders the planner should have ready (owner, 2026-12-23:
-	// start with 4 and adjust). It is no grant of slots.
-	reserve = 4
 )
 
 // Settings are the project's production paths and what can be tuned while it
@@ -40,8 +36,7 @@ const (
 type Settings struct {
 	Home, SDK, Modules, Authority, Path string
 
-	Roles       map[string]RoleSetting `json:",omitempty"`
-	OrdersAhead int                    `json:",omitempty"`
+	Roles map[string]RoleSetting `json:",omitempty"`
 	// Where the pool keeps a worker for checks, one for each entry: "any", or a
 	// machine by the name that the pool has for it. Merging takes them over into
 	// the list of all projects if there is none yet; after that only that counts.
@@ -95,7 +90,7 @@ func (set Settings) Record(p project.Project) error {
 	if _, err = os.Stat(name); !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
-	set.Roles, set.OrdersAhead = standard(), reserve
+	set.Roles = standard()
 	return saveJSON(filepath.Dir(name), filepath.Base(name), set)
 }
 
@@ -161,7 +156,7 @@ func detach(p project.Project, args ...string) (*exec.Cmd, error) {
 	}
 	cmd := exec.Command(filepath.Join(folder, "gui2"), args...)
 	cmd.Dir, cmd.Stderr = p.Workspace, log
-	cmd.Env = []string{"HOME=" + os.Getenv("HOME"), "PATH=" + path, "TZ=Europe/Helsinki"}
+	cmd.Env = []string{"HOME=" + os.Getenv("HOME"), "PATH=" + path}
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 	return cmd, cmd.Start()
 }
@@ -343,7 +338,7 @@ func (w *watcher) look() (open bool, problem error) {
 	}
 	if paused { // Only who still has a turn can use a worker.
 		for _, a := range unfinished {
-			live, err := held(lockPath(w.dir, rootOf(w.dir, a)))
+			live, err := ticketAtWork(w.dir, a)
 			open, problem = open || live, errors.Join(problem, err)
 		}
 		return open, problem
@@ -368,7 +363,7 @@ func (w *watcher) look() (open bool, problem error) {
 	}
 	// In the middle of a turn the planner may already be preparing more. Look at
 	// its lock before the orders.
-	busy, err := ownerLive(initialLock(w.dir, work.Planner))
+	busy, err := held(initialLock(w.dir, work.Planner))
 	ready, problems := w.s.Ready(w.tried)
 	problem = errors.Join(problem, problems)
 	if !busy && err == nil && problems == nil {
@@ -403,22 +398,12 @@ func (w *watcher) start(kind, id, key string) error {
 
 // replenish asks the planner for more orders, once until it answers.
 func (w *watcher) replenish(ready work.Supply) error {
-	d, ahead, err := demand(w.Project, w.s, ready)
+	d, err := w.s.Demand(ready)
 	if d == nil || err != nil {
 		return err
 	}
-	_, err = tell(w.Project, w.s, d.Planner, d.Fact, wanted(*d, ahead, w.Project.Workspace))
+	_, err = tell(w.Project, w.s, d.Planner, d.Fact, wanted(*d, w.Project.Workspace))
 	return err
-}
-
-func demand(p project.Project, s *work.Store, ready work.Supply) (d *work.Demand, ahead int, err error) {
-	set, err := ReadSettings(p)
-	if err != nil {
-		return nil, 0, err
-	}
-	ahead = cmp.Or(set.OrdersAhead, reserve)
-	d, err = s.Demand(ready, ahead)
-	return d, ahead, err
 }
 
 // notice is what somebody has to hear once. Only telling it needs the text, and
@@ -567,21 +552,21 @@ func Untold(p project.Project, s *work.Store) (bool, error) {
 	if err != nil {
 		return false, nil // As in a look: the page has the reason beside the order.
 	}
-	d, _, err := demand(p, s, ready)
+	d, err := s.Demand(ready)
 	if d == nil || err != nil {
-		return false, nil // The page names settings that cannot be read.
+		return false, err
 	}
 	return s.Tell(d.Planner, d.Fact, "")
 }
 
 func name(a work.Attempt) string { return fmt.Sprintf("%s/%d", a.Ticket, a.Number) }
 
-// idle says that no process holds a ticket and that Work knows no reason why it
-// stands. Its worker stopped, or it and its runner died. Ask Work after the
+// idle says that nobody is at work on a ticket and that Work knows no reason why
+// it stands. Its worker stopped, or it and its runner died. Ask Work after the
 // lock: a runner lets go only when what its worker did is recorded.
 func idle(s *work.Store, dir string, a work.Outstanding) (bool, error) {
-	live, err := ownerLive(lockPath(dir, rootOf(dir, a)))
-	if live || err != nil && !errors.Is(err, os.ErrNotExist) {
+	live, err := ticketAtWork(dir, a)
+	if live || err != nil {
 		return false, err
 	}
 	return s.WithImplementer(a.Attempt)
@@ -589,8 +574,8 @@ func idle(s *work.Store, dir string, a work.Outstanding) (bool, error) {
 
 // idleRole is the same for a role. A question it asked counts as waiting.
 func idleRole(s *work.Store, dir string, o work.Owed) (bool, error) {
-	live, err := ownerLive(initialLock(dir, o.Job))
-	if live || err != nil && !errors.Is(err, os.ErrNotExist) {
+	live, err := atWork(initialLock(dir, o.Job), o.Session)
+	if live || err != nil {
 		return false, err
 	}
 	owed, err := s.Owed()
@@ -605,14 +590,10 @@ func idleRole(s *work.Store, dir string, o work.Owed) (bool, error) {
 }
 
 func (w *watcher) attendTicket(a work.Outstanding) error {
-	var worker *project.Session
-	if a.Target != nil {
-		worker = &a.Target.Session
-	}
 	if free, err := idle(w.s, w.dir, a); !free || err != nil {
 		return err
 	}
-	return w.attend(name(a.Attempt), fmt.Sprintf("ticket %s (attempt %d)", a.Ticket, a.Number), worker, reminder(a.Attempt), a.Ticket, false)
+	return w.attend(name(a.Attempt), fmt.Sprintf("ticket %s (attempt %d)", a.Ticket, a.Number), workerOf(a), reminder(a.Attempt), a.Ticket, false)
 }
 
 func (w *watcher) attendRole(o work.Owed) error {
@@ -631,13 +612,10 @@ func (w *watcher) attendRole(o work.Owed) error {
 // reached, the coordinator decides, but not while Claude answers nobody. New help from an agent earns one new
 // reminder, and so does a hold of the ticket's design. A notice never does. A
 // turn that was cut off is treated the same, with another text.
+// Its callers have asked whether the agent is at work.
 func (w *watcher) attend(name, what string, agent *project.Session, text, ticket string, cut bool) error {
 	if agent == nil {
 		return w.tellCoordinator("unreachable "+name, unreachable(what, "its start did not confirm a session"))
-	}
-	// It can outlive its runner, and has not stopped then.
-	if busy, err := sessions.HasProcess(*agent); busy || err != nil {
-		return err
 	}
 	if now, err := sessions.WasCutOff(*agent); now != cut || err != nil {
 		return err // The regular look sees to a turn that was cut off.
@@ -693,7 +671,7 @@ func (w *watcher) resumeCut() error {
 		}
 		busy, cut := false, false
 		if err == nil {
-			busy, err = ownerLive(c.Lock)
+			busy, err = held(c.Lock)
 		}
 		if err == nil && !busy {
 			cut, err = sessions.WasCutOff(*c.Resume)
@@ -765,7 +743,7 @@ func (w *watcher) tellCoordinator(about, text string) error {
 // Ticket runs one ready order from its claim to the end of its worker's turn.
 // A refused claim is no news and no failure: the watcher tries again what is
 // still due. A start that failed is news, and sets off nothing more.
-func (r Runner) Ticket(ticket string, base func() (string, error)) error {
+func (r Runner) Ticket(ticket string) error {
 	s, err := work.Open(r.Project)
 	if err != nil {
 		return err
@@ -775,7 +753,7 @@ func (r Runner) Ticket(ticket string, base func() (string, error)) error {
 	if err != nil {
 		return err
 	}
-	run, err := r.Start(ticket, revision, base)
+	run, err := r.Start(ticket, revision, r.Main.Base)
 	if err != nil && (run.NotStarted || run.Assignment.Ticket == "") {
 		if work.Refused(err) || errors.Is(err, work.ErrAttempt) { // Or it was taken before its agent started.
 			return refused("ticket "+ticket, err)

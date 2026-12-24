@@ -10,31 +10,39 @@ import (
 	"gui2/internal/work"
 )
 
+const falseAlarms = ", false alarms among its "
+
 func init() { add(5, safeguards) }
 
 func safeguards(f facts) Figure {
 	r := Figure{Name: "Tests and reviews",
 		Definition: "For each check, long test and kind of review: how often, how long, cost, how many failed or found something. " +
 			"False alarm of a check: it refused a commit that later passed unchanged. False alarm of a review: a finding that was dismissed."}
+	alarms := "false alarms of long tests, as a pass after a failure can also be a repair"
 	r.values = slices.Concat(f.checks(), f.longTests(), f.reviews())
+	if f.whole != nil {
+		r.values = slices.DeleteFunc(r.values, func(v value) bool { return strings.Contains(v.name, falseAlarms) })
+		r.Definition, _, _ = strings.Cut(r.Definition, " False alarm")
+		alarms = "false alarms, because the later pass or decision can lie after the end of the span"
+	}
 	reviews := f
 	reviews.calls = slices.DeleteFunc(slices.Clone(f.calls), func(c call) bool { return !isReview(c.role) })
 	r.Missing = append(reviews.notInCosts(),
 		"what a check or a long test costs in money: only its time is known",
-		"false alarms of long tests, as a pass after a failure can also be a repair",
+		alarms,
 		"the checks of a try that broke off, or that waited and was made again, and those of main alone after a failure")
-	earlier := 0
-	for _, t := range f.Tickets {
+	earlier, merges := 0, f.all().Merges
+	for _, t := range f.all().Tickets {
 		for _, a := range t.Attempts {
-			if !a.Submitted.IsZero() && !slices.ContainsFunc(f.Merges, func(m work.MergeHistory) bool { return m.Ticket == t.Ticket && m.Attempt == a.Number }) {
+			if !a.Submitted.IsZero() && f.in(a.Submitted) && !slices.ContainsFunc(merges, func(m work.MergeHistory) bool { return m.Ticket == t.Ticket && m.Attempt == a.Number }) {
 				earlier++
 			}
 		}
 	}
 	if earlier > 0 {
 		until := ""
-		if len(f.Merges) > 0 {
-			until = " before " + f.Merges[0].Submitted.Local().Format("2006-01-02 15:04")
+		if len(merges) > 0 {
+			until = " before " + merges[0].Submitted.Local().Format("2006-01-02 15:04")
 		}
 		r.Missing = append(r.Missing, fmt.Sprintf("the checks of the way to main%s, which an earlier build made for %d submissions", until, earlier))
 	}
@@ -67,7 +75,7 @@ func (f facts) checks() (values []value) {
 		values = append(values,
 			value{"check " + name, c.took, inAll("s", time.Second)},
 			value{"check " + name + ", failed", c.failed, many},
-			value{"check " + name + ", false alarms among its refusals", c.refused, many})
+			value{"check " + name + falseAlarms + "refusals", c.refused, many})
 	}
 	return values
 }
@@ -79,6 +87,7 @@ func fails(m work.MergeHistory, check string) bool {
 type trial struct {
 	test, outcome string
 	took          time.Duration
+	ended         time.Time
 }
 
 func readTrials(s *work.Store) (trials []trial, err error) {
@@ -95,7 +104,7 @@ func readTrials(s *work.Store) (trials []trial, err error) {
 		if err != nil {
 			return nil, err
 		}
-		trials = append(trials, trial{t.Test, t.Outcome, ended.Sub(began)})
+		trials = append(trials, trial{t.Test, t.Outcome, ended.Sub(began), ended})
 	}
 	return trials, nil
 }
@@ -144,7 +153,7 @@ func (f facts) reviews() (values []value) {
 				cost = append(cost, row{})
 			}
 		}
-		if len(cost) == 0 {
+		if len(cost)+len(took) == 0 {
 			continue
 		}
 		spent, priced := 0.0, false
@@ -159,10 +168,13 @@ func (f facts) reviews() (values []value) {
 				if !priced {
 					return notKnown
 				}
+				if f.whole != nil { // The rest of a review can lie outside.
+					return fmt.Sprintf("$%.2f", spent)
+				}
 				return fmt.Sprintf("$%.2f, for each review $%.2f", spent, spent/float64(len(rows)))
 			}},
 			value{kind + ", found something", found, many},
-			value{kind + ", false alarms among its findings", dismissed, many})
+			value{kind + falseAlarms + "findings", dismissed, many})
 	}
 	return values
 }

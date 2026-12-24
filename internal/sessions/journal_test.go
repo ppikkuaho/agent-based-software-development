@@ -59,7 +59,7 @@ not a record
 	}
 	at := func(s float64) time.Time { return time.UnixMilli(int64(s * 1000)) }
 	written := int64(50)
-	want := Journal{Unreadable: 1, Typed: 4, Events: []Event{
+	want := Journal{Unreadable: 1, Typed: make([]time.Time, 4), Events: []Event{
 		{Kind: TurnBegan, At: at(1), Text: "Go"},
 		{Kind: Called, At: at(5.5), Call: &Call{Sent: at(2), Model: "m", Tokens: &Tokens{Input: 100, Cached: 40, Written: &written, Apart: &Writes{Hour: 50}, Output: 5}}},
 		{Kind: Refreshed, At: at(7), Call: &Call{Tokens: &Tokens{Input: 100, Cached: 100}}},
@@ -81,7 +81,7 @@ not a record
 		{Kind: TurnEnded, At: at(23)},
 	}}
 	got, err := ReadJournal(ref)
-	if err != nil || got.Unreadable != want.Unreadable || got.Typed != want.Typed || len(got.Events) != len(want.Events) {
+	if err != nil || got.Unreadable != want.Unreadable || len(got.Typed) != len(want.Typed) || len(got.Events) != len(want.Events) {
 		t.Fatalf("got %+v %v", got, err)
 	}
 	for i := range want.Events {

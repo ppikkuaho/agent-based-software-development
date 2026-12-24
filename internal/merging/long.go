@@ -163,7 +163,7 @@ func (m Merger) Long(s *work.Store) (err error) {
 	if _, err = m.git("-C", checkout, "checkout", "-q", "--detach", r.version); err != nil {
 		return err
 	}
-	env := append(append(os.Environ(), GoEnv(dir)...), "PATH="+m.Path, "OFFLOAD_INPUTS="+m.Inputs)
+	env := append(append(os.Environ(), GoEnv(dir)...), "PATH="+m.Path, "GUI2_INPUTS="+m.Inputs, "OFFLOAD_INPUTS="+m.Inputs)
 	try := func(test, command string) (outcome string, err error) {
 		t := work.Trial{Test: test, Version: r.version, Began: time.Now().Format(time.RFC3339Nano), Outcome: work.Fail, Folder: output}
 		log, err := os.Create(Output(t))

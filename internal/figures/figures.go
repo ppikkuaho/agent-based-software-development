@@ -33,7 +33,9 @@ func add(number int, figure func(facts) Figure) {
 type facts struct {
 	work.History
 	changes []work.ProductionChange
-	now     time.Time
+	now     time.Time // or the end of the span
+	from    time.Time // the beginning of the span, else zero
+	whole   *facts    // before the cut, nil without a span
 	calls   []call
 	heard   []heard
 	records map[string][]time.Time                             // by session, when it recorded something or sent a message
@@ -42,9 +44,9 @@ type facts struct {
 	partly  map[string]bool                                    // the tickets of which not every call has a price
 	main    func(file func(name string, content []byte)) error // the newest version
 	open    []work.Span
-	turns   []work.Span // of all agents
-	cutOff  int         // turns of which the end is not known
-	typed   int         // texts to the manager
+	turns   []work.Span // of all agents, also outside of the span
+	cutOff  []time.Time // the last sign of each turn of which the end is not known
+	typed   []time.Time // texts to the manager
 	trials  []trial
 	changed func(version string, file func(name string, lines int)) error // with a version of main
 }
@@ -53,7 +55,7 @@ type Figure struct {
 	Number           int
 	Name, Definition string
 	Missing          []string
-	divides          bool // by kind, size and model
+	divides          bool // by Divisions
 	values           []value
 	ofTickets        []value // what is divided instead of values, if not all of them belong to tickets
 }
@@ -67,17 +69,20 @@ type value struct {
 // row is one case, a ticket or whatever the figure counts.
 type row struct {
 	value       float64
-	kind, model string // empty if not known
-	lines       *uint  // expected
-	ticket      string // Read fills in its model
+	kind, model string    // empty if not known
+	lines       *uint     // expected
+	sensitive   *bool     // nil if not known
+	ticket      string    // figures fills in its model
+	at          time.Time // of a loss of the cache
 }
 
 func ofTicket(t work.TicketHistory, value float64) row {
-	return row{value: value, ticket: t.Ticket, kind: t.Kind, lines: t.ExpectedLines}
+	return row{value: value, ticket: t.Ticket, kind: t.Kind, lines: t.ExpectedLines, sensitive: t.Sensitive}
 }
 
-// Read gives all figures of a project whose production has begun.
-func Read(p project.Project, m merging.Merger) ([]Figure, error) {
+// Read gives all figures of a project whose production has begun, or those that
+// can be told for the span if from is not zero.
+func Read(p project.Project, m merging.Merger, from, to time.Time) ([]Figure, error) {
 	f := facts{now: time.Now(), main: m.Files, changed: m.Changed} // the time before the snapshot, whose missing tables begin with it
 	s, err := work.Snapshot(p)
 	if err != nil {
@@ -103,9 +108,16 @@ func Read(p project.Project, m merging.Merger) ([]Figure, error) {
 		return nil, err
 	}
 	f.readCalls(p.Manager)
-	var result []Figure
+	f.cut(from, to)
+	return f.figures(), nil
+}
+
+func (f facts) figures() (result []Figure) {
 	for _, number := range slices.Sorted(maps.Keys(all)) {
 		r := all[number](f)
+		if r.Name == "" { // It has nothing to say about a span.
+			continue
+		}
 		r.Number = number
 		for _, v := range slices.Concat(r.values, r.ofTickets) {
 			for i := range v.rows {
@@ -116,7 +128,7 @@ func Read(p project.Project, m merging.Merger) ([]Figure, error) {
 		}
 		result = append(result, r)
 	}
-	return result, nil
+	return result
 }
 
 // Values has a line for each value and, if the figure can be divided, for each
@@ -154,7 +166,17 @@ func size(r row) string {
 	return sizes[2]
 }
 
-var Divisions = []string{"kind", "size", "model"}
+func sensitive(r row) string {
+	switch {
+	case r.sensitive == nil:
+		return ""
+	case *r.sensitive:
+		return "sensitive"
+	}
+	return "not sensitive"
+}
+
+var Divisions = []string{"kind", "size", "model", "sensitive"}
 
 type group struct {
 	names []string
@@ -168,7 +190,7 @@ func divide(rows []row, by []string) []group {
 	}
 	var groups []group
 	for _, r := range rows {
-		of := map[string]string{"kind": r.kind, "size": size(r), "model": r.model}
+		of := map[string]string{"kind": r.kind, "size": size(r), "model": r.model, "sensitive": sensitive(r)}
 		var names []string
 		for _, b := range by {
 			names = append(names, cmp.Or(of[b], notKnown))

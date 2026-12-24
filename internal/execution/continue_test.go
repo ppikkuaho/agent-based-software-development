@@ -206,7 +206,7 @@ func TestRefusedStartIsTriedAgainInAQuietProject(t *testing.T) {
 	dir, err := p.Operations()
 	must(err)
 	// A claim that comes too late is a refusal, and ends its process in order.
-	must(Runner{Project: p}.Job("no longer due", nil))
+	must(Runner{Project: p}.Job("no longer due"))
 
 	// The watcher runs the gui2 beside its own program. This one starts nothing.
 	self, err := os.Executable()
@@ -511,5 +511,89 @@ func TestAgentThatOutlivesItsRunnerHasNotStopped(t *testing.T) {
 			must(process.Close())
 			look(want)
 		})
+	}
+}
+
+// The page and the look during a pause must not call a ticket or a review left
+// alone whose agent outlived its runner, and a reviewer must not be reminded
+// then. The test above has only the reminder of an implementer.
+func TestAgentThatOutlivesItsRunnerIsAtWork(t *testing.T) {
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	must(err)
+	p, s, a, _ := planned(t, root)
+	dir, err := p.Operations()
+	must(err)
+	self, err := os.Executable()
+	must(err)
+	command := filepath.Join(filepath.Dir(self), "gui2") // The next turn does nothing here.
+	t.Cleanup(func() { os.Remove(command) })
+	must(os.WriteFile(command, []byte("#!/bin/sh\n"), 0700))
+
+	inv, err := work.Inspect(p)
+	must(err)
+	job, err := s.RequestCode(p.Manager, work.CodeRequest{Key: "look", Assignment: "look", StageVersion: work.StageVersion{
+		StageRef: work.StageRef{Stage: "read", Revision: inv.ReleasedPlanning[0].Output}, IntegratedVersion: "main"}}, []string{"main"})
+	must(err)
+	call, err := s.PrepareReview(job, []string{"main"})
+	must(err)
+	launch, err := s.TakeReview(call, t.TempDir())
+	must(err)
+	reviewer := project.Session{Home: root, ID: "reviewer"}
+	must(s.AttachInitial(launch, reviewer))
+
+	here, err := Present(p)
+	must(err)
+	w := &watcher{Runner: Runner{Project: p}, dir: dir, s: s, running: map[string]bool{}, tried: map[string]bool{}}
+	ticket := func() (bool, error) {
+		return here.Ticket(work.TicketProgress{Attempt: a.Attempt, Target: a.Target})
+	}
+	role := func() (bool, error) {
+		agents, err := s.Agents()
+		must(err)
+		return here.Role(agents[slices.IndexFunc(agents, func(a work.Agent) bool { return a.Job == job.Job })])
+	}
+	review := func() error {
+		owed, err := s.Owed()
+		must(err)
+		return w.attendRole(owed[slices.IndexFunc(owed, func(o work.Owed) bool { return o.Job == job.Job })])
+	}
+	for _, c := range []struct {
+		agent  project.Session
+		busy   func() (bool, error)
+		attend func() error
+		paused bool // whether a pause waits for its turn
+	}{
+		{a.Target.Session, ticket, func() error { return w.attendTicket(a) }, true},
+		{reviewer, role, review, false},
+	} {
+		state := filepath.Join(root, "sessions", c.agent.ID, ".state")
+		must(os.MkdirAll(state, 0700))
+		must(os.WriteFile(filepath.Join(state, "meta.json"), []byte(`{"status":"done"}`), 0600))
+		process, err := lockJob(filepath.Join(state, "session.lock"), work.ErrOwned)
+		must(err)
+		check := func(want bool, reminders int) {
+			t.Helper()
+			if busy, err := c.busy(); err != nil || busy != want {
+				t.Fatal(c.agent.ID, "at work", busy, "want", want, err)
+			}
+			must(s.Pause(p.Manager, true))
+			if open, err := w.look(); err != nil || open != (want && c.paused) {
+				t.Fatal(c.agent.ID, "the pause waits", open, err)
+			}
+			must(s.Pause(p.Manager, false))
+			must(c.attend())
+			if held, err := s.Pending(c.agent); err != nil || len(held) != reminders {
+				t.Fatal(c.agent.ID, "was told", held, "want", reminders, err)
+			}
+		}
+		check(true, 0)
+		must(process.Close())
+		check(false, 1)
 	}
 }

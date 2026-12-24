@@ -91,8 +91,8 @@ func judgment(j work.Judgment, workspace string) string {
 	return fmt.Sprintf("The reviewer checked the fix for finding %d of %s. Its closing condition is not met. Read the check with gui2 review read %s %s.", j.Number, j.Subject, workspace, j.Revision)
 }
 
-func wanted(d work.Demand, reserve int, workspace string) string {
-	return fmt.Sprintf("%d more orders are wanted. %d are ready, for %d slots. Planned tickets without a current order: %s. If nothing more can be prepared yet, record that with gui2 plan exhausted %s.", reserve-d.Ready, d.Ready, d.Slots, strings.Join(d.Unordered, ", "), workspace)
+func wanted(d work.Demand, workspace string) string {
+	return fmt.Sprintf("%d more orders are wanted. %d are ready, for %d slots. Planned tickets without a current order: %s. If nothing more can be prepared yet, record that with gui2 plan exhausted %s.", d.More, d.Ready, d.Slots, strings.Join(d.Unordered, ", "), workspace)
 }
 
 // taken has the owner's words (2026-12-24).

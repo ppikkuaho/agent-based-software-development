@@ -20,6 +20,7 @@ import (
 type Runner struct {
 	Project project.Project
 	Bin     string
+	Main    merging.Merger // answers for the versions on main
 	Settings
 }
 
@@ -162,7 +163,7 @@ func (r Runner) headless(role sessions.Role, root, lock string) sessions.Headles
 		Binary: filepath.Join(r.Bin, "gui2-freehand"), Home: r.Home, Directory: root,
 		Model: role.Model, Effort: role.Effort,
 		Env: append(append(merging.GoEnv(dir), role.Env()...),
-			"HOME="+os.Getenv("HOME"), "USER=local", "LOGNAME=local", "TZ=Europe/Helsinki",
+			"HOME="+os.Getenv("HOME"), "USER=local", "LOGNAME=local",
 			"PATH="+r.Bin+string(os.PathListSeparator)+os.Getenv("PATH"),
 			"GUI2_PROJECT="+r.Project.Workspace, "GUI2_BRIDGE="+filepath.Join(r.Bin, "gui2"),
 			"GUI2_INSTRUCTION="+role.Instruction, // for Freehand, which puts it before the summary of a compaction
