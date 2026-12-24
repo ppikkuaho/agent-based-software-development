@@ -142,8 +142,8 @@ func TestChecksBeginTogether(t *testing.T) {
 }
 
 // No merge brings a machine its files: it takes a check only when a first run
-// with the same inputs has ended there, passed or failed, also after its worker
-// has moved. Only what no other place can do goes there before that. All of it
+// with the same inputs has ended there, passed or failed, also at a later worker
+// there. Only what no other place can do goes there before that. All of it
 // holds without the archives of Go too.
 func TestMachineIsReadyAfterItsFirstRun(t *testing.T) {
 	if Apart(t) {
@@ -185,12 +185,20 @@ done`
 		must(os.WriteFile(filepath.Join(bin, name), []byte("#!/bin/sh\n"+text+"\n"), 0700))
 	}
 	t.Setenv("PATH", bin+":"+os.Getenv("PATH"))
-	worker := func(name string) (end func()) {
+	// The pool says in a file how often it has started the job before.
+	start := func(name, starts string) *exec.Cmd {
 		at := filepath.Join(dir, name)
 		must(os.MkdirAll(filepath.Join(at, "work"), 0700))
 		must(os.WriteFile(filepath.Join(at, "work", "worker.sh"), []byte(script), 0600))
 		cmd := exec.Command("bash", filepath.Join(at, "work", "worker.sh"), "work")
-		cmd.Env = append(os.Environ(), "OFFLOAD_JOB_DIR="+at, "OFFLOAD_MACHINE=machine", "BASE="+kept)
+		cmd.Env = append(os.Environ(), "OFFLOAD_JOB_DIR="+at, "OFFLOAD_MACHINE=machine", "BASE="+kept, "_CONDOR_JOB_AD="+filepath.Join(at, ".job.ad"))
+		if starts != "" {
+			must(os.WriteFile(filepath.Join(at, ".job.ad"), []byte("NumInputTransferStarts = 1\nNumJobStarts = "+starts+"\nNumShadowStarts = 1\n"), 0600))
+		}
+		return cmd
+	}
+	worker := func(name, starts string) (end func()) {
+		at, cmd := filepath.Join(dir, name), start(name, starts)
 		must(cmd.Start())
 		for began := time.Now(); ; time.Sleep(50 * time.Millisecond) {
 			if _, err := os.Stat(filepath.Join(at, "request")); err == nil {
@@ -219,7 +227,7 @@ done`
 		}
 	}
 	const machine, mac = 0, 1
-	end := worker("one")
+	end := worker("one", "") // without that file
 	input("a")
 	check("before a first run", "", "true", passed, mac)
 	check("no other place", "linux", "exit 1", failed, machine)
@@ -227,10 +235,10 @@ done`
 	input("b")
 	check("another input", "", "true", passed, mac)
 	end()
-	end = worker("two")
+	end = worker("two", "0")
 	defer func() { end() }()
 	input("a")
-	check("after the worker has moved", "", "true", passed, machine)
+	check("at a later worker there", "", "true", passed, machine)
 	// A project that does not use Go gives neither archive, and no place needs one.
 	m.SDK, m.Modules = "", ""
 	const without = `test -z "$GOPROXY" && grep -q a "$GUI2_INPUTS/input"`
@@ -278,6 +286,46 @@ done`
 			t.Errorf("with %s GB, files before:\n%safter:\n%s", c.free, before, after)
 		}
 	}
+	// Protects: a command never fills the disk of a machine that others use. When either disk falls below 10 GB, the command
+	// and what it started end, its files and output go at once, and the next place does it.
+	for _, gb := range []string{"7 11", "11 7"} {
+		once, beat, now := filepath.Join(dir, "once"), filepath.Join(dir, "beat"), filepath.Join(dir, "free")
+		must(os.RemoveAll(once))
+		free("11 11")
+		check("with room again", "", "true", passed, machine)
+		check("while "+gb+" GB are left", "", "if mkdir '"+once+"'; then (while :; do echo >>'"+beat+"'; sleep 0.1; done) & mkdir shut && echo a >shut/file && chmod 500 shut; echo a >\"$HOME/file\"; "+
+			"echo written; sleep 1; echo '"+gb+"' >'"+now+".new'; mv '"+now+".new' '"+now+"'; sleep 50; fi", passed, mac)
+		fell, err := os.Stat(now)
+		must(err)
+		last, err := os.Stat(beat)
+		must(err)
+		if went := last.ModTime().Sub(fell.ModTime()); went > 5*time.Second {
+			t.Errorf("with %s GB the command went on for %v", gb, went)
+		}
+		left, err := exec.Command("sh", "-c", "cd '"+filepath.Join(dir, "two")+"' && cat r.*/output && find r.*/files r.*/home 2>/dev/null").Output()
+		if len(left) > 0 {
+			t.Errorf("with %s GB there stays: %s %v", gb, left, err)
+		}
+	}
+	free("11 11")
+	// Protects: a worker that is taken away during a command costs no outcome.
+	must(os.RemoveAll(filepath.Join(dir, "once")))
+	go func() {
+		for _, err := os.Stat(filepath.Join(dir, "once")); err != nil; _, err = os.Stat(filepath.Join(dir, "once")) {
+			time.Sleep(50 * time.Millisecond)
+		}
+		end()
+	}()
+	check("taken away", "", "if mkdir '"+filepath.Join(dir, "once")+"'; then sleep 20; exit 1; fi", passed, mac)
+	// Protects: the pool can always have the place of a worker. It moves a job only once, so one that starts again ends itself.
+	again := start("again", "1")
+	timer := time.AfterFunc(10*time.Second, func() { _ = again.Process.Kill() })
+	out, err := again.CombinedOutput()
+	timer.Stop()
+	if _, asked := os.Stat(filepath.Join(dir, "again", "request")); err != nil || len(out) > 0 || asked == nil {
+		t.Errorf("a second start: %v, takes commands: %v\n%s", err, asked == nil, out)
+	}
+	end = worker("three", "0")
 	// Without a border nothing of a closed command runs at a worker, and the machine is not ready for one.
 	j.Run, j.closed = "touch "+filepath.Join(dir, "ran"), "closed"
 	for _, c := range []struct {
