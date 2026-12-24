@@ -1,6 +1,6 @@
 """story.py BUILD: a small Python project from its setup to both reviews, with nothing but GUI 2 and without Go. Two
 tickets, the second needs the stage of the first and uses its code. The first asks the planner something, the second is
-refused by the project's tests and then corrected."""
+refused by the project's tests and then corrected. The agents are scripted. It needs only BUILD, and half a minute."""
 import json
 import re
 import sys

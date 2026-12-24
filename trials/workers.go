@@ -1,10 +1,9 @@
 //go:build ignore
 
-// The border of a check on a worker of the pool, tried from inside, on each machine that is named:
+// go run trials/workers.go srv1 laptop: the border of a check on a worker of the pool, tried from inside, on each machine
+// that is named. It needs the pool and GUI 2's inputs, and three to four minutes for each machine.
 //
-//	go run trials/workers.go srv1 laptop
-//
-// It takes workers of its own from the pool, with folders of their own there, and removes them; some minutes. A check and
+// It takes workers of its own from the pool, with folders of their own there, and removes them. A check and
 // a dev run try every line of tries: each has to fail in a project with a model in the sandbox and to work in one without,
 // or it shows nothing. Whoever finds a gap adds a line. With -own REPOSITORY it instead runs the fast checks of the commit
 // that is checked out there behind the border. Ends with 1 for a failure.

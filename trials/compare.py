@@ -2,7 +2,11 @@
 
 LIST is a file like trials/practice.json. It prints one JSON line for each ticket of it, or with --table one table by kind
 and size. The results come from the main of the practice project, and nothing is written there or in our repository. Our
-tests run on each result in the sandbox, because a model wrote it. Lines are [added, removed], without documents and data."""
+tests run on each result in the sandbox, because a model wrote it, so nobody has to read those that pass. "Does not fit"
+and "NotCompared" are no verdict. Lines are [added, removed], without documents and data.
+
+It needs macOS, Go and what practice.py --copy has kept. The time grows with LIST; compare_test.py, which tries this program on
+a few tickets, takes one to three minutes."""
 import argparse
 import json
 import os

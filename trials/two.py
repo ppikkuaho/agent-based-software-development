@@ -1,7 +1,8 @@
 """two.py BUILD [EARLIER]: two projects in one home, each with a manager that a person began with gui2 start and speaks to in
 its terminal. BUILD comes into use while both have an agent at work and a merge under way. Then one is paused and the
 other goes on to its reviews. Nothing of one project may reach the other. The first names its repository, the second does
-not: a terminal must not hand that on. Without EARLIER both builds are the same."""
+not: a terminal must not hand that on. Without EARLIER both builds are the same. Nobody sees
+the terminals. It needs only the builds, and a minute."""
 import hashlib
 import json
 import os
