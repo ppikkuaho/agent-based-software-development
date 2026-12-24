@@ -412,6 +412,33 @@ func (p summaryPage) found(out io.Writer) {
 				}
 			}
 		}
+		// So does each outcome of the queue. A refusal names the part that failed,
+		// so the link of a run that is gone can stand for the same check.
+		outcome := map[string]bool{}
+		for _, t := range p.Tickets {
+			for _, a := range t.Attempts {
+				outcome[a.Evidence] = strings.HasPrefix(a.Evidence, "run-")
+			}
+		}
+		linked := 0
+		for _, r := range queue {
+			if r.Missing != "" && len(r.Checks) == 0 && !outcome[r.Run] {
+				linked++
+			}
+		}
+		for _, t := range p.Tickets {
+			for _, a := range t.Attempts {
+				if !outcome[a.Evidence] || known[a.Evidence] || p.part(a.Evidence) {
+					continue
+				}
+				known[a.Evidence] = true
+				if a.Failure != "" && linked > 0 {
+					linked--
+					continue
+				}
+				queue = append(queue, development.Ran{Run: a.Evidence, Queue: true, Missing: "its folder is gone"})
+			}
+		}
 		rows = append(rows, tally("Implementers' checks", worker)...)
 		if len(typed) > 0 {
 			rows = append(rows, []string{"Commands they typed", outcomes(typed)})
