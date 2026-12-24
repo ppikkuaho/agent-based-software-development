@@ -191,6 +191,17 @@ func TestOneDesignerForEachText(t *testing.T) {
 	must(err)
 	due()
 
+	// That start got no session, so a new release starts one, once.
+	decide("editor", "hold")
+	decide("editor", "release")
+	due(last["editor"])
+	_, launch, err := s.TakeDesign(offer.Revision, "editor", last["editor"], t.TempDir())
+	must(err)
+	must(s.AttachInitial(launch, project.Session{Home: p.Manager.Home, ID: "editor"}))
+	decide("editor", "hold")
+	decide("editor", "release")
+	due()
+
 	// Another text needs another designer, though the first is at work.
 	revise(func() { draft.Assignments[1].Basis = "changed editor input" })
 	last["editor"] = ""

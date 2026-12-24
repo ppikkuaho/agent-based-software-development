@@ -45,9 +45,11 @@ CREATE TABLE IF NOT EXISTS design_reviews (
 );
 -- designer is the release that the assignment's designer has. While the latest
 -- decision is a release, that is the one with which somebody last began this
--- same text: a hold and a new release only stop and continue.
+-- same text: a hold and a new release only stop and continue. A start that got
+-- no session has not begun it.
 CREATE TEMP VIEW IF NOT EXISTS design_state AS
  SELECT a.*,coalesce((SELECT s.review FROM design_starts s JOIN design_assignments b USING(revision,assignment)
+  JOIN initial_launches l ON l.job='design-'||s.review AND l.session IS NOT NULL
   WHERE b.assignment=a.assignment AND b.basis=a.basis AND 'release'=(SELECT decision FROM design_reviews WHERE ref=a.review)
   ORDER BY s.rowid DESC LIMIT 1),a.review) AS designer FROM (
  SELECT a.revision,a.assignment,a.basis,a.rowid AS position,
