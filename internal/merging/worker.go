@@ -176,7 +176,7 @@ func (m Merger) ask(i int, j job, log *os.File) (int, error) {
 	for n, sum := range j.sums {
 		paths[sum], args = filepath.Join(j.inputs, j.Inputs[n]), append(args, sum)
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), j.limit+time.Minute)
+	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	// A connection of its own notices a lost machine as soon as the worker's sign of life would.
 	cmd := exec.CommandContext(ctx, "ssh", append([]string{"-o", "BatchMode=yes", "-o", "ControlPath=none", "-o", "ConnectTimeout=2",
@@ -202,6 +202,8 @@ func (m Merger) ask(i int, j job, log *os.File) (int, error) {
 		err = j.send(in, at[3], missing, paths)
 	}
 	in.Close()
+	// The limit begins here: a slow line says nothing about the check.
+	defer time.AfterFunc(j.limit+time.Minute, cancel).Stop()
 	text, _ := io.ReadAll(answer)
 	_ = cmd.Wait()
 	status := cmd.ProcessState.ExitCode()
