@@ -33,6 +33,7 @@ Imports go one way: work → project; sessions → project; development → proj
 - Never run a build from a worktree on this project, or on any other that is in use. Opening a project converts its records to that build, under the one that is working with them. Try changes on a throwaway project with a `HOME` and a queue of its own, as the tests do.
 - In such a trial, end only processes that you started, by their number or by the path of your trial folder. Never by name alone (`pkill -x dev`, `killall`): that ends the work of others.
 - Disk space is short. A stand-in for the pool has to remove each job's folder once its result has been collected, as the pool does.
+- A trial against the real pool asks it at most one question every few seconds, and never in a loop without a pause. Drawing the page of `gui2 status`, `dev result` and every `offload` command are such questions. The pool's machines also do other work, and a trial has overloaded one until it refused connections (2026-12-24).
 
 ## Documents
 
