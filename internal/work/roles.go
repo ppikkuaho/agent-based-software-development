@@ -243,6 +243,7 @@ func handedIn(tx *sql.Tx) ([]Judgment, error) {
 type Judgment struct {
 	Kind, To, Fact, Subject, Design, Version, Revision string
 	Number                                             int
+	ToCome                                             []string // of an accepted small stage: the others that its QA still waits for
 }
 
 const (
@@ -267,7 +268,8 @@ func (s *Store) Judgments() ([]Judgment, error) {
 		return nil, err
 	}
 	// The queries below pass over an outcome that nobody knows. This does not.
-	if _, _, err = s.reviewed(tx); err != nil {
+	reviews, _, err := s.reviewed(tx)
+	if err != nil {
 		return nil, err
 	}
 	result, err := judgments(tx, `SELECT 'accepted','manager',a.stage,c.stage,a.revision,a.integrated,'',0 FROM acceptances a
@@ -283,6 +285,16 @@ func (s *Store) Judgments() ([]Judgment, error) {
   AND NOT EXISTS(SELECT 1 FROM finding_decisions n WHERE n.previous=k.decision AND julianday(n.recorded)>julianday(k.recorded))`)
 	if err != nil {
 		return nil, err
+	}
+	for i, j := range result {
+		if j.Kind != Accepted {
+			continue
+		}
+		for _, r := range reviews {
+			if r.Kind == FunctionalQA && r.covers(StageRef{j.Subject, j.Design}) {
+				result[i].ToCome = r.ToCome
+			}
+		}
 	}
 	ripe, err := assessable(tx)
 	return append(append(handed, result...), ripe...), err

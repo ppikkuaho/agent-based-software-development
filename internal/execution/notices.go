@@ -79,6 +79,9 @@ func judgment(j work.Judgment, workspace string) string {
 	case work.Assessable:
 		return fmt.Sprintf("Everything planned for stage %s of design %s is on main, the last of it at %s. The stage is not accepted yet. gui2 prepared stage %s shows its criteria and evidence, gui2 assess %s records your judgment.", j.Subject, j.Design, j.Version, workspace, workspace)
 	case work.Accepted:
+		if len(j.ToCome) > 0 { // The owner's words.
+			return fmt.Sprintf("The coordinator accepted stage %s of design %s at %s. Code review of that version starts now. QA starts once these small stages are accepted too: %s.", j.Subject, j.Design, j.Version, strings.Join(j.ToCome, ", "))
+		}
 		return fmt.Sprintf("The coordinator accepted stage %s of design %s at %s. QA and code review of that version start now.", j.Subject, j.Design, j.Version)
 	case work.Findings:
 		return fmt.Sprintf("%s reported %d findings. Read them with gui2 review read %s %s. gui2 review decide %s records what is to be done about each.", j.Subject, j.Number, workspace, j.Revision, workspace)
