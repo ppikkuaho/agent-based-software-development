@@ -10,6 +10,8 @@ import (
 	"strings"
 	"syscall"
 	"time"
+
+	"gui2/internal/project"
 )
 
 // Begun is a check that was begun in the background and whose end nobody has
@@ -107,7 +109,7 @@ func (c GoCheck) Background(root string, attempt int) ([]Begun, error) {
 		}
 		b := Begun{Run: run, Revision: n.Revision}
 		// The lock first: whoever holds it records the result before letting go.
-		if b.Followed, err = held(filepath.Join(c.Runs, n.Key+".lock")); err != nil {
+		if b.Followed, err = project.Held(filepath.Join(c.Runs, n.Key+".lock")); err != nil {
 			return nil, err
 		}
 		if done, err := c.ended(run); err != nil {
@@ -126,19 +128,6 @@ func (c GoCheck) Background(root string, attempt int) ([]Begun, error) {
 
 // Forget ends the interest in a background check. Its run stays.
 func (c GoCheck) Forget(root, run string) error { return os.Remove(c.note(root, run)) }
-
-func held(path string) (bool, error) {
-	f, err := os.Open(path)
-	if err != nil {
-		return false, err
-	}
-	defer f.Close()
-	err = syscall.Flock(int(f.Fd()), syscall.LOCK_SH|syscall.LOCK_NB)
-	if errors.Is(err, syscall.EWOULDBLOCK) {
-		return true, nil
-	}
-	return false, err
-}
 
 // Follow sends or collects a run that was begun, and waits for its end. The
 // worktree can have moved on, so it takes the commit from the repository. It

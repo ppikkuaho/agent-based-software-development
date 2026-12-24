@@ -206,24 +206,38 @@ type queueResult struct {
 	Failures                                                          []string
 }
 
-func (q Queue) result(l work.Landing) (queueResult, error) {
+// results are the ends of requests, in the order the queue wrote them.
+func (q Queue) results() ([]queueResult, error) {
 	f, err := os.Open(filepath.Join(q.State, "results.jsonl"))
 	if errors.Is(err, os.ErrNotExist) {
-		return queueResult{}, ErrPending
+		return nil, nil
 	}
 	if err != nil {
-		return queueResult{}, err
+		return nil, err
 	}
 	defer f.Close()
 	dec := json.NewDecoder(f)
-	var found queueResult
+	var rows []queueResult
 	for {
 		var row queueResult
-		if err = dec.Decode(&row); errors.Is(err, io.EOF) {
-			break
-		} else if err != nil {
-			return queueResult{}, err
+		err = dec.Decode(&row)
+		if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) { // or its last line is just being written
+			return rows, nil
 		}
+		if err != nil {
+			return nil, err
+		}
+		rows = append(rows, row)
+	}
+}
+
+func (q Queue) result(l work.Landing) (queueResult, error) {
+	rows, err := q.results()
+	if err != nil {
+		return queueResult{}, err
+	}
+	var found queueResult
+	for _, row := range rows {
 		if row.Stream != l.Stream {
 			continue
 		}

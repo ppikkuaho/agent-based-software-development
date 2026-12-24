@@ -66,6 +66,20 @@ A component is a Go package boundary when its code is needed. A module below is 
 
 For status, the entry point asks each owner about its own facts. It joins them by project, job, session, ticket, attempt, run and candidate references as applicable. A read cannot trigger acceptance. Observations and historical evidence are not another writable view of current work.
 
+`gui2 status WORKSPACE` is that page, for a person. It shows names and titles, and no ID of a commit, design or session. The command joins, words and lays out; what a fact means is decided by its owner:
+
+| Fact | Owner |
+|---|---|
+| Progress, tickets, orders and their reasons, open decisions and findings, what each role owes, messages not taken with a known reason | Work, all from one snapshot |
+| Who is at work at this moment, and whether a process continues production | Execution, `Presence`, from the locks |
+| Whether a submission waits in the merge queue, is checked or has ended | Integration, `Queue.Progress`, from the queue's own files and refs |
+| The checks under way of a ticket or of the merge queue's candidate, and why one waits | Development, `Worktree` and `Merged`, from the runs and the pool |
+
+- *Looking disturbs nobody.* `project.Held` asks the system who holds a lock and takes none. Taking one for a moment, as before, could refuse a start or leave a message to a runner that did not exist. This works on macOS, where GUI 2 runs. Elsewhere it still takes a shared lock for a moment.
+- *Nobody at work.* Records and locks cannot be read in one moment, and between two turns nobody holds a lock. So the page says that work is left alone, or that production has stopped, only if two looks 0.3 s apart agree. It looks at most five times.
+- *A check under way* has no result, and a process holds its lock. A run that was cut off has no result either and is not shown. An implementer that ended its turn while its background check has no result is not said to have left the ticket alone, as long as a process follows the check, or the watcher will.
+- *What cannot be read* is named with the reason in its place, and the rest is shown. The queue and the pool get 15 s each. Without the records there is no page, and the command fails.
+
 Work answers such questions from a snapshot: a private copy of the project's database in the memory of the process that asks. The original is only read, also if an older build made it, and the copy is what is brought to the asking build's definitions. It is gone with the process, however that ends. Every question can be asked of it, and nothing recorded in it reaches the project. Making it can wait for a process that is just recording something, and holds up the next one for milliseconds. If a process was killed while recording, the copy is refused with that reason until a command that records has repaired the database. A project before production has an empty snapshot, and asking creates nothing.
 
 | Question to Work | Answer |
@@ -75,7 +89,9 @@ Work answers such questions from a snapshot: a private copy of the project's dat
 | Tickets | Each started ticket that is neither merged nor withdrawn: with its implementer, waiting for an answer and from whom, submitted, not merged, returned, or halted by a changed design |
 | Orders | Each order that nobody has started and the reason its claim was refused, planned tickets without an order, the pause and the implementer places |
 | Decisions | What the manager and the coordinator have to decide now |
-| OpenFindings, Duties | Findings that no decision has ended, and what each role still owes, with names |
+| OpenFindings | Findings that no decision has ended |
+| Duties, Due, Agents | What each role still owes and whom it asked, the roles about to start, and every role that was started, with names |
+| Untaken | Messages that were not taken although somebody tried, and the reason |
 
 *Closed* is one rule, in StageProgress: the stage is accepted, every review of it has reported, every finding has a decision that ends it, and no ticket of it is open. Dismissed, deferred, closed, or corrected and rechecked as met end a finding. An unmet recheck that arrives after the decision opens it again. The reasons why orders wait are those of the real claims, which `Ready` makes too and takes back. `Judgments` is what somebody has to be told once and keeps settled matters, so it is not the list of open decisions.
 

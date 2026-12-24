@@ -312,7 +312,7 @@ func design(tx *sql.Tx, a *assignment, finished string) error {
 
 // Where a finding is that nothing has ended.
 const (
-	FindingUndecided     = "undecided"
+	FindingUndecided     = "finding undecided"
 	FindingInvestigated  = "under investigation"
 	FindingReferred      = "referred to the manager"
 	CorrectionUnordered  = "correction not ordered"

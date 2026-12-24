@@ -1,13 +1,11 @@
 package execution
 
 import (
-	"errors"
 	"fmt"
 	"os"
 	"os/exec"
 	"strconv"
 	"strings"
-	"syscall"
 
 	"gui2/internal/development"
 	"gui2/internal/project"
@@ -72,18 +70,7 @@ func Inspect(p project.Project) (Inspection, error) {
 	return out, nil
 }
 
-func ownerLive(path string) (bool, error) {
-	f, err := os.Open(path)
-	if err != nil {
-		return false, err
-	}
-	defer f.Close()
-	err = syscall.Flock(int(f.Fd()), syscall.LOCK_SH|syscall.LOCK_NB)
-	if errors.Is(err, syscall.EWOULDBLOCK) {
-		return true, nil
-	}
-	return false, err
-}
+func ownerLive(path string) (bool, error) { return project.Held(path) }
 
 func (r *Recovery) inspect() {
 	var err error

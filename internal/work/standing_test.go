@@ -435,7 +435,7 @@ func TestStageIsClosedOnlyWhenNothingOfItIsOpen(t *testing.T) {
 	report := f.report(inv.Reviews[1].ReviewJob, "code", work.Finding{Condition: "last line", Evidence: "lost", Consequence: "missing"})
 	reviewer := project.Session{Home: f.p.Manager.Home, ID: "code"}
 	stands(work.Accepted, "finding last line")
-	decisions(t, f.p, "coordinator: undecided read")
+	decisions(t, f.p, "coordinator: finding undecided read")
 	previous := ""
 	decide := func(actor project.Session, disposition string) string {
 		t.Helper()

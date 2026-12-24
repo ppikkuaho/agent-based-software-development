@@ -89,6 +89,19 @@ func (c GoCheck) begin(r *request, key string) error {
 	return r.save(dir, key)
 }
 
+// requestKey names a request, so that a repeat of it in the same worktree finds it.
+func requestKey(root, revision string, checks []named) (string, error) {
+	subject := []byte(root + "\x00" + revision)
+	if len(checks) > 1 || checks[0].Command != nil {
+		data, err := json.Marshal(checks)
+		if err != nil {
+			return "", err
+		}
+		subject = append(append(subject, 0), data...)
+	}
+	return fmt.Sprintf("check-%x", sha256.Sum256(subject)), nil
+}
+
 // worker runs a request, or goes on with the same one. A shell timeout can
 // leave the original jobs on the pool; collect them before considering new ones.
 func (c GoCheck) worker(w Workspace, revision string, checks []named) (Result, error) {
@@ -109,21 +122,15 @@ func (c GoCheck) worker(w Workspace, revision string, checks []named) (Result, e
 // claim takes the lock of a request and finds its unfinished run, or records a
 // new one. Without a lock but with a key, another process holds it.
 func (c GoCheck) claim(w Workspace, revision string, checks []named) (lock *os.File, r *request, key string, err error) {
-	subject := []byte(w.Root + "\x00" + revision)
-	if len(checks) > 1 || checks[0].Command != nil {
-		data, err := json.Marshal(checks)
-		if err != nil {
-			return nil, nil, "", err
-		}
-		subject = append(append(subject, 0), data...)
-	}
 	if !filepath.IsAbs(c.Runs) {
 		return nil, nil, "", errors.New("absolute evidence directory required")
 	}
 	if err = os.MkdirAll(c.Runs, 0700); err != nil {
 		return nil, nil, "", err
 	}
-	key = fmt.Sprintf("check-%x", sha256.Sum256(subject))
+	if key, err = requestKey(w.Root, revision, checks); err != nil {
+		return nil, nil, "", err
+	}
 	if lock, err = lockCheck(filepath.Join(c.Runs, key+".lock")); err != nil {
 		return nil, nil, key, err
 	}

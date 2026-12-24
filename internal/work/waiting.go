@@ -6,6 +6,8 @@ import (
 	"errors"
 	"slices"
 	"strings"
+
+	"gui2/internal/project"
 )
 
 // What is under way, what waits, and who has to decide something now.
@@ -309,7 +311,8 @@ func (s *Store) Decisions() ([]Decision, error) {
 type Duty struct {
 	Owed
 	Party
-	Since string
+	Since    string
+	WaitsFor *Party `json:",omitempty"` // whom it asked, if it stopped for an answer
 }
 
 // Duties names what Owed lists. Whether anybody works on it is Execution's.
@@ -337,7 +340,99 @@ func (s *Store) Duties() ([]Duty, error) {
  (SELECT reserved FROM initial_launches WHERE job=?2 AND not_started IS NULL),'')`, o.Decision, o.Job).Scan(&d.Since); err != nil {
 			return nil, err
 		}
+		if o.Session != nil {
+			if d.WaitsFor, err = s.asked(*o.Session); err != nil {
+				return nil, err
+			}
+		}
 		result = append(result, d)
+	}
+	return result, nil
+}
+
+// asked is whom a session wrote to last, if OwedAnswer says that it waits.
+func (s *Store) asked(session project.Session) (*Party, error) {
+	if open, err := s.OwedAnswer(session); err != nil || !open {
+		return nil, err
+	}
+	var to project.Session
+	if err := s.db.QueryRow(`SELECT recipient_home,recipient FROM messages WHERE sender_home=? AND sender=? AND reply_to IS NULL ORDER BY id DESC LIMIT 1`, session.Home, session.ID).Scan(&to.Home, &to.ID); err != nil {
+		return nil, err
+	}
+	p, err := s.party(s.db, to)
+	return &p, err
+}
+
+// Agent is a role that was started, whether it owes something or not.
+type Agent struct {
+	Job string
+	Party
+}
+
+func (s *Store) Agents() ([]Agent, error) {
+	jobs, err := strs(s.db, `SELECT job FROM initial_launches WHERE not_started IS NULL ORDER BY rowid`)
+	if err != nil {
+		return nil, err
+	}
+	var result []Agent
+	for _, job := range jobs {
+		p, err := partyOf(s.db, job)
+		if err != nil {
+			return nil, err
+		}
+		result = append(result, Agent{job, p})
+	}
+	return result, nil
+}
+
+// Due names the roles that FirstStarts lists.
+func (s *Store) Due() ([]Party, error) {
+	starts, err := s.FirstStarts()
+	if err != nil {
+		return nil, err
+	}
+	var result []Party
+	for _, f := range starts {
+		p, err := partyOf(s.db, f.Job)
+		if err == nil && f.Kind == Planning {
+			p.About, err = designName(s.db, f.Planning.Output)
+		}
+		if err != nil {
+			return nil, err
+		}
+		result = append(result, p)
+	}
+	return result, nil
+}
+
+// Untaken are messages that a conversation has not taken, and the known reason.
+type Untaken struct {
+	To      Party
+	Problem string
+	Count   int
+}
+
+// Untaken leaves out what is only on its way. During a pause nothing is
+// delivered, and that is no reason of its own.
+func (s *Store) Untaken() ([]Untaken, error) {
+	held, err := s.messages(`WHERE ` + pending + ` AND problem IS NOT NULL`)
+	if err != nil {
+		return nil, err
+	}
+	var result []Untaken
+	at := map[project.Session]int{}
+	for _, m := range held {
+		i, ok := at[m.recipient]
+		if !ok {
+			to, err := s.party(s.db, m.recipient)
+			if err != nil {
+				return nil, err
+			}
+			i = len(result)
+			at[m.recipient], result = i, append(result, Untaken{To: to})
+		}
+		result[i].Problem = m.Problem
+		result[i].Count++
 	}
 	return result, nil
 }
