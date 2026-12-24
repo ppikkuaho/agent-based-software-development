@@ -12,9 +12,29 @@ import (
 	"gui2/internal/work"
 )
 
+// Apart runs a test in a process of its own, beside the others. They mostly
+// wait for other programs, and each needs its own HOME or PATH, which t.Setenv
+// refuses beside another test. It says true where the test has nothing to do.
+func Apart(t *testing.T) bool {
+	t.Helper()
+	if os.Getenv("APART") == t.Name() {
+		return false
+	}
+	t.Parallel()
+	cmd := exec.Command(os.Args[0], "-test.run=^"+t.Name()+"$")
+	cmd.Env = append(os.Environ(), "APART="+t.Name())
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	return true
+}
+
 // A slow line is never told as a check that took too long: the limit of a check
 // at a worker begins when its files are there, and then it holds.
 func TestLimitBeginsAfterTheFiles(t *testing.T) {
+	if Apart(t) {
+		return
+	}
 	dir := t.TempDir()
 	m := Merger{Dir: dir, Pool: dir, SDK: filepath.Join(dir, "sdk"), Modules: filepath.Join(dir, "modules")}
 	// ask gives the worker a minute more than the limit, to say itself that it was late.
@@ -123,6 +143,9 @@ func TestChecksBeginTogether(t *testing.T) {
 // has moved. Only what no other place can do goes there before that. All of it
 // holds without the archives of Go too.
 func TestMachineIsReadyAfterItsFirstRun(t *testing.T) {
+	if Apart(t) {
+		return
+	}
 	dir := t.TempDir()
 	must := func(err error) {
 		t.Helper()
