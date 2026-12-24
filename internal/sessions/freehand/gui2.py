@@ -276,7 +276,7 @@ def listen(app: Any) -> None:
             if session.credentials_problem(app.agent.cfg):
                 return None
             with session.locked(directory):          # held with the queue lock, so typing cannot start a turn now
-                pending = manager._call(app.agent, "session-input", b"[]")
+                pending = manager._call(app.agent, "session-wake", b"[]")    # none during a pause
             if pending:
                 manager.reset()                      # and so does a fresh wake
                 app.renderer.user(pending[0]["Text"])

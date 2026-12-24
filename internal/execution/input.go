@@ -70,7 +70,7 @@ func startReceiver(p project.Project, to project.Session) error {
 // lookAgain follows every release of a session's lock. A sender that found
 // the lock held has already saved its message and left it to the holder.
 func lookAgain(p project.Project, s *work.Store, ref project.Session) {
-	if held, err := s.Pending(ref); err == nil && len(held) != 0 {
+	if held, err := s.Wakes(ref); err == nil && len(held) != 0 {
 		Notify(p, s, ref)
 	}
 }
@@ -125,6 +125,9 @@ func receive(p project.Project, s *work.Store, ref project.Session) error {
 		return err
 	}
 	defer lock.Close()
+	if busy, err := sessions.HasProcess(ref); busy || err != nil {
+		return err // It outlived its runner. It takes the input, or the next regular look tries again.
+	}
 	log, err := os.OpenFile(filepath.Join(dir, "session-"+ref.ID+".log"), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0600)
 	if err != nil {
 		return err
@@ -150,7 +153,7 @@ func receive(p project.Project, s *work.Store, ref project.Session) error {
 // as if it had been typed. The session takes any others itself at its next
 // model request. The outcome is nil if no turn was tried.
 func inputTurn(s *work.Store, h sessions.Headless, log *os.File) (*sessions.Outcome, error) {
-	held, err := s.Pending(*h.Resume)
+	held, err := s.Wakes(*h.Resume)
 	if err != nil || len(held) == 0 {
 		return nil, err
 	}
@@ -170,7 +173,7 @@ func inputTurn(s *work.Store, h sessions.Headless, log *os.File) (*sessions.Outc
 	m := held[0]
 	out, err := start(h, sessions.Attributed(m.From, m.ID, m.ReplyTo, m.Text), log, func() error {
 		// Pause may have arrived while the command was prepared.
-		held, err := s.Pending(*h.Resume)
+		held, err := s.Wakes(*h.Resume)
 		if err == nil && len(held) == 0 {
 			err = work.ErrPaused
 		}

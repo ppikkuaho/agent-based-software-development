@@ -87,17 +87,18 @@ func message(args []string) error {
 }
 
 // sessionInput is the private bridge for a Freehand turn. It records what
-// this conversation has saved and returns what it has not.
-func sessionInput(record func(*work.Store, project.Session, []int64) error) error {
+// this conversation has saved and returns what it has not, as far as pending
+// gives it: a running turn gets more than a window that would begin one.
+func sessionInput(record func(*work.Store, project.Session, []int64) error, pending func(*work.Store, project.Session) ([]work.Message, error)) error {
 	var ids []int64
 	if err := input(&ids); err != nil {
 		return err
 	}
-	type pending struct {
+	type message struct {
 		ID   int64
 		Text string
 	}
-	inputs := []pending{}
+	inputs := []message{}
 	out := json.NewEncoder(os.Stdout)
 	actor, p, err := conversation()
 	if err != nil {
@@ -125,12 +126,12 @@ func sessionInput(record func(*work.Store, project.Session, []int64) error) erro
 	if err = record(s, actor, ids); err != nil {
 		return err
 	}
-	held, err := s.Pending(actor)
+	held, err := pending(s, actor)
 	if err != nil {
 		return err
 	}
 	for _, m := range held {
-		inputs = append(inputs, pending{m.ID, sessions.Attributed(m.From, m.ID, m.ReplyTo, m.Text)})
+		inputs = append(inputs, message{m.ID, sessions.Attributed(m.From, m.ID, m.ReplyTo, m.Text)})
 	}
 	return out.Encode(inputs)
 }

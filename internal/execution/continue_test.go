@@ -313,6 +313,23 @@ echo '{"type":"result","session":"'"$d"'","model":"m","status":"done"}'
 			t.Fatalf("%s: was told %q, want %q", name, got, want)
 		}
 	}
+	// A turn that ends during a pause leaves a late message to the end of the pause.
+	_, err = s.Tell(worker, "late", "late")
+	must(err)
+	must(s.Pause(p.Manager, true))
+	if out, err := inputTurn(s, h, os.Stderr); out != nil || err != nil {
+		t.Fatal("a turn during a pause", out, err)
+	}
+	must(s.Pause(p.Manager, false))
+	if out, err := inputTurn(s, h, os.Stderr); out == nil || err == nil { // It says that nobody took it.
+		t.Fatal("no turn after the pause", out, err)
+	}
+	late, err := s.Pending(worker)
+	must(err)
+	if len(late) != 1 {
+		t.Fatal("told", late)
+	}
+	must(s.Accept(worker, []int64{late[0].ID}))
 	turn("a message was waiting", "news", words+" A command was running, and it may still be. "+output+" has its output so far.")
 	must(w.resumeCut()) // The turn has ended, and there is nothing more to say.
 	cut()
@@ -380,6 +397,16 @@ func TestAgentThatOutlivesItsRunnerHasNotStopped(t *testing.T) {
 			process, err := lockJob(filepath.Join(state, "session.lock"), work.ErrOwned)
 			must(err)
 			look()
+			// A message meanwhile is no reason to call it unreachable: the process can still take it.
+			m, err := s.Send(p.Manager, worker.ID, 0, "news")
+			must(err)
+			must(Receive(p, worker.ID))
+			held, err := s.Pending(worker)
+			must(err)
+			if len(held) != 1 || held[0].Problem != "" {
+				t.Fatal("refused while its process has the conversation", held)
+			}
+			must(s.Accept(worker, []int64{m.ID}))
 			must(process.Close())
 			look(want)
 		})

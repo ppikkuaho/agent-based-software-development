@@ -17,7 +17,8 @@ import (
 
 const preparedUsage = `gui2 prepared ACTION WORKSPACE (one JSON object on stdin when indicated)
 From the manager:
-  pause      nothing new starts, is merged or is told; running agents finish their turn
+  pause      nothing new starts, is merged or is told; running agents finish their turn and
+             take messages in it; a message for anyone else waits for the end of the pause
   resume     continue production, after a pause or when everything has stopped
 From anyone:
   inspect    show outstanding attempts and recovery evidence; do not start or repair work
