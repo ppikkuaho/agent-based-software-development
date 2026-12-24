@@ -45,9 +45,11 @@ What others read keeps its form: a merge leaves the rows in the attempt, `landin
 - *Due* is a test if main is newer than the version of its last run, and it failed there, or `every` has passed since that run began. A test without a run is due.
 - *Each run* leaves a row in `trials` at its end: pass, fail, or unknown for the exit status 75, which wakes nobody. Two hours are the limit; what takes longer has failed. After a kill or a pause there is no row, so the test is still due. The next round first ends what a killed one left running.
 - *The build* is the first test, with the name `build`. If it does not pass, the others do not run before the next merge. A new build that passes removes the older ones, except one that a running command names.
+- *Into use.* `use` beside `build` is the command that puts `$GUI2_BUILD` into use, and `"use": true` marks a long test that a version has to pass for it. The marked ones run first. After each test `gui2 long` asks the rows of `trials` whether the version is good (`Good` in Work): every marked test has passed on it, and the last judgment of no other long test is a failure. Then the command runs once, like a test, with a row named `use`. After a kill or a pause it is still due, until a newer version is built. Without `use` nothing comes into use. What the command does is the project's own; nothing here knows of links, folders or a keeper.
+- *What a long test judges* is the version, wherever it runs. At least one marked test has to run on the machine where the version will be used, with the folder made there. It runs at most once in each round.
 - *A failure* is told once, with the merges since the last pass. The watcher finds the failed rows that no message is about, so neither a pause nor a kill loses one. The test engineer gets it, or the coordinator as long as there is none.
 - *A round that cannot run*, for example because the disk is full, is told to the same agent, once for each version and reason. It is tried again every minute.
-- *The watcher stays* while main has a version that a long test has not judged.
+- *The watcher stays* while main has a version that a long test has not judged, or a good one is not in use yet.
 
 **The time budget.** When the middle of the last ten merges, from submission to main, goes above `budget`, the test engineer, or else the coordinator, is told once, and again only after it was not above in between; this is worked out from `merges` and the messages at each look, and nothing is stored for it.
 

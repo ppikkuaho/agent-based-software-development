@@ -217,7 +217,8 @@ class Trial:
                 self.ran.append((role, before, told))
         else:
             order, told = answer(first), None
-            role = next(r for mark, r in ROLES.items() if mark in order)
+            # The first result of a long test starts a test engineer, with an order like the architect's.
+            role = "test-engineer" if order.get("Job") == "test-engineer" else next(r for mark, r in ROLES.items() if mark in order)
             script = self.roles.get(role, idle)(order)
         try:
             say = script.send(told)

@@ -19,11 +19,16 @@ import (
 const (
 	longLimit = 2 * time.Hour
 	build     = "build" // the command that makes the build is the first test, with this name
+	use       = "use"   // and the command that puts it into use has a row with this one
 	noVerdict = 75      // the exit status of a test that could not judge
 )
 
-// longTest is one entry under long in pipeline.json.
-type longTest struct{ Run, Every string }
+// longTest is one entry under long in pipeline.json. No version comes into use
+// without a pass of the tests with Use.
+type longTest struct {
+	Run, Every string
+	Use        bool
+}
 
 // every is the least time from one run to the next, 0 for each merge.
 func (l longTest) every() (time.Duration, error) {
@@ -38,7 +43,23 @@ type round struct {
 	pipeline
 	version string
 	due     []string
+	use     bool // the version is good, but not in use yet
 	left    bool // a test has not judged this version, also if it is not due yet
+}
+
+// usable says whether the version is to be put into use now.
+func (r round) usable(s *work.Store, version string) (bool, error) {
+	if r.Use == "" {
+		return false, nil
+	}
+	if last, err := s.LastTrial(use); err != nil || last != nil && last.Version == version {
+		return false, err
+	}
+	marked := map[string]bool{}
+	for name, l := range r.Long {
+		marked[name] = l.Use
+	}
+	return s.Good(version, marked)
 }
 
 func (m Merger) round(s *work.Store) (r round, err error) {
@@ -52,8 +73,9 @@ func (m Merger) round(s *work.Store) (r round, err error) {
 	if r.pipeline, wrong, err = m.checks(r.version); wrong != nil || err != nil || len(r.Long) == 0 {
 		return r, err // Every change is refused until the file is right.
 	}
+	var made *work.Trial
 	if r.Build != "" {
-		if made, err := s.LastTrial(build); err != nil || made != nil && made.Version == r.version && made.Outcome != work.Pass {
+		if made, err = s.LastTrial(build); err != nil || made != nil && made.Version == r.version && made.Outcome != work.Pass {
 			return r, err // There is nothing to test before the next merge.
 		}
 	}
@@ -78,18 +100,35 @@ func (m Merger) round(s *work.Store) (r round, err error) {
 		}
 		r.due = append(r.due, name)
 	}
-	return r, nil
+	// The marked ones first: a good version does not wait for the others.
+	slices.SortStableFunc(r.due, func(a, b string) int {
+		switch {
+		case r.Long[a].Use == r.Long[b].Use:
+			return 0
+		case r.Long[a].Use:
+			return -1
+		}
+		return 1
+	})
+	if len(r.due) == 0 && made != nil && made.Outcome == work.Pass {
+		// A pause or a kill came between. Main can be newer than this build.
+		if r.use, err = r.usable(s, made.Version); r.use {
+			r.version, r.left = made.Version, true
+		}
+	}
+	return r, err
 }
 
-// LongDue says whether a long test is due on the newest main, and whether one
-// still has to judge it, now or later.
+// LongDue says whether gui2 long has something to do, and whether the newest
+// version still waits for a judgment or its use, now or later.
 func (m Merger) LongDue(s *work.Store) (due, left bool, err error) {
 	r, err := m.round(s)
-	return len(r.due) > 0, r.left, err
+	return len(r.due) > 0 || r.use, r.left, err
 }
 
-// Long runs the due tests on the newest main, one after the other. A run has a
-// row at its end, so after a kill it is simply still due.
+// Long runs the due tests on the newest main, one after the other, and puts the
+// version into use as soon as it is good. A run has a row at its end, so after
+// a kill it is simply still due.
 func (m Merger) Long(s *work.Store) (err error) {
 	var r round
 	defer func() {
@@ -103,7 +142,7 @@ func (m Merger) Long(s *work.Store) (err error) {
 		return err
 	}
 	defer lock.Close()
-	if r, err = m.round(s); err != nil || len(r.due) == 0 {
+	if r, err = m.round(s); err != nil || len(r.due) == 0 && !r.use {
 		return err
 	}
 	checkout, output := filepath.Join(dir, "long", "checkout"), filepath.Join(dir, "long", r.version)
@@ -172,15 +211,25 @@ func (m Merger) Long(s *work.Store) (err error) {
 			}
 		}
 	}
-	for _, name := range r.due {
+	for {
 		if paused, err := s.Paused(); paused || err != nil {
 			return err
 		}
-		if _, err = try(name, r.Long[name].Run); err != nil {
+		good, err := r.usable(s, r.version)
+		switch {
+		case err != nil:
+		case good:
+			_, err = try(use, r.Use)
+		case len(r.due) == 0:
+			return nil
+		default:
+			_, err = try(r.due[0], r.Long[r.due[0]].Run)
+			r.due = r.due[1:]
+		}
+		if err != nil {
 			return err
 		}
 	}
-	return nil
 }
 
 // clear removes every other build, unless a process has its folder in its
