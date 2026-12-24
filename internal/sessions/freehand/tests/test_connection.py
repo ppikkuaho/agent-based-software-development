@@ -147,7 +147,7 @@ class Connection(unittest.TestCase):
         for name in ("maker-key", "on-this-mac"):
             begun = self.freehand("begin", "--connection", name)
             self.assertEqual(begun.returncode, 0, begun.stdout[-2000:] + begun.stderr)
-            auth.Store(self.home).path.unlink()
+            auth.Store(self.home).path.unlink(missing_ok=True)
             last = json.loads(self.freehand("go on", "--resume", json.loads(begun.stdout.splitlines()[0])["id"]).stdout.splitlines()[-1])
             self.assertEqual((last["status"], last["summary"]), ("stopped_unanswered", "The login maker-key has no saved key.")
                              if name == "maker-key" else ("done", "ok"))
