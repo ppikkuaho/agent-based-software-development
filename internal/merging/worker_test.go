@@ -12,7 +12,7 @@ import (
 // at a worker begins when its files are there, and then it holds.
 func TestLimitBeginsAfterTheFiles(t *testing.T) {
 	dir := t.TempDir()
-	m := Merger{Dir: dir, SDK: filepath.Join(dir, "sdk"), Modules: filepath.Join(dir, "modules")}
+	m := Merger{Dir: dir, Pool: dir, SDK: filepath.Join(dir, "sdk"), Modules: filepath.Join(dir, "modules")}
 	// ask gives the worker a minute more than the limit, to say itself that it was late.
 	j := job{files: filepath.Join(dir, "sent", "files"), limit: time.Second - time.Minute}
 	must := func(err error) {
@@ -57,7 +57,7 @@ func TestFailedCheckNamesItsPlace(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	m := Merger{Dir: dir, SDK: filepath.Join(dir, "sdk"), Modules: filepath.Join(dir, "modules.tar.gz"), Path: os.Getenv("PATH"), Workers: []string{"any"}}
+	m := Merger{Dir: dir, Pool: dir, SDK: filepath.Join(dir, "sdk"), Modules: filepath.Join(dir, "modules.tar.gz"), Path: os.Getenv("PATH"), Workers: []string{"any"}}
 	j := job{definition: definition{Run: "printf broken; exit 1"}, files: filepath.Join(dir, "sent", "files"), home: filepath.Join(dir, "home"), limit: time.Minute}
 	must(os.MkdirAll(j.files, 0700))
 	must(os.Mkdir(filepath.Join(dir, "modules"), 0700))
@@ -89,7 +89,7 @@ func TestMachineIsReadyAfterItsFirstRun(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	m := Merger{Dir: dir, SDK: filepath.Join(dir, "sdk"), Modules: filepath.Join(dir, "modules.tar.gz"), Path: os.Getenv("PATH"), Workers: []string{"any"}}
+	m := Merger{Dir: dir, Pool: dir, SDK: filepath.Join(dir, "sdk"), Modules: filepath.Join(dir, "modules.tar.gz"), Path: os.Getenv("PATH"), Workers: []string{"any"}}
 	j := job{files: filepath.Join(dir, "sent", "files"), home: filepath.Join(dir, "home"), inputs: filepath.Join(dir, "inputs"), limit: time.Minute}
 	bin, kept := filepath.Join(dir, "bin"), filepath.Join(dir, "kept")
 	for _, folder := range []string{j.files, j.inputs, bin, kept, filepath.Join(dir, "modules")} {
