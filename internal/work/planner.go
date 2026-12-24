@@ -1,25 +1,56 @@
 package work
 
 import (
+	"cmp"
 	"database/sql"
 	"errors"
+	"fmt"
 
 	"gui2/internal/project"
 )
 
-// The process key is project-local, not the identity of a planning job. A
-// second released design must not create another persistent planner.
+// Planner is the job of the planner that a project always has. It also has the
+// tickets without a design. A planner of one design only is called after the
+// release of the design assignment, like the designer.
 const Planner = "planner"
+
+func plannerJob(review string) string { return Planner + "-" + review }
 
 const plannerSchema = `
 CREATE TABLE IF NOT EXISTS planner_assignments (
- job TEXT PRIMARY KEY NOT NULL, release TEXT NOT NULL REFERENCES planning_reviews(ref), started TEXT NOT NULL
+ job TEXT PRIMARY KEY NOT NULL, release TEXT NOT NULL REFERENCES planning_reviews(ref), started TEXT NOT NULL,
+ planner TEXT NOT NULL DEFAULT 'planner'
 );
+-- Who plans a design, for each version that was given to a planner. The source is the same in all versions.
+CREATE TEMP VIEW IF NOT EXISTS design_planners AS SELECT r.source,r.output,a.planner
+ FROM planner_assignments a JOIN planning_reviews r ON r.ref=a.release;
+-- Who plans a ticket that has a design: the design it was started from, also for a correction, or else the
+-- plan that has it. One that only links it does not count. Ask plannerOf, which knows the others too.
+CREATE TEMP VIEW IF NOT EXISTS ticket_planners AS SELECT t.ticket,d.planner FROM tickets t JOIN design_planners d ON d.output=t.revision
+ UNION ALL SELECT t.ticket,a.planner FROM plan_tickets t JOIN effective_plans p USING(revision) JOIN planner_assignments a USING(job)
+ WHERE t.ticket NOT IN (SELECT ticket FROM tickets);
 -- The planner still owes these a plan.
-CREATE TEMP VIEW IF NOT EXISTS open_planning AS SELECT a.*,(SELECT count(*) FROM planner_assignments)=1 AS first
+CREATE TEMP VIEW IF NOT EXISTS open_planning AS SELECT a.*,(SELECT count(*) FROM planner_assignments n WHERE n.planner=a.planner)=1 AS first
  FROM planner_assignments a WHERE NOT EXISTS(SELECT 1 FROM plans p WHERE p.job=a.job);
 -- The planner said that it can prepare no more. Demand says how long this holds.
 CREATE TABLE IF NOT EXISTS exhausted (reason TEXT NOT NULL, supply TEXT NOT NULL, recorded TEXT NOT NULL, awaited TEXT);`
+
+// plannerOf is the job of whoever plans the ticket that this SQL expression names.
+func plannerOf(ticket string) string {
+	return `coalesce((SELECT planner FROM ticket_planners WHERE ticket=` + ticket + `),'` + Planner + `')`
+}
+
+func ticketPlanner(q queryer, ticket string) (job string, err error) {
+	err = q.QueryRow(`SELECT `+plannerOf("?1"), ticket).Scan(&job)
+	return job, err
+}
+
+// designPlanner is the job of whoever plans the design of this planning
+// release, or was given an earlier version of it. It is empty if nobody was.
+func designPlanner(q queryer, release string) (job string, err error) {
+	err = q.QueryRow(`SELECT coalesce((SELECT planner FROM design_planners JOIN planning_reviews r USING(source) WHERE r.ref=? LIMIT 1),'')`, release).Scan(&job)
+	return job, err
+}
 
 func planner(q queryer, actor project.Session) error {
 	var ok bool
@@ -41,6 +72,7 @@ type PlannerInput struct {
 
 type PlannerAssignment struct {
 	PlanningRequest
+	Planner           string // its job
 	Started           string
 	NeedsImpactReview bool
 	Superseded        bool         `json:",omitempty"`
@@ -93,20 +125,26 @@ func checkCurrentPlanning(tx *sql.Tx, request PlanningRequest) error {
 	return checkDesignRelease(tx, start)
 }
 
-// TakeFirstPlanning reserves the single planner and the first assignment
+// TakeFirstPlanning reserves the planner with this job and its first assignment
 // together. Only NotStarted resets this choice.
-func (s *Store) TakeFirstPlanning(request PlanningRequest, evidence string) (Reservation, error) {
-	return s.reserveLaunch(Planner, evidence, func(tx *sql.Tx) error {
-		return s.assignPlanning(tx, request)
+func (s *Store) TakeFirstPlanning(planner string, request PlanningRequest, evidence string) (Reservation, error) {
+	return s.reserveLaunch(planner, evidence, func(tx *sql.Tx) error {
+		return s.assignPlanning(tx, planner, request)
 	})
 }
 
-// AssignPlanning gives the next released design to the planner that is already
-// there and keeps its session. It has one design at a time.
+// AssignPlanning gives the next released design to a planner that is already
+// there and keeps its session: the one that had an earlier version, or else
+// Planner. Each has one design at a time.
 func (s *Store) AssignPlanning(request PlanningRequest) error {
 	return s.change(func(tx *sql.Tx) error {
+		planner, err := designPlanner(tx, request.Release)
+		if err != nil {
+			return err
+		}
+		planner = cmp.Or(planner, Planner)
 		var paused, free bool
-		if err := tx.QueryRow(`SELECT paused,EXISTS(SELECT 1 FROM initial_launches WHERE job=? AND not_started IS NULL) AND NOT EXISTS(SELECT 1 FROM open_planning) FROM project_control`, Planner).Scan(&paused, &free); err != nil {
+		if err := tx.QueryRow(`SELECT paused,EXISTS(SELECT 1 FROM initial_launches WHERE job=?1 AND not_started IS NULL) AND NOT EXISTS(SELECT 1 FROM open_planning WHERE planner=?1) FROM project_control`, planner).Scan(&paused, &free); err != nil {
 			return err
 		}
 		if paused {
@@ -115,11 +153,11 @@ func (s *Store) AssignPlanning(request PlanningRequest) error {
 		if !free {
 			return ErrReserved
 		}
-		return s.assignPlanning(tx, request)
+		return s.assignPlanning(tx, planner, request)
 	})
 }
 
-func (s *Store) assignPlanning(tx *sql.Tx, request PlanningRequest) error {
+func (s *Store) assignPlanning(tx *sql.Tx, planner string, request PlanningRequest) error {
 	e, err := entry(tx, s.project.Manager)
 	if err != nil {
 		return err
@@ -137,7 +175,14 @@ func (s *Store) assignPlanning(tx *sql.Tx, request PlanningRequest) error {
 	if assigned {
 		return ErrReserved
 	}
-	_, err = tx.Exec(`INSERT INTO planner_assignments(job,release,started) VALUES(?,?,?)`, request.Job, request.Release, now())
+	had, err := designPlanner(tx, request.Release)
+	if err != nil {
+		return err
+	}
+	if had != "" && had != planner {
+		return fmt.Errorf("%w: this design is planned by %s", ErrAuthority, had)
+	}
+	_, err = tx.Exec(`INSERT INTO planner_assignments(job,release,started,planner) VALUES(?,?,?,?)`, request.Job, request.Release, now(), planner)
 	return err
 }
 
@@ -181,7 +226,7 @@ func planningRequests(tx *sql.Tx, query string) ([]PlanningRequest, error) {
 // Inspect from the assignment side too: a return can move the original
 // output into history. Its started work must still be visible for review.
 func plannerAssignments(tx *sql.Tx, current ArchitectureView) ([]PlannerAssignment, error) {
-	rows, err := tx.Query(`SELECT p.job,r.output,p.release,p.started,r.source,d.assignment
+	rows, err := tx.Query(`SELECT p.job,r.output,p.release,p.planner,p.started,r.source,d.assignment
  FROM planner_assignments p JOIN planning_reviews r ON r.ref=p.release
  JOIN design_reviews d ON d.ref=r.source ORDER BY p.rowid`)
 	if err != nil {
@@ -192,7 +237,7 @@ func plannerAssignments(tx *sql.Tx, current ArchitectureView) ([]PlannerAssignme
 	for rows.Next() {
 		var a PlannerAssignment
 		var source, id string
-		if err = rows.Scan(&a.Job, &a.Output, &a.Release, &a.Started, &source, &id); err != nil {
+		if err = rows.Scan(&a.Job, &a.Output, &a.Release, &a.Planner, &a.Started, &source, &id); err != nil {
 			return nil, err
 		}
 		_, err = planningRelease(tx, a.PlanningRequest)

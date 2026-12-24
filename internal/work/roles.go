@@ -195,7 +195,7 @@ func (s *Store) Owed() ([]Owed, error) {
   JOIN live l ON l.job='` + designJob("") + `'||d.review LEFT JOIN design_returns b ON b.review=d.review AND b.replacement IS NULL
   LEFT JOIN planning_reviews p ON p.ref=b.decision WHERE d.finished IS NULL
  UNION ALL SELECT l.job,'plan',r.output,CASE WHEN o.first THEN '' ELSE o.release END,'',home,session FROM open_planning o
-  JOIN planning_reviews r ON r.ref=o.release JOIN live l ON l.job='` + Planner + `'
+  JOIN planning_reviews r ON r.ref=o.release JOIN live l ON l.job=o.planner
  UNION ALL SELECT l.job,'review',l.job,'','',home,session FROM live l WHERE (l.job LIKE '` + FunctionalQA + `:%' OR l.job LIKE '` + CodeReview + `:%')
   AND NOT EXISTS(SELECT 1 FROM review_reports r WHERE r.job=l.job)
  UNION ALL SELECT r.job,'review',json_extract(n.observation,'$.Combined'),f.decision,

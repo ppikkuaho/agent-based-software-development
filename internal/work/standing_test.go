@@ -32,7 +32,7 @@ func producing(t *testing.T) production {
 	t.Helper()
 	p, s, read, edit := planningPair(t)
 	f := production{t, p, s, project.Session{Home: p.Manager.Home, ID: "planner"}, project.Session{Home: p.Manager.Home, ID: "coordinator"}, read, edit}
-	first, err := s.TakeFirstPlanning(read, t.TempDir())
+	first, err := s.TakeFirstPlanning(work.Planner, read, t.TempDir())
 	f.must(err)
 	f.must(s.AttachInitial(first, f.planner))
 	inv, err := work.Inspect(p)

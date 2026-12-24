@@ -63,7 +63,7 @@ func TestSharedTicketCountsForEachDesignAlone(t *testing.T) {
 		}
 	}
 	planner, coordinator := project.Session{Home: p.Manager.Home, ID: "planner"}, project.Session{Home: p.Manager.Home, ID: "coordinator"}
-	first, err := s.TakeFirstPlanning(read, t.TempDir())
+	first, err := s.TakeFirstPlanning(work.Planner, read, t.TempDir())
 	must(err)
 	must(s.AttachInitial(first, planner))
 	inv, err := work.Inspect(p)

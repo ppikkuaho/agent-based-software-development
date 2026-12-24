@@ -60,7 +60,8 @@ const planUsage = `gui2 plan ACTION WORKSPACE [REVISION]
            detail, whose Previous is the order taken back. Nobody is told or asked for one, so write to
            whoever orders it if it should. Refused once the ticket has started, and for the correction of a finding.
   orders   latest detail receipts, not proof of current eligibility
-  show     list assignments, current plan receipts and any release impact
+  show     list assignments, each with the job of its Planner (a name for gui2 message send), current plan receipts
+           and any release impact
   read     retrieve the retained plan at a revision`
 
 func plan(args []string) error {
