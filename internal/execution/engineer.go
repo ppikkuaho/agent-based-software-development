@@ -34,6 +34,18 @@ func (w *watcher) long() (left bool, err error) {
 	return left, w.start("long", "", "long")
 }
 
+// LongFails tells the test engineer once for each version and reason why a round
+// of long tests cannot run. No later look would find it.
+func LongFails(p project.Project, s *work.Store) func(version string, reason error) error {
+	return func(version string, reason error) error {
+		to, err := Runner{Project: p}.testEngineer(s)
+		if err == nil {
+			_, err = tell(p, s, to, "unstarted long "+version+" "+reason.Error(), notStarted("The round of long tests on "+version, reason, p.Workspace))
+		}
+		return err
+	}
+}
+
 // failure is the text about a failed long test.
 func (r Runner) failure(s *work.Store, t work.Trial) (string, error) {
 	passed, err := s.PassBefore(t)

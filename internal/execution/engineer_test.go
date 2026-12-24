@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -17,7 +18,8 @@ import (
 
 // A failed long test is told once, with exactly the merges that can be its
 // cause. With a wrong list somebody searches in the wrong change, and nothing
-// else would show that: the message is all that its reader gets.
+// else would show that: the message is all that its reader gets. A round that
+// cannot run leaves no result, so without a message it looks like success.
 func TestAFailedLongTestIsToldOnceWithItsMerges(t *testing.T) {
 	must := func(err error) {
 		t.Helper()
@@ -91,6 +93,41 @@ func TestAFailedLongTestIsToldOnceWithItsMerges(t *testing.T) {
 	last := merge("last")
 	third := "The long test story failed on " + last + ". It last passed on " + pass + between + ", Merge unsure (" + short(unsure) + "), Merge last (" + short(last) + "). Its output: /out/story.log."
 	is(told(last, work.Fail), first, second, third)
+
+	must(os.WriteFile(filepath.Join(repo, "pipeline.json"), []byte(`{"fast": {"x": {"run": "true"}}, "long": {"story": {"run": "true", "every": "merge"}}}`), 0600))
+	git("add", ".")
+	m, err := w.Merger(p)
+	must(err)
+	m.LongFails = LongFails(p, s)
+	records, err := p.Operations()
+	must(err)
+	place := filepath.Join(records, "long")
+	var want []string
+	stopped := func(version, obstacle string) {
+		t.Helper()
+		must(os.WriteFile(obstacle, nil, 0600))
+		want = append(want, notStarted("The round of long tests on "+version, &os.PathError{Op: "mkdir", Path: obstacle, Err: syscall.ENOTDIR}, repo))
+		for range 2 {
+			if m.Long(s) == nil {
+				t.Fatal("the round ran")
+			}
+		}
+		all, err := s.Pending(p.Manager)
+		must(err)
+		var got []string
+		for _, m := range all {
+			if strings.HasPrefix(m.Text, "The round ") {
+				got = append(got, m.Text)
+			}
+		}
+		is(got, want...)
+	}
+	stopped(merge("long"), place)
+	next := merge("next")
+	stopped(next, place)
+	must(os.Remove(place))
+	must(os.Mkdir(place, 0700))
+	stopped(next, filepath.Join(place, next)) // another reason
 }
 
 // A project without long tests must not pay for a test engineer, and one with

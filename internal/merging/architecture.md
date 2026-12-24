@@ -45,6 +45,7 @@ What others read keeps its form: a merge leaves the rows in the attempt, `landin
 - *Each run* leaves a row in `trials` at its end: pass, fail, or unknown for the exit status 75, which wakes nobody. Two hours are the limit; what takes longer has failed. After a kill or a pause there is no row, so the test is still due. The next round first ends what a killed one left running.
 - *The build* is the first test, with the name `build`. If it does not pass, the others do not run before the next merge. A new build that passes removes the older ones, except one that a running command names.
 - *A failure* is told once, with the merges since the last pass. The watcher finds the failed rows that no message is about, so neither a pause nor a kill loses one. The test engineer gets it, or the coordinator as long as there is none.
+- *A round that cannot run*, for example because the disk is full, is told to the same agent, once for each version and reason. It is tried again every minute.
 - *The watcher stays* while main has a version that a long test has not judged.
 
 **The time budget.** When the middle of the last ten merges, from submission to main, goes above `budget`, the test engineer, or else the coordinator, is told once, and again only after it was not above in between; this is worked out from `merges` and the messages at each look, and nothing is stored for it.
