@@ -63,6 +63,9 @@ type view struct {
 	unread    map[string]error              // the parts that could not be read
 }
 
+// pause is the time between two looks.
+var pause = 300 * time.Millisecond
+
 // settled looks again while work seems to be left alone. The records and the
 // locks cannot be read in one moment, and between two turns nobody holds a
 // lock. So what is left alone in two looks running is left alone.
@@ -73,7 +76,7 @@ func settled(p project.Project) (*view, error) {
 			break
 		}
 		before := v.alone()
-		time.Sleep(300 * time.Millisecond)
+		time.Sleep(pause)
 		if v, err = look(p); err == nil && !slices.ContainsFunc(v.alone(), func(what string) bool { return !slices.Contains(before, what) }) {
 			break
 		}
@@ -697,8 +700,6 @@ func (v *view) ordered(w *writer) {
 			}
 		case work.NeedsTicket:
 			text = fmt.Sprintf("Until the ticket %q is merged.", o.Name)
-		case work.NeedsStage:
-			text = fmt.Sprintf("Until the coordinator accepts the stage %q.", o.Name)
 		case work.NeedsDesign:
 			text = fmt.Sprintf("Until the manager releases the design of the stage %q.", o.Name)
 		case work.NeedsImplementer:

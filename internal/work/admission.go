@@ -131,7 +131,7 @@ func prerequisites(tx *sql.Tx, o Order) error {
 		}
 	}
 	for _, ref := range o.RequiresStages {
-		if _, err := acceptedPrerequisite(tx, ref); err != nil {
+		if err := stageOnMain(tx, ref); err != nil {
 			return err
 		}
 	}

@@ -11,9 +11,10 @@ import (
 )
 
 // History is what the records say about work done and under way: who did it and
-// when. A zero time means that it has not happened. Sums are for whoever asks.
+// when. A zero time has not happened or is not stored, and JSON leaves it out.
+// Sums are for whoever asks.
 type History struct {
-	Began                         time.Time // zero before production
+	Began                         time.Time `json:",omitzero"` // zero before production
 	Assignments                   []AssignmentProgress
 	Architectures, Designs, Plans []Step
 	Decisions                     []DesignDecision
@@ -31,70 +32,72 @@ type History struct {
 // decisions about its assignments.
 type Step struct {
 	Name                    string
-	Started, Ended, Decided time.Time
-	Unasked                 bool // a new version that no record called for, so its start is not stored
-	Replaced                bool // by a later one, so a missing decision will not come
+	Started, Ended, Decided time.Time `json:",omitzero"`
+	Unasked                 bool      // a new version that no record called for, so its start is not stored
+	Replaced                bool      // by a later one, so a missing decision will not come
 }
 
 // DesignDecision is the manager's. Kind is Architecture or Design.
 type DesignDecision struct {
 	Kind, Name, Decision, Reason string
-	When                         time.Time
+	When                         time.Time `json:",omitzero"`
 }
 
 type StageHistory struct {
 	StageProgress
-	First, Merged, Judged, Ended time.Time // Judged is its acceptance, Ended when it was closed
+	First, Merged, Judged, Ended time.Time `json:",omitzero"` // Judged is its acceptance, Ended when it was closed
 }
 
 type TicketHistory struct {
 	Ticket, Title      string
 	Stages             []StageRef
 	Correction         bool
-	Ordered, Completed time.Time
-	Merged             bool // also if Completed is not stored
-	Withdrawn          time.Time
-	Why                string // it was withdrawn
+	Ordered, Completed time.Time `json:",omitzero"`
+	Merged             bool      // also if Completed is not stored
+	Withdrawn          time.Time `json:",omitzero"`
+	Why                string    // it was withdrawn
 	Attempts           []AttemptHistory
 	Questions          []Question
 }
 
 type AttemptHistory struct {
 	Number                                int
-	Started, Submitted, Offered, Observed time.Time
-	Taken                                 time.Time // from its implementer, for another one
+	Started, Submitted, Offered, Observed time.Time `json:",omitzero"`
+	Taken                                 time.Time `json:",omitzero"` // from its implementer, for another one
 	Run                                   string    // the check it was submitted with
 	Failure, Evidence, Cause              string
 	session                               *project.Session
 }
 
 // Question is a wait for an answer, until something was taken or the wait was over.
-type Question struct{ Asked, Answered time.Time }
+type Question struct {
+	Asked, Answered time.Time `json:",omitzero"`
+}
 
 type ReviewHistory struct {
 	Stage             StageRef
 	Kind              string
-	Started, Reported time.Time
-	Findings          int
+	Started, Reported time.Time `json:",omitzero"`
+	Findings          *int      `json:",omitempty"` // nil without a report
 }
 
 type FindingHistory struct {
 	FindingProgress               // State is empty once a decision has ended it
 	Disposition, Reason string    // the latest decision
-	Reported, Decided   time.Time // Decided is the first decision
-	Last                time.Time // of its decisions and rechecks
+	Reported, Decided   time.Time `json:",omitzero"` // Decided is the first decision
+	last                time.Time // of its decisions and rechecks
 }
 
 type RecheckHistory struct {
 	Correction, Result string
-	Merged, Recorded   time.Time
+	Merged, Recorded   time.Time `json:",omitzero"`
 }
 
 // Conversation is one session and what it was for. A recheck is in its
 // reviewer's, every attempt in its implementer's.
 type Conversation struct {
 	Party
-	Began   time.Time
+	Began   time.Time        `json:",omitzero"`
 	Session *project.Session // nil if its start was never confirmed
 }
 
@@ -212,7 +215,7 @@ func (h *History) stageTimes() error {
 		}
 		for _, f := range h.Findings {
 			if f.Stage == p.StageRef {
-				later(&last, f.Last)
+				later(&last, f.last)
 			}
 		}
 		if p.State == Closed {
@@ -414,7 +417,10 @@ func (s *Store) pastReviews(tx *sql.Tx, h *History) error {
 			}
 		}
 		h.Reviews = append(h.Reviews, p)
-		for n := range p.Findings {
+		if p.Findings == nil {
+			continue
+		}
+		for n := range *p.Findings {
 			f, err := s.pastFinding(tx, FindingProgress{FindingRef: FindingRef{r.Report.Revision, n + 1}, Stage: r.StageRef, Review: r.Kind, Since: r.Report.Recorded})
 			if err != nil {
 				return err
@@ -456,8 +462,8 @@ func (s *Store) pastFinding(tx *sql.Tx, p FindingProgress) (f FindingHistory, er
 	}
 	f.Decided = decisions[0].when
 	for _, d := range decisions {
-		later(&f.Last, d.when)
-		later(&f.Last, d.checked)
+		later(&f.last, d.when)
+		later(&f.last, d.checked)
 		f.Disposition = d.disposition
 	}
 	raw, err := s.project.Revision(decisions[len(decisions)-1].revision)

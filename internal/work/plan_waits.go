@@ -164,9 +164,8 @@ func boundStages(tx *sql.Tx) (map[string]map[string]string, error) {
 	return result, rows.Err()
 }
 
-// Finishing an implementation and accepting a capability are distinct
-// events. A shared implementation removes a launch wait, never an
-// acceptance wait. Keep both in the same graph to detect mixed cycles.
+// Tickets wait for tickets and for stages. Keep both in the same graph to
+// detect mixed cycles, also of stages that need each other.
 type waitNode struct {
 	ticket string
 	stage  StageRef

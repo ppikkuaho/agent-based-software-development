@@ -286,7 +286,7 @@ func assessable(tx *sql.Tx) (result []Judgment, err error) {
 	for _, j := range open {
 		ref := StageRef{j.Subject, j.Design}
 		// Which version has everything is for the assessment to verify.
-		_, problem := stageReady(tx, ref, func(StageVersion) bool { return true })
+		_, problem := stageReady(tx, ref)
 		if problem == nil {
 			problem = released(tx, ref.Revision)
 		}

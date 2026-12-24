@@ -14,7 +14,6 @@ import (
 // What an order waits for. An empty kind means that it can start.
 const (
 	NeedsTicket      = "ticket" // Name is the title of a ticket that is not merged
-	NeedsStage       = "stage"  // Name is a stage that is not accepted
 	NeedsDesign      = "design" // Name is a stage whose design is not released
 	NeedsImplementer = "implementer"
 	NeedsNumber      = "number"  // how many implementers may work was not set, or is 0

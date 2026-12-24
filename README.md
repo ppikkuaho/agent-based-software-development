@@ -10,7 +10,7 @@ The guiding question for every change, from [How we build here](docs/principles.
 |---|---|
 | `cmd/gui2` | The command the person and most agents use. `gui2 --help`; `--help` works after every action |
 | `cmd/gui2/status.go` | `gui2 status WORKSPACE`: one page for a person on how the project stands now. It works in any terminal, also with the manager stopped or production paused, and changes nothing |
-| `cmd/gui2/summary.go` | `gui2 summary WORKSPACE`: what was accepted and when, times, attempts, waiting, what each check found, and tokens. It reads the project's records, check results and journals, and changes nothing |
+| `cmd/gui2/summary.go` | `gui2 summary WORKSPACE`: the figures of the work so far as one JSON object: the history, the tokens of each conversation and the runs of checks. An agent writes a summary from them when somebody wants one. It reads the project's records, check results and journals, and changes nothing |
 | `cmd/dev` | The command of an implementer: check, submit, wait for an answer |
 | `cmd/gui2-gate` | The gate of the merge queue: every check the project names, at the merged commit |
 | `internal/project` | A project, its manager and its documents |
