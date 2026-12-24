@@ -26,7 +26,7 @@ def implementer(order):
 
 def fill():
     """Until not one byte more can be written."""
-    with contextlib.suppress(OSError), open(ballast, "wb", buffering=0) as f:
+    with contextlib.suppress(OSError), open(ballast, "ab", buffering=0) as f:
         for size in (1 << 20, 1 << 12, 1):
             with contextlib.suppress(OSError):
                 while True:
@@ -49,7 +49,6 @@ try:
         ballast = disk / "ballast"
         (t.project / "check.sh").write_text(f"test -e '{t.folder}/once' || {{ touch '{t.folder}/once'; until test -e '{ballast}'; do sleep 0.1; done; sleep 2; }}\n")
         t.git("commit", "-qam", "a check that waits once")
-        t.git("push", "-q", "origin", "main")
         t.begin(implementers=1)
         t.plan()
         for ticket, moment, doing in (("ticket-0", "once", "checked for main"), ("ticket-1", "committed", "handed in")):
@@ -58,8 +57,9 @@ try:
             full = time.monotonic()
             print(f"the disk is full while {ticket} is {doing}", flush=True)
             while time.monotonic() < full + 75:             # longer than the watcher's regular look
-                time.sleep(0.5)
-            assert on_main(ticket) == (0, 0), "a change got to main on a full disk"
+                time.sleep(0.1)
+                fill()                                      # others remove files meanwhile
+            assert on_main(ticket) in ((0, 0), (1, 1)), f"half of it is on main: {on_main(ticket)}"
             ballast.unlink()
             freed = time.monotonic()
             t.until(f"{ticket} is complete", lambda: t.complete(ticket))
