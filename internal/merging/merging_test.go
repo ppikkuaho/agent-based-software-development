@@ -3,6 +3,7 @@ package merging_test
 import (
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -448,5 +449,33 @@ func TestFolderFollowsMain(t *testing.T) {
 	merged("gone", "shared")
 	if _, err := os.Stat(gone); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// Protects: the real size of a change is that of the merge, with lines that go.
+// Of a moved file only what is different counts.
+func TestChangedLines(t *testing.T) {
+	f := newFixture(t)
+	write := func(name, text string) {
+		f.must(os.WriteFile(filepath.Join(f.workspace, name), []byte(text), 0600))
+	}
+	write("old", "1\n2\n3\n")
+	write("here", "1\n2\n3\n4\n5\n6\n")
+	f.git(f.workspace, "add", ".")
+	f.git(f.workspace, "commit", "-qm", "before")
+	f.git(f.workspace, "checkout", "-qb", "side")
+	f.git(f.workspace, "mv", "here", "moved")
+	write("moved", "1\n2\n3\n4\n5\n6\n7\n")
+	write("old", "1\n4\n")
+	write("new ü", "1\n2\n")
+	write("binary", "\x00")
+	f.git(f.workspace, "add", ".")
+	f.git(f.workspace, "commit", "-qm", "change")
+	f.git(f.workspace, "checkout", "-q", "-")
+	f.git(f.workspace, "merge", "-q", "--no-ff", "-m", "merge", "side")
+	got := map[string]int{}
+	f.must((merging.Merger{Authority: f.workspace}).Changed("HEAD", func(name string, lines int) { got[name] = lines }))
+	if want := map[string]int{"old": 3, "moved": 1, "new ü": 2, "binary": 0}; !maps.Equal(got, want) {
+		t.Error(got)
 	}
 }

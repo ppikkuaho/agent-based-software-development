@@ -3,6 +3,7 @@ package merging
 import (
 	"archive/tar"
 	"errors"
+	"fmt"
 	"io"
 	"slices"
 	"strings"
@@ -76,6 +77,26 @@ func (m Merger) Published(version string) ([]string, error) {
 		return nil, err
 	}
 	return mainline, m.fetch(version)
+}
+
+// Changed names each file that a version of main changed, with the lines that
+// came and that went, together. A file that only moved has 0, and so has one that
+// is not text. It needs only Authority.
+func (m Merger) Changed(version string, file func(name string, lines int)) error {
+	out, err := m.git("diff", "--numstat", "-z", "-M", version+"^1", version)
+	if err != nil {
+		return err
+	}
+	for parts := strings.Split(out, "\x00"); len(parts) > 1; parts = parts[1:] {
+		var added, removed int
+		_, _ = fmt.Sscan(parts[0], &added, &removed) // "-" if it is not text
+		name := strings.SplitN(parts[0], "\t", 3)[2]
+		if name == "" { // It moved: the old name and the new one follow.
+			name, parts = parts[2], parts[2:]
+		}
+		file(name, added+removed)
+	}
+	return nil
 }
 
 // MergeCheck is how a version of main was checked before it was published. Run
