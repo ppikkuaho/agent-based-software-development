@@ -245,57 +245,48 @@ func (c GoCheck) unfinished(run string) (Result, error) {
 	return r.Result, nil
 }
 
-var jobStart = regexp.MustCompile(`(?m)^offload: start ([0-9T:+-]+) on (.+)$`)
-
-// progress says how far a request is, and whether it waits for a machine. The
-// pool reports a paused job on the Mac as running, so that may be a wait too.
+// progress words a reading for dev result and the gate, and says whether the
+// check waits for a machine. The pool reports a paused job on the Mac as
+// running, so that may be a wait too.
 func (r *request) progress() (string, bool) {
-	if r.Stage == "" {
-		return "not sent yet", false
+	o, place := r.reading(NewPool(context.Background())), r.Command.place()
+	since := ""
+	if !o.Started.IsZero() {
+		since = fmt.Sprintf(" since %s on %s", o.Started.Format(time.RFC3339), o.Machine)
 	}
-	if _, err := os.Stat(filepath.Dir(r.Stage)); err != nil {
-		return err.Error(), false
-	}
-	id, ok := r.acknowledged()
-	if !ok {
-		return "not sent yet, or not confirmed by the pool: " + r.transport(), false
-	}
-	place := r.Command.place()
-	state, err := poolState(id)
-	if err != nil {
-		return fmt.Sprintf("sent to %s as %s; the pool does not answer: %v", place, id, err), true
-	}
-	if strings.HasPrefix(state, "running") {
-		log, _ := os.ReadFile(r.Log)
-		starts := jobStart.FindAllSubmatch(log, -1)
-		if starts == nil { // the client that wrote this log has gone
-			log, _ = exec.Command("offload", "log", id).Output()
-			starts = jobStart.FindAllSubmatch(log, -1)
+	switch o.State {
+	case Unsent:
+		return o.State, false
+	case Sending:
+		return "not sent yet, or not confirmed by the pool: " + o.said, false
+	case Unknown:
+		said := "sent to " + place
+		if o.job != "" {
+			said += " as " + o.job
 		}
-		if starts == nil {
-			return "starting on a machine: " + state, place == "mac"
+		if since != "" {
+			said += "; it ran" + since
 		}
-		last := starts[len(starts)-1]
-		state = fmt.Sprintf("running since %s on %s", last[1], last[2])
+		return said + "; the pool does not answer: " + o.said, true
+	case Starting:
+		return o.State + ": " + o.pool, place == "mac"
+	case Running:
+		if since == "" {
+			since = ", but its log with the time of its start cannot be read"
+		}
 		if place == "mac" {
-			return state + ", unless the pool has paused it while the Mac is in use", true
+			return o.State + since + ", unless the pool has paused it while the Mac is in use", true
 		}
-		return state, false
+		return o.State + since, false
+	case Waiting:
+		return strings.TrimSuffix(fmt.Sprintf("waiting for %s: %s; %s", place, o.pool, strings.Join(lastLines(o.said, 4), "; ")), "; "), true
 	}
-	if strings.HasPrefix(state, "queued") || strings.HasPrefix(state, "held (") {
-		free := []string{"free"}
-		if place == "mac" {
-			free = append(free, place)
-		}
-		room, _ := exec.Command("offload", free...).Output()
-		return strings.TrimSuffix(fmt.Sprintf("waiting for %s: %s; %s", place, state, strings.Join(lastLines(string(room), 4), "; ")), "; "), true
-	}
-	return "ended in the pool (" + state + "), not collected yet; if nothing follows it, repeat the same command", false
+	return "ended in the pool (" + o.pool + "), not collected yet; if nothing follows it, repeat the same command", false
 }
 
 // poolState is the pool's own word for the job, for example "queued".
-func poolState(id string) (string, error) {
-	out, err := exec.Command("offload", "status", id).Output()
+func poolState(ctx context.Context, id string) (string, error) {
+	out, err := ask(ctx, "status", id)
 	if err != nil {
 		if exit, ok := err.(*exec.ExitError); ok {
 			err = fmt.Errorf("%w: %s", err, strings.TrimSpace(string(exit.Stderr)))
@@ -343,7 +334,7 @@ func (r *request) job(ctx context.Context) (string, error) {
 	if _, ok := r.acknowledged(); err == nil && !ok && ctx.Err() == nil {
 		// Staged but perhaps not submitted. This lets offload finish that; it
 		// never submits a job twice.
-		_, err = poolState(id)
+		_, err = poolState(context.Background(), id)
 	}
 	return id, err
 }
@@ -352,23 +343,29 @@ func (r *request) find() (string, error) {
 	if id, ok := r.acknowledged(); ok {
 		return id, nil
 	}
-	out, err := exec.Command("offload", "list").Output()
+	id, _, err := r.listed(context.Background())
+	return id, err
+}
+
+// listed finds the job in the pool's own list, with its state.
+func (r *request) listed(ctx context.Context) (id, state string, err error) {
+	out, err := ask(ctx, "list")
 	if err != nil {
-		return "", fmt.Errorf("no unique pool job acknowledgement, and the pool's list cannot be read: %w", err)
+		return "", "", fmt.Errorf("no unique pool job acknowledgement, and the pool's list cannot be read: %w", err)
 	}
-	var found []string
+	var found [][]string
 	for _, line := range strings.Split(string(out), "\n") {
-		if id, _, _ := strings.Cut(line, "\t"); strings.HasPrefix(id, "dir-"+filepath.Base(r.Stage)+"-") {
-			found = append(found, id)
+		if row := strings.Split(line, "\t"); len(row) > 2 && strings.HasPrefix(row[0], "dir-"+filepath.Base(r.Stage)+"-") {
+			found = append(found, row)
 		}
 	}
 	switch len(found) {
 	case 0:
-		return "", fmt.Errorf("%w: the pool has no job of this run, so nothing runs: %s", errPoolExit, r.transport())
+		return "", "", fmt.Errorf("%w: the pool has no job of this run, so nothing runs: %s", errPoolExit, r.transport())
 	case 1:
-		return found[0], nil
+		return found[0][0], found[0][2], nil
 	}
-	return "", errors.New("several pool jobs for one run; inspect them")
+	return "", "", errors.New("several pool jobs for one run; inspect them")
 }
 
 // receive reads what the job left, and follows the job for it unless blocked.
@@ -397,7 +394,7 @@ func (r *request) receive(ctx context.Context, blocked error) error {
 		return blocked
 	default:
 		if err = r.follow(ctx, id, job); err != nil {
-			if state, e := poolState(id); e == nil && strings.HasPrefix(state, "absent") {
+			if state, e := poolState(context.Background(), id); e == nil && strings.HasPrefix(state, "absent") {
 				return fmt.Errorf("%w: the pool has lost %s: %s", errPoolExit, id, state)
 			}
 			return err
@@ -481,6 +478,12 @@ func (r *request) receive(ctx context.Context, blocked error) error {
 		}
 	}
 	return terminal
+}
+
+// reconnects are the logs of the clients that followed the job after its first.
+func (r *request) reconnects() []string {
+	logs, _ := filepath.Glob(filepath.Join(filepath.Dir(r.Stage), "reconnect-*.log"))
+	return logs
 }
 
 // delivered reports whether everything an ended job left is in path. Offload
