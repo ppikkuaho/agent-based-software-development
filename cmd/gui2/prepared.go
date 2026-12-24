@@ -20,7 +20,10 @@ From the manager:
              take messages in it; a message for anyone else waits for the end of the pause
   resume     continue production, after a pause or when everything has stopped
 From anyone:
-  inspect    show outstanding attempts and recovery evidence; do not start or repair work
+  inspect    the entry, the assignment in force and its changes, the pause and the places (Slots); each
+             first start of a role (Initial) and each unfinished ticket (Attempts) with its session, and
+             whether a turn of it is running (OwnerLive). It changes nothing. The rest of the records:
+             plan show and orders, design show and history, architecture show, review show and decisions
   stage      Stage, Revision (show ticket criteria and attempts and any recorded acceptance)
 Production starts and merges tickets by itself.
 gui2 production --help begins it and sets how many implementers may work.
