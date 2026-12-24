@@ -1,3 +1,5 @@
+//go:build go1.25
+
 package execution
 
 import (
@@ -8,6 +10,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"gui2/internal/development"
@@ -280,19 +283,22 @@ func TestRefusedStartIsTriedAgainInAQuietProject(t *testing.T) {
 	} {
 		must(os.WriteFile(command, []byte("#!/bin/sh\n"+c.script+"\n"), 0700))
 		must(os.WriteFile(calls, nil, 0600))
-		w := &watcher{Runner: Runner{Project: p}, dir: dir, s: s, running: map[string]bool{}, tried: map[string]bool{}, ended: make(chan ended)}
-		w.checked = time.Now().Add(3*time.Second - regular) // The next check is near.
-		done := make(chan error, 1)
-		go func() {
-			_, err := w.run(commits)
-			done <- err
-		}()
-		select {
-		case err = <-done:
-			must(err)
-		case <-time.After(30 * time.Second):
-			t.Fatal(c.name, "still watching")
-		}
+		// In this bubble the clock jumps ahead whenever everybody only waits for
+		// a time. While a gui2 it started runs, it stands still.
+		synctest.Test(t, func(t *testing.T) {
+			w := &watcher{Runner: Runner{Project: p}, dir: dir, s: s, running: map[string]bool{}, tried: map[string]bool{}, ended: make(chan ended)}
+			done := make(chan error, 1)
+			go func() {
+				_, err := w.run(commits)
+				done <- err
+			}()
+			select {
+			case err := <-done:
+				must(err)
+			case <-time.After(5 * regular):
+				t.Fatal(c.name, "still watching")
+			}
+		})
 		data, err := os.ReadFile(calls)
 		must(err)
 		if n := strings.Count(string(data), "\n"); n != c.starts {
