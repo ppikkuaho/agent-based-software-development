@@ -42,8 +42,8 @@ type Settings struct {
 	Roles       map[string]RoleSetting `json:",omitempty"`
 	OrdersAhead int                    `json:",omitempty"`
 	// Where the pool keeps a worker for checks, one for each entry: "any", or a
-	// machine by the name that the pool has for it. Without any, this Mac does
-	// every check.
+	// machine by the name that the pool has for it. Merging takes them over into
+	// the list of all projects if there is none yet; after that only that counts.
 	Workers []string `json:",omitempty"`
 }
 
@@ -283,7 +283,7 @@ func (w *watcher) run(commits func() (int64, error)) (seen int64, err error) {
 	}
 }
 
-// startWorkers reads the settings each time, so that an edit of the list counts.
+// startWorkers reads the settings each time, so that an edit counts.
 func (w *watcher) startWorkers() error {
 	set, err := ReadSettings(w.Project)
 	if err != nil {

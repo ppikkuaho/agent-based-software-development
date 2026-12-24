@@ -2,9 +2,11 @@ package merging_test
 
 import (
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -259,8 +261,9 @@ func TestLostPlaceNeverRefuses(t *testing.T) {
 	f.must(err)
 	dir, err := p.Operations()
 	f.must(err)
-	f.must(os.MkdirAll(filepath.Join(dir, "merging"), 0700))
-	f.must(os.WriteFile(filepath.Join(dir, "merging", "worker-0.log"), []byte("worker: machine /job /kept\n"), 0600))
+	pool := filepath.Join(f.root, ".local", "share", "gui2", "workers")
+	f.must(os.MkdirAll(pool, 0700))
+	f.must(os.WriteFile(filepath.Join(pool, "worker-0.log"), []byte("worker: machine /job /kept\n"), 0600))
 	for name, lost := range map[string]string{
 		"never-there":   "exit 255",
 		"unwilling":     "exit 1",
@@ -298,8 +301,7 @@ func TestGoWithoutArchivesRunsOnThisMac(t *testing.T) {
 	f.must(err)
 	m, err := merging.New(p, f.authority, "", "", os.Getenv("PATH"), []string{"any"})
 	f.must(err)
-	f.must(os.MkdirAll(m.Dir, 0700))
-	f.must(os.WriteFile(filepath.Join(m.Dir, "worker-0.log"), []byte("worker: machine /job /kept\n"), 0600))
+	f.must(os.WriteFile(filepath.Join(m.Pool, "worker-0.log"), []byte("worker: machine /job /kept\n"), 0600))
 	f.must(os.WriteFile(filepath.Join(f.root, "bin", "ssh"), []byte("#!/bin/sh\necho; cat >/dev/null; echo no go; exit 42\n"), 0700))
 	t.Setenv("PATH", filepath.Join(f.root, "bin")+":"+os.Getenv("PATH"))
 	change := f.submit("go", f.git(f.workspace, "rev-parse", "HEAD"))
@@ -308,6 +310,36 @@ func TestGoWithoutArchivesRunsOnThisMac(t *testing.T) {
 	f.must(err)
 	if a := change.Answer; a == nil || a.Outcome != work.Merged {
 		t.Fatalf("%+v", a)
+	}
+	if ok, err := m.RunCommand(f.workspace, "true", io.Discard); !ok || err != nil {
+		t.Error("dev run asked a worker:", err)
+	}
+}
+
+// All projects of a user have the same workers, or a few projects fill the pool.
+// The list of the first that names any stays in force, and nobody edits anything.
+func TestWorkersAreShared(t *testing.T) {
+	f := newFixture(t)
+	other := filepath.Join(f.root, "other")
+	f.git(f.root, "init", "-q", other)
+	one, err := project.Open(f.workspace)
+	f.must(err)
+	two, err := project.Establish(project.Session{Home: f.root, ID: "another"}, "other", other)
+	f.must(err)
+	for i, c := range []struct {
+		p         project.Project
+		own, want []string
+	}{
+		{two, nil, nil},
+		{one, []string{"srv1", "laptop"}, []string{"srv1", "laptop"}},
+		{two, nil, []string{"srv1", "laptop"}},
+		{two, []string{"desktop"}, []string{"srv1", "laptop"}},
+	} {
+		m, err := merging.New(c.p, f.authority, "", "", "", c.own)
+		f.must(err)
+		if !slices.Equal(m.Workers, c.want) || m.Pool != filepath.Join(f.root, ".local", "share", "gui2", "workers") {
+			t.Errorf("%d: %v in %s", i, m.Workers, m.Pool)
+		}
 	}
 }
 

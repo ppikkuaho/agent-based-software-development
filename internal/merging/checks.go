@@ -32,6 +32,7 @@ type pipeline struct {
 	Build  string
 	Long   map[string]longTest
 	Use    string // puts the build into use
+	goOn   string // where a Go command can run, like On
 }
 
 func (p pipeline) budget() float64 { return cmp.Or(p.Budget, 60) }
@@ -56,15 +57,14 @@ func (m Merger) checks(commit string) (p pipeline, wrong, err error) {
 		return p, nil, err
 	}
 	files := strings.Fields(names)
+	if m.SDK == "" && slices.Contains(files, "go.mod") {
+		p.goOn = "mac" // No worker has a Go.
+	}
 	if !slices.Contains(files, "pipeline.json") {
 		if !slices.Contains(files, "go.mod") {
 			return p, errNoChecks, nil
 		}
-		d := definition{Run: "go vet ./... && go test -count=1 ./..."}
-		if m.SDK == "" {
-			d.On = "mac" // No worker has a Go.
-		}
-		p.Fast = map[string]definition{"go": d}
+		p.Fast = map[string]definition{"go": {Run: "go vet ./... && go test -count=1 ./...", On: p.goOn}}
 		return p, nil, nil
 	}
 	text, err := m.git("show", commit+":pipeline.json")

@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	_ "embed"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -219,6 +220,10 @@ func (m Merger) ask(i int, word string, j job, log *os.File) (int, error) {
 	if starts == nil {
 		return 0, nil
 	}
+	if _, err := run(exec.Command("sh", "-c", sameGo, m.SDK)); err != nil {
+		fmt.Fprintln(os.Stderr, time.Now().Format(time.RFC3339), "no worker is asked:", err)
+		return 0, nil
+	}
 	at := starts[len(starts)-1] // its machine, its folder there and the one that is kept
 	args := []string{at[1], "bash", at[2] + "/work/worker.sh", word, at[3]}
 	paths := map[string]string{} // by digest
@@ -307,17 +312,42 @@ func (j job) send(to io.Writer, kept string, missing []string, paths map[string]
 
 // worker is where the client of this entry in the settings writes, for as long
 // as its job is in the pool: also where the job is each time that it starts.
-func (m Merger) worker(i int) string { return filepath.Join(m.Dir, fmt.Sprintf("worker-%d.log", i)) }
+func (m Merger) worker(i int) string { return filepath.Join(m.Pool, fmt.Sprintf("worker-%d.log", i)) }
 
-// A check has to say the same on both systems. Without the archive there is
-// nothing to compare.
+// shared is the one list of workers. The first project that names any writes it.
+func shared(pool string, own []string) (list []string, err error) {
+	path := filepath.Join(pool, "workers.json")
+	data, err := os.ReadFile(path)
+	if errors.Is(err, os.ErrNotExist) {
+		if len(own) == 0 {
+			return nil, nil
+		}
+		mine := fmt.Sprintf("%s.%d", path, os.Getpid())
+		data, _ = json.Marshal(own)
+		if err = errors.Join(os.MkdirAll(pool, 0700), os.WriteFile(mine, data, 0600)); err != nil {
+			return nil, err
+		}
+		defer os.Remove(mine)
+		if err = os.Link(mine, path); err == nil || errors.Is(err, os.ErrExist) { // Another project may have been first.
+			data, err = os.ReadFile(path)
+		}
+	}
+	if err == nil {
+		err = json.Unmarshal(data, &list)
+	}
+	return list, err
+}
+
+// A check has to say the same on both systems. Without a Go in the archive there
+// is nothing to compare. The worker does not know: it serves every project.
 const sameGo = `test -n "$0" && command -v go >/dev/null || exit 0
-test "$(tar -xzOqf "$0" go/VERSION | head -n 1)" = "$(go env GOVERSION)" || { echo "it holds another version of Go than the installed one" >&2; exit 1; }`
+there=$(tar -xzOqf "$0" go/VERSION 2>/dev/null | head -n 1)
+test -z "$there" || test "$there" = "$(go env GOVERSION)" || { echo "$0 holds another version of Go than the installed one" >&2; exit 1; }`
 
 // StartWorkers sends the pool one job for each worker that it does not have. It
 // does not wait for it.
 func (m Merger) StartWorkers() error {
-	folder := filepath.Join(m.Dir, "worker") // The pool keeps one folder on a machine for what is sent from here.
+	folder := filepath.Join(m.Pool, "worker") // The pool keeps one folder on a machine for what is sent from here.
 	if len(m.Workers) == 0 {
 		return nil
 	}
@@ -336,9 +366,6 @@ func (m Merger) StartWorkers() error {
 			continue
 		}
 		defer lock.Close()
-		if _, err = run(exec.Command("sh", "-c", sameGo, m.SDK)); err != nil {
-			return err
-		}
 		log, err := os.Create(m.worker(i))
 		if err != nil {
 			return err
@@ -372,11 +399,11 @@ func (m Merger) RunCommand(root, command string, out io.Writer) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	p, _, err := m.checks(tree) // Only for the budget.
+	p, _, err := m.checks(tree) // Only for the budget, and where Go is.
 	if err != nil {
 		return false, err
 	}
-	j, err := m.prepare(place, tree, definition{Run: command}, p.limit())
+	j, err := m.prepare(place, tree, definition{Run: command, On: p.goOn}, p.limit())
 	if err != nil {
 		return false, err
 	}
