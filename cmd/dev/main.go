@@ -30,6 +30,7 @@ dev run -- COMMAND...
                    Prints what came out. It ends after three times the budget in pipeline.json and does not count for dev submit
 dev wait           after asking with gui2 message: you are not reminded of the ticket until you have taken a message
                    from another agent. Then end the turn; the message gives you a new one. You can submit all the same
+The project names its checks in pipeline.json. gui2 architecture --help lists what it can contain.
 Ask with gui2 message send planner|coordinator|manager (order, routine operations, user intent).
 Submit reads a JSON report on stdin: Changes, Verification, Tests (including prior rationale), Refactoring, Limits, OpenIssues.`
 
