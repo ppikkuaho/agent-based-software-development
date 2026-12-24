@@ -883,7 +883,9 @@ func TestStandstillIsToldToTheCoordinatorThenTheManager(t *testing.T) {
 				must(err)
 				held, err := s.PendingRecipients()
 				must(err)
-				more, err = w.standing(seen, held)
+				busy, err := w.anybody()
+				must(err)
+				more, err = w.standing(seen, held, busy)
 				must(err)
 				time.Sleep(regular)
 			}
@@ -909,7 +911,7 @@ func TestStandstillIsToldToTheCoordinatorThenTheManager(t *testing.T) {
 	first := map[project.Session]string{coordinator: standsStill(open, p.Workspace, false)}
 	busy, err := lockJob(lockPath(dir, root), work.ErrOwned)
 	must(err)
-	look("an agent works", false, nil)
+	look("an agent works", true, nil)
 	must(busy.Close())
 	must(s.Pause(p.Manager, true))
 	look("a pause", false, nil)
@@ -922,6 +924,19 @@ func TestStandstillIsToldToTheCoordinatorThenTheManager(t *testing.T) {
 	look("the coordinator", true, first)
 	look("the manager", true, map[project.Session]string{p.Manager: standsStill(open, p.Workspace, true)})
 	look("nobody", false, nil)
+	answer, err := s.Send(coordinator, p.Manager.ID, 0, "It waits for you.")
+	must(err)
+	must(s.Accept(p.Manager, []int64{answer.ID}))
+	look("an answer is no progress", false, nil)
+	must(s.End(p.Manager, work.Ended{Ticket: a.Ticket, Reason: "another one"}, true))
+	revision, err := s.ProductionOrder(a.Ticket)
+	must(err)
+	next, err := s.Take(a.Ticket, revision)
+	must(err)
+	a.Attempt = next.Attempt
+	must(s.Attach(work.Target{Attempt: a.Attempt, Session: a.Target.Session, Root: root, Base: "base"}))
+	look("the same list after progress", true, first)
+	look("the same list after progress, the manager", true, map[project.Session]string{p.Manager: standsStill(open, p.Workspace, true)})
 	_, err = s.Submit(work.Merge{Attempt: a.Attempt, Who: "worker", Revision: "commit"}) // It is no other matter.
 	must(err)
 	look("the same", false, nil)
@@ -930,4 +945,8 @@ func TestStandstillIsToldToTheCoordinatorThenTheManager(t *testing.T) {
 		t.Fatal(open, err)
 	}
 	look("something else", true, map[project.Session]string{coordinator: standsStill(open, p.Workspace, false)})
+	_, err = s.Tell(coordinator, "not taken", "not taken")
+	must(err)
+	must(s.Undelivered(coordinator, "conversation turn ended with status error"))
+	look("the coordinator's turns fail", true, map[project.Session]string{coordinator: "not taken", p.Manager: standsStill(open, p.Workspace, true)})
 }

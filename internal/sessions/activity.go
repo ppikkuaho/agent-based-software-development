@@ -52,11 +52,29 @@ func WasCutOff(ref project.Session) (bool, error) {
 	if busy || err != nil {
 		return false, err
 	}
+	status, err := lastStatus(state)
+	return err == nil && (status == "" || status == "running"), err
+}
+
+// InTurn says that a turn of the session is running. A window without one has a
+// process too, but another status.
+func InTurn(ref project.Session) (bool, error) {
+	busy, err := HasProcess(ref)
+	if !busy || err != nil {
+		return false, err
+	}
+	status, err := lastStatus(filepath.Join(ref.Home, "sessions", ref.ID, ".state"))
+	return status == "running", err
+}
+
+// lastStatus is empty until Freehand has written one.
+func lastStatus(state string) (string, error) {
 	var meta struct{ Status string }
-	if err = readJSON(filepath.Join(state, "meta.json"), &meta); errors.Is(err, os.ErrNotExist) {
+	err := readJSON(filepath.Join(state, "meta.json"), &meta)
+	if errors.Is(err, os.ErrNotExist) {
 		err = nil
 	}
-	return err == nil && (meta.Status == "" || meta.Status == "running"), err
+	return meta.Status, err
 }
 
 func Inspect(ref project.Session, root string) (Activity, error) {

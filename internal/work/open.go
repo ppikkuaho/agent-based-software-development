@@ -118,8 +118,16 @@ func (s *Store) Open() ([]Matter, error) {
 	return open, nil
 }
 
-// Finished is the assignment in force and how many stages of a design were
-// accepted. If nothing is open, they are closed.
+// Advanced grows only with progress: the attempts begun and the tickets ended.
+// Messages do not count, or the answers to a notice would set off the next one.
+func (s *Store) Advanced() (n int64, err error) {
+	err = s.db.QueryRow(`SELECT (SELECT count(*) FROM attempts)+(SELECT count(*) FROM tickets WHERE completed IS NOT NULL OR ticket IN (SELECT ticket FROM withdrawn))`).Scan(&n)
+	return n, err
+}
+
+// Finished is the last assignment under which a stage was accepted or a ticket
+// merged, and how many stages of a design were accepted. If nothing is open,
+// they are closed.
 func (s *Store) Finished() (assignment string, closed int, err error) {
 	tx, err := s.db.Begin()
 	if err != nil {
@@ -130,8 +138,22 @@ func (s *Store) Finished() (assignment string, closed int, err error) {
 	if err != nil || e == nil {
 		return "", 0, err
 	}
-	if assignment, err = assignmentInForce(tx, *e); err == nil {
-		err = tx.QueryRow(`SELECT count(*) FROM acceptances WHERE revision NOT IN ` + undesigned).Scan(&closed)
+	var last time.Time
+	err = tx.QueryRow(`SELECT (SELECT count(*) FROM acceptances WHERE revision NOT IN `+undesigned+`),coalesce((SELECT at FROM
+ (SELECT accepted AS at FROM acceptances UNION ALL SELECT recorded FROM completions) ORDER BY julianday(at) DESC LIMIT 1),'')`).Scan(&closed, moment{&last})
+	if err != nil {
+		return "", 0, err
 	}
-	return assignment, closed, err
+	changes, err := assignmentChanges(tx, 0)
+	for i, c := range changes {
+		var since time.Time
+		if err = (moment{&since}).Scan(c.Recorded); err != nil {
+			return "", 0, err
+		}
+		if since.After(last) {
+			changes = changes[:i]
+			break
+		}
+	}
+	return e.inForce(changes), closed, err
 }

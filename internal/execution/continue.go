@@ -232,6 +232,8 @@ func (w *watcher) run(commits func() (int64, error)) (seen int64, err error) {
 		if seen, err = commits(); err != nil {
 			return seen, err
 		}
+		// Before a held message is tried again, or that turn would count as work.
+		busy, unseen := w.anybody()
 		if time.Since(w.checked) >= regular {
 			// Try again what failed, in case its reason is gone.
 			w.checked = time.Now()
@@ -252,7 +254,7 @@ func (w *watcher) run(commits func() (int64, error)) (seen int64, err error) {
 		held, unread := w.s.PendingRecipients()
 		inLine, unasked := w.s.MergeDue()
 		untested, unknown := w.long()
-		unsure := errors.Join(unread, unasked, unknown)
+		unsure := errors.Join(unread, unasked, unknown, unseen)
 		err = errors.Join(err, problem, unsure)
 		if (open || inLine) && !asked { // A long test needs no worker.
 			asked = true
@@ -260,7 +262,7 @@ func (w *watcher) run(commits func() (int64, error)) (seen int64, err error) {
 		}
 		waits, quiet := false, !inLine && !untested && !w.again && len(w.running) == 0
 		if quiet && unsure == nil {
-			waits, problem = w.standing(seen, held)
+			waits, problem = w.standing(seen, held, busy)
 			err = errors.Join(err, problem)
 		} else {
 			w.still = 0
@@ -299,16 +301,17 @@ func (w *watcher) run(commits func() (int64, error)) (seen int64, err error) {
 
 // standing tells the next who has to hear it that everything stands still, or
 // is finished, if that was so a minute ago too and nothing was recorded since. It
-// says whether somebody is still to hear it.
-func (w *watcher) standing(seen int64, held []work.Message) (waits bool, err error) {
+// says whether somebody is still to hear it, or can be when who is at work ends:
+// not every turn sets off a look at its end.
+func (w *watcher) standing(seen int64, held []work.Message, busy bool) (waits bool, err error) {
 	first := w.still
 	w.still = 0
 	paused, err := w.s.Paused()
 	if err != nil || paused || slices.ContainsFunc(held, func(m work.Message) bool { return arrives(w.Project, m) }) {
 		return false, err
 	}
-	if busy, err := w.anybody(); busy || err != nil {
-		return false, err
+	if busy {
+		return true, nil
 	}
 	due, err := w.standstill()
 	for _, n := range due {
@@ -344,15 +347,22 @@ func (w *watcher) standstill() ([]notice, error) {
 		}
 		return []notice{{w.Project.Manager, fmt.Sprintf("finished %s %d", assignment, closed), plain(everythingFinished)}}, nil
 	}
+	advanced, err := w.s.Advanced()
+	if err != nil {
+		return nil, err
+	}
 	to, err := w.coordinator(w.s)
-	about := fmt.Sprintf("open %x", sha256.Sum256(fmt.Append(nil, open)))
+	about := fmt.Sprintf("open %x after %d", sha256.Sum256(fmt.Append(nil, open)), advanced)
 	return []notice{{to, about, plain(standsStill(open, w.Project.Workspace, false))},
 		{w.Project.Manager, about, plain(standsStill(open, w.Project.Workspace, true))}}, err
 }
 
 // anybody says whether an agent is at work, also one whose work is done. The
-// manager does not count: its window can stay open without a turn.
+// manager counts only during a turn: its window can stay open without one.
 func (w *watcher) anybody() (busy bool, err error) {
+	if busy, err = sessions.InTurn(w.Project.Manager); busy || err != nil {
+		return busy, err
+	}
 	peers, err := w.s.Peers(w.Project.Manager, true)
 	for _, p := range peers {
 		c, unread := recalled(recallPath(w.dir, p.Session))
@@ -369,10 +379,10 @@ func (w *watcher) anybody() (busy bool, err error) {
 	return busy, err
 }
 
-// arrives says whether a waiting message can still be taken by itself. Only the
-// user starts the manager, and nothing reaches a deleted session.
+// arrives says whether a waiting message can still be taken by itself: nothing
+// has failed yet, or Claude answers nobody. Only the user starts the manager.
 func arrives(p project.Project, m work.Message) bool {
-	return m.Recipient() != p.Manager && !strings.HasPrefix(m.Problem, sessions.Gone)
+	return m.Recipient() != p.Manager && (m.Problem == "" || strings.HasPrefix(m.Problem, sessions.Unanswered))
 }
 
 // startWorkers reads the settings each time, so that an edit counts.
@@ -736,7 +746,7 @@ func (w *watcher) attend(name, what string, agent *project.Session, text, ticket
 	}
 	words := stoppedAgain(what, *agent)
 	if len(held) != 0 {
-		if held[0].Problem == "" || strings.HasPrefix(held[0].Problem, sessions.Unanswered) {
+		if arrives(w.Project, held[0]) {
 			return nil // It is about to take this, or does so when Claude answers again.
 		}
 		about, words = fmt.Sprintf("unreachable %s after %d", name, heard), unreachable(what, held[0].Problem)+" "+transcript(*agent)
