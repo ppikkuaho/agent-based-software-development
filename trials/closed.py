@@ -182,7 +182,7 @@ def three(order):
 def unrecorded(order):
     told = yield "dev wait"
     assert status(told) and "gui2-" in told and "Waiting" not in told, told
-    seen["no door"] = told.strip()
+    seen["no door"] = told.split("\n")[0]
 
 
 def implementer(order):
@@ -199,18 +199,23 @@ def architect(order):
 
 
 def planner(order):
-    plan = answer((yield command(f"gui2 plan record {HERE}", Job=order["Job"], Output=order["Output"], Release=order["Release"], Verification="v",
-                                 Tickets=[{"Ticket": x, "Stage": "s", "Title": x, "Description": "d", "Size": "small"} for x in TICKETS])))
+    told = yield command(f"gui2 plan record {HERE}", Job=order["Job"], Output=order["Output"], Release=order["Release"], Verification="v",
+                         Tickets=[{"Ticket": x, "Stage": "s", "Title": x, "Description": "d", "Size": "small"} for x in TICKETS])
+    plan = answer(told)
     for ticket in TICKETS:
-        answer((yield command(f"gui2 plan detail {HERE}", Ticket=ticket, Plans=[plan["Revision"]], Goal="g", Boundaries="b", Sources="s",
-                              Verification="v", Files=["check.sh", "missing.txt"])))
+        said = yield command(f"gui2 plan detail {HERE}", Ticket=ticket, Plans=[plan["Revision"]], Goal="g", Boundaries="b", Sources="s",
+                             Verification="v", Files=["check.sh", "missing.txt"])
+        answer(said)
+        told += said                                    # a question can come in the middle of a turn
         # Not all at once: each start looks at every port, and a busy Mac runs out of sockets.
         if after := SANDBOX and {"old": "the list names a model", "one": "door one", "two": "door two", "three": "three waits"}.get(ticket):
             wait(after)
     while True:
-        told = yield
-        for number, ticket in re.findall(r"^\[Agent message from .* · message (\d+)[^\n]*\n(old|one) asks", told, re.M):
-            answer((yield f"echo 'It says heron.' | gui2 message reply {number}"))
+        questions, told = re.findall(r"^\[Agent message from .* · message (\d+)[^\n]*\n(old|one) asks", told, re.M), ""
+        for number, ticket in questions:
+            wait(f"{ticket} waits")                    # so the answer begins the next turn
+            told += yield f"echo 'It says heron.' | gui2 message reply {number}"
+        told += yield
 
 
 def models(listed):
