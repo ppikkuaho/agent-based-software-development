@@ -1,7 +1,7 @@
 #!/bin/sh
-# keeper.sh: macOS starts it every minute, outside all builds. It turns back a build that cannot start an agent, and
-# then has every project go on, as after a crash or a restart. keeper.txt says for each project whether that was possible.
-# `sh keeper.sh install` puts it and its plist in place, and `sh keeper.sh remove` takes them away. Agents go on.
+# keeper.sh: macOS starts it every minute with gui2-helper, outside all builds. It turns back a build that cannot start
+# an agent, and then has every project go on, as after a crash or a restart. keeper.txt says for each whether it could.
+# `sh keeper.sh install` puts everything in place, and `sh keeper.sh remove` takes it away. Agents that run go on.
 G=$HOME/.local/share/gui2; A=$G/app
 JOB=local.gui2.keeper; PLIST=$HOME/Library/LaunchAgents/$JOB.plist; DOMAIN=gui/$(id -u)
 workspace() { plutil -extract Workspace raw -o - "$1"; }
@@ -23,34 +23,53 @@ judge() { # the build on trial, if there is one
 			limit "$A/$new/gui2" status "$p" > "$A/said" || { back "gui2 status $p failed." "$A/said"; return; }
 	done
 }
-go_on() { # Agents have the rights of what starts them: where this cannot read, nothing starts.
+# What an agent may read depends on what started it, and macOS can refuse a process that outlives the helper what it
+# allowed the helper. So a project goes on only if its folder can be read here and again after the helper has ended.
+# There is no limit of time: macOS may be asking the person, and has to ask only once.
+look() {
+	helper=$$; case $(ps -o comm= -p $PPID) in */gui2-helper) helper=$PPID;; esac
+	set --
 	for f in "$G"/projects/.*.json; do
 		p=$(workspace "$f") || continue
-		if why=$(limit ls "$p"); then
-			echo "$p: can be read"
-			limit "$A/current/gui2" continue "$p"
-		else
-			case $why in *'No such file or directory') ;; *) echo "$p: ${why:-no answer in 30 seconds}";; esac
-		fi
+		why=$(ls "$p" 2>&1 > /dev/null)
+		case $why in *'No such file or directory') ;; *) set -- "$@" "$p" "$why";; esac
 	done
+	perl -MPOSIX -e 'fork && exit; setsid; exec @ARGV' lockf -s -t 0 "$G/keeper.lock" /bin/sh "$0" go-on "$helper" "$@" > /dev/null 2>&1
+}
+go_on() { # HELPER, and for each project FOLDER WHY-NOT
+	while kill -0 "$1" 2> /dev/null; do sleep 0.1; done
+	shift
+	while test $# -gt 0; do
+		if test -n "$2"; then echo "$1: $2"
+		elif why=$(ls "$1" 2>&1 > /dev/null); then
+			echo "$1: can be read"
+			limit "$A/current/gui2" continue "$1"
+		else echo "$1: after the helper has ended: $why"; fi
+		shift 2
+	done > "$G/keeper.new"
+	mv -f "$G/keeper.new" "$G/keeper.txt"
 }
 stop() {
-	launchctl bootout "$DOMAIN/$JOB" 2>/dev/null
+	launchctl bootout "$DOMAIN/$JOB" 2> /dev/null || : # there may be none
 	while launchctl print "$DOMAIN/$JOB" > /dev/null 2>&1; do sleep 1; done # it can end a little later
-	rm -f "$G/keeper.txt"
+	lockf -s -t 60 "$G/keeper.lock" rm -f "$G/keeper.txt" # after what the last run began
 }
 case ${1-} in
-'') judge; go_on > "$G/keeper.new"; mv -f "$G/keeper.new" "$G/keeper.txt";;
+'') judge; look;;
+go-on) shift; go_on "$@";;
 install)
 	set -e
 	cd "$(dirname "$0")"; mkdir -p "$(dirname "$PLIST")"; cp "$JOB.plist" "$PLIST"
-	stop; cp keeper.sh "$G/keeper.sh"
+	test -e "$G/gui2-helper" || cp "$A/current/gui2-helper" "$G/" # another one would have to be allowed anew
+	stop; cp keeper.sh "$G/"
 	launchctl bootstrap "$DOMAIN" "$PLIST"
 	n=0; until test -e "$G/keeper.txt"; do
-		test $((n += 1)) -le 180 || { echo "The first run has not ended in three minutes. See $G/keeper.log." >&2; exit 1; }
+		test $((n += 1)) -le 180 || { echo "The first run has not ended in three minutes. $G/keeper.txt will say what it found." >&2; exit 1; }
 		sleep 1
 	done
 	cat "$G/keeper.txt";;
-remove) stop; rm -f "$PLIST" "$G/keeper.sh" "$G/keeper.new" "$G/keeper.log";;
+remove)
+	stop; rm -f "$PLIST" "$G/keeper.sh" "$G/keeper.new" "$G/keeper.log"
+	grep -qs "$G/gui2-helper" "$HOME"/Library/LaunchAgents/local.gui2.*.plist || rm -f "$G/gui2-helper";; # the copy has it too
 *) echo 'sh keeper.sh [install | remove]' >&2; exit 2;;
 esac

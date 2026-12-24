@@ -1,4 +1,4 @@
-"""What use.sh and keeper.sh do, with stand-ins for gui2, in a home of its own: python3 trials/use.py. Needs macOS and cc."""
+"""What use.sh and keeper.sh do, with stand-ins for gui2, in a home of its own: python3 trials/use.py. Needs macOS, cc and Go."""
 import hashlib
 import os
 import shutil
@@ -13,7 +13,7 @@ share = folder / "home/.local/share/gui2"               # never the real one: bo
 app, projects = share / "app", [folder / "one", folder / "two"]
 note = share / "keeper.txt"
 env = {"HOME": str(folder / "home"), "PATH": "/usr/bin:/bin:/usr/sbin:/sbin"}
-keeper = folder / "keeper.sh"
+keeper, helper = folder / "keeper.sh", folder / "gui2-helper"
 started = []
 
 
@@ -37,8 +37,13 @@ def use(b, **more):
 
 
 def keep():
-    said = subprocess.run(["sh", keeper], env=env, capture_output=True, text=True)
-    assert not said.stdout + said.stderr, said
+    note.unlink(missing_ok=True)
+    said = subprocess.run([helper, keeper], env=env, capture_output=True, text=True)
+    assert not said.returncode and not said.stdout + said.stderr, said
+    end = time.monotonic() + 60                         # what outlives it writes this last
+    while not note.exists():
+        assert time.monotonic() < end, "no keeper.txt"
+        time.sleep(0.02)
 
 
 def current():
@@ -71,6 +76,9 @@ def turned_back(version, to, why):
 
 
 def scenario():
+    subprocess.run(["go", "build", "-o", helper, "./cmd/gui2-helper"], cwd=REPO, check=True)
+    (folder / "seven").write_text("sleep 0.2; exit 7")
+    assert subprocess.run([helper, folder / "seven"], capture_output=True).returncode == 7
     going_on()
     installed()
     shutil.rmtree(folder / "home")
@@ -116,7 +124,17 @@ def going_on():
     keep()
     (folder / "away").rename(one)
     assert continued() == both[1:] and note.read_text() == f"{two}: can be read\n", note.read_text()
-    print("every project goes on, except where the folder cannot be read, which is noted, or is gone")
+    # As if macOS let only the helper itself, and what runs while it does, read this folder.
+    shim = folder / "ls-shim"
+    shim.mkdir()
+    (shim / "ls").write_text(f'#!/bin/sh\nps -axo command= | grep -q "^{helper} " || test "$1" = {two} || '
+                             '{ echo "ls: $1: Operation not permitted" >&2; exit 1; }\n/bin/ls "$@"\n')
+    (shim / "ls").chmod(0o755)
+    path, env["PATH"] = env["PATH"], f"{shim}:{env['PATH']}"
+    keep()
+    env["PATH"] = path
+    assert continued() == both[1:] and f"{one}: after the helper has ended: ls: {one}: Operation not permitted\n" in note.read_text(), note.read_text()
+    print("every project goes on, except where the helper or what outlives it cannot read the folder, which is noted, or it is gone")
 
     use(build("bad", "exit 1"))
     keep()
@@ -125,34 +143,48 @@ def going_on():
 
 
 def installed():
-    plist = folder / "home/Library/LaunchAgents/local.gui2.keeper.plist"
-    shim, loaded = folder / "launchctl-shim", folder / "loaded"
+    agents = folder / "home/Library/LaunchAgents"
+    plist, program, shim, loaded = agents / "local.gui2.keeper.plist", share / "gui2-helper", folder / "launchctl-shim", folder / "loaded"
+    shutil.copy(helper, app / "current/gui2-helper")
     shim.mkdir()
     (shim / "launchctl").write_text(f"""#!/bin/sh
 case $1 in
-bootstrap) test ! -e {loaded} && cp "$3" {loaded} && sh {share}/keeper.sh & ;;
+bootstrap) test ! -e {loaded} && cp "$3" {loaded} && {program} {share}/keeper.sh > /dev/null 2>&1 & ;;
 bootout) rm {loaded};;
 print) test -e {loaded};;
 esac
 """)
     (shim / "launchctl").chmod(0o755)
-    before = {f: f.read_bytes() for f in (folder / "home").rglob("*") if f.is_file()}
+    note.unlink()
 
-    def helper(what, script=REPO / "keeper.sh"):
+    def files():
+        return {f: f.read_bytes() for f in (folder / "home").rglob("*") if f.is_file()}
+
+    def run(what, script=REPO / "keeper.sh"):
         done = subprocess.run(["sh", script, what], env=env | {"PATH": f"{shim}:{env['PATH']}"}, capture_output=True, text=True)
         assert done.returncode == 0 and not done.stderr, done
         return done.stdout
 
+    before = files()
     projects[0].chmod(0)
-    said = helper("install")
+    said = run("install")
     projects[0].chmod(0o755)
     assert "Permission denied" in said and f"{projects[1]}: can be read" in said, said
     assert loaded.read_bytes() == plist.read_bytes() == (REPO / plist.name).read_bytes()
     assert (share / "keeper.sh").read_bytes() == (REPO / "keeper.sh").read_bytes()
-    assert "denied" not in helper("install")            # again, as for a new version
-    helper("remove", share / "keeper.sh")
-    assert not loaded.exists() and {f: f.read_bytes() for f in (folder / "home").rglob("*") if f.is_file()} == before
-    print("installed, installed again and removed; the installation says what can be read")
+    first = program.stat()
+    (app / "current/gui2-helper").write_text("of a later build")
+    assert "denied" not in run("install") and program.stat().st_ino == first.st_ino and program.stat().st_mtime_ns == first.st_mtime_ns
+    shutil.copy(helper, app / "current/gui2-helper")
+    other = agents / "local.gui2.copy.plist"            # another job that macOS starts with the same program
+    other.write_text(str(program))
+    run("remove")
+    assert program.exists() and not plist.exists() and not loaded.exists()
+    other.unlink()
+    run("install")
+    run("remove", share / "keeper.sh")
+    assert not loaded.exists() and files() == before, files().keys() ^ before.keys()
+    print("installed, again without another program, and removed; the installation says what can be read")
 
 
 def turning_back():
@@ -253,4 +285,7 @@ finally:
     for process in started:
         process.kill()
         process.wait()
+    for p in projects:
+        if p.exists():
+            p.chmod(0o755)
     shutil.rmtree(folder)
