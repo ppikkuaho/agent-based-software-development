@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -96,7 +97,8 @@ func freehand() error {
 		cmd := exec.Command("sh", "-ec", `for i in $(seq 100); do dev wait >/dev/null 2>&1 && break; sleep 0.1; done; echo fine > "$0.txt"; git add .; git commit -qm "$0 is made"; cd /; echo '{"Changes":"a file"}' | dev submit`, order.Ticket)
 		cmd.Env = append(os.Environ(), "FREEHAND_SESSION="+path)
 		if text, err := cmd.CombinedOutput(); err != nil {
-			return fmt.Errorf("%w: %s", err, text)
+			err = fmt.Errorf("%s: %w: %s", order.Ticket, err, text)
+			return errors.Join(err, os.WriteFile(filepath.Join(os.Getenv("FREEHAND_HOME"), "failed"), []byte(err.Error()), 0600))
 		}
 	}
 	return out.Encode(map[string]any{"type": "result", "session": path, "model": option("--model"), "status": "done"})
@@ -158,9 +160,10 @@ func TestOrderGetsToMainAndTheNextOneStarts(t *testing.T) {
 	until := func(what string, happened func() bool) {
 		t.Helper()
 		for end := time.Now().Add(time.Minute); !happened(); time.Sleep(20 * time.Millisecond) {
-			if time.Now().After(end) {
+			failed, _ := os.ReadFile(filepath.Join(root, "failed"))
+			if failed != nil || time.Now().After(end) {
 				log, _ := os.ReadFile(filepath.Join(dir, "continue.log"))
-				t.Fatalf("not within a minute: %s\n%s", what, log)
+				t.Fatalf("not within a minute, or a command failed: %s\n%s\n%s", what, failed, log)
 			}
 		}
 	}
