@@ -13,10 +13,12 @@
 
 It runs in a home, a project and an authority.git of its own, all in one new folder, with the build's real Freehand and
 the scripted Claude of its tests. No model, pool or project in use is touched. It ends with 0 for a pass, 75 if it could
-not judge, anything else for a failure. `--keep` after the build ends the processes but leaves the folder to look at."""
+not judge, anything else for a failure. After the build, `--keep` ends the processes but leaves the folder to look at, and
+`--old-way` hands changes in with the merge queue."""
 import contextlib
 import fcntl
 import http.server
+import io
 import json
 import os
 import re
@@ -25,6 +27,7 @@ import signal
 import sqlite3
 import subprocess
 import sys
+import tarfile
 import tempfile
 import threading
 import time
@@ -33,6 +36,7 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parents[1]
 FAKE = REPO / "internal/sessions/freehand/fake_claude.py"
 MANAGER = "manager"
+HERE = '"$GUI2_PROJECT"'
 # What only the order of this role has. The first that fits counts.
 ROLES = {"Kind": "reviewer", "CoordinatorAssignment": "coordinator", "Goal": "implementer", "Functional": "planner",
          "Basis": "designer", "Assignment": "architect"}
@@ -73,6 +77,74 @@ def owned(folder):
     return pids - {os.getpid()}
 
 
+def kill(folder):
+    """End everything that belongs to the folder, as when the machine goes down: nothing sees another process die."""
+    stopped = set()
+    while new := owned(folder) - stopped:                   # one can have begun another meanwhile
+        signal_all(new, signal.SIGSTOP)
+        stopped |= new
+    while pids := owned(folder):
+        signal_all(pids, signal.SIGKILL)
+
+
+def signal_all(pids, number):
+    for pid in pids:
+        with contextlib.suppress(ProcessLookupError):
+            os.kill(pid, number)
+
+
+def planning(stages, tickets):
+    """The roles before the first ticket, for a scenario that is about what comes after them."""
+    def architect(order):
+        answer((yield command(f"gui2 architecture offer {HERE}", Job=order["Job"], Architecture="a", Trace="t", Rationale="r",
+                              Assignments=[{"ID": "greeting", "Basis": "b"}])))
+
+    def designer(order):
+        answer((yield command(f"gui2 design offer {HERE}", Review=order["Review"], Design="d", Trace="t", Planning="p", Stages=stages)))
+
+    def planner(order):
+        plan = answer((yield command(f"gui2 plan record {HERE}", Job=order["Job"], Output=order["Output"], Release=order["Release"],
+                                     Verification="v", Tickets=tickets)))
+        for ticket in tickets:
+            answer((yield command(f"gui2 plan detail {HERE}", Ticket=ticket["Ticket"], Plans=[plan["Revision"]], Goal="g", Boundaries="b",
+                                  Sources="s", Verification="v")))
+        while True:
+            told = yield
+            for number in re.findall(r"^\[Agent message from .* · message (\d+)", told, re.M):
+                answer((yield f"echo 'It says heron.' | gui2 message reply {number}"))
+
+    return {f.__name__: f for f in (architect, designer, planner)}
+
+
+class Way:
+    """What the way to main needs from the project."""
+    def __init__(self, trial):
+        t = trial
+        modules = t.folder / "inputs/modules.tgz"
+        modules.parent.mkdir()
+        with tarfile.open(modules, "w:gz") as f:
+            f.addfile(tarfile.TarInfo("modules/list"), io.BytesIO())
+        t.env |= {"GUI2_AUTHORITY": str(t.authority), "GUI2_GO_MODULES": str(modules),
+                  "GUI2_GO_SDK": str(modules), "GUI2_QUEUE_STATE": str(modules.parent)}    # asked for, not used
+        if (t.bin / "gui2-gate").exists():                  # such a build starts no ticket without the policy of the queue
+            import old_way
+            old_way.policy(t)
+        (t.project / "pipeline.json").write_text(json.dumps({"fast": {"check": {"run": "sh check.sh"}}}))
+        # The project's own check, the same for every way: a change with the word "broken" does not pass.
+        (t.project / "check.sh").write_text("! grep broken *.txt\n")
+        t.git("add", "pipeline.json", "check.sh")
+        t.git("commit", "-qm", "seed")
+        t.git("push", "-q", "origin", "main")
+
+    @staticmethod
+    def hand_in():
+        """What an implementer does with its commit. Says whether the check let it through."""
+        told = answer((yield command("dev submit", Changes="c", Verification="v")))
+        if told["Outcome"] != "merged" and not (told["Outcome"] == "refused" and "Failed" in told):
+            raise ValueError(f"neither merged nor refused by the check: {told}")
+        return told["Outcome"] == "merged"
+
+
 class Trial:
     def __init__(self, build, roles, folder):
         self.roles, self.folder, self.error = roles, folder, None
@@ -93,10 +165,11 @@ class Trial:
         self.git("init", "-q", "--bare", "-b", "main", self.authority)
         self.git("remote", "add", "origin", self.authority)
         self.manager("gui2", "establish", self.project)
-        if not (self.bin / "gui2-gate").exists():
-            cannot_judge("the kit does not know this build's way to main")
-        import old_way                                      # the only place that knows of it
-        self.way = old_way.Way(self)
+        if "--old-way" in sys.argv:
+            import old_way
+            self.way = old_way.Way(self)
+        else:
+            self.way = Way(self)
 
     def claude(self):
         """The installed program is the scripted one, and the model it asks is this process."""
@@ -182,6 +255,18 @@ class Trial:
         self.manager("gui2", "production", "begin", self.project, AssignmentRevision=ref, VerificationRef="trial", AuthorizationRef="trial")
         self.manager("gui2", "production", "allowance", self.project, Slots=implementers, Decision="trial")
 
+    def plan(self):
+        """The manager releases what the architect and the designer of planning() hand in. Returns the revision of the design."""
+        def release(what, revision, assignment):
+            self.manager("gui2", what, "review", self.project, Revision=revision, Assignment=assignment, Decision="release", Reason="r", Evidence="e")
+        release("architecture", re.search(r"handed in: (\w+)", self.told("An architecture was handed in"))[1], "greeting")
+        design = re.search(r"handed in: (\w+)", self.told("A design for greeting was handed in"))[1]
+        release("design", design, f"planning-{design}")
+        return design
+
+    def complete(self, ticket):
+        return self.sql("SELECT 1 FROM completions WHERE ticket=?", ticket)
+
     def records(self):
         """The folder with the project's records."""
         return next((self.home / ".local/share/gui2/projects").glob("*/work.sqlite")).parent
@@ -237,9 +322,6 @@ def trial(build, roles):
     finally:
         for number in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
             signal.signal(number, signal.SIG_IGN)           # a second Ctrl-C must not leave half of it
-        while pids := owned(folder):                        # one can have begun another meanwhile
-            for pid in pids:
-                with contextlib.suppress(ProcessLookupError):
-                    os.kill(pid, signal.SIGKILL)
+        kill(folder)
         if "--keep" not in sys.argv:
             shutil.rmtree(folder)
