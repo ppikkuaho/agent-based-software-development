@@ -14,6 +14,7 @@ import (
 	"strings"
 	"syscall"
 	"testing"
+	"time"
 
 	"gui2/internal/merging"
 	"gui2/internal/project"
@@ -102,7 +103,9 @@ func (f fixture) goes(m merging.Merger, name string) {
 // on this Mac gets at the person's files or the network, and nothing that an agent
 // can start writes where the checks take compiled code from. A gap changes no
 // result, so nobody would notice it; trials/sandbox.py tries the rules, not who
-// uses them. Go has to work there with the archive alone, and "use" is told once.
+// uses them. Go has to work there with the archive alone, and "use" is told once,
+// with a command that keeps working. When the list gives up the model, what is due
+// gets a build that is there, also without a merge.
 func TestEverythingHereRunsInTheSandbox(t *testing.T) {
 	if merging.Apart(t) {
 		return
@@ -117,7 +120,8 @@ func TestEverythingHereRunsInTheSandbox(t *testing.T) {
 		f.must(os.MkdirAll(filepath.Join(m.Dir, folder, "gocache"), 0700)) // Otherwise a refusal could be a missing folder.
 	}
 	_, port, _ := net.SplitHostPort(service.Addr().String())
-	f.must(os.WriteFile(filepath.Join(f.workspace, "refused.sh"), []byte(fmt.Sprintf(`while read -r line; do
+	f.must(os.WriteFile(filepath.Join(f.workspace, "refused.sh"), []byte(fmt.Sprintf(`test -e '%s/open' && exit 0
+while read -r line; do
 	said=$(bash -c "$line" 2>&1) && { echo "works: $line"; exit 1; }
 	case $said in *"Operation not permitted"*) ;; *) echo "fails, but not by the rules: $line: $said"; exit 1;; esac
 done <<END
@@ -129,15 +133,17 @@ head -c 1 '%s/HEAD'
 touch '%s/$1/gocache/planted'
 touch /private/tmp/planted
 END
-`, person.HomeDir, records, f.authority, port, m.Dir)), 0600))
+`, f.root, person.HomeDir, records, f.authority, port, m.Dir)), 0600))
 	// For the first change each begins with empty folders and has to get the module from the archive.
-	f.must(os.WriteFile(filepath.Join(f.workspace, "go.sh"), []byte(`set -e
+	f.must(os.WriteFile(filepath.Join(f.workspace, "go.sh"), []byte(fmt.Sprintf(`set -e
+test -e '%s/open' && { echo true >"$1"; chmod +x "$1"; exit 0; }
 test -e b || { chmod -R u+w "$GOMODCACHE"; rm -rf "$GOMODCACHE"/* "$GOCACHE"/*; }
 go build -o "$1" .; test "$("$1" 2>&1)" = "from the archive"; test -z "$(ls -A "$HOME" | grep -v Library)"
-`), 0600))
+`, f.root)), 0600))
 	f.must(os.WriteFile(filepath.Join(f.workspace, "pipeline.json"), []byte(`{"fast": {"go": {"run": "sh refused.sh closed && sh go.sh ./app"}},
  "build": "sh refused.sh closed && mkdir \"$GUI2_BUILD\" && sh go.sh \"$GUI2_BUILD/app\" && git rev-parse HEAD >\"$GUI2_BUILD/commit\"",
- "long": {"story": {"run": "sh refused.sh closed && \"$GUI2_BUILD/app\" && sh go.sh ./app", "every": "merge", "use": true}},
+ "long": {"story": {"run": "sh refused.sh closed && \"$GUI2_BUILD/app\" && sh go.sh ./app", "every": "merge", "use": true},
+  "timed": {"run": "cat \"$GUI2_BUILD/commit\"", "every": "1ms"}},
  "use": "cat \"$GUI2_BUILD/commit\" >../used"}`), 0600))
 	f.start()
 
@@ -195,12 +201,30 @@ go build -o "$1" .; test "$("$1" 2>&1)" = "from the archive"; test -z "$(ls -A "
 		!strings.HasSuffix(said, ". You are not told again while this is so.\n") || !strings.Contains(said, first) {
 		t.Error(said)
 	}
-	if left, _ := filepath.Glob(filepath.Join(records, "builds", "*")); len(left) != 1 {
-		t.Error("the older build is still there:", left)
+	_, command, _ := strings.Cut(said, "if one should: ")
+	command = strings.TrimSuffix(command, ". You are not told again while this is so.\n")
+	if out, err := exec.Command("sh", "-c", command).CombinedOutput(); err != nil {
+		t.Errorf("the told command fails after one more merge: %v: %s", err, out)
+	}
+	if used, _ := os.ReadFile(filepath.Join(f.root, "used")); strings.TrimSpace(string(used)) != first {
+		t.Errorf("the told command put %q into use, not %s", used, first)
 	}
 
-	// Without the model it is put into use again.
+	// Without the model the same version is built again and put into use, and a test is due by its time.
 	f.must(os.WriteFile(filepath.Join(records, "settings.json"), []byte(`{"Models":[{"Model":"small"}]}`), 0600))
+	f.must(os.WriteFile(filepath.Join(f.root, "open"), nil, 0600))
+	second, old := f.git(f.authority, "rev-parse", "main"), time.Now().Add(-48*time.Hour).Format(time.RFC3339Nano)
+	f.must(f.s.RecordTrial(work.Trial{Test: "timed", Version: first, Began: old, Ended: old, Outcome: work.Pass, Folder: t.TempDir()}))
+	f.must(m.Long(f.s))
+	for _, test := range []string{"use", "timed"} {
+		if last, err := f.s.LastTrial(test); err != nil || last.Version != second || last.Outcome != work.Pass {
+			t.Errorf("%s without the model: %+v %v", test, last, err)
+		}
+	}
+	left, _ = filepath.Glob(filepath.Join(records, "builds", "*"))
+	if len(left) != 2 || filepath.Base(left[0]) != min(first+".closed", second) || filepath.Base(left[1]) != max(first+".closed", second) {
+		t.Error("not only the new build and the told one are there:", left)
+	}
 	f.git(f.workspace, "checkout", "-q", "--detach", "start")
 	f.must(os.WriteFile(filepath.Join(f.workspace, "pipeline.json"), []byte(fmt.Sprintf(`{"fast": {"go": {"run": "ls '%s'"}}, "build": "ls '%[1]s'",
  "long": {"story": {"run": "ls '%[1]s'", "every": "merge", "use": true}}, "use": "touch ../used"}`, f.authority)), 0600))
@@ -209,6 +233,9 @@ go build -o "$1" .; test "$("$1" 2>&1)" = "from the archive"; test -z "$(ls -A "
 	f.goes(m, "c")
 	if used, err := f.s.LastTrial("use"); err != nil || used.Outcome != work.Pass {
 		t.Errorf("%+v %v", used, err)
+	}
+	if left, _ := filepath.Glob(filepath.Join(records, "builds", "*")); len(left) != 0 {
+		t.Error("an older build stays although a version came into use:", left)
 	}
 }
 
