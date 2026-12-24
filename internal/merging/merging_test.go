@@ -191,7 +191,8 @@ func TestKilledMergeIsFinishedByTheNext(t *testing.T) {
 }
 
 // A lost place never refuses a change: whatever ends without the status of a
-// check says nothing about it, and the next place does it.
+// check says nothing about it, and the next place does it. The time limit is no
+// verdict either.
 func TestLostPlaceNeverRefuses(t *testing.T) {
 	f := newFixture(t)
 	t.Setenv("WORKERS", "any")
@@ -206,6 +207,7 @@ func TestLostPlaceNeverRefuses(t *testing.T) {
 		"unwilling":     "exit 1",
 		"in-the-middle": `echo; cat >/dev/null; echo; echo partial; exit 1`,
 		"cut-off":       `echo; cat >/dev/null; echo; kill -9 $$`,
+		"too-late":      `echo; cat >/dev/null; echo; exit 43`,
 		"no-status":     `echo; cat >/dev/null; echo done`,
 	} {
 		asked := filepath.Join(f.root, "asked-"+name)

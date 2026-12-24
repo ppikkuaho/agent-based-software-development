@@ -29,36 +29,69 @@ var started = regexp.MustCompile(`(?m)^worker: (\S+) (\S+) (\S+)$`)
 // How worker.sh ends when a check has an outcome.
 const passed, failed, late = 41, 42, 43
 
-// runCheck runs the check in the first place that takes it, a worker or this Mac.
-func (m Merger) runCheck(j job, output string) (bool, error) {
+// nowhere is no place. The others are the workers by their number, and after
+// them this Mac.
+const nowhere = -1
+
+// runCheck runs the check in the first place that takes it, and in the one to
+// avoid only if no other does. It says how the check ended, and where.
+func (m Merger) runCheck(j job, output string, avoid int) (status, place int, err error) {
 	log, err := os.Create(output)
 	if err != nil {
-		return false, err
+		return 0, nowhere, err
 	}
 	defer log.Close()
-	status, err := m.offer(j, log)
+	status, place, err = m.offer(j, log, avoid)
 	if err == nil && status == late {
 		_, err = fmt.Fprintf(log, "\nThe check did not end within %.0f seconds.\n", j.limit.Seconds())
 	}
-	return status == passed, err
+	return status, place, err
 }
 
-func (m Merger) offer(j job, log *os.File) (int, error) {
+func (m Merger) offer(j job, log *os.File, avoid int) (status, place int, err error) {
+	mac := len(m.Workers)
 	for began := time.Now(); ; time.Sleep(time.Second) {
 		for i := range m.Workers {
-			if j.On == "mac" {
-				break
+			if i == avoid || j.On == "mac" {
+				continue
 			}
-			if status, err := m.ask(i, j, log); status != 0 || err != nil {
-				return status, err
+			if status, err = m.ask(i, j, log); status != 0 || err != nil {
+				return status, i, err
 			}
 		}
-		if j.On != "linux" {
-			return m.here(j, log)
+		if j.On != "linux" && (avoid != mac || j.On == "mac" || mac == 0) {
+			status, err = m.here(j, log)
+			return status, mac, err
 		}
 		// The worker can have another check of the same change.
-		if len(m.Workers) == 0 || time.Since(began) > j.limit {
-			return 0, errors.New("no worker takes the check, which can run only on linux")
+		if j.On == "linux" && (mac == 0 || time.Since(began) > j.limit) {
+			return 0, nowhere, errors.New("no worker takes the check, which can run only on linux")
+		}
+		avoid = nowhere
+	}
+}
+
+// take locks the folder of a check, and first ends what a merge that was killed
+// left running there. All of that has the lock, so the number of its group is
+// still its own.
+func take(place string) (*os.File, error) {
+	file := filepath.Join(place, "running")
+	for end := time.Now().Add(5 * time.Second); ; time.Sleep(100 * time.Millisecond) {
+		lock, err := project.Lock(file)
+		if lock != nil {
+			// A program that is just being started here can hold any lock for a
+			// moment, so no number stays that could be somebody else's by now.
+			err = lock.Truncate(0)
+		}
+		if lock != nil || err != nil {
+			return lock, err
+		}
+		if time.Now().After(end) {
+			return nil, fmt.Errorf("what an earlier check left running in %s does not end", place)
+		}
+		text, _ := os.ReadFile(file)
+		if group, _ := strconv.Atoi(strings.TrimSpace(string(text))); group > 1 {
+			_ = syscall.Kill(-group, syscall.SIGKILL)
 		}
 	}
 }
@@ -72,18 +105,24 @@ func (m Merger) here(j job, log *os.File) (int, error) {
 	if _, err := run(exec.Command("tar", "-xzf", m.Modules, "-C", modules)); err != nil {
 		return 0, err
 	}
+	running, err := take(filepath.Dir(j.home))
+	if err != nil {
+		return 0, err
+	}
+	defer running.Close()
 	ctx, cancel := context.WithTimeout(context.Background(), j.limit)
 	defer cancel()
 	// TMPDIR is not set, because the path of a socket can have only 104 characters.
 	cmd := exec.CommandContext(ctx, "bash", "-c", script, "worker.sh", "check", j.files, j.inputs,
 		m.Dir, filepath.Join(modules, "modules"), j.home, m.Path, j.Run)
-	cmd.Stdout, cmd.Stderr, cmd.Env = log, log, []string{"PATH=" + m.Path}
+	cmd.Stdout, cmd.Stderr, cmd.Env = log, log, []string{"PATH=" + m.Path, "RUNNING=" + running.Name()}
+	cmd.ExtraFiles = []*os.File{running} // Whatever it starts has the lock too.
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
-	if err := cmd.Start(); err != nil {
+	if err = cmd.Start(); err != nil {
 		return 0, err
 	}
-	err := cmd.Wait()
+	err = cmd.Wait()
 	_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) // what it left running
 	var exit *exec.ExitError
 	switch {
@@ -256,7 +295,7 @@ func (m Merger) RunCommand(root, command string, out io.Writer) (bool, error) {
 		return false, err
 	}
 	output := filepath.Join(place, "output")
-	passed, err := m.runCheck(j, output)
+	status, _, err := m.runCheck(j, output, nowhere)
 	if err != nil {
 		return false, err
 	}
@@ -264,5 +303,5 @@ func (m Merger) RunCommand(root, command string, out io.Writer) (bool, error) {
 	if err == nil {
 		_, err = out.Write(text)
 	}
-	return passed, err
+	return status == passed, err
 }

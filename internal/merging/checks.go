@@ -115,42 +115,49 @@ func (m Merger) check(joined, main, output string, seconds map[string]float64, b
 			defer all.Done()
 			r := &results[i]
 			*r = outcome{name: name, output: filepath.Join(output, name+".log")}
-			// run says whether this version passes, and notes it.
-			run := func(commit string, p pipeline, file string) (key string, passed bool, err error) {
-				j, err := m.prepare(m.place(name), commit, p.Fast[name], p.limit())
-				if err != nil {
-					return "", false, err
-				}
+			failsOnMain := func(j job) string {
 				known.Lock()
-				r.mainFails = broken[j.key]
-				known.Unlock()
-				if _, err = os.Stat(m.pass(j.key)); commit == joined && err == nil {
-					return j.key, true, nil
-				}
-				if r.mainFails != "" {
-					return j.key, false, nil
-				}
-				began := time.Now()
-				if passed, err = m.runCheck(j, file); passed && err == nil {
-					err = os.WriteFile(m.pass(j.key), nil, 0600)
-				}
-				if commit == joined {
-					r.seconds = time.Since(began).Seconds()
-				}
-				return j.key, passed, err
+				defer known.Unlock()
+				return broken[j.key]
 			}
-			_, r.passed, r.err = run(joined, checks, r.output)
-			if _, has := onMain.Fast[name]; r.err != nil || r.passed || r.mainFails != "" || !has {
+			j, err := m.prepare(m.place(name), joined, checks.Fast[name], checks.limit())
+			if r.err = err; err != nil {
 				return
 			}
-			// Is it the change, or main itself? An earlier pass does not answer that.
-			file := filepath.Join(output, name+".main.log")
-			key, passed, err := run(main, onMain, file)
-			if r.err = err; err == nil && !passed && r.mainFails == "" {
-				r.mainFails = file
-				known.Lock()
-				broken[key] = file
-				known.Unlock()
+			if _, err = os.Stat(m.pass(j.key)); err == nil {
+				r.passed = true
+				return
+			}
+			if r.mainFails = failsOnMain(j); r.mainFails != "" {
+				return
+			}
+			began := time.Now()
+			status, place, err := m.runCheck(j, r.output, nowhere)
+			if err == nil && status == late {
+				// The limit is no verdict: the place can have been slow.
+				status, _, err = m.runCheck(j, r.output, place)
+			}
+			r.seconds = time.Since(began).Seconds()
+			if r.passed = status == passed; r.passed && err == nil {
+				err = os.WriteFile(m.pass(j.key), nil, 0600)
+			}
+			d, has := onMain.Fast[name]
+			if r.err = err; err != nil || status != failed || !has {
+				return
+			}
+			// Is it the change, or main itself? An earlier pass does not answer that,
+			// and without a verdict main counts as sound.
+			if j, r.err = m.prepare(m.place(name), main, d, onMain.limit()); r.err != nil {
+				return
+			}
+			if r.mainFails = failsOnMain(j); r.mainFails == "" {
+				file := filepath.Join(output, name+".main.log")
+				if status, _, r.err = m.runCheck(j, file, nowhere); r.err == nil && status == failed {
+					r.mainFails = file
+					known.Lock()
+					broken[j.key] = file
+					known.Unlock()
+				}
 			}
 		}()
 	}
@@ -202,10 +209,15 @@ type job struct {
 // and the inputs.
 func (m Merger) prepare(place, commit string, d definition, limit time.Duration) (job, error) {
 	j := job{definition: d, files: filepath.Join(place, "sent", "files"), home: filepath.Join(place, "home"), inputs: filepath.Join(place, "inputs"), limit: limit}
-	if err := errors.Join(os.MkdirAll(j.files, 0700), os.RemoveAll(j.inputs)); err != nil {
+	if err := os.MkdirAll(j.files, 0700); err != nil {
 		return j, err
 	}
-	if err := os.Mkdir(j.inputs, 0700); err != nil {
+	running, err := take(place)
+	if err != nil {
+		return j, err
+	}
+	running.Close()
+	if err = errors.Join(os.RemoveAll(j.inputs), os.Mkdir(j.inputs, 0700)); err != nil {
 		return j, err
 	}
 	git := func(index, stdin string, args ...string) (string, error) {
