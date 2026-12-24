@@ -170,7 +170,10 @@ func (s *Store) StageProgress(ref StageRef) (StageProgress, error) {
 // that had a worktree of its own: the Root of an implementer, also of one whose
 // ticket was taken, a start of the review Job with its Evidence, or Job's
 // recheck of a Decision.
-type Done struct{ Root, Job, Evidence, Decision string }
+type Done struct {
+	Root, Job, Evidence, Decision string
+	Implementer                   project.Session // the one of Root
+}
 
 // Done lists it also for replaced designs. A ticket of two stages is there with
 // the first that is closed.
@@ -195,7 +198,9 @@ func (s *Store) Done() ([]Done, error) {
 	}
 	var result []Done
 	add := func(query string, args ...any) error {
-		found, err := list(tx, func(r *sql.Rows, d *Done) error { return r.Scan(&d.Root, &d.Job, &d.Evidence, &d.Decision) }, query, args...)
+		found, err := list(tx, func(r *sql.Rows, d *Done) error {
+			return r.Scan(&d.Root, &d.Job, &d.Evidence, &d.Decision, &d.Implementer.Home, &d.Implementer.ID)
+		}, query, args...)
 		result = append(result, found...)
 		return err
 	}
@@ -208,7 +213,7 @@ func (s *Store) Done() ([]Done, error) {
 		if p.State != Closed && !(x.direct && p.finishedDirect()) {
 			continue
 		}
-		if err = add(`SELECT DISTINCT root,'','','' FROM targets WHERE ticket IN (SELECT ticket FROM normal_coverage WHERE stage=? AND revision=?
+		if err = add(`SELECT DISTINCT root,'','','',home,session FROM targets WHERE ticket IN (SELECT ticket FROM normal_coverage WHERE stage=? AND revision=?
  UNION SELECT f.ticket FROM finding_fixes f JOIN tickets USING(ticket) WHERE stage=?)`, ref.Stage, ref.Revision, stageKey(ref)); err != nil {
 			return nil, err
 		}
@@ -216,8 +221,8 @@ func (s *Store) Done() ([]Done, error) {
 			if r.StageRef != ref {
 				continue
 			}
-			if err = add(`SELECT '',job,evidence,'' FROM initial_launches WHERE job=?1
- UNION ALL SELECT '',r.job,'',f.decision FROM finding_fixes f JOIN finding_decisions d ON d.revision=f.decision JOIN review_reports r ON r.revision=d.report WHERE r.job=?1`, r.Job); err != nil {
+			if err = add(`SELECT '',job,evidence,'','','' FROM initial_launches WHERE job=?1
+ UNION ALL SELECT '',r.job,'',f.decision,'','' FROM finding_fixes f JOIN finding_decisions d ON d.revision=f.decision JOIN review_reports r ON r.revision=d.report WHERE r.job=?1`, r.Job); err != nil {
 				return nil, err
 			}
 		}

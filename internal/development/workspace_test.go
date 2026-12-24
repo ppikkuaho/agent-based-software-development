@@ -60,12 +60,12 @@ func TestOnlyMergedWorkIsRemovedAndComesBack(t *testing.T) {
 	ignored := filepath.Join(merged, "x.out")
 	must(os.WriteFile(ignored, nil, 0600))
 	for _, root := range []string{unmerged, merged} {
-		if err = Remove(p, root, authority); err != nil || !there(root) {
+		if stays, err := Remove(p, root, authority); err != nil || stays || !there(root) {
 			t.Fatal("work was lost", root, err)
 		}
 	}
 	must(os.Remove(ignored))
-	if err = Remove(p, merged, authority); err != nil || there(merged) {
+	if _, err = Remove(p, merged, authority); err != nil || there(merged) {
 		t.Fatal("it stays", err)
 	}
 	// Only the reference keeps the commit now.

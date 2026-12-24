@@ -94,6 +94,16 @@ func (f closed) there() bool {
 	return err == nil
 }
 
+// remove is one look, which says whether a next one is of no use.
+func (f closed) remove(stays bool) {
+	f.Helper()
+	got, err := development.Remove(f.p, f.root, f.authority)
+	f.must(err)
+	if got != stays {
+		f.Error("stays:", got)
+	}
+}
+
 func newClosed(t *testing.T) closed {
 	// Each sandbox looks at all ports, which takes seconds on a busy Mac: too long for the budget of a merge.
 	if os.Getenv("GUI2_TEST_SANDBOX") == "" {
@@ -208,12 +218,12 @@ func TestChangeFromARepositoryOfItsOwn(t *testing.T) {
 
 	// It goes once all of it is on main, and comes back.
 	f.agent("git switch -qc side; echo x > b; git add b; git commit -qm side; git switch -q main")
-	f.must(development.Remove(f.p, f.root, f.authority))
+	f.remove(true)
 	if !f.there() {
 		t.Fatal("a commit on another branch was lost")
 	}
 	head := f.agent("git branch -qD side; git rev-parse HEAD")
-	f.must(development.Remove(f.p, f.root, f.authority))
+	f.remove(false)
 	if f.there() {
 		t.Fatal("it stays")
 	}
@@ -269,7 +279,7 @@ git add -A; git commit -qm change; echo later > b`)
 	f.agent("rm b")
 	f.submit(work.Merged)
 	outside("dev submit")
-	f.must(development.Remove(f.p, f.root, f.authority))
+	f.remove(true)
 	if !f.there() {
 		t.Fatal("the commits of the nested repository were lost")
 	}
@@ -291,7 +301,7 @@ git add -A; git commit -qm change; echo later > b`)
 	f.git(f.authority, "fetch", "-q", f.p.Workspace, revision)
 	f.git(f.authority, "update-ref", "refs/heads/main", revision)
 	f.must(exec.Command("cp", "-R", f.root, f.root+".aside").Run())
-	f.must(development.Remove(f.p, f.root, f.authority))
+	f.remove(false)
 	if f.there() {
 		t.Fatal("hooks and settings keep the folder")
 	}

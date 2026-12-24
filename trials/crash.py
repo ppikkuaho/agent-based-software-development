@@ -40,7 +40,10 @@ with trial(sys.argv[1], planning([{"Stage": "one", "Criteria": "c"}], TICKETS) |
     (t.project / "check.sh").write_text("stop check\n")
     t.git("commit", "-qam", "a check that can stop")
     t.begin(implementers=1)
-    program(t.authority / "hooks/reference-transaction", 'if grep -q " refs/heads/main$"; then stop "$1"; fi\n')
+    # GUI 2 runs no hook that lies in a folder, but one that Git's settings name. That needs Git 2.54.
+    program(t.folder / "moment", 'if grep -q " refs/heads/main$"; then stop "$1"; fi\n')
+    t.git("config", "hook.moment.command", t.folder / "moment", cwd=t.authority)
+    t.git("config", "hook.moment.event", "reference-transaction", cwd=t.authority)
     t.plan()
     for n, moment in enumerate(MOMENTS):
         t.until(f"a merge is at the moment “{moment}”", here.exists)

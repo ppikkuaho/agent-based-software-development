@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"slices"
 	"syscall"
+	"time"
 
 	"gui2/internal/project"
 )
@@ -65,6 +66,15 @@ func InTurn(ref project.Session) (bool, error) {
 	}
 	status, err := lastStatus(filepath.Join(ref.Home, "sessions", ref.ID, ".state"))
 	return status == "running", err
+}
+
+// Noted is when Freehand last wrote down how the session stands, which it does
+// in each turn. It is zero if that cannot be told.
+func Noted(ref project.Session) (at time.Time) {
+	if info, err := os.Stat(filepath.Join(ref.Home, "sessions", ref.ID, ".state", "meta.json")); err == nil {
+		at = info.ModTime()
+	}
+	return at
 }
 
 // lastStatus is empty until Freehand has written one.
