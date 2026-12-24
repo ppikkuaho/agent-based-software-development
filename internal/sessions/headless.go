@@ -84,7 +84,7 @@ func (e *StartFailure) Error() string { return e.cause.Error() }
 func (e *StartFailure) Unwrap() error { return e.cause }
 
 // Start reports the actual session as soon as the CLI identifies it. A bad
-// event stream never permits a replacement launch. Drain before waiting: a
+// event stream permits no replacement while the process lives. Drain before waiting: a
 // broken stdout pipe is not a cancellation protocol for surviving tools.
 func (h Headless) Start(task string, log io.Writer, authorize func() error, attach func(project.Session) error) (Outcome, error) {
 	args := []string{"--model", h.Model, "--effort", h.Effort, "-p", "-", "--json"}
