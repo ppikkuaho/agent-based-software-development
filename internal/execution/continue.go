@@ -575,7 +575,7 @@ func (w *watcher) attendRole(o work.Owed) error {
 }
 
 // attend reminds an agent that stopped once. If it stops again, or cannot be
-// reached, the coordinator decides. New help from an agent earns one new
+// reached, the coordinator decides, but not while Claude answers nobody. New help from an agent earns one new
 // reminder, and so does a hold of the ticket's design. A notice never does. A
 // turn that was cut off is treated the same, with another text.
 func (w *watcher) attend(name, what string, agent *project.Session, text, ticket string, cut bool) error {
@@ -616,8 +616,8 @@ func (w *watcher) attend(name, what string, agent *project.Session, text, ticket
 	}
 	words := stoppedAgain(what, *agent)
 	if len(held) != 0 {
-		if held[0].Problem == "" {
-			return nil // It is about to take this.
+		if held[0].Problem == "" || strings.HasPrefix(held[0].Problem, sessions.Unanswered) {
+			return nil // It is about to take this, or does so when Claude answers again.
 		}
 		about, words = fmt.Sprintf("unreachable %s after %d", name, heard), unreachable(what, held[0].Problem)+" "+transcript(*agent)
 	}
