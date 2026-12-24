@@ -90,7 +90,8 @@ def state():
     return {"rows": rows, "refs": t.git("for-each-ref", cwd=t.authority), "tree": t.git("ls-tree", "-r", "main", cwd=t.authority),
             "sessions": tree(t.freehand / "sessions"), "setup": tree(share / "setup"), "documents": tree(t.project / ".gui2"),
             "revisions": tree(records / "revisions"), "bindings": [p.read_text() for p in (share / "projects").glob(".*.json")],
-            "files": {p.name: p.read_text() for p in records.glob("se*.json")}}
+            "files": {p.name: p.read_text() for p in records.glob("se*.json")},
+            "closed": {p.name: p.read_text() for p in records.glob("tickets/*.closed")}}
 
 
 def differ(a, b):
@@ -127,6 +128,7 @@ echo Filesystem 1024-blocks Used Available Capacity Mounted; echo "/dev/x 1 1 $(
     t.until("a ticket is at work", (t.folder / "working").exists)
     t.until("a merge is under way", lambda: t.sql("SELECT 1 FROM merges WHERE ticket='ticket-merging' AND joined<>''"))
 
+    (t.records() / "tickets/other.closed").write_text("[]")     # only such a file says that a ticket works in the sandbox
     before = t.until("nothing changes", quiet)
     assert copy("2026-01-01 02:59").returncode == 0 and not (share / "copy.txt").exists() and not nightly.exists()
     (t.folder / "away").touch()
@@ -143,7 +145,8 @@ echo Filesystem 1024-blocks Used Available Capacity Mounted; echo "/dev/x 1 1 $(
     assert {p.name for p in first.iterdir()} == {"projects", "freehand", "setup"}
     assert [p.name for p in (first / "freehand").iterdir()] == ["sessions"]
     assert {re.sub("session-.*", "session", p.name) for p in record.iterdir()} == {
-        "settings.json", "session", "revisions", "work.sqlite", "authority.bundle", ".gui2"}
+        "settings.json", "session", "revisions", "work.sqlite", "authority.bundle", ".gui2", "tickets"}
+    assert [p.name for p in (record / "tickets").iterdir()] == ["other.closed"]      # and no folder of a ticket
     assert not [p for p in srv1.rglob("*") if p.is_file() and b"a-secret-login" in p.read_bytes()]
     print("away and full it failed and wrote nothing; then the copy was made, with what is named and nothing else")
 
