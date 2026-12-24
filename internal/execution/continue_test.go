@@ -401,6 +401,7 @@ func TestTurnCutOffIsTakenUpOnce(t *testing.T) {
 		filepath.Join(session, "session.json"):    `{"id":"worker","cwd":"` + root + `","interactive":false}`,
 		filepath.Join(session, "config.json"):     `{"model":"m","reasoning_effort":"e","workdir":"` + root + `"}`,
 		filepath.Join(session, "transcript.json"): `{"items":[{}]}`,
+		filepath.Join(root, "config.json"):        `{"provider":"claude"}`,
 		filepath.Join(root, "freehand"): `#!/bin/sh
 d=$FREEHAND_HOME/sessions/worker
 echo '{"status":"idle"}' > "$d/.state/meta.json"
@@ -688,6 +689,7 @@ func TestLostFirstStartIsMadeAgainOnce(t *testing.T) {
 	starts(due...)
 
 	bin, ran := t.TempDir(), filepath.Join(root, "ran")
+	must(os.WriteFile(filepath.Join(root, "config.json"), []byte(`{"provider":"claude"}`), 0600))
 	must(os.WriteFile(filepath.Join(bin, "gui2-freehand"), []byte("#!/bin/sh\necho run >> '"+ran+"'\necho 'unknown effort' >&2\nexit 2\n"), 0700))
 	r := Runner{Project: p, Bin: bin, Settings: Settings{Home: root}}
 	for range 2 {
@@ -828,6 +830,7 @@ func TestNobodyIsStartedBesideAnAgentThatOutlivesItsRunner(t *testing.T) {
 
 	// An agent that says nothing of its conversation until it may end.
 	here, end := filepath.Join(root, "here"), filepath.Join(root, "end")
+	must(os.WriteFile(filepath.Join(root, "config.json"), []byte(`{"provider":"claude"}`), 0600))
 	must(os.WriteFile(filepath.Join(root, "gui2-freehand"), []byte("#!/bin/sh\ntouch '"+here+"'\nwhile test ! -e '"+end+"'; do sleep 0.05; done\n"), 0700))
 	until := func(what string, happened func() bool) {
 		t.Helper()

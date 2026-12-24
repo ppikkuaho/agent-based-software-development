@@ -56,6 +56,7 @@ func TestFilesFollowTheAssignment(t *testing.T) {
 	bare := git("rev-parse", "HEAD")
 	bin := t.TempDir()
 	models := filepath.Join(bin, "models")
+	must(os.WriteFile(filepath.Join(home, "config.json"), []byte(`{"provider":"claude"}`), 0600))
 	for _, name := range []string{"gui2-freehand", "dev"} { // It ends without a word, so its input is all there is.
 		must(os.WriteFile(filepath.Join(bin, name), []byte("#!/bin/sh\necho \"$2\" >> '"+models+"'\n"), 0700))
 	}

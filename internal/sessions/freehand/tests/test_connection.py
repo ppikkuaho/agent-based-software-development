@@ -1,0 +1,113 @@
+"""A conversation with a named login, in processes of its own as GUI 2 starts them, against a scripted service."""
+from __future__ import annotations
+
+import http.server
+import json
+import os
+import secrets
+import subprocess
+import tempfile
+import threading
+import unittest
+from pathlib import Path
+from typing import Any
+
+from freehand.runtime import auth
+
+KEY, OTHER = f"sk-{secrets.token_hex(16)}", "sk-another-key"
+
+
+class Connection(unittest.TestCase):
+    def setUp(self) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.dir = Path(tmp.name).resolve()
+        self.home, self.work = self.dir / "freehand", self.dir / "work"
+        self.work.mkdir()
+        self.asked: list[tuple[str, str | None, dict[str, Any]]] = []
+        self.answers: list[dict[str, Any]] = []
+        test = self
+
+        class Service(http.server.BaseHTTPRequestHandler):
+            def log_message(self, *_: Any) -> None:
+                pass
+
+            def do_POST(self) -> None:
+                body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+                test.asked.append((self.path, self.headers["Authorization"], body))
+                message = {"role": "assistant", **test.answers.pop(0)}
+                data = json.dumps({"choices": [{"index": 0, "message": message, "finish_reason": "tool_calls" if "tool_calls" in message
+                                                else "stop"}], "usage": {"prompt_tokens": 5, "completion_tokens": 5}}).encode()
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.end_headers()
+                self.wfile.write(data)
+        server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Service)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        at = f"http://127.0.0.1:{server.server_port}"
+        self.env = {"HOME": str(self.dir), "FREEHAND_HOME": str(self.home), "PATH": "/usr/bin:/bin"}
+
+        def login(place: str, env: str | None, **more: Any) -> dict[str, Any]:
+            return {"provider": "openai-chat", "api_base": f"{at}/{place}", "api_key_env": env, "model": "its-own", **more}
+        store = auth.Store(self.home)
+        self.home.mkdir(mode=0o700)
+        store.set_api_key("THE_KEY", KEY)
+        store.set_api_key("OTHER_KEY", OTHER)
+        store.set_api_key("OPENAI_API_KEY", OTHER)
+        # Claude is active, with settings that no other login may get. As Freehand's page saves them, the id is not the name.
+        active = {"provider": "claude", "model": "claude-opus-5-6", "request_extra": {"of": "claude"}}
+        (self.home / "config.json").write_text(json.dumps({
+            **active, "claude": {"program": "/nowhere", "config_dir": "/nowhere"}, "compaction": {"keep_recent_tokens": 0},
+            "active_connection": "c0", "connections": {
+                "c0": {"name": "claude", "config": active},
+                "c1": {"name": "maker-key", "config": login("this", "THE_KEY", auth="api_key")},
+                "c2": {"name": "maker-plan", "config": login("other", "OTHER_KEY", auth="api_key")},
+                "c3": {"name": "unsaid", "config": login("other", "OTHER_KEY")},
+                "c4": {"name": "auto", "config": login("other", "OTHER_KEY", auth="auto")},
+                "c5": {"name": "twice", "config": login("other", "OTHER_KEY", auth="api_key")},
+                "c6": {"name": "twice", "config": login("this", "THE_KEY", auth="api_key")},
+                "c7": {"name": "gateway", "config": {"provider": "openai-responses", "auth": "chatgpt", "gateway": {
+                    "api_base": f"{at}/other", "api_key_env": "OTHER_KEY"}}}}}))
+
+    def freehand(self, text: str, *args: str, **env: str) -> subprocess.CompletedProcess[str]:
+        program = Path(os.environ["GUI2_TEST_BIN"]).with_name("gui2-freehand")
+        return subprocess.run([program, "--model", "m", "--effort", "high", "-p", "-", "--json", *args], input=text, text=True,
+                              capture_output=True, cwd=self.work, env={**self.env, **env}, timeout=120)
+
+    def test_named_login_is_asked_and_its_key_stays_in_its_file(self) -> None:
+        # Protects who is asked and who pays, and the key. A setting of the active login that comes along, or a summary that
+        # goes elsewhere, shows only on a bill. A key that is written down goes to another machine with the nightly copy.
+        look = "env; ps -axwwo args 2>&1; true"         # what the commands of the agent can see
+        self.answers = [{"content": None, "tool_calls": [{"id": "c1", "type": "function", "function": {
+                            "name": "bash", "arguments": json.dumps({"command": look})}}]},
+                        {"content": "first " * 2000}, {"content": "second"}, {"content": "the summary"}, {"content": "third"}]
+        said = [self.freehand("begin " * 2000, "--connection", "maker-key")]
+        self.assertEqual(said[0].returncode, 0, said[0].stdout[-2000:] + said[0].stderr)
+        sid = json.loads(said[0].stdout.splitlines()[0])["id"]
+        said += [self.freehand("go on", "--resume", sid), self.freehand("and on", "--resume", sid, GUI2_COMPACT_AT="1")]
+        for one in said:
+            self.assertIn(json.loads(one.stdout.splitlines()[-1])["status"], ("done", "replied"), one.stdout[-2000:] + one.stderr)
+        self.assertEqual([(path, key) for path, key, _ in self.asked], [("/this/chat/completions", f"Bearer {KEY}")] * 5)
+        self.assertEqual({(body["model"], body.get("of")) for _, _, body in self.asked}, {("m", None)})
+        self.assertIn("the summary", json.dumps(self.asked[-1][2]["messages"]))         # so the fourth was asked for it
+        self.assertNotIn("second", json.dumps(self.asked[-1][2]["messages"]))
+        self.assertIn("FREEHAND_HOME=", json.dumps(self.asked[1][2]["messages"]))       # the look did see something
+        self.assertEqual(json.loads((self.home / "sessions" / sid / "config.json").read_text())["connection"], "maker-key")
+        files = [f for f in self.dir.rglob("*") if f.is_file()]
+        self.assertTrue({"journal.jsonl", "transcript.json", "config.json"} <= {f.name for f in files})
+        self.assertTrue(any("trace" in f.parts for f in files))
+        self.assertEqual([f.name for f in files if KEY.encode() in f.read_bytes()], ["auth.json"])
+        self.assertNotIn(KEY, "".join(o.stdout + o.stderr for o in said) + json.dumps([body for _, _, body in self.asked]))
+
+    def test_unclear_login_is_refused_before_anything_is_sent(self) -> None:
+        # Protects the choice of who pays: Freehand itself would go to the active login, or take a plan or a key as it finds them.
+        for name, reason in {"nobody": "There is no login 'nobody'.", "": "There is no login ''.", "c1": "There is no login 'c1'.",
+                             "twice": "There are 2 logins with the name 'twice'.",
+                             **{n: f"The login {n} does not say whether it is a sign-in or a key." for n in ("unsaid", "auto", "gateway", "claude")},
+                             }.items():
+            with self.subTest(name):
+                said = self.freehand("begin", "--connection", name)
+                self.assertEqual((said.returncode, said.stdout, said.stderr.strip()), (2, "", reason))
+        self.assertEqual((self.asked, list(self.home.glob("sessions/*"))), ([], []))

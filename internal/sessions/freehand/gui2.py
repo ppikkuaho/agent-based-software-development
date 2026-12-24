@@ -259,6 +259,22 @@ def intake(agent: Agent, rollback: tuple[list[dict[str, Any]], bool] | None) -> 
         return []
 
 
+def connection(settings: dict[str, Any], name: str) -> dict[str, Any]:
+    """The settings as if the login with this name were the active one. No other may take its place unseen."""
+    from freehand import connections
+
+    saved = settings.get("connections")
+    found = [i for i, c in saved.items() if isinstance(c, dict) and c.get("name") == name] if isinstance(saved, dict) else []
+    if len(found) != 1 or not name:
+        raise ValueError(f"There are {len(found)} logins with the name {name!r}." if found else f"There is no login {name!r}.")
+    settings = connections.materialize(settings)
+    connections.activate(settings, found[0])
+    # A gateway always takes its key, whatever is said beside it.
+    if settings.get("auth") not in (("api_key",) if settings.get("gateway") else ("chatgpt", "google", "api_key", "none")):
+        raise ValueError(f"The login {name} does not say whether it is a sign-in or a key.")
+    return settings
+
+
 EMPTY = {"insufficient_quota", "quota_exceeded", "usage_limit_reached", "billing_hard_limit_reached"}
 # A failure inside a stream has HTTP status 200 and only a code. These say that the request itself was refused, or that
 # the claude program did what claude.py does not know, which it would do again.
