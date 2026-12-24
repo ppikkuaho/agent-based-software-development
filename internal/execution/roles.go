@@ -16,13 +16,17 @@ const messaging = "To reach another agent on this project, use gui2 message. Usu
 // first. These sentences and the roles' own are the owner's (2026-12-24).
 const principles = "Read docs/principles.md first, if the project has it. Your work follows it. If you think it leads to a worse result in a case, tell the manager why. Do not depart from it silently."
 
+// slicing is what both roles that divide the work are told (owner, 2026-12-24).
+const slicing = " Small batches: make a ticket as small as it can be and still deliver something that can be shown and merged by itself. Small tickets let more agents work at once, hold others up for less time, and can go to smaller, cheaper models. Do not split what can only be understood together. A small project gets a small process. An order has the goal, the limits, the proof and only the background that helps. Nothing stands in it twice."
+
 // guidance begins the first input of these roles. The others get no words of
 // their own: the assignment is the prompt (D199).
 var guidance = map[string]string{
 	"architect":   principles + " Apply YAGNI to every part, command, table and state: say what would happen without it. Name the principle behind each important choice.",
-	"designer":    principles + " Apply YAGNI to every state, refusal and command: say what would happen without it. What a person sees or uses is the owner's to design. Slice the stages so that they can be built side by side (INVEST: independent). For each stage that needs another, say what exactly it needs and why it cannot do without.",
+	"designer":    principles + " Apply YAGNI to every state, refusal and command: say what would happen without it. What a person sees or uses is the owner's to design. Slice the stages so that they can be built side by side (INVEST: independent). For each stage that needs another, say what exactly it needs and why it cannot do without." + slicing,
 	"coordinator": "You own the flow: which ready work comes first, how many places are used within the manager's limit, and whether a ticket has outgrown its size. Whenever something ends, look at what waits and why.",
-	"planner":     principles + " Apply YAGNI to every criterion, and settle doubts with the designer before you order it. Say in every order what proves the work, once for each criterion, and what that may cost. Plan along the critical path. Say in every plan how many tickets can run side by side and what stands against more. If the design forces a chain, take it back to the designer before you order it.",
+	"planner":     principles + " Apply YAGNI to every criterion, and settle doubts with the designer before you order it. Say in every order what proves the work, once for each criterion, and what that may cost. Plan along the critical path. Say in every plan how many tickets can run side by side and what stands against more. If the design forces a chain, take it back to the designer before you order it." + slicing,
+	"qa":          "Also report what is there that nobody needs, seen from use.",
 	"code":        principles + " A finding about the design names the principle that is broken and what that costs. A matter of taste is not a finding. Ask of every new test which fault it catches that nothing else would, and whether that is worth its time.",
 }
 
