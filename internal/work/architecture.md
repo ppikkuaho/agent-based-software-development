@@ -4,6 +4,12 @@ Part of the [technical architecture](../../docs/architecture.md). Its index name
 
 How an implementer waits for an answer (`dev wait`) is in M, in [Sessions](../sessions/architecture.md).
 
+## Long questions are asked of a copy
+
+Every transaction on the records takes the one place of who records, also if it only asks, and after five seconds SQLite refuses whoever waits for it. Eight questions go through many records and can need up to a second: `Progress`, `Done`, `OpenFindings`, `FirstStarts`, `Assign`, `Judgments`, `Demands` and `Decisions`. They take their transaction from `asking` (`store.go`), which copies the records into memory with `Snapshot`, so that nobody waits longer than for the copy, some milliseconds. The copy is made anew at each question, so the answer has everything that was recorded before it, and it is gone when the transaction ends. The short questions ask the records themselves. So does the first part of `Decisions`, which tries the claims of the waiting orders as `Orders` does. A new question that goes through many records uses `asking` too.
+
+The records can change between the copy and a write that follows from the answer. So such a write checks in its own transaction, on the records themselves and never on a copy, whether the matter still holds, as `AssignPlanning`, `ReturnDesign` and every first start do. Only telling somebody (`Judgments`, `Demands`) does not check it: a message can come about a matter that was just settled, and the command that follows from it is checked.
+
 ## W. Production and reviewed handoffs
 
 The manager compares the design with the discussion and decisions. Independent handoff verification identifies possible omissions, additions and changes of meaning. The manager examines the original passages, resolves discrepancies, refers substantive questions and prepares the assignment. Only after conversational user authorization does the manager call `begin(project, assignmentRevision, authorizationRef)`. Record the need for the separate persistent coordinator and the pending architecture job together. Return the first job. Start both independently of the manager. Recover a failed start without repeating the other. The coordinator has no direct user contact.

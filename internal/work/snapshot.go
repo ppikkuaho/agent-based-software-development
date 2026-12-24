@@ -58,6 +58,7 @@ func Snapshot(p project.Project) (s *Store, err error) {
 	if err != nil {
 		return nil, err
 	}
+	s.copied = true
 	_, err = os.Stat(filepath.Join(dir, "settings.json"))
 	if dir == "" {
 		err = os.ErrNotExist
