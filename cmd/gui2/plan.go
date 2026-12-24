@@ -27,21 +27,22 @@ const planUsage = `gui2 plan ACTION WORKSPACE [REVISION]
            has it. Plan a stage completely: once all its planned tickets are on main, it counts as ready to be
            judged. A started ticket keeps its order if a later plan words it differently or leaves it out, and
            counts for its stage. Its name cannot be used for another stage. An accepted stage gets no new ticket.
-  detail   from the attached planner: Ticket, Plans (all current covering plan revisions), Goal,
-           Boundaries, Sources, Verification, optional Previous (order revision), Effort
+  detail   from the attached planner, and without a design (below) also from the attached architect:
+           Ticket, Plans (all current covering plan revisions), Goal, Boundaries, Sources, Verification, optional Previous (order revision), Effort
            (low, medium, high, xhigh or max, if not the implementer's usual), Model (one that
            Models in the project's settings.json lists as {"Model": NAME}; a second implementer gets the usual one), Files (array of paths
            from the root of the repository: the implementer has these files in full from its first call, as they are when it starts) and RequiresStages
            (Stage, Revision pairs for external functional prerequisites only; Revision is the design output).
-           Only if the manager asked for a ticket without a design: Title, Reason (why it is done) and
-           Acceptance (what must hold afterwards) instead of Plans and RequiresStages. Its Ticket is a new
+           Only if the manager asked for a ticket without a design, from the planner or the architect:
+           Title, Reason (why it is done) and Acceptance (what must hold afterwards) instead of Plans and RequiresStages. Its Ticket is a new
            name. It cannot wait for a stage, and no plan can require it. It is done when it is merged, and
-           then gets a code review.
+           then gets a code review. The architect can record one only after its first architecture, and
+           cannot replace an order that has Plans.
            If it corrects something, FromTicket: the started ticket that the fault came from, if you can say.
   exhausted  from the attached planner: Reason (no more orders can be prepared yet), optional Tickets (names of those you
            wait for, also of tickets still to come). You are asked again when one of them is merged or withdrawn,
-           when a plan or an order changes, or when a held or returned design with tickets to order is released.
-           Without names, only a plan, an order or such a release counts.
+           when a plan or an order with Plans changes, or when a held or returned design with tickets to order is released.
+           Without names, only a plan, such an order or such a release counts.
            Refused if one of them is already merged or withdrawn: look again at what can be ordered now.
   reassign | withdraw  from the bound manager or the coordinator, about a started ticket, one JSON object on stdin:
            Ticket, Reason. Both free its place at once, and its agent can no longer check or submit. It is told
@@ -53,11 +54,11 @@ const planUsage = `gui2 plan ACTION WORKSPACE [REVISION]
            If the order itself is wrong, withdraw the ticket and have it planned anew.
            Refused while its change is being merged, and when the ticket is merged or withdrawn.
            After a refused merge both are possible again.
-  takeback  from the bound manager, the coordinator or the attached planner, about an order that has not started,
-           one JSON object on stdin: Ticket, Reason. This version of the order does not start and is no longer
-           in line. The name stays free: to put the ticket in line again, the planner records a new version with
-           detail, whose Previous is the order taken back. Nobody is told or asked for one, so write to the
-           planner if it should. Refused once the ticket has started, and for the correction of a finding.
+  takeback  from the bound manager, the coordinator or the attached planner, and from the attached architect
+           if the order has no Plans, about an order that has not started, one JSON object on stdin:
+           Ticket, Reason. This version of the order does not start and is no longer in line. The name stays free: to put the ticket in line again, whoever may order it records a new version with
+           detail, whose Previous is the order taken back. Nobody is told or asked for one, so write to
+           whoever orders it if it should. Refused once the ticket has started, and for the correction of a finding.
   orders   latest detail receipts, not proof of current eligibility
   show     list assignments, current plan receipts and any release impact
   read     retrieve the retained plan at a revision`
