@@ -119,6 +119,7 @@ def remove_sandboxes(folder):
     for file in Path("/private/tmp").glob("gui2-" + "[0-9a-f]" * 16 + "/sandbox"):
         with contextlib.suppress(FileNotFoundError):        # that of another, which has just ended
             if f'"{folder}/' in file.read_text():
+                kill(file.parent)                       # what a command detached can still work there
                 remove(file.parent)
 
 
