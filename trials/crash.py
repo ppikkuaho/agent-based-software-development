@@ -37,11 +37,10 @@ with trial(sys.argv[1], planning([{"Stage": "one", "Criteria": "c"}], TICKETS) |
     (app / "current").symlink_to(t.bin)
     # Stops once at a moment that the scenario has asked for, until it is killed.
     program(t.bin / "stop", f'if mv "{t.folder}/stop-$1" "{here}" 2>/dev/null; then while sleep 1; do :; done; fi\n')
-    program(t.authority / "hooks/reference-transaction", 'if grep -q " refs/heads/main$"; then stop "$1"; fi\n')
     (t.project / "check.sh").write_text("stop check\n")
     t.git("commit", "-qam", "a check that can stop")
-    t.git("push", "-q", "origin", "main")
     t.begin(implementers=1)
+    program(t.authority / "hooks/reference-transaction", 'if grep -q " refs/heads/main$"; then stop "$1"; fi\n')
     t.plan()
     for n, moment in enumerate(MOMENTS):
         t.until(f"a merge is at the moment “{moment}”", here.exists)
