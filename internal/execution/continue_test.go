@@ -313,6 +313,8 @@ echo '{"type":"result","session":"'"$d"'","model":"m","status":"done"}'
 			t.Fatalf("%s: was told %q, want %q", name, got, want)
 		}
 	}
+	turn("a message was waiting", "news", words+" A command was running, and it may still be. "+output+" has its output so far.")
+	must(w.resumeCut()) // The turn has ended, and there is nothing more to say.
 	// A turn that ends during a pause leaves a late message to the end of the pause.
 	_, err = s.Tell(worker, "late", "late")
 	must(err)
@@ -330,8 +332,6 @@ echo '{"type":"result","session":"'"$d"'","model":"m","status":"done"}'
 		t.Fatal("told", late)
 	}
 	must(s.Accept(worker, []int64{late[0].ID}))
-	turn("a message was waiting", "news", words+" A command was running, and it may still be. "+output+" has its output so far.")
-	must(w.resumeCut()) // The turn has ended, and there is nothing more to say.
 	cut()
 	look("that was the one restart", 0, 1)
 	m, err = s.Send(p.Manager, worker.ID, 0, "go on")
@@ -400,6 +400,7 @@ func TestAgentThatOutlivesItsRunnerHasNotStopped(t *testing.T) {
 			// A message meanwhile is no reason to call it unreachable: the process can still take it.
 			m, err := s.Send(p.Manager, worker.ID, 0, "news")
 			must(err)
+			must(Settings{}.Record(p))
 			must(Receive(p, worker.ID))
 			held, err := s.Pending(worker)
 			must(err)

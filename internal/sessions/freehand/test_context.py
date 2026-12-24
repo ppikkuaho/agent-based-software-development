@@ -310,7 +310,7 @@ class ManagerContext(unittest.TestCase):
 
             def message(text: str) -> None:
                 sql("INSERT INTO messages(sender_home,sender,sender_role,recipient_home,recipient,body,sent) "
-                    "VALUES('h','w','T/1',?,?,?,'2026-01-01T00:00:00Z')", os.environ["FREEHAND_HOME"], directory.name, text)
+                    "VALUES('h','w','T/1',?,?,?,'2026-01-01T00:00:00Z')", str(directory.resolve().parents[1]), directory.name, text)
 
             sql("UPDATE project_control SET paused=1")
             self.assertEqual(agent.submit("work")[0], "replied")
