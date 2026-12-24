@@ -55,13 +55,17 @@ func TestFilesFollowTheAssignment(t *testing.T) {
 	git("commit", "-q", "--allow-empty", "-m", "bare")
 	bare := git("rev-parse", "HEAD")
 	bin := t.TempDir()
+	models := filepath.Join(bin, "models")
 	for _, name := range []string{"gui2-freehand", "dev"} { // It ends without a word, so its input is all there is.
-		must(os.WriteFile(filepath.Join(bin, name), []byte("#!/bin/sh\n"), 0700))
+		must(os.WriteFile(filepath.Join(bin, name), []byte("#!/bin/sh\necho \"$2\" >> '"+models+"'\n"), 0700))
 	}
 	r := execution.Runner{Project: p, Bin: bin, Main: merging.Merger{Workspace: p.Workspace, Authority: p.Workspace}, Settings: execution.Settings{Home: home}}
 	planner := project.Session{Home: home, ID: "planner"}
+	dir, err := p.Operations()
+	must(err)
+	must(os.WriteFile(filepath.Join(dir, "settings.json"), []byte(`{"Models":["small"]}`), 0600))
 	order, err := s.Detail(planner, work.TicketDetail{Ticket: "T", Title: "t", Reason: "r", Goal: "g", Boundaries: "b", Sources: "s", Acceptance: "a", Verification: "v",
-		Files: []string{"docs/principles.md", "gone.md", "docs", "picture"}})
+		Model: "small", Files: []string{"docs/principles.md", "gone.md", "docs", "picture"}})
 	must(err)
 	ends := func(folder, want string) {
 		t.Helper()
@@ -90,10 +94,14 @@ func TestFilesFollowTheAssignment(t *testing.T) {
 			must(s.End(p.Manager, work.Ended{Ticket: "T", Reason: "r"}, true))
 		}
 	}
+	// What the first could not do, a second does with the role's own model.
+	used, err := os.ReadFile(models)
+	must(err)
+	if want := "small\n" + r.Implementer().Model + "\n"; string(used) != want {
+		t.Fatalf("models %q, want %q", used, want)
+	}
 
 	// Two merged tickets get a code review each, of a version with and one without the page.
-	dir, err := p.Operations()
-	must(err)
 	seen := map[string]bool{}
 	review := func(a work.Attempt, main, want string) {
 		t.Helper()

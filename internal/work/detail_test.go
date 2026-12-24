@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"os"
 	"path/filepath"
 	"reflect"
 	"slices"
@@ -237,6 +238,51 @@ func TestFilesReachTheOrder(t *testing.T) {
 			var o work.Order
 			f.must(json.Unmarshal([]byte(raw), &o))
 			if !slices.Equal(o.Files, files) || files == nil && strings.Contains(raw, "Files") {
+				t.Fatal(raw)
+			}
+		}
+	}
+}
+
+// allow writes the list of models into the project's settings.
+func allow(t *testing.T, p project.Project, settings string) {
+	t.Helper()
+	dir, err := p.ExistingOperations()
+	if err == nil {
+		err = os.WriteFile(filepath.Join(dir, "settings.json"), []byte(settings), 0600)
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+// The user's charter says which models a project may use. An order that names
+// another is refused before anything starts, and the planner is told the list.
+func TestAnOrderNamesOnlyAnAllowedModel(t *testing.T) {
+	f := producing(t)
+	plan := f.plan(f.read, "read", "", "T")
+	for _, d := range []work.TicketDetail{
+		{Ticket: "T", Plans: []string{plan}},
+		{Ticket: "D", Title: "Repair", Reason: "r", Acceptance: "a"},
+	} {
+		d.Goal, d.Boundaries, d.Sources, d.Verification, d.Model = "g", "b", "s", "v", "small"
+		for settings, list := range map[string]string{`{}`: "[]", `{"Models":["tiny","middle"]}`: `["tiny" "middle"]`} {
+			allow(t, f.p, settings)
+			if _, err := f.s.Detail(f.planner, d); err == nil || !strings.Contains(err.Error(), "allows "+list) {
+				t.Fatal(d.Ticket, settings, err)
+			}
+		}
+		allow(t, f.p, `{"Models":["tiny","small"]}`)
+		for _, model := range []string{"", "small"} {
+			d.Model = model
+			r, err := f.s.Detail(f.planner, d)
+			f.must(err)
+			d.Previous = r.Revision
+			raw, err := f.p.Revision(r.Revision)
+			f.must(err)
+			var o work.Order
+			f.must(json.Unmarshal([]byte(raw), &o))
+			if o.Model != model || model == "" && strings.Contains(raw, `"Model"`) {
 				t.Fatal(raw)
 			}
 		}

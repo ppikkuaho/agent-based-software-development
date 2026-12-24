@@ -19,6 +19,7 @@ type TicketDetail struct {
 	Previous                                        string     `json:",omitempty"`
 	RequiresStages                                  []StageRef `json:",omitempty"`
 	Effort                                          string     `json:",omitempty"`
+	Model                                           string     `json:",omitempty"`
 	Files                                           []string   `json:",omitempty"` // what the implementer has in full from the start
 	// Instead of plans, for a ticket without a design.
 	Title, Reason, Acceptance string `json:",omitempty"`
@@ -75,7 +76,7 @@ func (s *Store) Detail(actor project.Session, d TicketDetail) (DetailReceipt, er
 	if !completeRefs(d.Ticket, d.Goal, d.Boundaries, d.Sources, d.Verification) {
 		return DetailReceipt{}, errors.New("ticket, goal, boundaries, relevant sources and verification required")
 	}
-	if err := errors.Join(checkEffort(d.Effort), checkKind(d.Kind), checkFiles(d.Files)); err != nil {
+	if err := errors.Join(checkEffort(d.Effort), s.checkModel(d.Model), checkKind(d.Kind), checkFiles(d.Files)); err != nil {
 		return DetailReceipt{}, err
 	}
 	d.Plans = slices.Sorted(slices.Values(d.Plans))
@@ -186,7 +187,7 @@ func (s *Store) TakeBack(actor project.Session, e Ended) error {
 }
 
 func (s *Store) buildOrder(d TicketDetail) (Order, []PlanningRequest, error) {
-	o := Order{Effort: d.Effort, Files: d.Files, Ticket: d.Ticket, Goal: d.Goal, Boundaries: d.Boundaries, Sources: d.Sources, Verification: d.Verification, Planned: &OrderBasis{}}
+	o := Order{Effort: d.Effort, Model: d.Model, Files: d.Files, Ticket: d.Ticket, Goal: d.Goal, Boundaries: d.Boundaries, Sources: d.Sources, Verification: d.Verification, Planned: &OrderBasis{}}
 	if len(d.Plans) == 0 || d.Title+d.Reason+d.Acceptance+d.FromTicket+d.Kind != "" || d.ExpectedLines != nil || d.Sensitive != nil {
 		return s.directOrder(o, d)
 	}

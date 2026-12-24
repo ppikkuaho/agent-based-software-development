@@ -181,6 +181,9 @@ func (r Runner) launch(s *work.Store, run *Run) error {
 	a, w := run.Assignment, run.Workspace
 	role := r.Implementer()
 	role.Effort = cmp.Or(a.Order.Effort, role.Effort)
+	if len(a.Earlier) == 0 { // A second implementer gets the role's own model.
+		role.Model = cmp.Or(a.Order.Model, role.Model)
+	}
 	log, err := os.Create(filepath.Join(run.Evidence, "stderr.log"))
 	if err != nil {
 		return err
