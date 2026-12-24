@@ -48,7 +48,6 @@ type view struct {
 	untaken   []work.Untaken
 	working   map[string]bool // by ticket and by job
 	continued bool
-	untold    bool             // nothing continues production, and gui2 continue would tell or assign somebody something
 	unread    map[string]error // the parts that could not be read
 }
 
@@ -110,9 +109,6 @@ func look(p project.Project) (*view, error) {
 		v.ask(a.Job, func() (bool, error) { return here.Role(a) })
 	}
 	read(v, "presence", &v.continued, func() (bool, error) { return here.Continued(v.tickets, v.agents) })
-	if v.unread["presence"] == nil && !v.orders.Paused && !v.continued {
-		read(v, "notices", &v.untold, func() (bool, error) { return execution.Untold(p, s) }) // It changes the snapshot.
-	}
 	return v, nil
 }
 
@@ -241,13 +237,10 @@ func (v *view) headline(w *writer) {
 		return
 	case v.complete() && len(v.open) == 0 && stages > 0:
 		text := fmt.Sprintf("Everything planned is finished: %d of %d stages are closed.", closed, stages)
-		if v.unread["presence"] == nil && !v.anybody() && len(v.untaken) == 0 && !v.untold {
+		if v.unread["presence"] == nil && !v.anybody() && len(v.untaken) == 0 {
 			text += " Nobody is working and nothing waits."
 		}
 		w.text(0, text)
-		if v.untold {
-			w.text(0, "Not everybody has been told of it yet. To tell them: "+v.command("continue"))
-		}
 		return
 	case v.continued || v.unread["presence"] != nil:
 		text := "Production is running."
@@ -261,8 +254,9 @@ func (v *view) headline(w *writer) {
 	case !v.complete():
 		w.text(0, idle+"Some records could not be read, so this page cannot say whether everything is finished.")
 		w.text(0, "To look for work that can go on: "+v.command("continue"))
-	case !v.moves() && !v.untold && len(v.decisions) > 0:
+	case !v.moves() && len(v.decisions) > 0:
 		w.text(0, idle+"Production goes on once somebody has decided what is listed next.")
+		w.text(0, "To look for work that can go on: "+v.command("continue")) // Whoever has to decide may not know yet.
 	default:
 		w.text(0, "Production has stopped with unfinished work, and nothing is continuing it.")
 		w.text(0, "To continue: "+v.command("continue"))
@@ -289,7 +283,6 @@ func (v *view) waiting(w *writer) {
 		w.row(2, 13, names[d.To], v.decision(w, d))
 	}
 	w.failed("Which messages are not delivered", v.unread["messages"])
-	w.failed("Whether everybody has been told", v.unread["notices"])
 	for _, m := range v.untaken {
 		messages := count(m.Count, "message")
 		if m.To.Role == work.Manager {

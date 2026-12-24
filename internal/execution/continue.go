@@ -531,8 +531,7 @@ type notice struct {
 
 func plain(text string) func() (string, error) { return func() (string, error) { return text, nil } }
 
-// notices is the one list of them, whether told already or not. A look tells
-// them, and Untold asks whether one is new.
+// notices is the one list of them, whether told already or not.
 func (r Runner) notices(s *work.Store) (due []notice, problem error) {
 	lost, err := s.Lost()
 	problem = errors.Join(problem, err)
@@ -632,46 +631,6 @@ func (w *watcher) tellDue() error {
 // The names of what a look tells and somebody else asks for or tells too.
 func aboutStop(name string, heard int64) string {
 	return fmt.Sprintf("stopped %s after %d", name, heard)
-}
-
-// Untold says whether a look would tell somebody something new, bring a waiting
-// message or give a role its next assignment. It asks a snapshot, and last: it
-// tells and assigns there, by the rules of the real look, and nobody hears of
-// it. What a look does about work that is already under way is not asked here.
-func Untold(p project.Project, s *work.Store) (bool, error) {
-	held, err := s.PendingRecipients()
-	if err != nil {
-		return false, err
-	}
-	for _, m := range held {
-		if arrives(p, m) {
-			return true, nil
-		}
-	}
-	set, unread := ReadSettings(p) // The page names settings that cannot be read.
-	due, problem := Runner{Project: p, Settings: set}.notices(s)
-	for _, n := range due {
-		if told, err := s.Tell(n.to, n.about, ""); told || err != nil {
-			return told, err
-		}
-	}
-	starts, unassigned := s.Assign()
-	owed, err := s.Owed()
-	if len(starts)+len(owed) > 0 || unassigned != nil || err != nil {
-		return len(starts)+len(owed) > 0, errors.Join(unassigned, err)
-	}
-	if problem != nil && unread == nil {
-		return false, problem
-	}
-	ready, err := s.Ready(nil)
-	if err != nil {
-		return false, nil // As in a look: the page has the reason beside the order.
-	}
-	d, err := s.Demand(ready)
-	if d == nil || err != nil {
-		return false, err
-	}
-	return s.Tell(d.Planner, d.Fact, "")
 }
 
 func name(a work.Attempt) string { return fmt.Sprintf("%s/%d", a.Ticket, a.Number) }

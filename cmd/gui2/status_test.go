@@ -136,7 +136,7 @@ func TestFirstLineIsRightWhileWorkingAfterACrashAndAtTheEnd(t *testing.T) {
 			}
 		}
 	}
-	const stopped, decide, finished = "Production has stopped with unfinished work, and nothing is continuing it. To continue: gui2 continue", "Production goes on once somebody has decided", "Everything planned is finished: 1 of 1 stages are closed."
+	const stopped, decide, finished = "Production has stopped with unfinished work, and nothing is continuing it. To continue: gui2 continue", "Production goes on once somebody has decided what is listed next. To look for work that can go on: gui2 continue", "Everything planned is finished: 1 of 1 stages are closed."
 
 	brief, err := p.Retain("a tool for runners")
 	must(err)
@@ -185,25 +185,6 @@ func TestFirstLineIsRightWhileWorkingAfterACrashAndAtTheEnd(t *testing.T) {
 		must(s.Attach(work.Target{Attempt: a.Attempt, Root: filepath.Join(home, ticket), Base: "main", Session: agent("worker-" + ticket)}))
 		return a.Attempt
 	}
-	// tell does what a look would: everybody hears what is due, and takes it.
-	tell := func(facts ...string) {
-		t.Helper()
-		judged, err := s.Judgments()
-		must(err)
-		for _, f := range facts {
-			judged = append(judged, work.Judgment{To: work.Coordinator, Fact: f})
-		}
-		for _, j := range judged {
-			_, err = s.Tell(agent(j.To), j.Fact, "news")
-			must(err)
-		}
-		held, err := s.Pending(agent("coordinator"))
-		must(err)
-		for _, m := range held {
-			must(s.Accept(agent("coordinator"), []int64{m.ID}))
-		}
-	}
-
 	one, two := begin("T"), begin("U")
 	turn := func(ticket string) *os.File {
 		t.Helper()
@@ -238,9 +219,7 @@ func TestFirstLineIsRightWhileWorkingAfterACrashAndAtTheEnd(t *testing.T) {
 	must(s.EndTry(*change, work.MergeAnswer{Outcome: work.NotMerged, Commit: "commit"}))
 	page(stopped, "Title U Given to an implementer")
 	worktest.Land(t, s, two, "main-U")
-	page(stopped, `Judge the stage "read".`)
-	tell()
-	page(decide)
+	page(decide, `Judge the stage "read".`)
 
 	_, err = s.Assess(agent("coordinator"), work.StageAssessment{StageRef: work.StageRef{Stage: "read", Revision: design.Output}, IntegratedVersion: "main-U", Evidence: "e"}, []string{"main-U", "main-T"})
 	must(err)
@@ -276,15 +255,12 @@ func TestFirstLineIsRightWhileWorkingAfterACrashAndAtTheEnd(t *testing.T) {
 	page(`"one" The manager is having it investigated.`, `"two" The coordinator is having it investigated.`)
 	conclude("coordinator", 1, "dismiss")
 	conclude("manager", 2, "defer") // It is decided, so it is not open.
-	page(finished + " Not everybody has been told of it yet. To tell them: gui2 continue")
-	tell()
 	page(finished + " Nobody is working and nothing waits.")
 	// A design that is released again gives nobody anything to do.
 	draft.Previous = offer.Revision
 	draft.Assignments = append(draft.Assignments, work.DesignAssignment{ID: "editor", Basis: "b"})
 	_, err = s.OfferDraft(agent("architect"), draft)
 	must(err)
-	tell()
 	page(decide)
 	judge(judge(request.Release, "hold"), "release")
 	page(decide, `Release the part "editor"`)
