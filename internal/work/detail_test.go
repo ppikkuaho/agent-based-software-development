@@ -122,10 +122,10 @@ func TestDetailPreservesReviewedWork(t *testing.T) {
 	}
 }
 
-// The expected size and the kind reach the order, and the kind the history, from
+// The expected size, the kind and the mark reach the order, and the last two the history, from
 // the plan or, without a design, from the planner's order. Texts without them
 // stay as they were.
-func TestExpectedLinesAndKind(t *testing.T) {
+func TestWhatIsSaidOfATicket(t *testing.T) {
 	f := producing(t)
 	f.must(f.s.SetAllowance(f.p.Manager, "fixture", 1))
 	text := func(ref string) string {
@@ -133,22 +133,23 @@ func TestExpectedLinesAndKind(t *testing.T) {
 		f.must(err)
 		return raw
 	}
-	expects := func(ref string, want *uint, kind string) {
+	expects := func(ref string, want *uint, kind string, mark *bool) {
 		t.Helper()
 		var o work.Order
 		f.must(json.Unmarshal([]byte(text(ref)), &o))
 		if !reflect.DeepEqual(o.ExpectedLines, want) || want == nil && strings.Contains(text(ref), "ExpectedLines") ||
-			o.Kind != kind || kind == "" && strings.Contains(text(ref), `"Kind"`) {
+			o.Kind != kind || kind == "" && strings.Contains(text(ref), `"Kind"`) ||
+			!reflect.DeepEqual(o.Sensitive, mark) || mark == nil && strings.Contains(text(ref), "Sensitive") {
 			t.Fatal(text(ref))
 		}
 	}
-	lines := uint(35)
+	lines, yes, no := uint(35), true, false
 	plain := f.plan(f.read, "read", "", "T")
-	if strings.Contains(text(plain), "ExpectedLines") || strings.Contains(text(plain), `"Kind"`) {
+	if strings.Contains(text(plain), "ExpectedLines") || strings.Contains(text(plain), `"Kind"`) || strings.Contains(text(plain), "Sensitive") {
 		t.Fatal(text(plain))
 	}
 	old := f.order(plain, "T")
-	expects(old, nil, "")
+	expects(old, nil, "", nil)
 	var plan work.ImplementationPlan
 	f.must(json.Unmarshal([]byte(text(plain)), &plan))
 	refused := func(err error) {
@@ -160,13 +161,13 @@ func TestExpectedLinesAndKind(t *testing.T) {
 	plan.Previous, plan.Tickets[0].ExpectedLines, plan.Tickets[0].Kind = plain, &lines, "feature"
 	_, err := f.s.RecordPlan(f.planner, plan)
 	refused(err)
-	plan.Tickets[0].Kind = "part"
+	plan.Tickets[0].Kind, plan.Tickets[0].Sensitive = "part", &no
 	sized, err := f.s.RecordPlan(f.planner, plan)
 	f.must(err)
 	d := work.TicketDetail{Ticket: "T", Plans: []string{sized.Revision}, Previous: old, Goal: "g", Boundaries: "b", Sources: "s", Verification: "v"}
 	r, err := f.s.Detail(f.planner, d)
 	f.must(err)
-	expects(r.Revision, &lines, "part")
+	expects(r.Revision, &lines, "part", &no)
 	d.Previous, d.ExpectedLines = r.Revision, &lines
 	if _, err = f.s.Detail(f.planner, d); err == nil {
 		t.Fatal("the number of a planned ticket has two sources")
@@ -175,27 +176,32 @@ func TestExpectedLinesAndKind(t *testing.T) {
 	if _, err = f.s.Detail(f.planner, d); err == nil {
 		t.Fatal("the kind of a planned ticket has two sources")
 	}
+	d.Kind, d.Sensitive = "", &no
+	if _, err = f.s.Detail(f.planner, d); err == nil {
+		t.Fatal("the mark of a planned ticket has two sources")
+	}
+	marks := map[string]*bool{"D": &yes, "Z": &no, "N": nil}
 	kinds := map[string]string{"D": "removal", "Z": "documents", "N": ""}
 	none := uint(0)
 	for ticket, want := range map[string]*uint{"D": &lines, "Z": &none, "N": nil} {
-		d = work.TicketDetail{Ticket: ticket, Title: "Repair " + ticket, Reason: "r", Acceptance: "a", Goal: "g", Boundaries: "b", Sources: "s", Verification: "v", ExpectedLines: want, Kind: "feature"}
+		d = work.TicketDetail{Ticket: ticket, Title: "Repair " + ticket, Reason: "r", Acceptance: "a", Goal: "g", Boundaries: "b", Sources: "s", Verification: "v", ExpectedLines: want, Kind: "feature", Sensitive: marks[ticket]}
 		_, err = f.s.Detail(f.planner, d)
 		refused(err)
 		d.Kind = kinds[ticket]
 		r, err = f.s.Detail(f.planner, d)
 		f.must(err)
-		expects(r.Revision, want, kinds[ticket])
+		expects(r.Revision, want, kinds[ticket], marks[ticket])
 		if ticket == "D" {
 			f.start(ticket, r.Revision)
 		}
 	}
-	kinds["T"] = "part"
-	got := map[string]string{}
+	kinds["T"], marks["T"] = "part", &no
+	got, marked := map[string]string{}, map[string]*bool{}
 	for _, k := range ask(t, f.p, (*work.Store).History).Tickets {
-		got[k.Ticket] = k.Kind
+		got[k.Ticket], marked[k.Ticket] = k.Kind, k.Sensitive
 	}
-	if !reflect.DeepEqual(got, kinds) {
-		t.Fatal(got)
+	if !reflect.DeepEqual(got, kinds) || !reflect.DeepEqual(marked, marks) {
+		t.Fatal(got, marked)
 	}
 	for _, v := range []any{&work.PlannedTicket{}, &work.TicketDetail{}} {
 		if json.Unmarshal([]byte(`{"ExpectedLines":-1}`), v) == nil {

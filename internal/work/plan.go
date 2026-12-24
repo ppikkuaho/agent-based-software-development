@@ -16,6 +16,7 @@ type PlannedTicket struct {
 	// Lines that come plus lines that go, without tests. Nil if not estimated.
 	ExpectedLines *uint  `json:",omitempty"`
 	Kind          string `json:",omitempty"` // one of kinds, or empty
+	Sensitive     *bool  `json:",omitempty"` // to the quality of the work; nil if not known
 	// Also covers the other named stages of this design with the same
 	// implementation. Each stage retains its own acceptance criteria.
 	Also     []string `json:",omitempty"`

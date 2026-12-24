@@ -20,7 +20,7 @@ import (
 	"gui2/internal/work"
 )
 
-const summaryUsage = "usage: gui2 summary WORKSPACE|--all [--by kind,size,model] [--since TIME [--until TIME]], or gui2 summary WORKSPACE --records"
+const summaryUsage = "usage: gui2 summary WORKSPACE|--all [--by kind,size,model,sensitive] [--since TIME [--until TIME]], or gui2 summary WORKSPACE --records"
 
 // summary only reads.
 func summary(args []string) error {
