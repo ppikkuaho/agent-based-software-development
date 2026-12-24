@@ -126,13 +126,19 @@ func registry() (string, error) {
 	return filepath.Join(home, ".local", "share", "gui2", "projects"), nil
 }
 
+// lookup fails for a file that cannot be read only if no other one matches: it
+// could be the one.
 func lookup(dir, workspace string, manager Session) (Binding, error) {
+	missing := fs.ErrNotExist
 	for b, err := range bindings(dir) {
-		if err != nil || b.Workspace == workspace || b.Manager == manager {
-			return b, err
+		switch {
+		case err != nil:
+			missing = err
+		case b.Workspace == workspace || b.Manager == manager:
+			return b, nil
 		}
 	}
-	return Binding{}, fs.ErrNotExist
+	return Binding{}, missing
 }
 
 // All is the list of projects. One that cannot be read there has an error in
