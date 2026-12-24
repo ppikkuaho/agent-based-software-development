@@ -15,6 +15,7 @@ It runs in a home, a project and an authority.git of its own, all in one new fol
 the scripted Claude of its tests. No model, pool or project in use is touched. It ends with 0 for a pass, 75 if it could
 not judge, anything else for a failure. After the build, `--keep` ends the processes but leaves the folder to look at."""
 import contextlib
+import ctypes
 import fcntl
 import http.server
 import io
@@ -40,6 +41,14 @@ HERE = '"$GUI2_PROJECT"'
 # What only the order of this role has. The first that fits counts.
 ROLES = {"Kind": "reviewer", "CoordinatorAssignment": "coordinator", "Goal": "implementer", "Functional": "planner",
          "Basis": "designer", "Assignment": "architect"}
+
+
+# Nothing that a trial starts, by whatever path, opens a window on the person's screen: macOS refuses it these programs.
+# ps is let out, because it runs as root and would be refused too. window() is a terminal that nobody sees.
+if sys.platform == "darwin" and ctypes.CDLL(None).sandbox_init(b"""(version 1) (allow default)
+        (deny process-exec (literal "/usr/bin/osascript") (literal "/usr/bin/open"))
+        (allow process-exec (with no-sandbox) (literal "/bin/ps"))""", ctypes.c_uint64(0), ctypes.byref(ctypes.c_char_p())):
+    raise SystemExit("macOS does not take the rule against windows")
 
 
 def cannot_judge(why):
@@ -152,7 +161,7 @@ class Trial:
         for d in (self.project, self.home / "chat", folder / "tmp", folder / "claude/config", self.freehand / "sessions/manager/.state"):
             d.mkdir(parents=True)
         self.env = {"HOME": str(self.home), "FREEHAND_HOME": str(self.freehand), "TMPDIR": str(folder / "tmp"), "TZ": "Europe/Helsinki",
-                    "LANG": "en_US.UTF-8", "PATH": f"{self.bin}:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin", "GUI2_PROJECT": str(self.project)}
+                    "TERM": "xterm-256color", "LANG": "en_US.UTF-8", "PATH": f"{self.bin}:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin", "GUI2_PROJECT": str(self.project)}
         (self.home / ".gitconfig").write_text("[user]\n name = trial\n email = trial@example.invalid\n[gc]\n auto = 0\n[maintenance]\n auto = false\n")
         self.claude()
         session = self.freehand / "sessions" / MANAGER
@@ -240,6 +249,13 @@ class Trial:
             out = self.run(*args, stdin=text if text is not None else json.dumps(body), cwd=self.home / "chat")
         return json.loads(out) if out[:1] in ("{", "[") and out else out
 
+    def window(self, *args):
+        """Start a command as the person does in a terminal, for example gui2 start. What it shows is in window.log.
+        gui2 resume takes only a manager that began with gui2 start, not the made-up one of this kit."""
+        with open(self.folder / "window.log", "ab") as log:
+            return subprocess.Popen(["/usr/bin/script", "-q", "/dev/null", *map(str, args)], cwd=self.home / "chat", env=self.env,
+                                    stdin=subprocess.PIPE, stdout=log, stderr=log)
+
     def told(self, start):
         """Wait until the manager is told something that starts like this, and take it."""
         number, body = self.until(f"the manager is told “{start}…”", lambda: self.sql(
@@ -247,9 +263,9 @@ class Trial:
         self.manager("gui2", "session-input", text=f"[{number}]")
         return body
 
-    def begin(self, implementers=2):
+    def begin(self, implementers=2, assignment="A trial."):
         """The owner's go-ahead, as the manager records it."""
-        ref = self.manager("gui2", "production", "assignment", self.project, text="A trial.")["AssignmentRevision"]
+        ref = self.manager("gui2", "production", "assignment", self.project, text=assignment)["AssignmentRevision"]
         self.manager("gui2", "production", "begin", self.project, AssignmentRevision=ref, VerificationRef="trial", AuthorizationRef="trial")
         self.manager("gui2", "production", "allowance", self.project, Slots=implementers, Decision="trial")
 
