@@ -769,7 +769,7 @@ func (w *watcher) tellCoordinator(about, text string) error {
 // Ticket runs one ready order from its claim to the end of its worker's turn.
 // A refused claim is no news and no failure: the watcher tries again what is
 // still due. A start that failed is news, and sets off nothing more.
-func (r Runner) Ticket(ticket string, base func() (string, error)) error {
+func (r Runner) Ticket(ticket string) error {
 	s, err := work.Open(r.Project)
 	if err != nil {
 		return err
@@ -779,7 +779,7 @@ func (r Runner) Ticket(ticket string, base func() (string, error)) error {
 	if err != nil {
 		return err
 	}
-	run, err := r.Start(ticket, revision, base)
+	run, err := r.Start(ticket, revision, r.Main.Base)
 	if err != nil && (run.NotStarted || run.Assignment.Ticket == "") {
 		if work.Refused(err) || errors.Is(err, work.ErrAttempt) { // Or it was taken before its agent started.
 			return refused("ticket "+ticket, err)

@@ -14,13 +14,6 @@ import (
 	"gui2/internal/work/worktest"
 )
 
-type onMain struct{}
-
-func (onMain) Published(version string) ([]string, error) { return []string{version}, nil }
-func (onMain) MergeCheck(*work.Store, string) merging.MergeCheck {
-	return merging.MergeCheck{}
-}
-
 // Agents are told that these files are there in full, and work from them. An old
 // version, or a missing one without a word, would mislead them, and a wrong path
 // must not hold up the ticket. No other test reads what follows an assignment.
@@ -65,7 +58,7 @@ func TestFilesFollowTheAssignment(t *testing.T) {
 	for _, name := range []string{"gui2-freehand", "dev"} { // It ends without a word, so its input is all there is.
 		must(os.WriteFile(filepath.Join(bin, name), []byte("#!/bin/sh\n"), 0700))
 	}
-	r := execution.Runner{Project: p, Bin: bin, Settings: execution.Settings{Home: home}}
+	r := execution.Runner{Project: p, Bin: bin, Main: merging.Merger{Workspace: p.Workspace, Authority: p.Workspace}, Settings: execution.Settings{Home: home}}
 	planner := project.Session{Home: home, ID: "planner"}
 	order, err := s.Detail(planner, work.TicketDetail{Ticket: "T", Title: "t", Reason: "r", Goal: "g", Boundaries: "b", Sources: "s", Acceptance: "a", Verification: "v",
 		Files: []string{"docs/principles.md", "gone.md", "docs", "picture"}})
@@ -112,7 +105,7 @@ func TestFilesFollowTheAssignment(t *testing.T) {
 			if f.Kind != work.CodeReview {
 				continue
 			}
-			if err = r.Job(f.Job, onMain{}); err == nil {
+			if err = r.Job(f.Job); err == nil {
 				t.Fatal("the stand-in reviewed")
 			}
 			folders, err := filepath.Glob(filepath.Join(dir, "execution-*", "checkout"))

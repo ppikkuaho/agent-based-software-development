@@ -24,7 +24,7 @@ func initialLock(dir, job string) string {
 // firstTurn is what each role starts with: its settings, its input and its
 // claim, which checks that the start is still due. Between the role's
 // instruction and the input stands the command that ends the work.
-func (r Runner) firstTurn(f work.FirstStart, main Mainline) (sessions.Outcome, error) {
+func (r Runner) firstTurn(f work.FirstStart) (sessions.Outcome, error) {
 	entry := func(s *work.Store, evidence string) (work.Reservation, error) {
 		return s.ReserveInitial(f.Job, evidence)
 	}
@@ -75,9 +75,9 @@ func (r Runner) firstTurn(f work.FirstStart, main Mainline) (sessions.Outcome, e
 			return s.TakeFirstPlanning(f.Planning, evidence)
 		})
 	case work.FunctionalQA:
-		return r.startReview(f.Review, role("qa"), main)
+		return r.startReview(f.Review, role("qa"))
 	case work.CodeReview:
-		return r.startReview(f.Review, role("code"), main)
+		return r.startReview(f.Review, role("code"))
 	}
 	return sessions.Outcome{}, fmt.Errorf("no role for %s", f.Kind)
 }
@@ -98,11 +98,11 @@ func (r Runner) startProposal(actor project.Session, parent, key, ref string, ro
 
 // A review is an independent call, not a continuation of the worker or
 // coordinator. Merging supplies the exact accepted mainline object.
-func (r Runner) startReview(job work.ReviewJob, role sessions.Role, main Mainline) (sessions.Outcome, error) {
+func (r Runner) startReview(job work.ReviewJob, role sessions.Role) (sessions.Outcome, error) {
 	var checkout development.Workspace
 	var call work.ReviewCall
 	return r.runRole(job.Job, role, func(s *work.Store, evidence string) (any, string, error) {
-		mainline, err := main.Published(job.IntegratedVersion)
+		mainline, err := r.Main.Published(job.IntegratedVersion)
 		if err != nil {
 			return nil, "", err
 		}
@@ -113,7 +113,7 @@ func (r Runner) startReview(job work.ReviewJob, role sessions.Role, main Mainlin
 		return struct {
 			work.ReviewInput
 			MergeCheck merging.MergeCheck
-		}{call.Input(), main.MergeCheck(s, job.IntegratedVersion)}, checkout.Root, err
+		}{call.Input(), r.Main.MergeCheck(s, job.IntegratedVersion)}, checkout.Root, err
 	}, func(s *work.Store, evidence string) (work.Reservation, error) {
 		head, err := checkout.Pin()
 		if err != nil {
@@ -128,7 +128,7 @@ func (r Runner) startReview(job work.ReviewJob, role sessions.Role, main Mainlin
 
 // Job runs the first turn of a role, from its claim to its end. Work decides
 // whether it is still due.
-func (r Runner) Job(job string, main Mainline) error {
+func (r Runner) Job(job string) error {
 	s, err := work.Open(r.Project)
 	if err != nil {
 		return err
@@ -137,7 +137,7 @@ func (r Runner) Job(job string, main Mainline) error {
 	var out sessions.Outcome
 	due, err := s.FirstStarts()
 	if i := slices.IndexFunc(due, func(f work.FirstStart) bool { return f.Job == job }); i >= 0 {
-		out, err = r.firstTurn(due[i], main)
+		out, err = r.firstTurn(due[i])
 	} else if err == nil {
 		err = work.ErrStale
 	}

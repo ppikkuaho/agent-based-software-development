@@ -68,11 +68,11 @@ func review(args []string) error {
 		if err = input(&req); err != nil {
 			return err
 		}
-		_, main, err := clients(p)
+		r, err := client(p)
 		if err != nil {
 			return err
 		}
-		mainline, err := main.MainlineAt(req.IntegratedVersion)
+		mainline, err := r.Main.MainlineAt(req.IntegratedVersion)
 		if err != nil {
 			return err
 		}
@@ -115,11 +115,11 @@ func review(args []string) error {
 			if err = input(&req); err != nil {
 				return err
 			}
-			runner, main, err := clients(p)
+			r, err := client(p)
 			if err != nil {
 				return err
 			}
-			checkout, err := runner.RecheckInput(s, actor, req.Decision, main)
+			checkout, err := r.RecheckInput(s, actor, req.Decision)
 			if err != nil {
 				return err
 			}

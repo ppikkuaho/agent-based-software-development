@@ -91,15 +91,15 @@ func run(args []string) error {
 			execution.Continue(p)
 			return nil
 		}
-		r, main, err := clients(p)
+		r, err := client(p)
 		if err != nil {
 			return err
 		}
 		if args[0] == "job" {
-			return r.Job(args[2], main)
+			return r.Job(args[2])
 		}
 		if args[0] == "ticket" {
-			return r.Ticket(args[2], main.Base)
+			return r.Ticket(args[2])
 		}
 		return r.Watch()
 	}

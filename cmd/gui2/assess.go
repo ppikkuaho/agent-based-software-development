@@ -43,11 +43,11 @@ func assess(args []string) error {
 		return err
 	}
 	defer s.Close()
-	_, main, err := clients(p)
+	r, err := client(p)
 	if err != nil {
 		return err
 	}
-	mainline, err := main.MainlineAt(a.IntegratedVersion)
+	mainline, err := r.Main.MainlineAt(a.IntegratedVersion)
 	if err != nil {
 		return err
 	}
