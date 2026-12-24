@@ -213,6 +213,14 @@ Main has one way in: `dev submit`, for a ticket, and `gui2 submit WORKSPACE REVI
 
 What others read keeps its form: a merge leaves the rows in the attempt, `landings` and `completions` that it always left, with the folder of the checks' output as evidence. A refused or waiting try is only in `merges`.
 
+**Long tests** stand under `long` in `pipeline.json`: a name with `run` and `every`, which is `"merge"` or a time like `"24h"`. `build` beside them is the command that makes the build. A project without `long` has none of what follows. When a test is due, the watcher starts `gui2 long WORKSPACE`, at most one per project. It takes the newest main, builds once, and runs every due test on it, one after the other and at low priority. A test gets a fresh checkout, the folder of the build in `$GUI2_BUILD`, `$OFFLOAD_INPUTS` and the real home. Merges do not wait for it.
+
+- *Due* is a test if main is newer than the version of its last run, and it failed there, or `every` has passed since that run began. A test without a run is due.
+- *Each run* leaves a row in `trials` at its end: pass, fail, or unknown for the exit status 75, which wakes nobody. Two hours are the limit; what takes longer has failed. After a kill or a pause there is no row, so the test is still due. The next round first ends what a killed one left running.
+- *The build* is the first test, with the name `build`. If it does not pass, the others do not run before the next merge. A new build that passes removes the older ones, except one that a running command names.
+- *A failure* is told once, with the merges since the last pass. The watcher finds the failed rows that no message is about, so neither a pause nor a kill loses one. The test engineer gets it, or the coordinator as long as there is none.
+- *The watcher stays* while main has a version that a long test has not judged.
+
 **Records of the merge queue.** Earlier builds merged through a separate landing tool. Their attempts, landings, causes and investigations stay as they are and are read where a merge of today would be: in reviews, fixes, stages and history. A ticket whose submission was still in the queue cannot be taken from its implementer, because it could still get to main there. One that the queue refused, and that nobody returned, can only be reassigned or withdrawn. So before a project changes from such a build to this one, or back, no agent has a turn, the queue is empty, and no ticket is submitted and not yet on main: neither way sees what waits in the other. `QueueState` in `settings.json` is read by no part of this build.
 
 ### F. Acceptance and findings
