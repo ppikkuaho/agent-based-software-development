@@ -188,7 +188,7 @@ echo '{"type":"result","session":"'"$d"'","model":"m","status":"done"}'
 }
 
 // The coordinator can take a ticket from an agent that it hears is out of reach.
-// While Claude answers nobody it must not hear that, and otherwise it has to,
+// While its model answers nobody it must not hear that, and otherwise it has to,
 // once, with the reason: nobody else sees it. No other test has a turn that
 // fails; trials/limit.py has no failure of one agent alone.
 func TestOnlyAnAgentOutOfReachIsReported(t *testing.T) {

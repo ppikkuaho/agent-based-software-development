@@ -209,6 +209,11 @@ such as true, 120 or a list of objects. An unknown name, a name given twice and 
 			if err != nil && !errors.Is(err, os.ErrNotExist) {
 				return err
 			}
+			if dir, err := p.ExistingOperations(); err == nil {
+				if err = work.CheckRole(dir, "manager", set.Manager().Model); err != nil {
+					return err
+				}
+			}
 			return sessions.Open(&p, set.Manager())
 		}
 		if err == nil && args[0] == "stop" {

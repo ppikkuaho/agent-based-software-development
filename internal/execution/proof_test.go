@@ -29,6 +29,7 @@ echo '{"type":"session","id":"s","path":"'"$d"'"}'
 echo '{"type":"result","session":"'"$d"'","model":"m","status":"done"}'`
 	said := strings.Repeat("é", 300)
 	broken := "echo first >&2; echo " + said + "é >&2; echo >&2; exit 1"
+	const refuses = `echo '{"type":"result","status":"error","summary":"The login m has no saved key."}'; exit 2`
 	for _, c := range []struct {
 		name, program, current string
 		trying                 bool
@@ -36,6 +37,7 @@ echo '{"type":"result","session":"'"$d"'","model":"m","status":"done"}'`
 	}{
 		{"sound", sound, "new", true, "starting trying ", ""},
 		{"broken", broken, "new", true, "starting trying ", "starting trying "},
+		{"refused", refuses, "new", true, "starting trying ", "trying "},
 		{"not in use", sound, "old", true, "trying ", "trying "},
 		{"not on trial", sound, "new", false, "", ""},
 	} {
@@ -59,7 +61,12 @@ echo '{"type":"result","session":"'"$d"'","model":"m","status":"done"}'`
 			defer log.Close()
 			h := sessions.Headless{Binary: program, Home: root, Directory: root, Model: "m", Effort: "e", Env: os.Environ()}
 			_, err = start(h, "task", log, func() error { return nil }, func(project.Session) error { return nil })
-			if (err == nil) != (c.program == sound) || err != nil && !strings.HasSuffix(err.Error(), "exit status 1: "+said) {
+			// Nothing has begun, so a ticket is free again, and its reason is Freehand's.
+			var failed *sessions.StartFailure
+			if c.program == refuses && errors.As(err, &failed) && err.Error() == "The login m has no saved key." {
+				err = nil
+			}
+			if (err == nil) != (c.program != broken) || err != nil && !strings.HasSuffix(err.Error(), "exit status 1: "+said) {
 				t.Fatal(err)
 			}
 			during, err := os.ReadFile(filepath.Join(root, "during"))
@@ -73,7 +80,7 @@ echo '{"type":"result","session":"'"$d"'","model":"m","status":"done"}'`
 			if string(during) != c.during || after != c.after {
 				t.Fatalf("during %q, after %q", during, after)
 			}
-			if c.program != sound {
+			if c.program == broken {
 				if path, err := os.ReadFile(filepath.Join(app, "starting")); err != nil || string(path) != log.Name()+"\n" {
 					t.Fatalf("starting has %q: %v", path, err)
 				}

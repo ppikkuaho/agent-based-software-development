@@ -145,7 +145,7 @@ func (r Runner) Job(job string) error {
 		if work.Refused(err) {
 			return refused("job "+job, err)
 		}
-		return errors.Join(err, r.tellCoordinator(s, "unstarted "+job, notStarted("Job "+job, err)))
+		return errors.Join(err, r.tellCoordinator(s, unstarted(job, err), notStarted("Job "+job, err)))
 	}
 	Continue(r.Project)
 	return err
@@ -169,6 +169,9 @@ func (r Runner) runRole(job string, role sessions.Role, prepare func(*work.Store
 	r.Home = home
 	dir, err := r.Project.Operations()
 	if err != nil {
+		return out, err
+	}
+	if err = work.CheckRole(dir, role.Name, role.Model); err != nil {
 		return out, err
 	}
 	lock, err := lockJob(initialLock(dir, job), work.ErrReserved)
