@@ -436,7 +436,8 @@ class Front(unittest.TestCase):
             return step
 
         def outside(key: str) -> dict[str, Any]:
-            return test_claude.call(f"printf %s {shlex.quote(text(key))} > {shlex.quote(str(files[key]))}")
+            (self.dir / "edited").write_text(text(key))
+            return test_claude.call(shlex.join(["cp", str(self.dir / "edited"), str(files[key])]))
 
         def step(name: str, *answers: Any, front: bool = True, before: list[Any] | None = None, unread: str = "") -> str:
             """One turn. Returns what it added to the conversation."""
@@ -500,6 +501,7 @@ class Front(unittest.TestCase):
         agent.cfg["compaction"] = {"enabled": False, "keep_recent_tokens": 10}
         agent.cfg["context_window"] = compaction.settings(agent.cfg)["reserve_tokens"] + compaction.context_tokens(agent) + 500
         asked = len(self.asked)
+        print("DBG", agent.cfg["context_window"], compaction.settings(agent.cfg), compaction.context_tokens(agent), compaction.estimate([agent.prompt, agent.items, agent.tools]), {k: len(d["Text"]) for k, d in agent.gui2.front.items()})
         after = step("a compaction", test_claude.say("the summary"), front=False)
         self.assertEqual((len(self.asked) - asked, self.asked[asked]["tools"]), (2, []))
         self.assertNotIn("edited at", after)
