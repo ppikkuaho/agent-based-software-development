@@ -258,7 +258,7 @@ func allow(t *testing.T, p project.Project, settings string) {
 
 // The user's charter says which models a project may use. An order that names
 // another is refused before anything starts, and the planner is told the list.
-// A field that this build does not know may be a condition, such as a sandbox,
+// A field that this build does not know may be a condition, such as a maker,
 // and must not be passed over, whatever its value.
 func TestAnOrderNamesOnlyAnAllowedModel(t *testing.T) {
 	f := producing(t)
@@ -269,16 +269,16 @@ func TestAnOrderNamesOnlyAnAllowedModel(t *testing.T) {
 	} {
 		d.Goal, d.Boundaries, d.Sources, d.Verification, d.Model = "g", "b", "s", "v", "small"
 		for settings, words := range map[string]string{
-			`{}`: "allows []",
-			`{"Models":[{"Model":"tiny"},{"Model":"middle"}]}`:                `allows ["tiny" "middle"]`,
-			`{"Models":[{"Model":"tiny"},{"Model":"small","Sandbox":false}]}`: "This build does not know Sandbox at small in Models, so it does not allow that model.",
+			`{}`: "allows []; use one of these, or give Model empty",
+			`{"Models":[{"Model":"tiny"},{"Model":"middle","Sandbox":true}]}`:              `allows ["tiny" "middle"]; use one of these, or give Model empty`,
+			`{"Models":[{"Model":"small","Sandbox":true,"Maker":null,"Efforts":["low"]}]}`: "This build does not know Efforts, Maker at small in Models, so it does not allow that model. Use another one, or give Model empty.",
 		} {
 			allow(t, f.p, settings)
 			if _, err := f.s.Detail(f.planner, d); err == nil || !strings.Contains(err.Error(), words) {
 				t.Fatal(d.Ticket, settings, err)
 			}
 		}
-		allow(t, f.p, `{"Models":[{"Model":"tiny","Sandbox":true},{"Model":"small"}]}`)
+		allow(t, f.p, `{"Models":[{"Model":"tiny","Efforts":[]},{"Model":"small","Sandbox":true}]}`)
 		for _, model := range []string{"", "small"} {
 			d.Model = model
 			r, err := f.s.Detail(f.planner, d)

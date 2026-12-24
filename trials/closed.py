@@ -1,5 +1,5 @@
 """closed.py BUILD: implementers in the sandbox. A Go project whose list gets a model with Sandbox while one implementer is at
-work: that one goes on outside, and all others work inside, each through its own door. The first tries to get out, in two
+work: that one goes on outside, and all others work inside, each through its own door. The first, of the listed model, tries to get out, in two
 turns, and is merged all the same. What its killed dev run leaves goes with its first turn. A second implementer reads the
 folder of the first. When the list is empty again, an agent inside stays there, and the next one works outside. Before
 that, a small production without rules that hold: nobody starts. It needs two to three minutes. It needs GUI 2's inputs,
@@ -21,7 +21,8 @@ if SANDBOX:                                             # first, because the rul
 from kit import HERE, REPO, answer, cannot_judge, command, planning, trial  # noqa: E402
 
 INPUTS = Path(os.environ.get("GUI2_INPUTS") or Path.home() / ".local/share/gui2/inputs")
-LISTED = [{"Model": "claude-haiku-5-5", "Sandbox": True}]
+SMALL = "claude-haiku-5-5"
+LISTED = [{"Model": SMALL, "Sandbox": True}]
 TICKETS = ["old", "one", "two", "three", "unrecorded"]
 WINDOWS = [f"{program} {rest}" for name, rest in (("osascript", "-e 'return 1'"), ("open", "-h")) for program in (name, f"/usr/bin/{name}")]
 NO = "Operation not permitted"
@@ -219,7 +220,7 @@ def planner(order):
     plan = answer(told)
     for ticket in TICKETS:
         said = yield command(f"gui2 plan detail {HERE}", Ticket=ticket, Plans=[plan["Revision"]], Goal="g", Boundaries="b", Sources="s",
-                             Verification="v", Files=["check.sh", "missing.txt"])
+                             Verification="v", Files=["check.sh", "missing.txt"], **({"Model": SMALL} if ticket == ("one" if SANDBOX else "old") else {}))
         answer(said)
         told += said                                    # a question can come in the middle of a turn
         # Not all at once: each start looks at every port, and a busy Mac runs out of sockets.
@@ -278,6 +279,8 @@ with trial(sys.argv[1], ROLES | {f.__name__: f for f in (architect, planner, imp
     models(LISTED)
     seen["the list names a model"] = True
     t.until("the one from before and the one that tried to get out are merged", lambda: t.complete("old") and t.complete("one"))
+    built = {x: json.loads((conversation(x) / "config.json").read_text())["model"] for x in ("old", "one", "two")}
+    assert built.pop("one") == SMALL and SMALL not in built.values(), built
     reassign("two")
     t.until("a second implementer inside is merged", lambda: t.complete("two") and starts["two"] == 2)
     t.until("one without a record has no door", lambda: seen.get("no door"))

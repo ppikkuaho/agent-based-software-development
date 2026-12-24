@@ -75,6 +75,9 @@ func standard() map[string]RoleSetting {
 const model = "claude-opus-5-6"
 
 func (set Settings) role(name, instruction string) sessions.Role {
+	if set.closed && (name == "code" || name == "qa") { // the owner's words
+		instruction += " Run the code with dev run where that is enough. What such a model wrote then runs in a sandbox and not with the rights of the user."
+	}
 	if instruction != "" {
 		instruction += " "
 	}

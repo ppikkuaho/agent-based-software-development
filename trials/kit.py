@@ -18,6 +18,7 @@ import contextlib
 import ctypes
 import fcntl
 import http.server
+import itertools
 import json
 import os
 import re
@@ -233,6 +234,12 @@ class Trial:
         def text(m):
             c = m["content"]
             return c if isinstance(c, str) else "\n".join(b.get("text") or text(b) for b in c if "text" in b or "content" in b)
+        # Freehand sends the whole conversation as text if it cannot go on in the session (claude.py, whole()). It is taken apart again.
+        if anew := text(messages[0]).startswith("This is our conversation so far"):
+            parts = itertools.groupby(messages[0]["content"][1:], lambda b: b.get("text", "").startswith("[Assistant"))
+            messages = [{"role": "assistant" if said else "user", "content": [
+                b | {"text": re.sub(r"^\[(User|Tool result)\]: ", "", b["text"]).removesuffix("\n\n")} for b in some if "text" in b]}
+                for said, some in parts] + messages[1:]
         first = text(messages[0])                           # it has the job or the ticket, so no two agents share it
         if first.startswith("The person wrote:"):           # Freehand wants a title for a conversation with a window
             return None
@@ -243,6 +250,8 @@ class Trial:
             role, script, before = self.agents[first]
             if before:
                 self.ran.append((role, before, told))
+        elif anew:
+            raise ValueError(f"the kit does not know the agent whose conversation came anew as text: {first[:500]}")
         else:
             # A manager that began with gui2 start has no order. It is given what a person has typed.
             order, told = answer(first) if re.search(r"^\{", first, re.M) else {"Typed": first}, None
