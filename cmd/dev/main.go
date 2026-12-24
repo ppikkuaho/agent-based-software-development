@@ -21,8 +21,8 @@ import (
 
 const usage = `dev submit         put the commit of your clean worktree on main; the report is JSON on stdin. It is checked together with
                    the current main, and the command waits for the outcome: merged; refused, with the files in conflict
-                   or the failed check, and the ticket is still yours: correct, commit, submit again; or waiting, with
-                   the reason: you can end your turn. After a timeout, repeat the command
+                   or the failed check and the commit of main to merge, and the ticket is still yours: correct, commit,
+                   submit again; or waiting, with the reason: you can end your turn. After a timeout, repeat the command
 dev run -- COMMAND...
                    any command with the files of your worktree as they are, also uncommitted ones, without .git: on a worker of
                    the pool that is free or else on this Mac, from an empty environment with Go and its modules if the

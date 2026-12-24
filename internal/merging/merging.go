@@ -242,7 +242,7 @@ func (m Merger) try(s *work.Store, c work.Merge, broken map[string]string) (work
 			return none, err
 		}
 		if conflicts != nil {
-			return work.MergeAnswer{Outcome: work.NotMerged, Conflicts: conflicts}, nil
+			return work.MergeAnswer{Outcome: work.NotMerged, Main: main, Conflicts: conflicts}, m.fetch(main)
 		}
 		what := c.Ticket
 		if what == "" {
@@ -259,6 +259,10 @@ func (m Merger) try(s *work.Store, c work.Merge, broken map[string]string) (work
 			return asked(err)
 		}
 		answer, err := m.check(joined, main, output, seconds, broken)
+		if err == nil && answer.Outcome == work.NotMerged {
+			answer.Main = main
+			err = m.fetch(main)
+		}
 		if err != nil || answer.Outcome != "" {
 			return answer, err
 		}
