@@ -91,7 +91,8 @@ func TestSmallStagesShareOneQA(t *testing.T) {
 }
 
 // Protects: what was accepted of a design that is given back still gets its QA.
-// It would wait for ever for stages that nobody will accept.
+// It would wait for ever for stages that nobody will accept. A hold gives
+// nothing back, so it does not split the QA.
 func TestSmallStagesOfAReplacedDesign(t *testing.T) {
 	f, r := small(t)
 	f.must(f.accept(r, "a", "A"))
@@ -102,5 +103,22 @@ func TestSmallStagesOfAReplacedDesign(t *testing.T) {
 	f.qa()
 	if f.open(r, "a") {
 		t.Fatal("the report does not count")
+	}
+
+	f, r = small(t)
+	f.must(f.accept(r, "a", "A"))
+	inv, err := work.Inspect(f.p)
+	f.must(err)
+	last := inv.Architecture.Reviews["reader"]
+	for _, decision := range []string{"hold", "release"} {
+		last, err = f.s.ReviewComparison(f.p.Manager, work.Comparison{Revision: inv.Architecture.Offer.Revision, Assignment: "reader", Previous: last.Ref, Decision: decision, Reason: decision, Evidence: "checked"})
+		f.must(err)
+		f.qa()
+	}
+	f.must(f.accept(r, "b", "B"))
+	call, err := f.s.PrepareReview(f.qa("b")[0].Review, []string{"tip", "main-A", "main-B", "main-C"})
+	f.must(err)
+	if got := call.Input().Criteria; got != "a: a works\nb: b works" {
+		t.Fatal("not one QA for both:", got)
 	}
 }
