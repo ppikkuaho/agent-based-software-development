@@ -173,10 +173,9 @@ func (s *Store) Tell(to project.Session, about, text string) (told bool, err err
 }
 
 // Heard is the last message from an agent or the user's manager that this
-// conversation took, or the last end of its background checks: that is news to
-// go on with. Other notices do not count, so they never set off another.
+// conversation took. Notices do not count, so they never set off another.
 func (s *Store) Heard(session project.Session) (id int64, err error) {
-	err = s.db.QueryRow(`SELECT coalesce(max(id),0) FROM messages WHERE recipient_home=? AND recipient=? AND accepted IS NOT NULL AND (sender<>'' OR about LIKE 'checked %')`, session.Home, session.ID).Scan(&id)
+	err = s.db.QueryRow(`SELECT coalesce(max(id),0) FROM messages WHERE recipient_home=? AND recipient=? AND accepted IS NOT NULL AND sender<>''`, session.Home, session.ID).Scan(&id)
 	return id, err
 }
 

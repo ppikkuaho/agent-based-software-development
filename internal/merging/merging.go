@@ -17,22 +17,25 @@ import (
 
 // Merger works in Dir, beside the project's records. Authority is the
 // repository that holds main. Inputs is the folder with what the checks need
-// from outside, Modules an archive of Go modules in it.
+// from outside: Modules is an archive of Go modules in it, and SDK the Go for
+// Linux, of the version that is installed here. Workers are places of the pool.
 type Merger struct {
-	Workspace, Dir, Authority, Inputs, Modules, Path string
+	Workspace, Dir, Authority, Inputs, Modules, SDK, Path string
+
+	Workers []string
 
 	// MainFails, if set, hears of each check that main itself does not pass, at
 	// every try of a change that waits for that.
 	MainFails func(commit, check, output string) error
 }
 
-func New(p project.Project, authority, modules, path string) (Merger, error) {
+func New(p project.Project, authority, modules, sdk, path string, workers []string) (Merger, error) {
 	dir, err := p.Operations()
 	if err != nil {
 		return Merger{}, err
 	}
-	m := Merger{Workspace: p.Workspace, Dir: filepath.Join(dir, "merging"), Authority: authority, Inputs: filepath.Dir(modules), Modules: modules, Path: path}
-	return m, os.MkdirAll(m.Dir, 0700)
+	m := Merger{Workspace: p.Workspace, Dir: filepath.Join(dir, "merging"), Authority: authority, Inputs: filepath.Dir(modules), Modules: modules, SDK: sdk, Path: path, Workers: workers}
+	return m, os.MkdirAll(filepath.Join(m.Dir, "passes"), 0700)
 }
 
 // GoCache is the one cache of compiled code of a project, for its checks and

@@ -77,13 +77,13 @@ func TestNewsFromAnAgentEndsAWait(t *testing.T) {
 		if got, err := s.Waiting(a.Attempt); err != nil || got != want {
 			t.Fatal("waits for", got, "want", want, err)
 		}
-		must(s.MayRun(a.Attempt)) // It can check and submit all the same.
+		must(s.MayRun(a.Attempt)) // It can submit all the same.
 	}
 	waits(question.ID) // Sending is not receiving.
 	if _, err = s.Take("U", u); !errors.Is(err, work.ErrCapacity) {
 		t.Fatal("lost charge while waiting", err)
 	}
-	_, err = s.Tell(worker.Session, "checked run", "your check has finished")
+	_, err = s.Tell(worker.Session, "a notice", "text")
 	must(err)
 	notice, err := s.Pending(worker.Session)
 	must(err)
