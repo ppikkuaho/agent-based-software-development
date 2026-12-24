@@ -32,6 +32,7 @@ const planUsage = `gui2 plan ACTION WORKSPACE [REVISION]
            Acceptance (what must hold afterwards) instead of Plans and RequiresStages. Its Ticket is a new
            name. It cannot wait for a stage, and no plan can require it. It is done when it is merged, and
            then gets a code review.
+           If it corrects something, FromTicket: the started ticket that the fault came from, if you can say.
   exhausted  from the attached planner: Reason (no more orders can be prepared yet)
   reassign | withdraw  from the bound manager or the coordinator, about a started ticket, one JSON object on stdin:
            Ticket, Reason. Both free its place at once, and its agent can no longer check or submit. It is told

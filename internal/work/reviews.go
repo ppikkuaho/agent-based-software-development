@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 
 	"gui2/internal/project"
 )
@@ -31,7 +32,10 @@ type ReviewStatus struct {
 
 type ReviewReceipt struct{ Job, Revision, Recorded string }
 
-type Finding struct{ Condition, Evidence, Consequence, ProposedChange string }
+type Finding struct {
+	Condition, Evidence, Consequence, ProposedChange string
+	FromTicket                                       string `json:",omitempty"` // empty if the reviewer cannot say
+}
 
 type ReviewReport struct {
 	ReviewJob
@@ -331,6 +335,21 @@ func reviewer(q queryer, actor project.Session, job ReviewJob) (string, error) {
 	return evidence, err
 }
 
+// checkFromTicket accepts the ticket that a fault came from: none, or one that
+// has started, for this stage if one is given.
+func checkFromTicket(tx *sql.Tx, ticket string, of StageRef) error {
+	if ticket == "" {
+		return nil
+	}
+	names, err := list(tx, func(r *sql.Rows, name *string) error { return r.Scan(name) },
+		`SELECT ticket FROM tickets WHERE ticket IN (SELECT ticket FROM attempts)
+ AND (?1='' OR stage=?3 OR ticket IN (SELECT ticket FROM normal_coverage WHERE stage=?1 AND revision=?2)) ORDER BY ticket`, of.Stage, of.Revision, stageKey(of))
+	if err == nil && !slices.Contains(names, ticket) {
+		err = fmt.Errorf("FromTicket %q cannot be meant; leave it out or use one of: %s", ticket, strings.Join(names, ", "))
+	}
+	return err
+}
+
 // Keep an in-flight report even during a pause. One immutable receipt per
 // reviewer job, not a finding disposition or evidence of a later recheck.
 func (s *Store) RecordReview(actor project.Session, report ReviewReport) (ReviewReceipt, error) {
@@ -375,6 +394,11 @@ func (s *Store) RecordReview(actor project.Session, report ReviewReport) (Review
 			}
 			result = *prior
 			return nil
+		}
+		for i, f := range report.Findings {
+			if err := checkFromTicket(tx, f.FromTicket, job.StageRef); err != nil {
+				return fmt.Errorf("finding %d: %w", i+1, err)
+			}
 		}
 		result = ReviewReceipt{job.Job, revision, now()}
 		_, err = tx.Exec(`INSERT INTO review_reports(job,launch,revision,recorded,findings) VALUES(?,?,?,?,?)`, job.Job, launch, revision, result.Recorded, len(report.Findings))
