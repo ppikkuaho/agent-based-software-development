@@ -272,7 +272,8 @@ class Trial:
         return next((self.home / ".local/share/gui2/projects").glob("*/work.sqlite")).parent
 
     def sql(self, query, *args):
-        with contextlib.closing(sqlite3.connect(f"file:{self.records()}/work.sqlite?mode=ro", uri=True, timeout=20)) as db:
+        # Not mode=ro: SQLite then fails if a journal is there that has to be rolled back, or seems to be for a moment.
+        with contextlib.closing(sqlite3.connect(f"file:{self.records()}/work.sqlite?mode=rw", uri=True, timeout=20)) as db:
             return db.execute(query, args).fetchall()
 
     def said(self, role, start):
