@@ -167,7 +167,7 @@ With `--records` the command gives what the figures rest on, for one project, as
 - *Once.* A compaction is a call. A refresh of the cache is none, but its tokens count. A ticket for two stages is one ticket.
 - *Tokens belong to conversations.* `Input` includes `Cached`. An implementer's covers all attempts, a reviewer's its rechecks. Those of the manager, coordinator, architect and planner are not divided among stages. The manager's include its work before production. Conversations that GUI 2 did not start are not in it.
 - *Not given:* pauses. Work keeps them ([W](../internal/work/architecture.md)), and the key figures ask `ProductionChanges`.
-- *Not stored:* why an order waited in the past, when work on a new version began that nobody had asked for, and the tokens of answers that broke off.
+- *Why an order waited* is not stored. The key figures work it out for three reasons, a pause, another ticket and a place, from the pauses and places, the attempts and the versions of the order. The rest is "not known". Also not stored: when work on a new version began that nobody had asked for, and the tokens of answers that broke off.
 
 ### Architecture checks
 

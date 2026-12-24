@@ -18,15 +18,15 @@ import (
 	"gui2/internal/work"
 )
 
-var all = []func(facts) Figure{throughput, components, planning}
+var all = []func(facts) Figure{ticketTime, throughput, components, planning}
 
 type facts struct {
 	work.History
 	changes []work.ProductionChange
-	open    []work.Span
-	changed func(version string, file func(name string, lines int)) error // with a version of main
 	now     time.Time
 	main    func(file func(name string, content []byte)) error // the newest version
+	open    []work.Span
+	changed func(version string, file func(name string, lines int)) error // with a version of main
 }
 
 type Figure struct {

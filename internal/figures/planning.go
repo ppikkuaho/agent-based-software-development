@@ -61,12 +61,10 @@ func freePlaces(f facts) (free []row) {
 	var held []work.Span
 	for _, t := range f.Tickets {
 		for _, a := range t.Attempts {
-			// A change keeps its place until it is on main.
-			handedIn := t.Completed
-			if handedIn.IsZero() {
-				handedIn = a.Submitted
+			if !a.Submitted.IsZero() && !t.Completed.IsZero() {
+				a.Submitted = t.Completed // A change keeps its place until it is on main.
 			}
-			held = append(held, work.Span{From: a.Started, To: earliest(f.now, handedIn, a.Taken, t.Withdrawn)})
+			held = append(held, work.Span{From: a.Started, To: f.placeLeft(t, a)})
 		}
 	}
 	times := []time.Time{f.now}
@@ -95,7 +93,10 @@ func freePlaces(f facts) (free []row) {
 				now = c
 			}
 		}
-		places := now.Slots - at(held)
+		places := -at(held)
+		if now.Slots != nil {
+			places += *now.Slots
+		}
 		if now.Paused || places <= 0 || at(f.open) == 0 || from.Equal(to) {
 			continue
 		}
@@ -106,14 +107,4 @@ func freePlaces(f facts) (free []row) {
 		last = to
 	}
 	return free
-}
-
-// earliest leaves out what has not happened.
-func earliest(end time.Time, others ...time.Time) time.Time {
-	for _, t := range others {
-		if !t.IsZero() && t.Before(end) {
-			end = t
-		}
-	}
-	return end
 }
