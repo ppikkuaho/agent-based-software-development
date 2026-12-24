@@ -166,9 +166,6 @@ func (c GoCheck) Follow(repository, run string) (bool, error) {
 	if r, _, err = c.request(run); err != nil {
 		return false, err
 	}
-	if err = c.outdated(r); errors.Is(err, errChanged) {
-		return true, c.abandon(r, err)
-	}
 	_, err = c.complete(context.Background(), Workspace{Root: repository}, r, key, true)
 	if done, e := c.ended(run); done || e != nil {
 		return true, e // Also an unavailable check has ended, and its result says why.

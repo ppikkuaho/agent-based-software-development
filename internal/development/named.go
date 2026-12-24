@@ -9,6 +9,7 @@ import (
 	"io"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 )
 
@@ -195,7 +196,7 @@ func (c GoCheck) Gate(ctx context.Context, w Workspace, waiting string, out io.W
 	if err != nil {
 		return Result{}, err
 	}
-	parts := r.Parts
+	parts := slices.Clone(r.Parts) // complete writes to its own
 	if len(parts) == 0 {
 		parts = []Part{{Check: checks[0].Name, Run: r.Run}}
 	}

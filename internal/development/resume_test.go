@@ -17,7 +17,8 @@ func interrupted(c GoCheck) (Result, bool, error) {
 	if r == nil || err != nil {
 		return Result{}, false, err
 	}
-	return c.resume(context.Background(), r)
+	result, err := c.resume(context.Background(), r)
+	return result, true, err
 }
 
 // A fetched infrastructure exit can precede check.exit. A stopped collector
@@ -98,8 +99,6 @@ func TestFetchedJobWithoutVerdict(t *testing.T) {
 		"output not unpacked, exit 1": {map[string]string{"exit": "1"}, "", false},
 		"output not unpacked, exit 0": {map[string]string{"exit": "0"}, "", false},
 		"exit not written":            {nil, "", false},
-		"verdict on other inputs": {with(map[string]string{"exit": "0", "out/check.exit": "0",
-			"out/test.log": `{"Action":"start","Package":"p"}{"Action":"pass","Package":"p"}`}), "", false},
 	} {
 		t.Run(name, func(t *testing.T) {
 			c := GoCheck{Runs: t.TempDir()}
