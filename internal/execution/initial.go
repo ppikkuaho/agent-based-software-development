@@ -53,7 +53,7 @@ func inspectInitial(dir, root string, l work.Launch) InitialRecovery {
 }
 
 // firstTurn is what each role starts with: its settings, its input and its
-// claim, which checks again what the input was made from. Between the role's
+// claim, which checks that the start is still due. Between the role's
 // instruction and the input stands the command that ends the work.
 func (r Runner) firstTurn(f work.FirstStart, main Mainline) (sessions.Outcome, error) {
 	entry := func(s *work.Store, evidence string) (work.Reservation, error) {

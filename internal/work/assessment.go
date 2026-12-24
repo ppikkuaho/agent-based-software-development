@@ -64,7 +64,7 @@ func (s *Store) Assess(actor project.Session, a StageAssessment, covered Coverag
 		}
 		_, err := normalReview(tx, a.StageRef)
 		if errors.Is(err, sql.ErrNoRows) {
-			return ErrStale
+			return nothingOnMain(a.StageRef)
 		}
 		if err != nil {
 			return err
@@ -153,9 +153,14 @@ func stageReady(tx *sql.Tx, ref StageRef) (string, error) {
 		return "", err
 	}
 	if criteria == "" {
-		return "", ErrStale
+		return "", nothingOnMain(ref)
 	}
 	return criteria, nil
+}
+
+// Its tickets were withdrawn, or the plan leaves it out and none has started.
+func nothingOnMain(ref StageRef) error {
+	return fmt.Errorf("%w: nothing of stage %s is on main. It can be accepted once a ticket for it is planned and merged", ErrDependency, ref.Stage)
 }
 
 // A shared implementation can satisfy an internal prerequisite without a

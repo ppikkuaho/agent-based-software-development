@@ -92,6 +92,11 @@ func scanDecision(row interface{ Scan(...any) error }) (FindingReceipt, error) {
 	return r, err
 }
 
+// latestDecision is sql.ErrNoRows if nobody has decided about the finding.
+func latestDecision(tx *sql.Tx, ref FindingRef) (FindingReceipt, error) {
+	return scanDecision(tx.QueryRow(decisionsQuery+` WHERE report=? AND number=? ORDER BY rowid DESC LIMIT 1`, ref.Report, ref.Number))
+}
+
 func findingDecisions(tx *sql.Tx) ([]FindingStatus, error) {
 	rows, err := tx.Query(decisionsQuery + ` ORDER BY rowid`)
 	if err != nil {
@@ -138,7 +143,7 @@ func (s *Store) DecideFinding(actor project.Session, d FindingDecision) (Finding
 			return FindingReceipt{}, errors.New("correction requires a closing condition")
 		}
 	case manager && outcome.managers:
-		return FindingReceipt{}, ErrChanged
+		return FindingReceipt{}, errors.New("only the coordinator refers a finding, and it refers to the manager. Decide with another disposition")
 	}
 	data, err := json.Marshal(struct {
 		FindingDecision
@@ -178,7 +183,7 @@ func (s *Store) DecideFinding(actor project.Session, d FindingDecision) (Finding
 		if receipt == nil || receipt.Revision != d.Report {
 			return ErrStale
 		}
-		previous, err := scanDecision(tx.QueryRow(decisionsQuery+` WHERE report=? AND number=? ORDER BY rowid DESC LIMIT 1`, d.Report, d.Number))
+		previous, err := latestDecision(tx, d.FindingRef)
 		if err != nil && !errors.Is(err, sql.ErrNoRows) {
 			return err
 		}
