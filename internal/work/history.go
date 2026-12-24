@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"slices"
+	"strings"
 	"time"
 
 	"gui2/internal/project"
@@ -61,6 +62,7 @@ type TicketHistory struct {
 	Attempts           []AttemptHistory
 	Questions          []Question
 	ExpectedLines      *uint          `json:"-"` // of its order, once it was started; for the key figures
+	FromTicket         string         `json:"-"` // the ticket that its order says it corrects; likewise
 	Orders             []OrderVersion `json:"-"` // Ordered is the last; for the key figures
 }
 
@@ -78,6 +80,7 @@ type AttemptHistory struct {
 	Taken                                 time.Time `json:",omitzero"` // from its implementer, for another one
 	Run                                   string    // the check it was submitted with
 	Evidence                              string
+	Refused                               bool `json:"-"` // judged and refused by the merge queue of an earlier build; now see Merges
 	session                               *project.Session
 }
 
@@ -97,6 +100,8 @@ type FindingHistory struct {
 	FindingProgress               // State is empty once a decision has ended it
 	Disposition, Reason string    // the latest decision
 	Reported, Decided   time.Time `json:",omitzero"` // Decided is the first decision
+	FromTicket          string    `json:"-"`         // that the reviewer named; for the key figures
+	Corrected           bool      `json:"-"`         // a correction was ordered and not withdrawn; likewise
 	last                time.Time // of its decisions and rechecks
 }
 
@@ -327,9 +332,9 @@ func (s *Store) pastDirection(tx *sql.Tx, h *History) (err error) {
 
 func (s *Store) pastTickets(tx *sql.Tx, h *History) (err error) {
 	h.Tickets, err = list(tx, func(r *sql.Rows, t *TicketHistory) error {
-		return r.Scan(&t.Ticket, moment{&t.Ordered}, &t.Correction, &t.Merged, moment{&t.Completed}, moment{&t.Withdrawn}, &t.Why, &t.ExpectedLines)
+		return r.Scan(&t.Ticket, moment{&t.Ordered}, &t.Correction, &t.Merged, moment{&t.Completed}, moment{&t.Withdrawn}, &t.Why, &t.ExpectedLines, &t.FromTicket)
 	}, `SELECT t.ticket,coalesce(f.ordered,(SELECT d.recorded FROM normal_claims c JOIN ticket_details d ON d.revision=c.detail WHERE c.ticket=t.ticket),''),f.ticket IS NOT NULL,
- t.completed IS NOT NULL,coalesce(c.recorded,''),coalesce(w.recorded,''),coalesce(w.reason,''),json_extract(t.details,'$.ExpectedLines')
+ t.completed IS NOT NULL,coalesce(c.recorded,''),coalesce(w.recorded,''),coalesce(w.reason,''),json_extract(t.details,'$.ExpectedLines'),coalesce(json_extract(t.details,'$.FromTicket'),'')
  FROM tickets t LEFT JOIN finding_fixes f USING(ticket) LEFT JOIN completions c USING(ticket) LEFT JOIN started_decisions w ON w.ticket=t.ticket AND w.decision='withdraw'
  WHERE t.ticket NOT IN `+superseded+` ORDER BY coalesce((SELECT min(rowid) FROM attempts WHERE ticket=t.ticket),1e18),t.rowid`)
 	if err != nil {
@@ -395,9 +400,13 @@ func pastAttempts(tx *sql.Tx, ticket string) ([]AttemptHistory, error) {
 		var observation, home, id sql.NullString
 		err := r.Scan(&a.Number, moment{&a.Started}, moment{&a.Submitted}, &a.Run, moment{&a.Offered}, moment{&a.Observed}, moment{&a.Taken}, &observation, &home, &id)
 		if err == nil && observation.Valid {
-			var o Observation
+			var o struct {
+				Observation
+				Failure string // of the earlier build
+			}
 			err = json.Unmarshal([]byte(observation.String), &o)
 			a.Evidence = o.Evidence
+			a.Refused = o.Failure != "" && !strings.HasPrefix(o.Evidence, "infrastructure:")
 		}
 		if id.Valid {
 			a.session = &project.Session{Home: home.String, ID: id.String}
@@ -502,7 +511,11 @@ func (s *Store) pastFinding(tx *sql.Tx, p FindingProgress) (f FindingHistory, er
 	if err != nil {
 		return f, err
 	}
-	f.FindingProgress, f.Condition = p, text.Condition
+	f.FindingProgress, f.Condition, f.FromTicket = p, text.Condition, text.FromTicket
+	if err = tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM finding_fixes x JOIN finding_decisions d ON d.revision=x.decision
+ WHERE d.report=? AND d.number=? AND x.ticket NOT IN (SELECT ticket FROM withdrawn) AND x.ticket NOT IN `+superseded+`)`, p.Report, p.Number).Scan(&f.Corrected); err != nil {
+		return f, err
+	}
 	if f.CorrectionTicket != "" {
 		if f.Correction, err = s.title(tx, f.CorrectionTicket); err != nil {
 			return f, err

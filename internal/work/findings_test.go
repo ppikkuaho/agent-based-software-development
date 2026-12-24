@@ -1,7 +1,9 @@
 package work_test
 
 import (
+	"database/sql"
 	"errors"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -417,6 +419,10 @@ func TestBothDecideAboutAnyFinding(t *testing.T) {
 	if open := ask(t, f.p, (*work.Store).OpenFindings); len(open) != 0 {
 		t.Fatal("dismissed and still open", open)
 	}
+	// For the key figures: the first was corrected by F, whatever was decided later. G never started.
+	if h := ask(t, f.p, (*work.Store).History); !h.Findings[0].Corrected || h.Findings[1].Corrected {
+		t.Fatal("which findings led to a correction", h.Findings)
+	}
 }
 
 func starting(t *testing.T, s *work.Store, kinds ...string) (found []work.FirstStart) {
@@ -495,4 +501,34 @@ func TestFaultNamesItsTicket(t *testing.T) {
 	report.Findings[1].FromTicket = "U"
 	_, err = f.s.RecordReview(reviewer, report)
 	f.must(err)
+	h := ask(t, f.p, (*work.Store).History)
+	i := slices.IndexFunc(h.Tickets, func(k work.TicketHistory) bool { return k.Ticket == "D" })
+	if h.Findings[0].FromTicket != "" || h.Findings[1].FromTicket != "U" || h.Tickets[i].FromTicket != "T" {
+		t.Fatal("the history has other tickets", h.Findings, h.Tickets[i])
+	}
+}
+
+// Protects: the key figures count a refusal of the earlier merge queue against
+// its ticket, but not one where the machinery had failed. No code writes these
+// rows any more, so nothing else would notice.
+func TestRefusalsOfTheEarlierQueue(t *testing.T) {
+	f := producing(t)
+	f.must(f.s.SetAllowance(f.p.Manager, "fixture", 1))
+	f.land(f.start("T", f.order(f.plan(f.read, "read", "", "T"), "T")).Attempt)
+	dir, err := f.p.Operations()
+	f.must(err)
+	db, err := sql.Open("sqlite3", filepath.Join(dir, "work.sqlite"))
+	f.must(err)
+	defer db.Close()
+	for observation, want := range map[string]bool{
+		`{"Failure":"merge-conflict","Evidence":"merge conflict: a.go"}`:           true,
+		`{"Failure":"refused","Evidence":"infrastructure: gui2-go gate exited 2"}`: false,
+		`{"Failure":"","Evidence":"run-1"}`:                                        false,
+	} {
+		_, err = db.Exec(`UPDATE landings SET observation=?`, observation)
+		f.must(err)
+		if a := ask(t, f.p, (*work.Store).History).Tickets[0].Attempts[0]; a.Refused != want {
+			t.Error(observation, a.Refused)
+		}
+	}
 }

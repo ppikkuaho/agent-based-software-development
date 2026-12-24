@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
+
+	"gui2/internal/work"
 )
 
 // A slow line is never told as a check that took too long: the limit of a check
@@ -160,4 +162,34 @@ func TestMachineIsReadyAfterItsFirstRun(t *testing.T) {
 	check("without Go, on this Mac", "mac", without, passed, mac)
 	check("without Go, first", "linux", without, passed, machine)
 	check("without Go, ready", "", without, passed, machine)
+}
+
+// Protects: the key figures do not count a submission against its ticket if its
+// checks only took too long, and do count it if one of them failed.
+func TestUnjudged(t *testing.T) {
+	check := func(status int) work.FailedCheck {
+		file := filepath.Join(t.TempDir(), "log")
+		log, err := os.Create(file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer log.Close()
+		if _, err = (job{limit: time.Minute}).ended(log, status, "srv1"); err != nil {
+			t.Fatal(err)
+		}
+		return work.FailedCheck{Last: tail(file)}
+	}
+	for _, c := range []struct {
+		answer work.MergeAnswer
+		want   bool
+	}{
+		{work.MergeAnswer{Outcome: work.NotMerged, Failed: []work.FailedCheck{check(late), check(late)}}, true},
+		{work.MergeAnswer{Outcome: work.NotMerged, Failed: []work.FailedCheck{check(late), check(failed)}}, false},
+		{work.MergeAnswer{Outcome: work.NotMerged, Conflicts: []string{"a"}}, false},
+		{work.MergeAnswer{Outcome: work.Merged}, false},
+	} {
+		if Unjudged(c.answer) != c.want {
+			t.Errorf("%+v: want %v", c.answer, c.want)
+		}
+	}
 }
