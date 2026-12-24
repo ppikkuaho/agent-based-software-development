@@ -1,0 +1,48 @@
+(version 1)
+; What a command in a Sandbox may do. Everything else is closed. Sandbox.Command puts its folders, its door, the ports and its mark
+; where a word stands in capitals. Each permission names exactly what it opens: a later deny does not always take back an earlier allow.
+(deny default)
+; "default" leaves out some of these, such as the arguments of any process and shared memory.
+(deny file* network* mach* ipc* iokit* nvram* process* signal sysctl* system* user-preference* job-creation)
+(allow process-fork)
+(allow signal process-info* (target same-sandbox))
+
+; macOS and its programs, the compiler and Homebrew. A program runs only if it can be read, and none with special rights.
+(define (tools) (require-any
+  (require-all (subpath "/System") (require-not (subpath "/System/Volumes")))   ; there the whole disk appears once more
+  (require-all (subpath "/usr") (require-not (subpath "/usr/local"))            ; what the person put there
+    (require-not (literal "/usr/libexec/path_helper")))                         ; a login shell would put /usr/bin before the compiler
+  (subpath "/bin") (subpath "/sbin") (subpath "/Library/Apple")
+  (subpath "/Library/Developer") (subpath "/Applications/Xcode.app/Contents")
+  (subpath "/opt/homebrew")
+  (subpath "/private/etc") (subpath "/private/var/select") (subpath "/private/var/db/timezone")
+  (literal "/Library/Preferences/com.apple.dt.Xcode.plist")))                   ; that the licence of the compiler was accepted
+(allow file-read* file-map-executable process-exec* (tools) READ WRITE)
+(allow file-read-metadata ABOVE (literal "/tmp") (literal "/var") (literal "/etc") (literal "/private") (literal "/private/var")
+  (literal "/private/var/db") (literal "/opt") (literal "/Library") (literal "/Library/Preferences") (literal "/Applications")
+  (literal "/Applications/Xcode.app"))
+(allow file-read-data (literal "/"))                                            ; no program starts without it
+(allow file-read* file-write-data file-write-create file-ioctl (literal "/dev/null") (literal "/dev/zero") (subpath "/dev/fd"))
+(allow file-read* (literal "/dev/stdin") (literal "/dev/stdout") (literal "/dev/stderr") (literal "/dev/random") (literal "/dev/urandom"))
+
+; Its own folders. The folder itself stays: a link in its place would open another one at the next turn.
+(allow file-write* WRITE)
+(deny file-write-unlink file-write-create ITSELF)
+
+; Its own servers on this Mac, but for the ports that were taken before. Not UDP: finding those ports takes seconds, and one is a way to
+; names outside. Without a message in the deny macOS 27 lets about half of the ports through, so Command tries each of them.
+(allow system-socket (socket-domain AF_UNIX) (socket-domain AF_INET) (socket-domain AF_INET6))
+(allow network-bind network-inbound (local tcp "localhost:*"))
+(allow network-outbound (remote tcp "localhost:*"))
+(deny network-outbound PORTS (with message "taken before"))
+(allow network-bind network-inbound network-outbound WRITE)
+(allow network-outbound DOOR)
+
+(allow sysctl-read)
+(deny sysctl-read (sysctl-name-prefix "kern.proc"))                              ; other processes and their environment
+(allow mach-lookup
+  (global-name "MARK")                                                          ; nobody answers to it: End knows its processes by it
+  (global-name "com.apple.system.opendirectoryd.libinfo") (global-name "com.apple.system.opendirectoryd.membership")    ; users, groups
+  (global-name "com.apple.system.notification_center") (global-name "com.apple.system.logger")                          ; the system library
+  (global-name "com.apple.logd") (global-name "com.apple.diagnosticd")
+  (global-name "com.apple.trustd") (global-name "com.apple.trustd.agent"))                                              ; certificates
