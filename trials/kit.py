@@ -313,6 +313,17 @@ class Trial:
         if self.login.get("auth") != "api_key":
             raise SystemExit(f"the login {self.maker!r} is not one with a key (auth is {self.login.get('auth')!r}): a trial cannot use a sign-in")
         file.write_text(json.dumps(json.loads(file.read_text()) | {"connections": {"maker": found[0]}}))
+        if self.real:
+            self.search(Path(pwd.getpwuid(os.getuid()).pw_dir) / "Library/Keychains/login.keychain-db")
+
+    def search(self, keychain):
+        """Names this keychain in the list of the trial's own home, where Freehand has the key looked for. Only a setting there. In the real
+        home the same command would replace the owner's list. And never delete-keychain in a trial: the file itself is the owner's."""
+        home = Path(self.env["HOME"]).resolve()
+        if self.folder not in home.parents:
+            raise SystemExit(f"{home} is not in the trial's folder, so its list of keychains stays as it is")
+        (home / "Library/Preferences").mkdir(parents=True, exist_ok=True)   # without it the command does nothing and says nothing
+        self.run("/usr/bin/security", "list-keychains", "-d", "user", "-s", keychain, cwd=home)
 
     def ask(self, real):
         """The real models are asked through this program, all others stay with the scripted one."""
