@@ -668,7 +668,7 @@ func TestChangedLines(t *testing.T) {
 	f.git(f.workspace, "checkout", "-q", "-")
 	f.git(f.workspace, "merge", "-q", "--no-ff", "-m", "merge", "side")
 	got := map[string]int{}
-	f.must((merging.Merger{Authority: f.workspace}).Changed("HEAD", "side", func(name string, lines int) { got[name] = lines }))
+	f.must((merging.Merger{Authority: f.workspace}).Changed("HEAD", f.git(f.workspace, "rev-parse", "side"), func(name string, lines int) { got[name] = lines }))
 	if want := map[string]int{"old": 3, "moved": 1, "new ü": 2, "binary": 0}; !maps.Equal(got, want) {
 		t.Error(got)
 	}
