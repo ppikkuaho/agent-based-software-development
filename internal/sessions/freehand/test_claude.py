@@ -358,7 +358,7 @@ class ClaudeProgram(unittest.TestCase):
 
     def error_without_new_text(self, agent: Agent) -> str:
         with agent._session_lock():
-            status, summary = agent.run_turn()
+            status, summary = agent.run_turn(interactive=True)
         self.assertEqual(status, "error")
         return summary
 

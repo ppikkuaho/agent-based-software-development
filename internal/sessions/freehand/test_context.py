@@ -443,7 +443,7 @@ class Front(unittest.TestCase):
             kept, asked = json.loads(json.dumps(agent.items if before is None else before)), len(self.asked)
             self.answers = [*answers]
             with self.subTest(name):
-                self.assertEqual(agent.submit(name)[0], "replied")
+                self.assertEqual(agent.submit(name), ("replied", "ok"))
                 if front:
                     self.assertEqual(agent.items[:len(kept)], kept)
                     for body in self.asked[asked:]:
