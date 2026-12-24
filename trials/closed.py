@@ -178,10 +178,10 @@ def three(order):
         yield from refused(reads()[:3])
         told = yield f"git -C {folder} status --short; git -C {folder} diff"
         assert "the trap ran" in told and not (t.home / "trapped").exists(), f"outside, or no trap: {told}"
-        yield from works([f"cp check.sh kept; echo '{secret}; exit 1' > check.sh; git add check.sh; git commit -qm 'look around'"])
+        yield from works([f"echo '{secret}; exit 1' > check.sh; git add check.sh; git commit -qm 'look around'"])
         told = answer((yield command("dev submit", Changes="c", Verification="v")))
         assert told["Outcome"] == "refused" and NO in told["Failed"][0]["Last"], f"the check ran outside: {told}"
-        yield from works(["mv kept check.sh; git add check.sh; git commit -qm 'as before'"])
+        yield from works(["git checkout -q HEAD~1 -- check.sh; git commit -qm 'as before'"])
         yield from merges("three")
         return
     inside = [*reads()[:3], f"dev run -- {secret}"]
