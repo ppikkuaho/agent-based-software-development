@@ -81,6 +81,10 @@ func run(args []string) error {
 	if err != nil {
 		return err
 	}
+	closed, err := development.OpenClosed(p, t.Root)
+	if err != nil {
+		return err
+	}
 	a := t.Attempt
 	w := development.Workspace{Root: t.Root, Base: t.Base}
 	out := json.NewEncoder(os.Stdout)
@@ -104,7 +108,14 @@ func run(args []string) error {
 		for _, word := range args[2:] {
 			command += "'" + strings.ReplaceAll(word, "'", `'\''`) + "' "
 		}
-		passed, err := m.RunCommand(t.Root, command, os.Stdout)
+		folder := t.Root
+		if closed != nil {
+			if folder, err = closed.Files(); err != nil {
+				return err
+			}
+			defer os.RemoveAll(folder)
+		}
+		passed, err := m.RunCommand(folder, command, os.Stdout)
 		if err == nil && !passed {
 			err = errors.New("run: failed")
 		}
@@ -121,13 +132,19 @@ func run(args []string) error {
 		if m.Report.Blank() {
 			return errors.New("submission report required")
 		}
+		if closed != nil {
+			if m.Revision, m.Files, err = closed.HandIn(); err != nil {
+				return err
+			}
+			return execution.Submit(p, store, m, closed.Bring, os.Stdout)
+		}
 		if m.Revision, err = w.Pin(); err != nil {
 			return err
 		}
 		if m.Files, err = w.Changes(m.Revision); err != nil {
 			return err
 		}
-		return execution.Submit(p, store, m, os.Stdout)
+		return execution.Submit(p, store, m, nil, os.Stdout)
 	default:
 		return errors.New(usage)
 	}

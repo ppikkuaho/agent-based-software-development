@@ -19,9 +19,13 @@ type Workspace struct{ Root, Base string }
 func git(dir string, args ...string) (string, error) {
 	cmd := project.Git(args...)
 	cmd.Dir = dir
+	return output(args[0], cmd)
+}
+
+func output(name string, cmd *exec.Cmd) (string, error) {
 	out, err := cmd.Output()
 	if exit, ok := err.(*exec.ExitError); ok {
-		return "", fmt.Errorf("git %s: %s", args[0], strings.TrimSpace(string(exit.Stderr)))
+		return "", fmt.Errorf("git %s: %s", name, strings.TrimSpace(string(exit.Stderr)))
 	}
 	return strings.TrimSuffix(string(out), "\n"), err
 }
@@ -35,7 +39,14 @@ func TicketRoot(dir, ticket string) string {
 // Checkout uses a separate detached worktree for each ticket. An unexpected
 // existing directory is evidence to inspect, not permission to reset it.
 func Checkout(p project.Project, root, base string) (Workspace, error) {
-	return checkoutAt(p.Workspace, root, base)
+	w, err := checkoutAt(p.Workspace, root, base)
+	if err == nil {
+		// A start with a repository of its own can have failed here before.
+		if err = os.Remove(root + ".closed"); errors.Is(err, os.ErrNotExist) {
+			err = nil
+		}
+	}
+	return w, err
 }
 
 // Each review call owns a fresh detached checkout. Keep it with that
@@ -143,7 +154,11 @@ func (w Workspace) Changes(expected string) (string, error) {
 	if head != expected || head == w.Base {
 		return "", fmt.Errorf("expected a change at %s, have %s on %s", expected, head, w.Base)
 	}
-	diff, err := git(w.Root, "diff", "--no-ext-diff", "--no-textconv", "--name-status", "-z", w.Base, head, "--")
+	return changes(w.Root, w.Base, head)
+}
+
+func changes(dir, base, head string) (string, error) {
+	diff, err := git(dir, "diff", "--no-ext-diff", "--no-textconv", "--name-status", "-z", base, head, "--")
 	if err != nil {
 		return "", err
 	}
@@ -156,6 +171,9 @@ func (w Workspace) Changes(expected string) (string, error) {
 // DiscardUnused is only for a newly created checkout whose worker never
 // started. A changed head or even ignored local files require inspection.
 func (w Workspace) DiscardUnused() error {
+	if _, err := os.Lstat(w.Root + ".closed"); err == nil { // Nobody has written there yet.
+		return errors.Join(os.RemoveAll(w.Root), os.Remove(w.Root+".closed"))
+	}
 	head, err := onlyCommitted(w.Root)
 	if err != nil {
 		return err
@@ -188,6 +206,12 @@ func removedRef(root string) string {
 // Remove takes away a worktree that nobody needs. It stays, without an error, if
 // something in it is not on main in the authority or that cannot be told.
 func Remove(p project.Project, root, authority string) error {
+	if c, err := OpenClosed(p, root); c != nil || err != nil {
+		if err == nil {
+			err = c.remove(authority)
+		}
+		return err
+	}
 	head, err := onlyCommitted(root)
 	if err == nil {
 		_, err = git(root, "--git-dir="+authority, "merge-base", "--is-ancestor", head, "refs/heads/main")
@@ -204,6 +228,12 @@ func Remove(p project.Project, root, authority string) error {
 // Restore makes a removed worktree again, at the same commit. Any other folder
 // is left as it is.
 func Restore(p project.Project, root string) error {
+	if c, err := OpenClosed(p, root); c != nil || err != nil {
+		if _, there := os.Lstat(root); err == nil && errors.Is(there, os.ErrNotExist) {
+			err = c.make()
+		}
+		return err
+	}
 	if _, err := os.Lstat(filepath.Join(root, ".git")); err == nil {
 		return nil
 	}
