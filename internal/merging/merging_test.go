@@ -1,12 +1,14 @@
 package merging_test
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -68,7 +70,7 @@ func (f fixture) submit(ticket, revision string) *work.Merge {
 // where the stand-in for git was told to.
 func (f fixture) merge(killed string) bool {
 	f.Helper()
-	cmd := exec.Command(os.Args[0], "-test.run=^TestMergeProcess$")
+	cmd := exec.Command(os.Args[0], "-test.run=^TestMergeProcess$", "-test.timeout=1m")
 	cmd.Env = append(os.Environ(), "MERGE="+f.workspace, "KILL="+killed, "PATH="+filepath.Join(f.root, "bin")+":"+os.Getenv("PATH"))
 	out, err := cmd.CombinedOutput()
 	if err != nil && cmd.ProcessState.ExitCode() != -1 {
@@ -461,6 +463,76 @@ func TestGoWithoutArchivesRunsOnThisMac(t *testing.T) {
 	}
 	if ok, err := m.RunCommand(f.workspace, "true", io.Discard); !ok || err != nil {
 		t.Error("dev run asked a worker:", err)
+	}
+}
+
+// Protects: many dev runs do not slow down this Mac and with it every merge. One
+// without a lock waits, says so once, and runs when a lock is free, for as long
+// as if it had not waited. A merge never waits for them.
+func TestDevRunsLeaveTheMacToMerges(t *testing.T) {
+	if merging.Apart(t) {
+		return
+	}
+	f := newFixture(t)
+	p, err := project.Open(f.workspace)
+	f.must(err)
+	m, err := merging.New(p, f.authority, "", "", os.Getenv("PATH"), nil)
+	f.must(err)
+	f.must(os.MkdirAll(m.Pool, 0700))
+	var locks []*os.File
+	for n := range max(1, runtime.NumCPU()/4) {
+		lock, err := project.Lock(filepath.Join(m.Pool, fmt.Sprintf("mac-%d.lock", n+1)))
+		if f.must(err); lock == nil {
+			t.Fatal("a lock is taken")
+		}
+		locks = append(locks, lock)
+	}
+	// The limit is three seconds, less than the run waits.
+	f.must(os.WriteFile(filepath.Join(f.workspace, "pipeline.json"), []byte(`{"budget": 1, "fast": {"any": {"run": "true"}}}`), 0600))
+	stderr, err := os.Create(filepath.Join(f.root, "stderr"))
+	f.must(err)
+	os.Stderr = stderr // of this process only
+	said := func() string {
+		text, err := os.ReadFile(stderr.Name())
+		f.must(err)
+		return string(text)
+	}
+	var out strings.Builder
+	ended := make(chan error, 1)
+	go func() {
+		ok, err := m.RunCommand(f.workspace, "echo ran", &out)
+		if err == nil && !ok {
+			err = errors.New("the command failed")
+		}
+		ended <- err
+	}()
+	began := time.Now()
+	for said() == "" && time.Since(began) < 20*time.Second {
+		time.Sleep(20 * time.Millisecond)
+	}
+	f.git(f.workspace, "checkout", "-q", "pipeline.json")
+	change := f.submit("a", f.commit("c"))
+	f.merge("")
+	change, err = f.s.Merge(change.ID)
+	f.must(err)
+	if a := change.Answer; a == nil || a.Outcome != work.Merged {
+		t.Errorf("the merge did not pass: %+v", a)
+	}
+	time.Sleep(time.Until(began.Add(4 * time.Second)))
+	select {
+	case err = <-ended:
+		t.Fatal("the run did not wait:", err)
+	default:
+	}
+	f.must(locks[len(locks)-1].Close())
+	select {
+	case err = <-ended:
+		f.must(err)
+	case <-time.After(20 * time.Second):
+		t.Fatal("the run did not get the free lock")
+	}
+	if out.String() != "ran\n\nRan on this Mac.\n" || said() != "No place is free for this command. It waits.\n" {
+		t.Errorf("%q, and on stderr %q", &out, said())
 	}
 }
 

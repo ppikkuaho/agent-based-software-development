@@ -12,6 +12,9 @@ import (
 	"gui2/internal/work"
 )
 
+// No test waits as long for a place as a dev run does.
+func init() { again = 50 * time.Millisecond }
+
 // Apart runs a test in a process of its own, beside the others. They mostly
 // wait for other programs, and each needs its own HOME or PATH, which t.Setenv
 // refuses beside another test. It says true where the test has nothing to do.

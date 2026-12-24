@@ -269,6 +269,7 @@ type job struct {
 	files, home, inputs, key string
 	sums                     []string
 	limit                    time.Duration
+	limited                  bool // a dev run, which needs a lock to run on this Mac
 }
 
 // prepare makes the folder, and the name of a pass from the files, the command,
