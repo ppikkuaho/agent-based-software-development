@@ -48,8 +48,7 @@ SELECT sender,sent FROM messages WHERE sender<>''
   UNION ALL SELECT requested FROM code_requests WHERE job LIKE '`+CodeReview+`:request:%')
  UNION ALL SELECT session,at FROM coordinator,(SELECT ordered AS at FROM finding_fixes UNION ALL SELECT recorded FROM first_lists)
  UNION ALL SELECT session,recorded FROM (SELECT planner AS job,recorded FROM plans JOIN planner_assignments USING(job)
-  UNION ALL SELECT coalesce((SELECT a.planner FROM detail_waits w,json_each(w.plans) j JOIN plan_tickets t ON t.revision=j.value AND t.ticket=d.ticket
-   JOIN plans p ON p.revision=t.revision JOIN planner_assignments a USING(job) WHERE w.revision=d.revision),'`+Planner+`'),recorded FROM ticket_details d) JOIN of USING(job)
+  UNION ALL SELECT coalesce((SELECT planner FROM order_planners WHERE revision=d.revision),'`+Planner+`'),recorded FROM ticket_details d) JOIN of USING(job)
  UNION ALL SELECT session,recorded FROM architect,ticket_details WHERE revision IN `+orderedUndesigned+`
  UNION ALL SELECT session,at FROM (SELECT session FROM manager UNION SELECT session FROM coordinator),
   (SELECT recorded AS at FROM taken UNION ALL SELECT recorded FROM started_decisions)`)
