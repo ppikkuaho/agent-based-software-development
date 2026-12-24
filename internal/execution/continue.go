@@ -186,10 +186,6 @@ func (r Runner) Watch() error {
 	for {
 		lock, err := lockJob(name, errLooking)
 		if errors.Is(err, errLooking) {
-			time.Sleep(50 * time.Millisecond) // Unattended may only be asking.
-			lock, err = lockJob(name, errLooking)
-		}
-		if errors.Is(err, errLooking) {
 			return nil // That process sees the change in the store.
 		}
 		if err != nil {
@@ -773,87 +769,4 @@ func (r Runner) Ticket(ticket string) error {
 func refused(what string, err error) error {
 	fmt.Fprintln(os.Stderr, time.Now().Format(time.RFC3339), what, "was refused:", err)
 	return nil
-}
-
-// Unattended tells a returning manager what is unfinished with nobody at work
-// on it, when nobody is looking either. It starts nothing: opening a terminal
-// does not restart production.
-func Unattended(p project.Project) error {
-	if _, err := ReadSettings(p); errors.Is(err, os.ErrNotExist) {
-		return nil
-	} else if err != nil {
-		return err
-	}
-	dir, err := p.ExistingOperations()
-	if err != nil {
-		return err
-	}
-	lock, err := lockJob(filepath.Join(dir, "continue.lock"), errLooking)
-	if errors.Is(err, errLooking) {
-		return nil
-	}
-	if err != nil {
-		return err
-	}
-	lock.Close()
-	s, err := work.Open(p)
-	if err != nil {
-		return err
-	}
-	defer s.Close()
-	var open []string
-	about := "unattended"
-	add := func(what string, agent *project.Session) error {
-		var heard int64
-		if agent != nil {
-			var err error
-			if heard, err = s.Heard(*agent); err != nil {
-				return err
-			}
-		}
-		open = append(open, what)
-		about += fmt.Sprintf(" %s after %d", what, heard)
-		return nil
-	}
-	tickets, err := s.Tickets()
-	if err != nil {
-		return err
-	}
-	for _, a := range tickets {
-		free, err := idle(s, dir, work.Outstanding{Attempt: a.Attempt, Target: a.Target})
-		if err != nil {
-			return err
-		}
-		if a.State != work.Submitted && !free { // Nobody merges what is submitted.
-			continue
-		}
-		var worker *project.Session
-		if a.Target != nil {
-			worker = &a.Target.Session
-		}
-		if err = add("ticket "+name(a.Attempt), worker); err != nil {
-			return err
-		}
-	}
-	owed, err := s.Owed()
-	if err != nil {
-		return err
-	}
-	for _, o := range owed {
-		free, err := idleRole(s, dir, o)
-		if err != nil {
-			return err
-		}
-		if !free {
-			continue
-		}
-		if err = add(duty(o), o.Session); err != nil {
-			return err
-		}
-	}
-	if len(open) == 0 {
-		return nil
-	}
-	_, err = tell(p, s, p.Manager, about, unattended(open, p.Workspace))
-	return err
 }

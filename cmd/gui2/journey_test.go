@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"gui2/internal/execution"
 	"gui2/internal/project"
 	"gui2/internal/work"
 	"gui2/internal/work/worktest"
@@ -195,5 +196,60 @@ func TestOrderGetsToMainAndTheNextOneStarts(t *testing.T) {
 	})
 	if log := run(authority, "", "git", "log", "--first-parent", "--format=%s", "main"); log != "Merge second\nMerge first\nstart" {
 		t.Fatal("main has", log)
+	}
+}
+
+// Without the helper, nothing but the manager's return lets production go on
+// after a crash, and it must not end a pause. The journey never returns. This
+// build has no Freehand, so no window opens and the ticket's start fails, which
+// the manager is told: that shows that it was tried.
+func TestReturnToTheManagerLetsProductionGoOnUnlessPaused(t *testing.T) {
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	must(err)
+	out, err := exec.Command("go", "build", "-o", root, "gui2/cmd/gui2").CombinedOutput()
+	if err != nil {
+		t.Fatal(err, string(out))
+	}
+	t.Setenv("HOME", root)
+	p, err := project.Establish(project.Session{Home: root, ID: "manager"}, "", filepath.Join(root, "project"))
+	must(err)
+	s, err := work.Open(p)
+	must(err)
+	defer s.Close()
+	worktest.Production(t, p, s, 1)("T")
+	must(execution.Settings{Home: root, Path: os.Getenv("PATH")}.Record(p))
+	dir, err := p.Operations()
+	must(err)
+	command := filepath.Join(root, "gui2")
+	defer exec.Command("pkill", "-KILL", "-f", command).Run()
+	for _, paused := range []bool{true, false} {
+		must(s.Pause(p.Manager, paused))
+		out, err := exec.Command(command, "resume", p.Workspace).CombinedOutput()
+		if err == nil || !strings.Contains(string(out), "private Freehand required") {
+			t.Fatal(err, string(out))
+		}
+		for end := time.Now().Add(time.Minute); ; time.Sleep(20 * time.Millisecond) {
+			told, err := s.Pending(p.Manager)
+			must(err)
+			tried := slices.ContainsFunc(told, func(m work.Message) bool { return strings.Contains(m.Text, "Ticket T ") })
+			if !paused && tried {
+				break
+			}
+			if paused && exec.Command("pgrep", "-f", command+" ").Run() != nil {
+				if log, err := os.ReadFile(filepath.Join(dir, "continue.log")); err != nil || len(log) != 0 {
+					t.Fatal("something was tried during a pause", err, string(log))
+				}
+				break
+			}
+			if time.Now().After(end) {
+				t.Fatal("not within a minute; paused:", paused, told)
+			}
+		}
 	}
 }
