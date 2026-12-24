@@ -513,4 +513,41 @@ func TestStageIsClosedOnlyWhenNothingOfItIsOpen(t *testing.T) {
 	stands(work.Accepted, "review code-review")
 	f.report(job, "later")
 	stands(work.Closed)
+
+	// The summary takes its figures from the history, whose queries run only when
+	// somebody asks. Nothing else notices that one is broken or wrong.
+	h := ask(t, f.p, (*work.Store).History)
+	var got []string
+	for _, k := range h.Tickets {
+		text := fmt.Sprintf("%s correction=%t merged=%t withdrawn=%t", k.Title, k.Correction, k.Merged && !k.Completed.IsZero(), !k.Withdrawn.IsZero())
+		for _, a := range k.Attempts {
+			text += fmt.Sprintf(" %d:%s", a.Number, a.Failure)
+		}
+		for _, q := range k.Questions {
+			text += fmt.Sprintf(" answered=%t", q.Answered.After(q.Asked))
+		}
+		got = append(got, text)
+	}
+	for _, k := range h.Rechecks {
+		got = append(got, k.Correction+" "+k.Result)
+	}
+	for _, k := range h.Findings {
+		got = append(got, strings.TrimSpace(k.Condition+" "+k.Disposition+" "+k.State))
+	}
+	for _, k := range h.Decisions[4:] { // after the releases of the fixture
+		got = append(got, k.Kind+" "+k.Name+" "+k.Decision)
+	}
+	if want := []string{
+		"Title T correction=false merged=true withdrawn=false 1:checks 2: answered=true",
+		"Title F correction=true merged=true withdrawn=false 1:",
+		"Title G correction=true merged=true withdrawn=false 1:",
+		"Title K correction=true merged=false withdrawn=true 1:",
+		"Title F unresolved", "Title G met", "last line dismiss",
+		"design reader hold", "design reader release", "design reader hold", "design reader release",
+	}; !slices.Equal(got, want) {
+		t.Fatalf("history\n got %q\nwant %q", got, want)
+	}
+	if k := h.Stages[0]; k.First.IsZero() || !k.Merged.After(k.First) || !k.Judged.After(k.Merged) || !k.Ended.After(k.Judged) {
+		t.Fatalf("times of the stage: %+v", k)
+	}
 }
