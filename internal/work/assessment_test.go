@@ -223,9 +223,6 @@ func checkAssessment(t *testing.T, earlyReview bool) {
 	if _, err = s.Assess(p.Manager, assessment, covered); !errors.Is(err, work.ErrAuthority) {
 		t.Fatal(err)
 	}
-	if _, err = s.Take("E", dependent.Revision); !errors.Is(err, work.ErrDependency) {
-		t.Fatal("ticket completion accepted stage", err)
-	}
 	must(s.Pause(p.Manager, true))
 	if _, err = s.Assess(actor, assessment, covered); !errors.Is(err, work.ErrPaused) {
 		t.Fatal(err)
@@ -262,16 +259,11 @@ func checkAssessment(t *testing.T, earlyReview bool) {
 	deliver("E", dependent)
 	editAssessment := work.StageAssessment{StageRef: work.StageRef{Stage: "edit", Revision: edit.Output}, IntegratedVersion: "next", Evidence: "checked editing"}
 	editCoverage := work.Coverage{Version: "next", Publications: map[string]string{"E": "published-E"}}
-	if _, err = s.Assess(actor, editAssessment, editCoverage); err == nil {
-		t.Fatal("accepted without verifying the prerequisite version")
-	}
-
 	view, err := work.Stage(p, "edit", edit.Output)
 	must(err)
 	if len(view.Prerequisites) != 1 || view.Prerequisites[0].IntegratedVersion != "tip" {
 		t.Fatal(view.Prerequisites)
 	}
-	editCoverage.Prerequisites = view.Prerequisites
 	_, err = s.Assess(actor, editAssessment, editCoverage)
 	must(err)
 	reader.Previous = owner.Revision
@@ -302,6 +294,6 @@ func TestSharedTicketCannotHideAcceptanceCycle(t *testing.T) {
 	plan.Tickets = nil
 	plan.Shared = []work.SharedCoverage{{Stage: "edit", Ticket: "T", Plan: owner.Revision}}
 	if _, err = s.RecordPlan(planner, plan); err == nil {
-		t.Fatal("neither capability could ever be accepted")
+		t.Fatal("planned stages that need each other")
 	}
 }

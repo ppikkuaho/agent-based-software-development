@@ -46,7 +46,7 @@ type StageProgress struct {
 	State           string
 	Merged, Tickets int      // of the planned tickets; corrections are not counted
 	Accepted        string   // when
-	After           []string // the stages it needs that are not accepted
+	After           []string // the stages it needs that keep its orders waiting
 	Replaced        bool     // its design is no longer the current one
 	// Open is what keeps the stage from being closed. A closed stage has none.
 	Open []OpenMatter
@@ -82,7 +82,7 @@ func (s *Store) Progress() ([]AssignmentProgress, error) {
 	}
 	var result []AssignmentProgress
 	current := map[StageRef]bool{}
-	accepted := map[string]bool{}
+	met := map[string]bool{}
 	for _, a := range found {
 		if a.plan {
 			d, err := s.functional(a.output)
@@ -97,7 +97,11 @@ func (s *Store) Progress() ([]AssignmentProgress, error) {
 				}
 				p.After = stage.Requires
 				current[ref] = true
-				accepted[ref.Stage] = accepted[ref.Stage] || p.Accepted != ""
+				missing := stageOnMain(tx, ref)
+				if missing != nil && !Refused(missing) {
+					return nil, missing
+				}
+				met[ref.Stage] = met[ref.Stage] || missing == nil
 				a.Stages = append(a.Stages, p)
 			}
 		}
@@ -105,7 +109,7 @@ func (s *Store) Progress() ([]AssignmentProgress, error) {
 	}
 	for _, a := range result {
 		for i, p := range a.Stages {
-			a.Stages[i].After = slices.DeleteFunc(slices.Clone(p.After), func(name string) bool { return accepted[name] })
+			a.Stages[i].After = slices.DeleteFunc(slices.Clone(p.After), func(name string) bool { return met[name] })
 		}
 	}
 	old, err := list(tx, func(r *sql.Rows, ref *StageRef) error { return r.Scan(&ref.Stage, &ref.Revision) },

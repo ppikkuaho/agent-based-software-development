@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"slices"
 
 	"gui2/internal/project"
 )
@@ -94,7 +93,7 @@ func (s *Store) Assess(actor project.Session, a StageAssessment, covered Coverag
 		if err = released(tx, a.Revision); err != nil {
 			return err
 		}
-		criteria, err := stageReady(tx, a.StageRef, func(v StageVersion) bool { return slices.Contains(covered.Prerequisites, v) })
+		criteria, err := stageReady(tx, a.StageRef)
 		if err != nil {
 			return err
 		}
@@ -116,8 +115,7 @@ func (s *Store) Assess(actor project.Session, a StageAssessment, covered Coverag
 
 // Start from the complete planned set, not just the attempts that happened
 // to finish. Shared work remains one ticket with distinct stage judgments.
-// Contains says whether the assessed version has that prerequisite in it.
-func stageReady(tx *sql.Tx, ref StageRef, contains func(StageVersion) bool) (string, error) {
+func stageReady(tx *sql.Tx, ref StageRef) (string, error) {
 	rows, err := tx.Query(`SELECT w.ticket,t.details FROM plan_waits w JOIN effective_plans p ON p.revision=w.plan
  LEFT JOIN normal_coverage c ON c.stage=w.stage AND c.revision=w.output AND c.ticket=w.ticket
  LEFT JOIN tickets t ON t.ticket=c.ticket WHERE w.stage=? AND w.output=?`, ref.Stage, ref.Revision)
@@ -144,7 +142,7 @@ func stageReady(tx *sql.Tx, ref StageRef, contains func(StageVersion) bool) (str
 		if err = json.Unmarshal([]byte(raw.String), &o); err != nil {
 			return "", err
 		}
-		stage, deps, err := stageObligations(o, ref)
+		stage, _, err := stageObligations(o, ref)
 		if err != nil {
 			return "", err
 		}
@@ -152,15 +150,6 @@ func stageReady(tx *sql.Tx, ref StageRef, contains func(StageVersion) bool) (str
 			return "", ErrChanged
 		}
 		criteria = stage.Criteria
-		for _, dep := range deps {
-			prior, err := acceptedPrerequisite(tx, dep)
-			if err != nil {
-				return "", err
-			}
-			if !contains(StageVersion{dep, prior.IntegratedVersion}) {
-				return "", fmt.Errorf("%w: stage %s version not verified", ErrDependency, dep.Stage)
-			}
-		}
 	}
 	if err = rows.Err(); err != nil {
 		return "", err
@@ -172,7 +161,7 @@ func stageReady(tx *sql.Tx, ref StageRef, contains func(StageVersion) bool) (str
 }
 
 // A shared implementation can satisfy an internal prerequisite without a
-// second ticket. Its acceptance still has to be in the assessed history.
+// second ticket.
 func stageObligations(o Order, ref StageRef) (OrderStage, []StageRef, error) {
 	if o.Planned == nil {
 		return OrderStage{}, nil, ErrChanged
@@ -214,11 +203,23 @@ func released(tx *sql.Tx, output string) error {
 	return checkCurrentPlanning(tx, PlanningRequest{Job: "planning-" + output, Output: output})
 }
 
-// An accepted stage stays accepted, whatever becomes of its design.
-func acceptedPrerequisite(tx *sql.Tx, ref StageRef) (*Acceptance, error) {
+// stageOnMain says whether work that needs this stage can start: every ticket
+// that the current plan has for it is on main. An accepted stage stays accepted,
+// whatever becomes of its design, which may have no current plan any more.
+func stageOnMain(tx *sql.Tx, ref StageRef) error {
 	prior, err := acceptance(tx, StageRef{stageKey(ref), ref.Revision})
-	if err == nil && prior == nil {
-		err = unmet{NeedsStage, ref.Stage, "stage " + ref.Stage + " not accepted"}
+	if err != nil || prior != nil {
+		return err
 	}
-	return prior, err
+	var ticket string
+	var done bool
+	err = tx.QueryRow(`SELECT w.ticket,t.completed IS NOT NULL AS done FROM plan_waits w JOIN effective_plans p ON p.revision=w.plan
+ LEFT JOIN tickets t ON t.ticket=w.ticket WHERE w.stage=? AND w.output=? ORDER BY done,w.rowid LIMIT 1`, ref.Stage, ref.Revision).Scan(&ticket, &done)
+	if errors.Is(err, sql.ErrNoRows) {
+		return ErrStale
+	}
+	if err == nil && !done {
+		err = unmet{NeedsTicket, ticket, ticket}
+	}
+	return err
 }

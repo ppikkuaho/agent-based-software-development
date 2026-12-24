@@ -697,8 +697,6 @@ func (v *view) ordered(w *writer) {
 			}
 		case work.NeedsTicket:
 			text = fmt.Sprintf("Until the ticket %q is merged.", o.Name)
-		case work.NeedsStage:
-			text = fmt.Sprintf("Until the coordinator accepts the stage %q.", o.Name)
 		case work.NeedsDesign:
 			text = fmt.Sprintf("Until the manager releases the design of the stage %q.", o.Name)
 		case work.NeedsImplementer:

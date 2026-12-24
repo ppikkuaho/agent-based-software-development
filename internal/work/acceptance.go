@@ -50,9 +50,8 @@ type StageVersion struct {
 }
 
 type Coverage struct {
-	Prerequisites []StageVersion
-	Version       string
-	Publications  map[string]string
+	Version      string
+	Publications map[string]string
 }
 
 // The stage view and the transactional publication check must select
