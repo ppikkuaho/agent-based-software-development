@@ -1,4 +1,5 @@
-"""Tries compare.py on a made-up practice project: python3 trials/compare_test.py. Needs macOS and Go; a few minutes, no model.
+"""Tries compare.py on a made-up practice project: python3 trials/compare_test.py. Needs macOS and Go; one to three
+minutes, no model.
 
 Protects: what nobody reads is good. A comparison that says "pass" to a mistake, or "fail" to another name, would not be
 noticed, because a hundred results are looked through by it alone."""
