@@ -128,15 +128,20 @@ func (m Merger) LongDue(s *work.Store) (due, left bool, err error) {
 // Long runs the due tests on the newest main, one after the other, and puts the
 // version into use as soon as it is good. A run has a row at its end, so after
 // a kill it is simply still due.
-func (m Merger) Long(s *work.Store) error {
+func (m Merger) Long(s *work.Store) (err error) {
+	var r round
+	defer func() {
+		if err != nil {
+			err = errors.Join(err, m.LongFails(r.version, err))
+		}
+	}()
 	dir := filepath.Dir(m.Dir)
 	lock, err := project.Lock(filepath.Join(dir, "long.lock"))
 	if err != nil || lock == nil {
 		return err
 	}
 	defer lock.Close()
-	r, err := m.round(s)
-	if err != nil || len(r.due) == 0 && !r.use {
+	if r, err = m.round(s); err != nil || len(r.due) == 0 && !r.use {
 		return err
 	}
 	checkout, output := filepath.Join(dir, "long", "checkout"), filepath.Join(dir, "long", r.version)
@@ -148,6 +153,7 @@ func (m Merger) Long(s *work.Store) error {
 		return err
 	}
 	left.Close()
+	_ = exec.Command("chmod", "-R", "u+rwx", checkout).Run() // A test can leave folders without write permission.
 	if err = os.RemoveAll(checkout); err != nil {
 		return err
 	}
@@ -165,7 +171,7 @@ func (m Merger) Long(s *work.Store) error {
 			return "", err
 		}
 		defer log.Close()
-		cmd := exec.Command("sh", "-c", command)
+		cmd := exec.Command("nice", "-n", "10", "sh", "-c", command) // Second to whatever else runs here.
 		cmd.Dir, cmd.Env = checkout, env
 		status, inTime, err := execute(cmd, filepath.Dir(checkout), log, longLimit)
 		switch {
@@ -225,7 +231,7 @@ func (m Merger) Long(s *work.Store) error {
 	}
 }
 
-// removeOthers removes every other build, unless a process has its folder in its
+// clear removes every other build, unless a process has its folder in its
 // command: that one runs from it, or was given it.
 func clear(builds, keep string) error {
 	running, err := run(exec.Command("ps", "-axwwo", "command="))

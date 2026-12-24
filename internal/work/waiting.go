@@ -152,6 +152,13 @@ func (s *Store) Tickets() ([]TicketProgress, error) {
 	return s.tickets(tx)
 }
 
+// WithImplementer says that nothing but its implementer keeps this attempt from
+// going on. It is false for one that is not under way any more.
+func (s *Store) WithImplementer(a Attempt) (bool, error) {
+	all, err := s.Tickets()
+	return slices.ContainsFunc(all, func(t TicketProgress) bool { return t.Attempt == a && t.State == Assigned }), err
+}
+
 func (s *Store) tickets(tx *sql.Tx) ([]TicketProgress, error) {
 	open, err := underWay(tx)
 	if err != nil {

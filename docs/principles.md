@@ -40,4 +40,6 @@ When time is short, reduce the scope, never the architecture.
 | **One simple fallback for many causes** | A case gets its own handling only if somebody would act on it differently, or something would be lost for good. | "Let it crash" (Erlang) |
 | **Build for more capable agents** | What a better model would make unnecessary needs a good reason today. | The Bitter Lesson (Sutton) |
 
+Prefer one agent that keeps its context for the whole job. Start a second one only where independence or parallel work is the point.
+
 When an agent does something unexpected, first improve its assignment, its knowledge or its tools, not the software around it.

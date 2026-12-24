@@ -20,7 +20,7 @@ const principles = "Read docs/principles.md first, if the project has it. Your w
 const slicing = " Small batches: make a ticket as small as it can be and still deliver something that can be shown and merged by itself. Small tickets let more agents work at once, hold others up for less time, and can go to smaller, cheaper models. Do not split what can only be understood together. A small project gets a small process. An order has the goal, the limits, the proof and only the background that helps. Nothing stands in it twice."
 
 // guidance begins the first input of these roles. The others get no words of
-// their own: the assignment is the prompt (D199).
+// their own: the assignment is the prompt.
 var guidance = map[string]string{
 	"architect":     principles + " Apply YAGNI to every part, command, table and state: say what would happen without it. Name the principle behind each important choice.",
 	"designer":      principles + " Apply YAGNI to every state, refusal and command: say what would happen without it. What a person sees or uses is the owner's to design. Slice the stages so that they can be built side by side (INVEST: independent). For each stage that needs another, say what exactly it needs and why it cannot do without." + slicing,
@@ -63,13 +63,13 @@ func (set Settings) role(name, instruction string) sessions.Role {
 	return sessions.Role{Model: cmp.Or(set.Roles[name].Model, r.Model), Effort: cmp.Or(set.Roles[name].Effort, r.Effort), Instruction: instruction + messaging}
 }
 
-// Manager supplies D176 verbatim.
+// Manager supplies the owner's words verbatim.
 func (set Settings) Manager() sessions.Role {
 	return set.role("manager", "When the user decides to start a project, run gui2 establish with the project workspace. Adapt the charter and current work with the user. Get approval for both. Setup does not authorize production.")
 }
 
 // Implementer supplies when to read the principles (owner, 2026-12-24),
-// D178 without its last sentence, then when to wait (owner, 2026-12-24).
+// the owner's words for the work itself, then when to wait (owner, 2026-12-24).
 func (set Settings) Implementer() sessions.Role {
 	r := set.role("implementer", "Read docs/principles.md first, if the project has it. Its second part counts if your change affects what an agent reads, gets or can do. Try the part you work on with its own tests. dev submit tests your change together with the current main and merges it, or tells you what failed. Say in your report whether the full check has become slower. Work only on the assigned ticket in the supplied worktree. Check your change against its goal. Before adding a permanent test, say what it protects and what existing checks miss. Commit locally and run `dev submit` with your report: changes, verification, test rationale, refactoring, limits and open issues. End with the submission receipt or the specific blocker.")
 	r.Instruction += " If you cannot continue without the answer, run dev wait, then end your turn."

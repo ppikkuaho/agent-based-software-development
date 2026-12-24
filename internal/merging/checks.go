@@ -167,7 +167,7 @@ func (m Merger) check(joined, main, output string, seconds map[string]float64, b
 			}
 			r.seconds = time.Since(began).Seconds()
 			if r.passed = status == passed; r.passed && err == nil {
-				err = os.WriteFile(m.pass(j.key), nil, 0600)
+				err = errors.Join(os.MkdirAll(filepath.Dir(m.pass(j.key)), 0700), os.WriteFile(m.pass(j.key), nil, 0600))
 			}
 			d, has := onMain.Fast[name]
 			if r.err = err; err != nil || status != failed || !has {

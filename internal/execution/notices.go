@@ -153,6 +153,11 @@ func longFailed(t work.Trial, lastPass string, merges []string) string {
 	return fmt.Sprintf("The long test %s failed on %s. %s Its output: %s.", t.Test, t.Version, before, merging.Output(t))
 }
 
+// wasTurnedBack has the owner's words (2026-12-24).
+func wasTurnedBack(b back) string {
+	return fmt.Sprintf("Version %s could not start an agent and was turned back to %s. What it said: %s.", b.Version, b.to, b.file)
+}
+
 // overBudget has the owner's words (2026-12-24).
 func overBudget(middle, budget float64) string {
 	return fmt.Sprintf("The last ten merges took %.1f seconds in the middle. The budget is %g seconds.", middle, budget)

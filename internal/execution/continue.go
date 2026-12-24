@@ -22,7 +22,7 @@ import (
 
 const (
 	// The owner asked for a check about once a minute that every open
-	// assignment is being worked on (D68; 2026-12-23).
+	// assignment is being worked on (2026-12-23).
 	regular = time.Minute
 	// How soon a recorded change is noticed.
 	cadence = 2 * time.Second
@@ -330,12 +330,7 @@ func (w *watcher) look() (open bool, problem error) {
 	if err != nil {
 		return false, err
 	}
-	lost, err := w.s.Lost()
-	problem = errors.Join(problem, err)
-	for _, l := range lost {
-		_, err = tell(w.Project, w.s, l.Worker, aboutLost(l), taken(l))
-		problem = errors.Join(problem, err)
-	}
+	problem = w.tellDue()
 	for _, a := range unfinished {
 		open = true
 		problem = errors.Join(problem, w.attendTicket(a))
@@ -346,21 +341,10 @@ func (w *watcher) look() (open bool, problem error) {
 		open = true
 		problem = errors.Join(problem, w.attendRole(o))
 	}
-	judged, err := w.s.Judgments()
-	problem = errors.Join(problem, err)
-	for _, j := range judged {
-		text := judgment(j, w.Project.Workspace)
-		if j.To == "manager" {
-			_, err = tell(w.Project, w.s, w.Project.Manager, j.Fact, text)
-		} else {
-			err = w.tellCoordinator(j.Fact, text)
-		}
-		problem = errors.Join(problem, err)
-	}
 	// An agent that is already there gets its next assignment as a message, when
 	// the next look finds that it owes it.
 	starts, err := w.s.Assign()
-	problem = errors.Join(problem, err, w.tellFailures(), w.tellSlow())
+	problem = errors.Join(problem, err)
 	for _, f := range starts {
 		problem = errors.Join(problem, w.start("job", f.Job, "job "+f.Job))
 	}
@@ -419,8 +403,68 @@ func demand(p project.Project, s *work.Store, ready work.Supply) (d *work.Demand
 	return d, ahead, err
 }
 
-// What a notice is about, so that a look and Untold mean the same one.
-func aboutLost(l work.Lost) string { return "taken " + l.Ticket }
+// notice is what somebody has to hear once. Only telling it needs the text, and
+// that of a failed test needs the project's repository.
+type notice struct {
+	to    project.Session
+	about string
+	text  func() (string, error)
+}
+
+// notices is the one list of them, whether told already or not. A look tells
+// them, and Untold asks whether one is new.
+func (r Runner) notices(s *work.Store) (due []notice, problem error) {
+	plain := func(text string) func() (string, error) { return func() (string, error) { return text, nil } }
+	lost, err := s.Lost()
+	problem = errors.Join(problem, err)
+	for _, l := range lost {
+		due = append(due, notice{l.Worker, "taken " + l.Ticket, plain(taken(l))})
+	}
+	judged, err := s.Judgments()
+	coordinator, unknown := r.coordinator(s)
+	if problem = errors.Join(problem, err, unknown); unknown != nil {
+		return due, problem
+	}
+	for _, j := range judged {
+		to := coordinator
+		if j.To == work.Manager {
+			to = r.Project.Manager
+		}
+		due = append(due, notice{to, j.Fact, plain(judgment(j, r.Project.Workspace))})
+	}
+	failed, err := s.UntoldFailures()
+	engineer, unknown := r.testEngineer(s)
+	if problem = errors.Join(problem, err, unknown); unknown != nil {
+		return due, problem
+	}
+	for _, t := range failed {
+		due = append(due, notice{engineer, t.About(), func() (string, error) { return r.failure(s, t) }})
+	}
+	back, err := turnedBack(s)
+	problem = errors.Join(problem, err)
+	for _, b := range back {
+		due = append(due, notice{engineer, b.About(), plain(wasTurnedBack(b))})
+	}
+	about, text, err := r.slow(r.Project, s)
+	if about != "" {
+		due = append(due, notice{engineer, about, plain(text)})
+	}
+	return due, errors.Join(problem, err)
+}
+
+func (w *watcher) tellDue() error {
+	due, problem := w.notices(w.s)
+	for _, n := range due {
+		text, err := n.text()
+		if err == nil {
+			_, err = tell(w.Project, w.s, n.to, n.about, text)
+		}
+		problem = errors.Join(problem, err)
+	}
+	return problem
+}
+
+// The names of what a look tells and somebody else asks for or tells too.
 func aboutStop(name string, heard int64) string {
 	return fmt.Sprintf("stopped %s after %d", name, heard)
 }
@@ -441,55 +485,20 @@ func Untold(p project.Project, s *work.Store) (bool, error) {
 			return true, nil
 		}
 	}
-	coordinator, err := s.Coordinator()
-	if err != nil {
-		return false, err
-	}
-	if coordinator == nil {
-		coordinator = &p.Manager
-	}
-	type notice struct {
-		to    project.Session
-		about string
-	}
-	var due []notice
-	lost, err := s.Lost()
-	if err != nil {
-		return false, err
-	}
-	for _, l := range lost {
-		due = append(due, notice{l.Worker, aboutLost(l)})
-	}
-	judged, err := s.Judgments()
-	if err != nil {
-		return false, err
-	}
-	for _, j := range judged {
-		to := *coordinator
-		if j.To == work.Manager {
-			to = p.Manager
-		}
-		due = append(due, notice{to, j.Fact})
-	}
+	set, unread := ReadSettings(p) // The page names settings that cannot be read.
+	due, problem := Runner{Project: p, Settings: set}.notices(s)
 	for _, n := range due {
 		if told, err := s.Tell(n.to, n.about, ""); told || err != nil {
 			return told, err
 		}
 	}
-	if failed, err := s.UntoldFailures(); len(failed) > 0 || err != nil {
-		return len(failed) > 0, err
-	}
-	starts, problem := s.Assign()
+	starts, unassigned := s.Assign()
 	owed, err := s.Owed()
-	if len(starts)+len(owed) > 0 || problem != nil || err != nil {
-		return len(starts)+len(owed) > 0, errors.Join(problem, err)
+	if len(starts)+len(owed) > 0 || unassigned != nil || err != nil {
+		return len(starts)+len(owed) > 0, errors.Join(unassigned, err)
 	}
-	set, err := ReadSettings(p)
-	if err != nil {
-		return false, nil // The page names settings that cannot be read.
-	}
-	if about, _, err := set.slow(p, s); about != "" || err != nil {
-		return about != "", err
+	if problem != nil && unread == nil {
+		return false, problem
 	}
 	ready, err := s.Ready(nil)
 	if err != nil {
@@ -504,26 +513,15 @@ func Untold(p project.Project, s *work.Store) (bool, error) {
 
 func name(a work.Attempt) string { return fmt.Sprintf("%s/%d", a.Ticket, a.Number) }
 
-// idle says that no process holds an assignment, and that it is still open and
-// not waiting. Its worker stopped, or it and its runner died. Ask Work after the
+// idle says that no process holds a ticket and that Work knows no reason why it
+// stands. Its worker stopped, or it and its runner died. Ask Work after the
 // lock: a runner lets go only when what its worker did is recorded.
 func idle(s *work.Store, dir string, a work.Outstanding) (bool, error) {
 	live, err := ownerLive(lockPath(dir, rootOf(dir, a)))
 	if live || err != nil && !errors.Is(err, os.ErrNotExist) {
 		return false, err
 	}
-	err = s.MayRun(a.Attempt)
-	if work.Refused(err) || errors.Is(err, work.ErrAttempt) {
-		return false, nil
-	}
-	if err != nil {
-		return false, err
-	}
-	if inLine, err := s.InLine(a.Attempt); inLine || err != nil {
-		return false, err
-	}
-	message, err := s.Waiting(a.Attempt)
-	return message == 0, err
+	return s.WithImplementer(a.Attempt)
 }
 
 // idleRole is the same for a role. A question it asked counts as waiting.
@@ -592,12 +590,12 @@ func (w *watcher) attend(name, what string, agent *project.Session, text string,
 			return err
 		}
 	}
-	to, err := w.s.Coordinator()
+	to, err := w.coordinator(w.s)
 	if err != nil {
 		return err
 	}
-	if to == nil || *to == *agent { // It cannot decide about itself.
-		to = &w.Project.Manager
+	if to == *agent { // It cannot decide about itself.
+		to = w.Project.Manager
 	}
 	news, words := "stopped ", stoppedAgain(what, *agent)
 	if len(held) != 0 {
@@ -606,7 +604,7 @@ func (w *watcher) attend(name, what string, agent *project.Session, text string,
 		}
 		news, words = "unreachable ", unreachable(what, held[0].Problem)+" "+transcript(*agent)
 	}
-	_, err = tell(w.Project, w.s, *to, news+about, words)
+	_, err = tell(w.Project, w.s, to, news+about, words)
 	return err
 }
 
@@ -673,16 +671,20 @@ func tell(p project.Project, s *work.Store, to project.Session, about, text stri
 	return told, err
 }
 
-// tellCoordinator reaches the manager as long as there is no coordinator.
-func (r Runner) tellCoordinator(s *work.Store, about, text string) error {
+// coordinator is the manager as long as there is no coordinator.
+func (r Runner) coordinator(s *work.Store) (project.Session, error) {
 	to, err := s.Coordinator()
-	if err != nil {
-		return err
-	}
 	if to == nil {
 		to = &r.Project.Manager
 	}
-	_, err = tell(r.Project, s, *to, about, text)
+	return *to, err
+}
+
+func (r Runner) tellCoordinator(s *work.Store, about, text string) error {
+	to, err := r.coordinator(s)
+	if err == nil {
+		_, err = tell(r.Project, s, to, about, text)
+	}
 	return err
 }
 
@@ -761,20 +763,16 @@ func Unattended(p project.Project) error {
 		about += fmt.Sprintf(" %s after %d", what, heard)
 		return nil
 	}
-	unfinished, err := s.Unfinished()
+	tickets, err := s.Tickets()
 	if err != nil {
 		return err
 	}
-	for _, a := range unfinished {
-		free, err := idle(s, dir, a)
+	for _, a := range tickets {
+		free, err := idle(s, dir, work.Outstanding{Attempt: a.Attempt, Target: a.Target})
 		if err != nil {
 			return err
 		}
-		inLine, err := s.InLine(a.Attempt)
-		if err != nil {
-			return err
-		}
-		if !inLine && !free {
+		if a.State != work.Submitted && !free { // Nobody merges what is submitted.
 			continue
 		}
 		var worker *project.Session

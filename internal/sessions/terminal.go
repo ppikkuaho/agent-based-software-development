@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"time"
 
 	"gui2/internal/project"
 )
@@ -41,9 +42,13 @@ func Stop(manager project.Session) error {
 
 // Open shows a running manager, or starts the private Freehand entry point for
 // its conversation, never an arbitrary stock CLI that might silently create a
-// replacement. A nil project means exploration.
+// replacement. An idle manager of another build ends first and goes on in the
+// one in use. A nil project means exploration.
 func Open(p *project.Project, role Role) error {
-	binary, err := os.Executable()
+	bin, err := OwnFolder()
+	if err == nil {
+		bin, err = StartFolder(bin)
+	}
 	if err != nil {
 		return err
 	}
@@ -58,14 +63,23 @@ func Open(p *project.Project, role Role) error {
 	if err != nil {
 		return err
 	}
+	running := p != nil && isRunning(p.Manager)
+	if running && !isOf(p.Manager, bin) {
+		if err = signalEnd(p.Manager); err != nil {
+			return err
+		}
+		for end := time.Now().Add(2 * time.Second); running && time.Now().Before(end); running = isRunning(p.Manager) {
+			time.Sleep(50 * time.Millisecond)
+		}
+	}
 	var args []string
-	if p != nil && tmux(terminals(home, "has-session", "-t", "="+p.Manager.ID)).Run() == nil {
+	if running {
 		// Coming back reads the current steering again, as a new start would.
 		if err = SignalReturn(p.Manager); err != nil {
 			return err
 		}
 		args = terminals(home, "attach-session", "-t", "="+p.Manager.ID)
-	} else if args, err = start(p, role, home, cwd, binary); err != nil {
+	} else if args, err = start(p, role, home, cwd, bin); err != nil {
 		return err
 	}
 	if runtime.GOOS == "darwin" && (!onTerminal() || os.Getenv("TERM") == "" || os.Getenv("TERM") == "dumb") {
@@ -80,6 +94,16 @@ func Open(p *project.Project, role Role) error {
 	return cmd.Run()
 }
 
+func isRunning(manager project.Session) bool {
+	return tmux(terminals(manager.Home, "has-session", "-t", "="+manager.ID)).Run() == nil
+}
+
+// isOf says whether the manager's terminal was started from this build folder.
+func isOf(manager project.Session, bin string) bool {
+	out, err := tmux(terminals(manager.Home, "show-environment", "-t", "="+manager.ID, "GUI2_BRIDGE")).Output()
+	return err == nil && strings.TrimSpace(string(out)) == "GUI2_BRIDGE="+filepath.Join(bin, "gui2")
+}
+
 // An agent's shell often has /dev/null here, which is a character device too.
 func onTerminal() bool {
 	cmd := exec.Command("/bin/test", "-t", "0")
@@ -87,8 +111,7 @@ func onTerminal() bool {
 	return cmd.Run() == nil
 }
 
-func start(p *project.Project, role Role, home, cwd, binary string) ([]string, error) {
-	bin := filepath.Dir(binary)
+func start(p *project.Project, role Role, home, cwd, bin string) ([]string, error) {
 	harness := filepath.Join(bin, "gui2-freehand")
 	if _, err := os.Stat(harness); err != nil {
 		return nil, fmt.Errorf("private Freehand required: %w", err)
@@ -106,8 +129,8 @@ func start(p *project.Project, role Role, home, cwd, binary string) ([]string, e
 	}
 	// The server keeps the environment of its first caller, so say which
 	// private paths belong to this manager. Nothing else is carried over.
-	env := []string{"FREEHAND_HOME=" + home, "GUI2_BRIDGE=" + binary, "GUI2_INSTRUCTION=" + role.Instruction,
-		"GUI2_TMUX=" + filepath.Join(home, "gui2-tmux"), "PATH=" + bin + string(os.PathListSeparator) + os.Getenv("PATH")}
+	env := []string{"FREEHAND_HOME=" + home, "GUI2_BRIDGE=" + filepath.Join(bin, "gui2"), "GUI2_INSTRUCTION=" + role.Instruction,
+		"GUI2_TMUX=" + filepath.Join(home, "gui2-tmux")}
 	for _, key := range []string{"GUI2_AUTHORITY", "GUI2_QUEUE_STATE", "GUI2_GO_SDK", "GUI2_GO_MODULES"} {
 		if value, ok := os.LookupEnv(key); ok {
 			env = append(env, key+"="+value)
@@ -116,7 +139,8 @@ func start(p *project.Project, role Role, home, cwd, binary string) ([]string, e
 	for _, v := range env {
 		args = append(args, "-e", v)
 	}
-	args = append(args, "--", harness, "--model", role.Model, "--effort", role.Effort)
+	// tmux ignores a PATH given with -e and takes its caller's.
+	args = append(args, "--", "/usr/bin/env", "PATH="+bin+string(os.PathListSeparator)+os.Getenv("PATH"), harness, "--model", role.Model, "--effort", role.Effort)
 	if p != nil {
 		args = append(args, "--resume", p.Manager.ID)
 	}

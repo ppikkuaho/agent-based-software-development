@@ -187,12 +187,6 @@ func (s *Store) RetryMerges() error {
 	return err
 }
 
-// InLine says that a commit of this assignment waits or is being merged.
-func (s *Store) InLine(a Attempt) (in bool, err error) {
-	err = s.db.QueryRow(`SELECT EXISTS(SELECT 1 FROM merges WHERE ticket=? AND attempt=? AND outcome IS NULL)`, a.Ticket, a.Number).Scan(&in)
-	return in, err
-}
-
 // MayMerge asks whether the ticket still allows it. ErrPaused and ErrHalted
 // mean not now, any other refusal means never. A commit without a ticket needs
 // no permission, so that a project can be repaired during a pause.

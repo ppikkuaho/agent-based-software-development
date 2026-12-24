@@ -39,9 +39,15 @@ def rows(version):
 
 def quiet(version, **want):
     """These are all the rows of the version, and gui2 long has ended and says that nothing is due."""
+    judge()
     t.until(f"{want} on {version}", lambda: rows(version) == want)
-    t.manager("gui2", "long", t.project)
+    judge()
     assert rows(version) == want and current() != version[:12], (rows(version), current())
+
+
+def judge():
+    """The watcher does it too, but after a round that ended it can wait for its regular look, a minute."""
+    t.manager("gui2", "long", t.project)
 
 
 def in_use(version):
@@ -77,7 +83,6 @@ def release(name):
 
 def ask_planner():
     """An agent that has ended its turn gets another. A build that can give it one has proved itself."""
-    planner = t.sql("SELECT session FROM initial_launches WHERE job LIKE 'planning-%'")[0][0]
     t.manager("gui2", "message", "send", planner, text="What does it say?")
 
 
@@ -124,6 +129,7 @@ echo "$(cat '{app}/trying') $(sh digest.sh '{app}/current/')" > '{t.folder}/used
     t.begin(implementers=1)
     t.plan()
     t.until("ticket-0 has its turn", lambda: (t.folder / "working").exists())
+    planner = t.sql("SELECT session FROM initial_launches WHERE job='planner'")[0][0]
     assert current() == old
     release("start")
     first = main()
@@ -150,10 +156,13 @@ echo "$(cat '{app}/trying') $(sh digest.sh '{app}/current/')" > '{t.folder}/used
     quiet(version(**{"start.txt": "bad"}), build="pass", start="fail", other="pass")
     print("a version whose marked test failed did not come into use")
     last = version(**{"start.txt": "good", "other.txt": "bad"})
+    judge()
     in_use(last)                                        # its other test had not judged it yet, and passed the time before
     t.until("other has failed", lambda: rows(last).get("other") == "fail")
     quiet(version(**{"more.txt": "x"}), build="pass", start="pass", other="fail")
-    in_use(version(**{"other.txt": "good"}))
+    fixed = version(**{"other.txt": "good"})
+    judge()
+    in_use(fixed)
     print("while the other test had last failed none came into use, and the next good one did")
 
     hold("start")
@@ -179,6 +188,7 @@ echo "$(cat '{app}/trying') $(sh digest.sh '{app}/current/')" > '{t.folder}/used
 
     proved()
     dead = version(**{"freehand.txt": "dead"})
+    judge()
     in_use(dead)
     ask_planner()
     starting = app / "starting"
@@ -189,8 +199,10 @@ echo "$(cat '{app}/trying') $(sh digest.sh '{app}/current/')" > '{t.folder}/used
     keep()
     assert current() == killed[:12] and "no module named freehand" in (app / f"bad-{dead[:12]}").read_text()
     t.until("the planner has answered", lambda: not t.sql("SELECT 1 FROM messages WHERE accepted IS NULL AND body='What does it say?'"))
-    t.manager("gui2", "long", t.project)
+    judge()
     assert current() == killed[:12]
-    in_use(version(**{"freehand.txt": "good"}))
+    good = version(**{"freehand.txt": "good"})
+    judge()
+    in_use(good)
     proved()
     print("a build that cannot start an agent was turned back and stayed out, and the next good one came into use")

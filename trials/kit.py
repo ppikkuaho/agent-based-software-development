@@ -13,8 +13,7 @@
 
 It runs in a home, a project and an authority.git of its own, all in one new folder, with the build's real Freehand and
 the scripted Claude of its tests. No model, pool or project in use is touched. It ends with 0 for a pass, 75 if it could
-not judge, anything else for a failure. After the build, `--keep` ends the processes but leaves the folder to look at, and
-`--old-way` hands changes in with the merge queue."""
+not judge, anything else for a failure. After the build, `--keep` ends the processes but leaves the folder to look at."""
 import contextlib
 import fcntl
 import http.server
@@ -127,11 +126,8 @@ class Way:
             f.addfile(tarfile.TarInfo("modules/list"), io.BytesIO())
         t.env |= {"GUI2_AUTHORITY": str(t.authority), "GUI2_GO_MODULES": str(modules),
                   "GUI2_GO_SDK": str(modules), "GUI2_QUEUE_STATE": str(modules.parent)}    # asked for, not used
-        if (t.bin / "gui2-gate").exists():                  # such a build starts no ticket without the policy of the queue
-            import old_way
-            old_way.policy(t)
         (t.project / "pipeline.json").write_text(json.dumps({"fast": {"check": {"run": "sh check.sh"}}}))
-        # The project's own check, the same for every way: a change with the word "broken" does not pass.
+        # The project's own check: a change with the word "broken" does not pass.
         (t.project / "check.sh").write_text("! grep broken *.txt\n")
         t.git("add", "pipeline.json", "check.sh")
         t.git("commit", "-qm", "seed")
@@ -166,11 +162,7 @@ class Trial:
         self.git("init", "-q", "--bare", "-b", "main", self.authority)
         self.git("remote", "add", "origin", self.authority)
         self.manager("gui2", "establish", self.project)
-        if "--old-way" in sys.argv:
-            import old_way
-            self.way = old_way.Way(self)
-        else:
-            self.way = Way(self)
+        self.way = Way(self)
 
     def claude(self):
         """The installed program is the scripted one, and the model it asks is this process."""

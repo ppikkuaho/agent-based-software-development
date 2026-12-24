@@ -35,7 +35,7 @@ func TestLimitBeginsAfterTheFiles(t *testing.T) {
 	t.Setenv("PATH", dir+":"+os.Getenv("PATH"))
 	ask := func(ssh string) int {
 		must(os.WriteFile(filepath.Join(dir, "ssh"), []byte("#!/bin/sh\n"+ssh+"\n"), 0700))
-		status, err := m.ask(0, j, log)
+		status, err := m.ask(0, "ask", j, log)
 		must(err)
 		return status
 	}
@@ -75,4 +75,82 @@ func TestFailedCheckNamesItsPlace(t *testing.T) {
 			t.Errorf("on %s: %d %q", on, status, last)
 		}
 	}
+}
+
+// No merge brings a machine its files: it takes a check only when a first run
+// with the same inputs has ended there, passed or failed, also after its worker
+// has moved. Only what no other place can do goes there before that.
+func TestMachineIsReadyAfterItsFirstRun(t *testing.T) {
+	dir := t.TempDir()
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	m := Merger{Dir: dir, SDK: filepath.Join(dir, "sdk"), Modules: filepath.Join(dir, "modules.tar.gz"), Path: os.Getenv("PATH"), Workers: []string{"any"}}
+	j := job{files: filepath.Join(dir, "sent", "files"), home: filepath.Join(dir, "home"), inputs: filepath.Join(dir, "inputs"), limit: time.Minute}
+	bin, kept := filepath.Join(dir, "bin"), filepath.Join(dir, "kept")
+	for _, folder := range []string{j.files, j.inputs, bin, kept, filepath.Join(dir, "modules")} {
+		must(os.MkdirAll(folder, 0700))
+	}
+	must(exec.Command("tar", "-czf", m.Modules, "-C", dir, "modules").Run())
+	must(exec.Command("tar", "-czf", m.SDK, "-C", dir, "bin").Run())
+	stand := map[string]string{"ssh": `while [ "$1" = -o ]; do shift 2; done; shift; exec "$@"`}
+	// The Mac does not have these two.
+	for name, text := range map[string]string{"flock": "exit 0", "setsid": `exec perl -e 'setpgrp; exec @ARGV' "$@"`} {
+		if _, err := exec.LookPath(name); err != nil {
+			stand[name] = text
+		}
+	}
+	for name, text := range stand {
+		must(os.WriteFile(filepath.Join(bin, name), []byte("#!/bin/sh\n"+text+"\n"), 0700))
+	}
+	t.Setenv("PATH", bin+":"+os.Getenv("PATH"))
+	worker := func(name string) (end func()) {
+		at := filepath.Join(dir, name)
+		must(os.MkdirAll(filepath.Join(at, "work"), 0700))
+		must(os.WriteFile(filepath.Join(at, "work", "worker.sh"), []byte(script), 0600))
+		cmd := exec.Command("bash", filepath.Join(at, "work", "worker.sh"), "work")
+		cmd.Env = append(os.Environ(), "OFFLOAD_JOB_DIR="+at, "OFFLOAD_MACHINE=machine", "BASE="+kept)
+		must(cmd.Start())
+		for began := time.Now(); ; time.Sleep(50 * time.Millisecond) {
+			if _, err := os.Stat(filepath.Join(at, "request")); err == nil {
+				break
+			} else if time.Since(began) > 10*time.Second {
+				t.Fatal("no worker", err)
+			}
+		}
+		must(os.WriteFile(m.worker(0), []byte("worker: machine "+at+" "+kept+"\n"), 0600))
+		return func() { _ = cmd.Process.Kill(); _ = cmd.Wait() }
+	}
+	input := func(text string) {
+		j.Inputs = []string{"input"}
+		path := filepath.Join(j.inputs, "input")
+		must(os.WriteFile(path, []byte(text), 0600))
+		sum, err := digest(path)
+		must(err)
+		j.sums = []string{sum}
+	}
+	check := func(when, on, run string, status, place int) {
+		t.Helper()
+		j.On, j.Run = on, run
+		output := filepath.Join(dir, "output")
+		if s, p, err := m.runCheck(j, output, nowhere); err != nil || s != status || p != place {
+			t.Fatalf("%s: status %d in place %d, %v\n%s", when, s, p, err, tail(output))
+		}
+	}
+	const machine, mac = 0, 1
+	end := worker("one")
+	input("a")
+	check("before a first run", "", "true", passed, mac)
+	check("no other place", "linux", "exit 1", failed, machine)
+	check("after a first run that failed", "", "true", passed, machine)
+	input("b")
+	check("another input", "", "true", passed, mac)
+	end()
+	end = worker("two")
+	defer func() { end() }()
+	input("a")
+	check("after the worker has moved", "", "true", passed, machine)
 }
