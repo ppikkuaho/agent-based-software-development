@@ -174,7 +174,7 @@ try:
                       (ask(before=("/usr/bin/sandbox-exec", "-p", "(version 1)(allow default)")), NO)):
         assert done.returncode and not done.stdout and why in done.stderr, done
     # 5. Many can start at once: all get their words, and no other program is refused a socket meanwhile.
-    many = [subprocess.Popen([folder / "sandbox"], stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True) for _ in range(20)]
+    many = [subprocess.Popen([folder / "sandbox"], stdin=subprocess.PIPE, stdout=(folder / f"words{n}").open("w"), stderr=subprocess.PIPE, text=True) for n in range(20)]
     for one in many:
         one.stdin.write(json.dumps(sandbox))
         one.stdin.close()
@@ -183,6 +183,13 @@ try:
         time.sleep(.001)
     failed = [one.stderr.read() for one in many if one.returncode]
     assert not failed, failed
+    # Each has closed the ports that this script knows: one of the person's, and one of root's if it is there.
+    with socket.socket() as s:
+        known = {port} | ({22} if s.connect_ex(("127.0.0.1", 22)) == 0 else set())
+    for n in range(20):
+        rules = json.loads((folder / f"words{n}").read_text())[-1]
+        open_ = [p for p in known if f'"localhost:{p}"' not in rules]
+        assert not open_, f"open to the sandbox: {open_}"
     print("pass")
 finally:
     for pid in started:
