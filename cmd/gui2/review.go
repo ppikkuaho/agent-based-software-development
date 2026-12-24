@@ -34,6 +34,7 @@ const reviewUsage = `gui2 review ACTION WORKSPACE [REVISION]
   record  attached reviewer only, one JSON object on stdin:
           Job, Kind, Accepted, Stage, Revision and IntegratedVersion from the assigned job;
           Evidence or Findings (each with Condition, Evidence and Consequence).
+          FromTicket in a finding: the ticket of the stage that the fault came from. Leave it out if you cannot say.
           Suggested: Examined, Checks, Gaps, Conclusion and, for code findings, ProposedChange.`
 
 func review(args []string) error {

@@ -21,6 +21,7 @@ type TicketDetail struct {
 	Effort                                          string     `json:",omitempty"`
 	// Instead of plans, for a ticket without a design.
 	Title, Reason, Acceptance string `json:",omitempty"`
+	FromTicket                string `json:",omitempty"` // the ticket it corrects, if any
 }
 
 type OrderStage struct {
@@ -110,6 +111,9 @@ func (s *Store) Detail(actor project.Session, d TicketDetail) (DetailReceipt, er
 		if err = checkOrderInputs(tx, actor, d.Ticket, d.Plans, inputs); err != nil {
 			return err
 		}
+		if err = checkFromTicket(tx, d.FromTicket, StageRef{}); err != nil {
+			return err
+		}
 		var current string
 		err = tx.QueryRow(`SELECT revision FROM ticket_details WHERE ticket=? ORDER BY rowid DESC LIMIT 1`, d.Ticket).Scan(&current)
 		if err != nil && !errors.Is(err, sql.ErrNoRows) {
@@ -176,7 +180,7 @@ func (s *Store) TakeBack(actor project.Session, e Ended) error {
 
 func (s *Store) buildOrder(d TicketDetail) (Order, []PlanningRequest, error) {
 	o := Order{Effort: d.Effort, Ticket: d.Ticket, Goal: d.Goal, Boundaries: d.Boundaries, Sources: d.Sources, Verification: d.Verification, Planned: &OrderBasis{}}
-	if len(d.Plans) == 0 || d.Title+d.Reason+d.Acceptance != "" {
+	if len(d.Plans) == 0 || d.Title+d.Reason+d.Acceptance+d.FromTicket != "" {
 		return s.directOrder(o, d)
 	}
 	var inputs []PlanningRequest

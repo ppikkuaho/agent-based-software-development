@@ -438,3 +438,51 @@ func judged(t *testing.T, s *work.Store, kind string) (found []work.Judgment) {
 	}
 	return found
 }
+
+// Whoever knows which ticket a fault came from can say so. A name that cannot
+// be meant is refused with those that can, and refuses no later report.
+func TestFaultNamesItsTicket(t *testing.T) {
+	f := producing(t)
+	f.must(f.s.SetAllowance(f.p.Manager, "fixture", 3))
+	plan := f.plan(f.read, "read", "", "T", "U", "V")
+	f.land(f.start("T", f.order(plan, "T")).Attempt)
+	f.start("U", f.order(plan, "U"))
+	f.order(plan, "V")
+	d := work.TicketDetail{Ticket: "D", Title: "Repair", Reason: "a fault", Acceptance: "it works", Goal: "g", Boundaries: "b", Sources: "s", Verification: "v", FromTicket: "V"}
+	refused := func(err error, names string) {
+		t.Helper()
+		if err == nil || !strings.HasSuffix(err.Error(), ": "+names) {
+			t.Fatal(err)
+		}
+	}
+	_, err := f.s.Detail(f.planner, d)
+	refused(err, "T, U")
+	d.FromTicket = "T"
+	r, err := f.s.Detail(f.planner, d)
+	f.must(err)
+	a, err := f.s.Take("D", r.Revision)
+	f.must(err)
+	if a.Order.FromTicket != "T" {
+		t.Fatal(a.Order)
+	}
+
+	job, err := f.s.RequestCode(f.p.Manager, work.CodeRequest{StageVersion: work.StageVersion{StageRef: work.StageRef{Stage: "read", Revision: f.read.Output}, IntegratedVersion: "main-T"}, Key: "k", Assignment: "look"}, []string{"main-T"})
+	f.must(err)
+	call, err := f.s.PrepareReview(job, []string{"main-T"})
+	f.must(err)
+	launch, err := f.s.TakeReview(call, t.TempDir())
+	f.must(err)
+	reviewer := project.Session{Home: f.p.Manager.Home, ID: "code"}
+	f.must(f.s.AttachInitial(launch, reviewer))
+	unknown := work.Finding{Condition: "c", Evidence: "e", Consequence: "q"}
+	known := unknown
+	report := work.ReviewReport{ReviewJob: job, Findings: []work.Finding{unknown, known}}
+	for _, name := range []string{"V", "D"} { // not started; of another stage
+		report.Findings[1].FromTicket = name
+		_, err = f.s.RecordReview(reviewer, report)
+		refused(err, "T, U")
+	}
+	report.Findings[1].FromTicket = "U"
+	_, err = f.s.RecordReview(reviewer, report)
+	f.must(err)
+}

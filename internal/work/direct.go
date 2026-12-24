@@ -26,7 +26,7 @@ const orderedUndesigned = `(SELECT revision FROM detail_waits WHERE json_array_l
 // Retaining the same text again, when the order is rebuilt, changes nothing.
 func (s *Store) directOrder(o Order, d TicketDetail) (Order, []PlanningRequest, error) {
 	if len(d.Plans) != 0 || !completeRefs(d.Title, d.Reason, d.Acceptance) || len(d.RequiresStages) != 0 {
-		return Order{}, nil, errors.New("either the current Plans, or for a ticket without a design Title, Reason and Acceptance and no RequiresStages")
+		return Order{}, nil, errors.New("either the current Plans, or for a ticket without a design Title, Reason and Acceptance, optional FromTicket and no RequiresStages")
 	}
 	stage := FunctionalStage{Stage: d.Title, Criteria: d.Acceptance}
 	data, err := json.Marshal(struct {
@@ -40,7 +40,7 @@ func (s *Store) directOrder(o Order, d TicketDetail) (Order, []PlanningRequest, 
 	if err != nil {
 		return Order{}, nil, err
 	}
-	o.Stage, o.Revision, o.Title, o.Acceptance = d.Title, ref, d.Title, d.Acceptance
+	o.Stage, o.Revision, o.Title, o.Acceptance, o.FromTicket = d.Title, ref, d.Title, d.Acceptance, d.FromTicket
 	o.Planned = &OrderBasis{Description: d.Reason, Coverage: []OrderStage{{StageRef: StageRef{d.Title, ref}, Criteria: d.Acceptance}}}
 	return o, nil, nil
 }
