@@ -110,9 +110,6 @@ func checkAssessment(t *testing.T, earlyReview bool) {
 			must(err)
 		}
 		must(s.Observe(a.Attempt, work.Observation{Base: "base", QueueID: "queue-" + id, Combined: "published-" + id, Evidence: "check"}))
-		if err = s.Complete(p.Manager, a.Attempt, "by hand"); !errors.Is(err, work.ErrAuthority) {
-			t.Fatal("a judgment replaced the landing", err)
-		}
 	}
 	deliverReader := func(id string) {
 		r, err := s.Detail(planner, work.TicketDetail{Ticket: id, Plans: []string{owner.Revision}, Goal: "show note", Boundaries: "reader", Sources: "notes", Verification: "show original"})
@@ -234,6 +231,14 @@ func checkAssessment(t *testing.T, earlyReview bool) {
 		t.Fatal(err)
 	}
 	must(s.Pause(p.Manager, false))
+	unproven, elsewhere := assessment, work.Coverage{Version: "tip", Publications: map[string]string{"T": "published-T", "I": "another"}}
+	unproven.Evidence = ""
+	if _, err = s.Assess(actor, unproven, covered); err == nil {
+		t.Fatal("accepted without evidence")
+	}
+	if _, err = s.Assess(actor, assessment, elsewhere); err == nil {
+		t.Fatal("accepted another publication")
+	}
 	receipt, err := s.Assess(actor, assessment, covered)
 	must(err)
 	if due := starting(t, s, work.FunctionalQA, work.CodeReview); len(due) != 2 || len(judged(t, s, work.Assessable)) != 0 || len(judged(t, s, work.Accepted)) != 1 {
@@ -243,6 +248,10 @@ func checkAssessment(t *testing.T, earlyReview bool) {
 	must(err)
 	if again != receipt || receipt.Criteria != "preserve lines" || receipt.Assessor != actor.ID {
 		t.Fatal(receipt)
+	}
+	unproven.Evidence = "different"
+	if _, err = s.Assess(actor, unproven, covered); !errors.Is(err, work.ErrChanged) {
+		t.Fatal("changed acceptance", err)
 	}
 	after, err := work.Stage(p, ref.Stage, ref.Revision)
 	must(err)
@@ -271,21 +280,6 @@ func checkAssessment(t *testing.T, earlyReview bool) {
 		t.Fatal("accepted stage gained new planned work")
 	}
 	checkWithdrawnFix(t, p, s, read)
-
-	// A project may also hold a separate prepared grant. The coordinator
-	// cannot use it, even with a real prepared attempt in the same store.
-	must(s.AuthorizePrepared(p.Manager, "trial only", 1))
-	must(s.Release(p.Manager, work.Release{Stage: "trial", Revision: "v", Review: "fixture"}))
-	must(s.Prepare(p.Manager, work.Order{Ticket: "P", Stage: "trial", Revision: "v", Title: "Trial", Goal: "sample", Size: "small", Boundaries: "fixture", Sources: "notes", Acceptance: "visible", Verification: "read"}))
-	prepared, err := s.Take("P", "v")
-	must(err)
-	if _, err = s.Correct(actor, prepared.Attempt, "no access"); !errors.Is(err, work.ErrAuthority) {
-		t.Fatal(err)
-	}
-	if err = s.Complete(actor, prepared.Attempt, "no access"); !errors.Is(err, work.ErrAuthority) {
-		t.Fatal(err)
-	}
-
 }
 
 func TestSharedTicketCannotHideAcceptanceCycle(t *testing.T) {

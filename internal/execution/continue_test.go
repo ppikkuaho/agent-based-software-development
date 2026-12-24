@@ -13,6 +13,7 @@ import (
 	"gui2/internal/development"
 	"gui2/internal/project"
 	"gui2/internal/work"
+	"gui2/internal/work/worktest"
 )
 
 // working is a project with one ticket, whose worker has the worktree root.
@@ -32,10 +33,7 @@ func working(t *testing.T, root string) (project.Project, *work.Store, work.Outs
 	s, err := work.Open(p)
 	must(err)
 	t.Cleanup(func() { s.Close() })
-	must(s.AuthorizePrepared(manager, "fixture", 1))
-	must(s.Release(manager, work.Release{Stage: "s", Revision: "v", Review: "fixture"}))
-	must(s.Prepare(manager, work.Order{Stage: "s", Revision: "v", Ticket: "T", Title: "change", Goal: "fix", Size: "small", Boundaries: "scope", Sources: "source", Acceptance: "criteria", Verification: "verify"}))
-	a, err := s.Take("T", "v")
+	a, err := s.Take("T", worktest.Production(t, p, s, 1)("T"))
 	must(err)
 	target := work.Target{Attempt: a.Attempt, Session: project.Session{Home: root, ID: "worker"}, Root: root, Base: "base"}
 	must(s.Attach(target))

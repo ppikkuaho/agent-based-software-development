@@ -256,7 +256,7 @@ func (s *Store) Decisions() ([]Decision, error) {
 	}
 	for _, j := range ripe {
 		d := Decision{To: Coordinator, Kind: Assessable, Name: j.Subject}
-		if err = tx.QueryRow(`SELECT c.recorded FROM completions c JOIN tickets t USING(ticket) WHERE `+stageTickets(true, true)+` ORDER BY julianday(c.recorded) DESC LIMIT 1`, j.Subject, j.Design).Scan(&d.Since); err != nil {
+		if err = tx.QueryRow(`SELECT c.recorded FROM completions c JOIN tickets t USING(ticket) WHERE `+stageTickets(true)+` ORDER BY julianday(c.recorded) DESC LIMIT 1`, j.Subject, j.Design).Scan(&d.Since); err != nil {
 			return nil, err
 		}
 		open = append(open, d)

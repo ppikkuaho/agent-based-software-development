@@ -244,36 +244,3 @@ func addStageWaits(tx *sql.Tx, graph map[waitNode][]waitNode) error {
 	}
 	return nil
 }
-
-// A prepared stage waits for its ordinary members, never for a fix issued
-// after acceptance. A claimed planner ticket already has its planned edges.
-func addPreparedWaits(tx *sql.Tx, graph map[waitNode][]waitNode) error {
-	rows, err := tx.Query(`SELECT details FROM tickets WHERE NOT EXISTS(SELECT 1 FROM normal_claims c WHERE c.ticket=tickets.ticket)`)
-	if err != nil {
-		return err
-	}
-	defer rows.Close()
-	for rows.Next() {
-		var raw string
-		if err = rows.Scan(&raw); err != nil {
-			return err
-		}
-		var o Order
-		if err = json.Unmarshal([]byte(raw), &o); err != nil {
-			return err
-		}
-		node := waitNode{ticket: o.Ticket}
-		graph[node] = nil
-		if o.PostAcceptance == nil {
-			stage := waitNode{stage: StageRef{o.Stage, o.Revision}}
-			graph[stage] = append(graph[stage], node)
-		}
-		for _, dep := range o.Requires {
-			graph[node] = append(graph[node], waitNode{ticket: dep})
-		}
-		for _, ref := range o.RequiresStages {
-			graph[node] = append(graph[node], waitNode{stage: ref})
-		}
-	}
-	return rows.Err()
-}

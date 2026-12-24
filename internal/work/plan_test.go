@@ -82,47 +82,6 @@ func TestRecordedPlanIsNotAnOrder(t *testing.T) {
 	if _, err = s.Take("load", read.Output); !errors.Is(err, work.ErrAuthority) {
 		t.Fatal(err)
 	}
-	must(s.AuthorizePrepared(p.Manager, "different grant", 1))
-	must(s.Release(p.Manager, work.Release{Stage: "different", Revision: "v1", Review: "check"}))
-	order := work.Order{Ticket: "load", Stage: "different", Revision: "v1", Title: "override", Goal: "different work", Size: "small", Boundaries: "one file", Sources: "brief", Acceptance: "read", Verification: "check"}
-	if err = s.Prepare(p.Manager, order); !errors.Is(err, work.ErrChanged) {
-		t.Fatal(err)
-	}
-	// Prepared and planned dependencies share identities. Neither writer
-	// may introduce a cycle through the other writer's existing edges.
-	order.Ticket = "existing"
-	must(s.Prepare(p.Manager, order))
-	next.Previous = revised.Revision
-	next.Tickets = []work.PlannedTicket{first, second}
-	next.Tickets[0].Requires = []string{"existing"}
-	_, err = s.RecordPlan(planner, next)
-	must(err)
-	must(s.Release(p.Manager, work.Release{Stage: "different", Revision: "v2", Review: "check", Previous: "v1"}))
-	order.Revision = "v2"
-	order.Requires = []string{"view"}
-	if err = s.Prepare(p.Manager, order); err == nil {
-		t.Fatal("cycle added by prepared order")
-	}
-	order.Ticket = "other"
-	must(s.Prepare(p.Manager, order))
-	order.Ticket = "existing"
-	order.Requires = nil
-	must(s.Prepare(p.Manager, order))
-
-	// Only the prepared order still points at view. The reverse edge has
-	// to survive plan revision, but an independent forward reference is fine.
-	isolated := order
-	isolated.Ticket = "future-client"
-	isolated.Requires = []string{"not-yet-prepared"}
-	must(s.Prepare(p.Manager, isolated))
-	inv, err = work.Inspect(p)
-	must(err)
-	next.Previous = inv.PlannerAssignments[0].Plan.Revision
-	next.Tickets = next.Tickets[:1]
-	if _, err = s.RecordPlan(planner, next); err == nil {
-		t.Fatal("orphaned prepared dependency")
-	}
-
 }
 
 // Protects planning after a design has come back smaller. In a real run the new

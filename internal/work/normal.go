@@ -36,8 +36,8 @@ type normalOrder struct {
 	inputs orderInputs
 }
 
-// ProductionOrder resolves a planned ticket or a linked correction, never
-// a prepared order. Take checks the revision again when claiming the work.
+// ProductionOrder resolves an order of the planner or a linked correction.
+// Take checks the revision again when claiming the work.
 func (s *Store) ProductionOrder(ticket string) (string, error) {
 	var revision string
 	err := s.db.QueryRow(`SELECT coalesce(
@@ -151,28 +151,16 @@ func (o *normalOrder) bind(tx *sql.Tx) error {
 	}
 	for _, stage := range o.Planned.Coverage {
 		key := stageKey(stage.StageRef)
-		review := stage.Revision // Without a design the order is its own release.
+		release := ownRelease(StageRef{key, stage.Revision})
 		if stage.Plan != "" {
 			i := slices.Index(o.inputs.Plans, stage.Plan)
 			if i < 0 {
 				return ErrStale
 			}
-			review = o.inputs.Requests[i].Release
+			release.Review = o.inputs.Requests[i].Release
 		}
-		var collision, known bool
-		err := tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM releases WHERE (stage=?1 AND revision=?2) OR (stage=?3 AND revision<>?2))
-   OR EXISTS(SELECT 1 FROM releases WHERE stage=?3 AND NOT EXISTS(SELECT 1 FROM normal_coverage WHERE release_key=?3)),
-   EXISTS(SELECT 1 FROM releases WHERE stage=?3)`, stage.Stage, stage.Revision, key).Scan(&collision, &known)
-		if err != nil {
-			return err
-		}
-		if collision {
-			return ErrChanged
-		}
-		if !known {
-			_, err = tx.Exec(`INSERT INTO releases(stage,revision,review,previous) VALUES(?,?,?,'')`, key, stage.Revision, review)
-		}
-		if err != nil {
+		// Another ticket may have brought the release before.
+		if _, err := tx.Exec(`INSERT INTO releases(stage,revision,review,previous) VALUES(?,?,?,'') ON CONFLICT DO NOTHING`, release.Stage, release.Revision, release.Review); err != nil {
 			return err
 		}
 		accepted, err := acceptance(tx, StageRef{key, stage.Revision})
@@ -206,13 +194,8 @@ func (o *normalOrder) bind(tx *sql.Tx) error {
 }
 
 // activeTicket says whether work on a started ticket may go on, and returns the
-// slots of the grant it uses.
+// number of implementers.
 func activeTicket(tx *sql.Tx, ticket string) (int, error) {
-	if normal, err := normalTicket(tx, ticket); err != nil {
-		return 0, err
-	} else if !normal {
-		return active(tx) // the separate grant for the prepared trial
-	}
 	slots, err := productionRoom(tx)
 	if err != nil {
 		return 0, err

@@ -29,7 +29,6 @@ func TestIndependentLaunches(t *testing.T) {
 		return s
 	}
 	s := open()
-	must(s.AuthorizePrepared(manager, "trial", 1))
 	if _, err = s.ReserveInitial(work.Entry{}, "other", home); !errors.Is(err, work.ErrAuthority) {
 		t.Fatal(err)
 	}

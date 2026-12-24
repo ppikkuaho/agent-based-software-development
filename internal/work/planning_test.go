@@ -7,6 +7,7 @@ import (
 
 	"gui2/internal/project"
 	"gui2/internal/work"
+	"gui2/internal/work/worktest"
 )
 
 func offeredDesign(t *testing.T, requires ...string) (project.Project, *work.Store, project.Session, project.Session, work.ArchitectureDraft, work.ArchitectureOffer, work.FunctionalDesign, work.DesignReceipt) {
@@ -18,39 +19,17 @@ func offeredStages(t *testing.T, stages ...work.FunctionalStage) (project.Projec
 	t.Helper()
 	home := t.TempDir()
 	t.Setenv("HOME", home)
-	manager := project.Session{Home: home, ID: "manager"}
-	actor := project.Session{Home: home, ID: "architect"}
-	designer := project.Session{Home: home, ID: "designer"}
-	must := func(err error) {
-		t.Helper()
-		if err != nil {
-			t.Fatal(err)
-		}
+	p, err := project.Establish(project.Session{Home: home, ID: "manager"}, "test", filepath.Join(home, "workspace"))
+	if err != nil {
+		t.Fatal(err)
 	}
-	p, err := project.Establish(manager, "test", filepath.Join(home, "workspace"))
-	must(err)
 	s, err := work.Open(p)
-	must(err)
+	if err != nil {
+		t.Fatal(err)
+	}
 	t.Cleanup(func() { s.Close() })
-	brief, err := p.Retain("Preserve every line, including a final line without a newline. Example: a\nb")
-	must(err)
-	entry, err := s.Begin(manager, work.Production{AssignmentRevision: brief, VerificationRef: "comparison", AuthorizationRef: "normal"})
-	must(err)
-	r, err := s.ReserveInitial(entry, entry.ArchitectureJob, t.TempDir())
-	must(err)
-	must(s.AttachInitial(r, actor))
-	draft := work.ArchitectureDraft{Job: entry.ArchitectureJob, Architecture: "read notes", Trace: "map", Rationale: "why", Assignments: []work.DesignAssignment{{ID: "reader", Basis: "reader input"}}}
-	o, err := s.OfferDraft(actor, draft)
-	must(err)
-	review, err := s.ReviewComparison(manager, work.Comparison{Revision: o.Revision, Assignment: "reader", Decision: "release", Reason: "matches", Evidence: "checked reader"})
-	must(err)
-	_, reservation, err := s.TakeDesign(o.Revision, "reader", review.Ref, t.TempDir())
-	must(err)
-	must(s.AttachInitial(reservation, designer))
-	design := work.FunctionalDesign{Review: review.Ref, Design: "reader design", Trace: "map", Planning: "plan reading", Stages: stages}
-	output, err := s.OfferFunctional(designer, design)
-	must(err)
-	return p, s, actor, designer, draft, o, design, output
+	o := worktest.Offer(t, p, s, stages...)
+	return p, s, o.Architect, o.Designer, o.Draft, o.Architecture, o.Design, o.Output
 }
 
 func TestPlanningReviewFollowsDesignRelease(t *testing.T) {

@@ -12,6 +12,7 @@ import (
 	"gui2/internal/project"
 	"gui2/internal/sessions"
 	"gui2/internal/work"
+	"gui2/internal/work/worktest"
 )
 
 // A regular but nonexecutable launcher exercises exec itself. A process
@@ -31,10 +32,9 @@ func TestWorkerNonStart(t *testing.T) {
 	s, err := work.Open(p)
 	must(err)
 	defer s.Close()
-	must(s.AuthorizePrepared(manager, "fixture", 1))
-	must(s.Release(manager, work.Release{Stage: "s", Revision: "v", Review: "fixture"}))
+	order, orders := worktest.Production(t, p, s, 1), map[string]string{}
 	for _, id := range []string{"T", "U"} {
-		must(s.Prepare(manager, work.Order{Stage: "s", Ticket: id, Revision: "v", Title: "title", Goal: "demo", Size: "small", Boundaries: "fixture", Sources: "test", Acceptance: "criteria", Verification: "verify"}))
+		orders[id] = order(id)
 	}
 	git := func(args ...string) string {
 		t.Helper()
@@ -56,12 +56,12 @@ func TestWorkerNonStart(t *testing.T) {
 	}
 	r := execution.Runner{Project: p, Bin: bin, Settings: execution.Settings{Home: home, SDK: filepath.Join(bin, "sdk"), Modules: filepath.Join(bin, "modules")}}
 	at := func(base string) func() (string, error) { return func() (string, error) { return base, nil } }
-	if _, err = r.Start("T", "v", at(strings.Repeat("a", len(tip)))); err == nil {
+	if _, err = r.Start("T", orders["T"], at(strings.Repeat("a", len(tip)))); err == nil {
 		t.Fatal("missing base")
 	}
 	var failed *sessions.StartFailure
 	for _, ticket := range []string{"U", "U", "T"} {
-		if _, err = r.Start(ticket, "v", at(tip)); !errors.As(err, &failed) {
+		if _, err = r.Start(ticket, orders[ticket], at(tip)); !errors.As(err, &failed) {
 			t.Fatalf("%s could not retry after definite non-start: %v", ticket, err)
 		}
 	}
@@ -73,7 +73,7 @@ func TestWorkerNonStart(t *testing.T) {
 	must(os.Chmod(launcher, 0700))
 	// What a claim waited for can land at the last moment. The checkout must
 	// have it, so main is read only once the ticket is claimed.
-	run, err := r.Start("T", "v", func() (string, error) {
+	run, err := r.Start("T", orders["T"], func() (string, error) {
 		state, err := work.Inspect(p)
 		if err != nil || len(state.Attempts) != 1 {
 			t.Fatal("read main before the claim", state.Attempts, err)
@@ -85,10 +85,10 @@ func TestWorkerNonStart(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "no session event") || run.Workspace.Base != tip {
 		t.Fatal(run.Workspace, err)
 	}
-	if _, err = s.Take("U", "v"); !errors.Is(err, work.ErrCapacity) {
+	if _, err = s.Take("U", orders["U"]); !errors.Is(err, work.ErrCapacity) {
 		t.Fatal("unknown launch freed slot", err)
 	}
-	if _, err = s.Take("T", "v"); !errors.Is(err, work.ErrOwned) {
+	if _, err = s.Take("T", orders["T"]); !errors.Is(err, work.ErrOwned) {
 		t.Fatal("unknown launch repeated", err)
 	}
 }

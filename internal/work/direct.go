@@ -11,6 +11,13 @@ import (
 // landing, review and corrections are those of any planned ticket.
 const undesigned = `(SELECT revision FROM releases WHERE review=revision)`
 
+// ownRelease is the release of an order without a design.
+func ownRelease(ref StageRef) Release {
+	return Release{Stage: ref.Stage, Revision: ref.Revision, Review: ref.Revision}
+}
+
+func (r Release) undesigned() bool { return r.Review == r.Revision }
+
 // orderedUndesigned has the orders without a plan, also before they start. Only
 // the start records the release.
 const orderedUndesigned = `(SELECT revision FROM detail_waits WHERE json_array_length(plans)=0)`
@@ -44,3 +51,7 @@ func reviewDirect(tx *sql.Tx, ticket, version string) error {
  SELECT ?1||ticket,stage,revision,?2,?2,revision,?3 FROM normal_coverage WHERE ticket=?4 AND revision IN `+undesigned, CodeReview+":direct:", version, now(), ticket)
 	return err
 }
+
+// mergeAsked tells such a review from one that the manager requested. What it
+// was asked for with is its order.
+func mergeAsked(assignment string, job ReviewJob) bool { return assignment == job.Revision }

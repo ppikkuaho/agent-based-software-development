@@ -7,110 +7,37 @@ import (
 
 	"gui2/internal/project"
 	"gui2/internal/work"
+	"gui2/internal/work/worktest"
 )
 
-func TestPreparedDependenciesWithoutPlanner(t *testing.T) {
-	home := t.TempDir()
-	t.Setenv("HOME", home)
-	manager := project.Session{Home: home, ID: "manager"}
-	p, err := project.Establish(manager, "test", filepath.Join(home, "project"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	s, err := work.Open(p)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer s.Close()
-	if err = s.AuthorizePrepared(manager, "fixture", 1); err != nil {
-		t.Fatal(err)
-	}
-	for _, stage := range []string{"A", "B"} {
-		if err = s.Release(manager, work.Release{Stage: stage, Revision: "v", Review: "fixture"}); err != nil {
-			t.Fatal(err)
-		}
-	}
-	prepare := func(ticket, stage string, deps []string, waits ...work.StageRef) error {
-		return s.Prepare(manager, work.Order{Ticket: ticket, Stage: stage, Revision: "v", Title: "title", Goal: "goal", Size: "small", Boundaries: "scope", Sources: "source", Acceptance: "criteria", Verification: "check", Requires: deps, RequiresStages: waits})
-	}
-	if err = prepare("self", "A", []string{"self"}); err == nil {
-		t.Error("accepted self-dependency")
-	}
-	if err = prepare("T", "A", []string{"U"}); err != nil {
-		t.Fatal("forward reference", err)
-	}
-	if err = prepare("U", "B", []string{"T"}); err == nil {
-		t.Fatal("accepted mutual dependency")
-	}
-	if err = prepare("U", "B", nil, work.StageRef{Stage: "A", Revision: "v"}); err == nil {
-		t.Fatal("accepted cycle through stage acceptance")
-	}
-	if err = prepare("U", "B", nil); err != nil {
-		t.Fatal("cycle left a partial order", err)
-	}
-	if _, err = s.Take("U", "v"); err != nil {
-		t.Fatal(err)
-	}
-}
-
-func TestPreparedAdmission(t *testing.T) {
+func TestTwoClaimsForTheLastPlace(t *testing.T) {
 	for _, other := range []string{"T", "U"} {
 		t.Run("T versus "+other, func(t *testing.T) {
 			home := t.TempDir()
 			t.Setenv("HOME", home)
 			manager := project.Session{Home: home, ID: "manager"}
-			p, err := project.Establish(manager, "test", filepath.Join(home, "project"))
-			if err != nil {
-				t.Fatal(err)
-			}
-			open := func() *work.Store {
-				s, err := work.Open(p)
-				if err != nil {
-					t.Fatal(err)
-				}
-				t.Cleanup(func() { s.Close() })
-				return s
-			}
 			must := func(err error) {
 				t.Helper()
 				if err != nil {
 					t.Fatal(err)
 				}
 			}
+			p, err := project.Establish(manager, "test", filepath.Join(home, "project"))
+			must(err)
+			open := func() *work.Store {
+				s, err := work.Open(p)
+				must(err)
+				t.Cleanup(func() { s.Close() })
+				return s
+			}
 			s := open()
-			refused := func(id, revision string, why error) {
-				t.Helper()
-				if _, err := s.Take(id, revision); !errors.Is(err, why) {
-					t.Fatalf("take %s: %v, want %v", id, err, why)
-				}
+			order, orders := worktest.Production(t, p, s, 1), map[string]string{}
+			for _, id := range []string{"T", "U"} {
+				orders[id] = order(id)
 			}
-			refused("T", "v1", work.ErrAuthority)
-			if !errors.Is(s.AuthorizePrepared(project.Session{Home: home, ID: "other"}, "fixture", 1), work.ErrAuthority) {
-				t.Fatal("wrong manager")
+			if _, err := s.Take("unknown", orders["T"]); !errors.Is(err, work.ErrAuthority) {
+				t.Fatal("took what nobody ordered", err)
 			}
-			must(s.AuthorizePrepared(manager, "fixture", 1))
-			if !errors.Is(s.AuthorizePrepared(manager, "fixture", 2), work.ErrChanged) {
-				t.Fatal("changed allowance")
-			}
-			r := work.Release{Stage: "S", Revision: "v1", Review: "fixture review"}
-			must(s.Release(manager, r))
-			o := work.Order{Stage: "S", Ticket: "T", Revision: "v1", Title: "title", Goal: "goal", Size: "small", Boundaries: "scope", Sources: "source", Acceptance: "criteria", Verification: "check"}
-			must(s.Prepare(manager, o))
-			must(s.Release(manager, work.Release{Stage: "S", Revision: "v2", Review: "review v2", Previous: "v1"}))
-			must(s.Release(manager, r))
-			refused("T", "v1", work.ErrStale)
-			o.Revision = "v2"
-			must(s.Prepare(manager, o))
-			refused("T", "v1", work.ErrStale)
-			o.Ticket = "U"
-			must(s.Prepare(manager, o))
-			o.Ticket = "V"
-			o.Requires = []string{"T"}
-			must(s.Prepare(manager, o))
-			refused("V", "v2", work.ErrDependency)
-			must(s.Pause(manager, true))
-			refused("T", "v2", work.ErrPaused)
-			must(s.Pause(manager, false))
 			type result struct {
 				a   work.Assignment
 				err error
@@ -119,7 +46,7 @@ func TestPreparedAdmission(t *testing.T) {
 			results := make(chan result, 2)
 			for _, id := range []string{"T", other} {
 				store := open()
-				go func() { <-start; a, e := store.Take(id, "v2"); results <- result{a, e} }()
+				go func() { <-start; a, e := store.Take(id, orders[id]); results <- result{a, e} }()
 			}
 			close(start)
 			winner, loser := <-results, <-results
@@ -136,7 +63,9 @@ func TestPreparedAdmission(t *testing.T) {
 			}
 			s = open()
 			must(s.MayRun(winner.a.Attempt))
-			refused(winner.a.Ticket, "v2", work.ErrOwned)
+			if _, err := s.Take(winner.a.Ticket, orders[winner.a.Ticket]); !errors.Is(err, work.ErrOwned) {
+				t.Fatal("taken twice", err)
+			}
 			must(s.Pause(manager, true))
 			if !errors.Is(s.MayRun(winner.a.Attempt), work.ErrPaused) {
 				t.Fatal("wake despite pause")

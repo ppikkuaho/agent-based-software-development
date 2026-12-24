@@ -104,8 +104,8 @@ func (s *Store) NotOffered(l Landing) error {
 
 // Observe accepts in-flight outcomes during pause but never changes an
 // earlier observation. In particular a late pass cannot erase a refusal.
-// Publication completes an ordinary ticket (owner, 2026-12-23). The
-// coordinator judges the stage, not each ticket.
+// Publication completes a ticket (owner, 2026-12-23). The coordinator
+// judges the stage, not each ticket.
 func (s *Store) Observe(a Attempt, o Observation) error {
 	if o.Evidence == "" || (o.Base == "" && o.Failure != "merge-conflict") || (o.Failure == "" && (o.Combined == "" || o.QueueID == "")) {
 		return errors.New("missing landing evidence")
@@ -128,82 +128,30 @@ func (s *Store) Observe(a Attempt, o Observation) error {
 		if _, err = tx.Exec(`UPDATE landings SET observation=?,observed=? WHERE ticket=? AND attempt=?`, string(data), now(), a.Ticket, a.Number); err != nil {
 			return err
 		}
-		normal, err := normalTicket(tx, a.Ticket)
-		if err != nil || !normal || o.Failure != "" {
-			return err
+		if o.Failure != "" {
+			return nil
 		}
-		if err = complete(tx, a, "on main at "+o.Combined, project.Session{}); err != nil {
+		if err = complete(tx, a, "on main at "+o.Combined); err != nil {
 			return err
 		}
 		return reviewDirect(tx, a.Ticket, o.Combined)
 	})
 }
 
-// The bound manager can relay during assisted delivery. The actual
-// coordinator can act independently only on this project's normal work.
-func (s *Store) deliveryActor(q queryer, actor project.Session, ticket string) error {
+// The manager and the coordinator both act on delivery.
+func (s *Store) deliveryActor(q queryer, actor project.Session) error {
 	if actor == s.project.Manager {
 		return nil
 	}
-	if err := coordinator(q, actor); err != nil {
-		return err
-	}
-	normal, err := normalTicket(q, ticket)
-	if err != nil {
-		return err
-	}
-	if !normal {
-		return ErrAuthority
-	}
-	return nil
+	return coordinator(q, actor)
 }
 
-func normalTicket(q queryer, ticket string) (bool, error) {
-	var normal bool
-	err := q.QueryRow(`SELECT EXISTS(SELECT 1 FROM normal_claims WHERE ticket=?1 UNION ALL SELECT 1 FROM finding_fixes WHERE ticket=?1)`, ticket).Scan(&normal)
-	return normal, err
-}
-
-// Complete is the manager's judgment that a landed trial ticket meets its
-// criteria. It never accepts a stage.
-func (s *Store) Complete(manager project.Session, a Attempt, evidence string) error {
-	return s.change(func(tx *sql.Tx) error {
-		normal, err := normalTicket(tx, a.Ticket)
-		if err != nil {
-			return err
-		}
-		if manager != s.project.Manager || normal {
-			return ErrAuthority
-		}
-		if strings.TrimSpace(evidence) == "" {
-			return errors.New("ticket acceptance evidence required")
-		}
-		l, err := landing(tx, a)
-		if err != nil {
-			return err
-		}
-		if l.Observation == nil || l.Observation.Failure != "" {
-			return ErrAttempt
-		}
-		return complete(tx, a, evidence, manager)
-	})
-}
-
-func complete(tx *sql.Tx, a Attempt, evidence string, by project.Session) error {
-	var old sql.NullString
-	if err := tx.QueryRow(`SELECT completed FROM tickets WHERE ticket=?`, a.Ticket).Scan(&old); err != nil {
-		return err
-	}
-	if old.Valid {
-		if old.String != evidence {
-			return ErrChanged
-		}
-		return nil // No changing attribution or inventing it on a legacy receipt.
-	}
+func complete(tx *sql.Tx, a Attempt, evidence string) error {
 	if _, err := tx.Exec(`UPDATE tickets SET completed=? WHERE ticket=?`, evidence, a.Ticket); err != nil {
 		return err
 	}
-	_, err := tx.Exec(`INSERT INTO completions(ticket,attempt,home,session,recorded) VALUES(?,?,?,?,?)`, a.Ticket, a.Number, by.Home, by.ID, now())
+	// The session is that of whoever confirmed a merge by hand, in earlier builds.
+	_, err := tx.Exec(`INSERT INTO completions(ticket,attempt,home,session,recorded) VALUES(?,?,'','',?)`, a.Ticket, a.Number, now())
 	return err
 }
 
@@ -212,7 +160,7 @@ func complete(tx *sql.Tx, a Attempt, evidence string, by project.Session) error 
 // during pause. It never gives permission to launch, submit or publish.
 func (s *Store) RecordCause(actor project.Session, failed Attempt, cause string) error {
 	return s.change(func(tx *sql.Tx) error {
-		if err := s.deliveryActor(tx, actor, failed.Ticket); err != nil {
+		if err := s.deliveryActor(tx, actor); err != nil {
 			return err
 		}
 		return recordCause(tx, actor, failed, cause)
@@ -251,7 +199,7 @@ func recordCause(tx *sql.Tx, actor project.Session, failed Attempt, cause string
 func (s *Store) Correct(actor project.Session, failed Attempt, cause string) (Target, error) {
 	var t Target
 	err := s.change(func(tx *sql.Tx) error {
-		if err := s.deliveryActor(tx, actor, failed.Ticket); err != nil {
+		if err := s.deliveryActor(tx, actor); err != nil {
 			return err
 		}
 		if err := stillIts(tx, failed); err != nil {

@@ -68,9 +68,6 @@ func TestDetailPreservesReviewedWork(t *testing.T) {
 	if o.Ticket != "E" || o.Title != "Edit" || o.Size != "medium" || o.Planned.Description != "retain conflict" || !slices.Equal(o.Requires, []string{"T"}) || !slices.Equal(o.RequiresStages, d.RequiresStages) || len(o.Planned.Coverage) != 1 || o.Planned.Coverage[0].Criteria != "retain conflict" {
 		t.Fatal(o)
 	}
-	if err = s.Prepare(p.Manager, o); !errors.Is(err, work.ErrAuthority) {
-		t.Fatal("prepared authority leak", err)
-	}
 	editor.Previous = initial.Revision
 	editor.Shared = []work.SharedCoverage{{Stage: "edit", Ticket: "T", Plan: owner.Revision}}
 	shared, err := s.RecordPlan(planner, editor)
