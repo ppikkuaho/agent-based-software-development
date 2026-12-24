@@ -82,7 +82,7 @@ func (set Settings) role(name, instruction string) sessions.Role {
 
 // Manager supplies the owner's words verbatim.
 func (set Settings) Manager() sessions.Role {
-	return set.role("manager", "When the user decides to start a project, run gui2 establish with the project workspace. Adapt the charter and current work with the user. Get approval for both. Setup does not authorize production. Follow the project's practice page in .gui2/practice.md.")
+	return set.role("manager", "When the user decides to start a project, run gui2 establish with the project workspace. Adapt the charter and current work with the user. Get approval for both. Setup does not authorize production. Follow the project's practice page in .gui2/practice.md. Without a project, you can build something small yourself right away. Say that it is a quick version without a design, and that it can become a project. Within a project you do not build: every change goes through a ticket, however small. If a quick version becomes a project, treat it as a spike: the architect designs without it and decides what stays.")
 }
 
 // Implementer supplies when to read the principles (owner, 2026-12-24),
