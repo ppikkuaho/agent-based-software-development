@@ -144,7 +144,7 @@ func unreachable(what, reason string) string {
 
 // noLongerAllowed ends without a point, as unreachable sets one.
 func noLongerAllowed(model string) string {
-	return fmt.Sprintf("The project's list no longer allows %s. Give the ticket to another implementer with gui2 plan reassign, or allow the model again", model)
+	return fmt.Sprintf(work.OffTheList+"%s. Give the ticket to another implementer with gui2 plan reassign, or allow the model again", model)
 }
 
 func notStarted(what string, err error, workspace string) string {

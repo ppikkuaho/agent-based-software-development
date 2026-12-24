@@ -746,8 +746,8 @@ func (w *watcher) attend(name, what string, agent *project.Session, text, ticket
 	}
 	words := stoppedAgain(what, *agent)
 	if len(held) != 0 {
-		if arrives(w.Project, held[0]) {
-			return nil // It is about to take this, or does so when Claude answers again.
+		if due, err := w.s.Wakes(*agent); err != nil || len(due) == 0 || arrives(w.Project, held[0]) {
+			return err // It is about to take this, or does so when Claude answers again. Or nobody has to decide.
 		}
 		about, words = fmt.Sprintf("unreachable %s after %d", name, heard), unreachable(what, held[0].Problem)+" "+transcript(*agent)
 	}
