@@ -17,6 +17,7 @@ Claude builds, on the owner's plan, and all other roles stay scripted. Then it e
 or with kill PID, and FOLDER has what it left. Ten at once: --places 10."""
 import argparse
 import contextlib
+import difflib
 import fcntl
 import hashlib
 import json
@@ -235,6 +236,11 @@ def reviewer(order):
     answer((yield command(f"gui2 review record {HERE}", **job, Evidence="nobody has looked: a practice project")))
 
 
+def added(before, after):
+    before, after = before.splitlines(True), after.splitlines(True)
+    return b"".join(line for what, _, _, a, b in difflib.SequenceMatcher(None, before, after, False).get_opcodes() if what != "equal" for line in after[a:b])
+
+
 def our_change(t, tickets):
     """An implementer that hands in what we have merged for its ticket."""
     rows = {r["Ticket"]: r for r in tickets}
@@ -257,8 +263,12 @@ def our_change(t, tickets):
                     done = subprocess.run(["git", "merge-file", "-p", *three], capture_output=True)
                     if done.returncode:
                         print(f"{row['Ticket']}: {name} has the lines of both sides", flush=True)
-                        done = subprocess.run(["git", "merge-file", "-p", "--union", *three], capture_output=True, check=True)
-                    text = done.stdout
+                        done = subprocess.run(["git", "merge-file", "-p", "--diff3", *three], capture_output=True)
+                        # Only what ours adds: around it can stand lines of a ticket that is not in the list.
+                        text = re.sub(rb"^<{7} .*\n((?s:.*?))^\|{7} .*\n((?s:.*?))^={7}\n((?s:.*?))^>{7} .*\n",
+                                      lambda m: m[1] + added(m[2], m[3]), done.stdout, flags=re.M)
+                    else:
+                        text = done.stdout
             file.parent.mkdir(parents=True, exist_ok=True)
             file.write_bytes(text)
             file.chmod(int(mode[-3:], 8))
