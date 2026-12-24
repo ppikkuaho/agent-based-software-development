@@ -26,6 +26,15 @@ type Activity struct {
 // Gone begins the reason why nothing reaches a session that was deleted.
 const Gone = "this session no longer exists on this machine"
 
+// HasProcess says that a process has the session. Without a lock file none has.
+func HasProcess(ref project.Session) (bool, error) {
+	busy, err := project.Held(filepath.Join(ref.Home, "sessions", ref.ID, ".state", "session.lock"))
+	if errors.Is(err, os.ErrNotExist) {
+		err = nil
+	}
+	return busy, err
+}
+
 // WasCutOff says that a turn of the session has begun and not ended, and that
 // no process has the session. A first turn without an answer has no status yet.
 // The turn can end meanwhile, so the lock comes before the status.
@@ -34,8 +43,8 @@ func WasCutOff(ref project.Session) (bool, error) {
 	if _, err := os.Stat(state); errors.Is(err, os.ErrNotExist) {
 		return false, nil // It was deleted.
 	}
-	busy, err := project.Held(filepath.Join(state, "session.lock"))
-	if busy || err != nil && !errors.Is(err, os.ErrNotExist) {
+	busy, err := HasProcess(ref)
+	if busy || err != nil {
 		return false, err
 	}
 	var meta struct{ Status string }

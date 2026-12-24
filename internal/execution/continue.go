@@ -577,6 +577,10 @@ func (w *watcher) attend(name, what string, agent *project.Session, text string,
 	if agent == nil {
 		return w.tellCoordinator("unreachable "+name, unreachable(what, "its start did not confirm a session"))
 	}
+	// It can outlive its runner, and has not stopped then.
+	if busy, err := sessions.HasProcess(*agent); busy || err != nil {
+		return err
+	}
 	if now, err := sessions.WasCutOff(*agent); now != cut || err != nil {
 		return err // The regular look sees to a turn that was cut off.
 	}
