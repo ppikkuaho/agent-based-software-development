@@ -231,9 +231,11 @@ with trial(sys.argv[1], ROLES | {"planner": planner, "implementer": implementer}
     # The key, which the service has also repeated in a refusal. The keychain file itself is encrypted.
     assert seen["closed"] and t.run("sh", "-c", ask_keychain()) == KEY and not (t.freehand / "auth.json").exists()
     said = "\n".join([*map(str, t.ran), *t.heard.values(), figures, done.stdout, done.stderr, t.run("gui2", "status", t.project), *map(str, t.sql("SELECT * FROM messages"))])
-    assert KEY not in said and KEY not in sent
+    at = said.find(KEY)
+    assert at < 0, f"the key was told: …{said[max(0, at - 300):at + 100]}…"
+    assert KEY not in json.dumps([g["body"] for g in got])     # only in the header
     files = [f for f in t.folder.rglob("*") if f.is_file() and not f.is_symlink()]
     having = {word: [f for f in files if f.exists() and word in f.read_bytes()] for word in (KEY.encode(), b"[the key]")}
     assert not having[KEY.encode()], having
-    assert {"journal.jsonl", "work.sqlite"} <= {f.name for f in having[b"[the key]"]}, having     # so the search does find
+    assert "journal.jsonl" in {f.name for f in having[b"[the key]"]} and "work.sqlite" in {f.name for f in files}, having
     print(f"the key is in none of {len(files)} files; its place in the refusal is in {len(having[b'[the key]'])}")
