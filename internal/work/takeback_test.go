@@ -57,9 +57,12 @@ func TestAnOrderIsTakenBackBeforeItStarts(t *testing.T) {
 		if d, err := f.s.Demand(supply, 4); err != nil || d == nil || !slices.Equal(d.Unordered, []string{"U"}) {
 			t.Fatal("the planner is asked for", d, err)
 		}
-		// The same text again has no effect, so it gets no receipt.
-		if _, err = f.s.Detail(f.planner, detail); err == nil || !strings.Contains(err.Error(), "taken back") || !strings.Contains(err.Error(), revision) {
-			t.Fatal("recorded again without effect", err)
+		// The same text again has no effect, so it gets no receipt. Without
+		// Previous it is the text of the first version, however many followed.
+		for _, detail.Previous = range []string{detail.Previous, ""} {
+			if _, err = f.s.Detail(f.planner, detail); err == nil || !strings.Contains(err.Error(), "taken back") || !strings.Contains(err.Error(), revision) {
+				t.Fatal("recorded again without effect", err)
+			}
 		}
 		// Whoever read the line before gets no claim either.
 		if _, err = f.s.Take("T", revision); !errors.Is(err, work.ErrStale) || !strings.Contains(err.Error(), "taken back") {

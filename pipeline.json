@@ -11,7 +11,7 @@
     },
     "use": {
       "run": "python3 trials/use.py",
-      "uses": ["use.sh", "keeper.sh", "trials/use.py"],
+      "uses": ["use.sh", "keeper.sh", "local.gui2.keeper.plist", "cmd/gui2-helper", "go.mod", "trials/use.py"],
       "on": "mac"
     }
   },
@@ -23,5 +23,7 @@
            "crash": {"run": "python3 trials/crash.py \"$GUI2_BUILD\"", "every": "24h"},
            "uncached": {"run": "sh trials/uncached.sh", "every": "24h"},
            "uncached-linux": {"run": "sh trials/uncached-linux.sh", "every": "24h"},
-           "into-use": {"run": "python3 trials/into_use.py \"$GUI2_BUILD\"", "every": "24h"}}
+           "into-use": {"run": "python3 trials/into_use.py \"$GUI2_BUILD\"", "every": "24h"},
+           "limit": {"run": "python3 trials/limit.py \"$GUI2_BUILD\"", "every": "168h"},
+           "disk": {"run": "python3 trials/disk.py \"$GUI2_BUILD\"", "every": "168h"}}
 }

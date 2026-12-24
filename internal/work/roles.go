@@ -92,7 +92,7 @@ func (s *Store) FirstStarts() (due []FirstStart, problem error) {
 	if len(plans) != 0 {
 		add(FirstStart{Job: Planner, Kind: Planning, Planning: plans[0]})
 	}
-	reviews, err := reviewJobs(tx, false, true)
+	reviews, err := reviewJobs(tx)
 	for _, r := range reviews {
 		add(FirstStart{Job: r.Job, Kind: r.Kind, Review: r.ReviewJob})
 	}
@@ -326,7 +326,7 @@ func judgeable(tx *sql.Tx, ref StageRef) (version string, err error) {
 	}
 	var unfinished int
 	err = tx.QueryRow(`SELECT count(*)-count(completed)+(SELECT count(*) FROM stage_work JOIN withdrawn USING(ticket) WHERE stage=? AND output=?),coalesce((SELECT json_extract(l.observation,'$.Combined') FROM completions d JOIN landings l USING(ticket,attempt)
-  JOIN tickets t USING(ticket) WHERE `+stageTickets(true)+` ORDER BY julianday(l.observed) DESC LIMIT 1),'') FROM tickets t WHERE `+stageTickets(true),
+  JOIN tickets t USING(ticket) WHERE `+stageTickets+` ORDER BY julianday(l.observed) DESC LIMIT 1),'') FROM tickets t WHERE `+stageTickets,
 		ref.Stage, ref.Revision, ref.Stage, ref.Revision, ref.Stage, ref.Revision).Scan(&unfinished, &version)
 	if err == nil && unfinished != 0 {
 		err = ErrDependency

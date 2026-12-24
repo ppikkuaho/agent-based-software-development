@@ -59,7 +59,7 @@ func TestReviewGetsTheAssignmentInForce(t *testing.T) {
 		if in.AssignmentRevision != inForce || in.Assignment != text || in.Criteria != "preserve lines" || in.Design != "reader design" || in.DesignBasis != "reader input" {
 			t.Fatal("wrong requirement", in)
 		}
-		if len(in.ChangesSinceDesigned) != len(since) || (in.AssignmentWhenDesigned != nil) != (len(since) != 0) {
+		if len(in.ChangesSinceDesigned) != len(since) || (in.AssignmentWhenDesigned != "") != (len(since) != 0) {
 			t.Fatal("designed before", in.AssignmentWhenDesigned, in.ChangesSinceDesigned, "want", since)
 		}
 		for i, c := range since {
@@ -67,10 +67,8 @@ func TestReviewGetsTheAssignmentInForce(t *testing.T) {
 				t.Fatal(in.ChangesSinceDesigned)
 			}
 		}
-		if len(since) != 0 {
-			if text, err = p.Revision(since[0].Previous); err != nil || *in.AssignmentWhenDesigned != (work.DesignedUnder{AssignmentRevision: since[0].Previous, Assignment: text}) {
-				t.Fatal(in.AssignmentWhenDesigned, err)
-			}
+		if len(since) != 0 && in.AssignmentWhenDesigned != since[0].Previous {
+			t.Fatal(in.AssignmentWhenDesigned)
 		}
 		return call
 	}

@@ -74,9 +74,16 @@ with trial(old, roles | {"architect": alone}) as t:
     (t.project / "check.sh").write_text(f"ps -axwwo command= | grep '^{app}/.*/gui2 merge ' >> '{t.folder}/merges'\n"
                                         f"until test -e '{t.folder}/release'; do sleep 0.1; done\n")
     t.git("commit", "-qam", "a check that waits")
-    t.git("push", "-q", "origin", "main")
 
+    # An earlier build does not make the repository itself, and asks for the archives of Go. So this also shows a project
+    # whose repository is named.
+    named = t.folder / "authority.git"
+    t.git("clone", "-q", "--bare", t.project, named)
+    modules = t.folder / "modules.tgz"
+    t.run("tar", "-czf", modules, "-C", t.project, "check.sh")
+    t.env |= {"GUI2_AUTHORITY": str(named), "GUI2_GO_SDK": str(modules), "GUI2_GO_MODULES": str(modules)}
     t.begin(implementers=3)
+    assert t.authority == named
     t.until("the architect has said who runs it", lambda: "alone" in turns)
     assert turns["alone"] == {"old"}, turns
     t.until("only the watcher of the old build runs", lambda: watchers() == ["old"], 30)

@@ -21,7 +21,7 @@ func (s *Store) Unfinished() ([]Outstanding, error) {
 }
 
 func underWay(tx *sql.Tx) ([]Outstanding, error) {
-	return unfinished(tx, map[string]bool{"waits": true, "taken": true}, `AND ticket NOT IN (SELECT ticket FROM withdrawn)`)
+	return unfinished(tx, ` AND ticket NOT IN (SELECT ticket FROM withdrawn)`)
 }
 
 // Refused says that a claim was considered and is not allowed now.

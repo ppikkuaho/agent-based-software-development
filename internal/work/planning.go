@@ -51,31 +51,6 @@ func (s *Store) planningMaterial(r DesignReview, source DesignStart) (PlannerInp
 	if err = json.Unmarshal([]byte(text), &d); err != nil {
 		return PlannerInput{}, err
 	}
-	if d.Review != source.Review {
-		return PlannerInput{}, ErrChanged
-	}
-	if err = d.validate(); err != nil {
-		return PlannerInput{}, err
-	}
-	// A corrected submission needs the actual findings and earlier outputs
-	// for the manager to recheck alignment, not just a link to the last one.
-	for link := d.Return; link != nil; {
-		if _, err = s.project.Revision(link.Decision); err != nil {
-			return PlannerInput{}, err
-		}
-		prior, err := s.project.Revision(link.Output)
-		if err != nil {
-			return PlannerInput{}, err
-		}
-		var old FunctionalDesign
-		if err = json.Unmarshal([]byte(prior), &old); err != nil {
-			return PlannerInput{}, err
-		}
-		if old.Review != source.Review {
-			return PlannerInput{}, ErrChanged
-		}
-		link = old.Return
-	}
 	current, err := currentArchitecture(s.db)
 	if err != nil {
 		return PlannerInput{}, err
@@ -83,14 +58,6 @@ func (s *Store) planningMaterial(r DesignReview, source DesignStart) (PlannerInp
 	offer, a, err := s.releasedDesign(current, source.ID, source.Review)
 	if err != nil {
 		return PlannerInput{}, err
-	}
-	if a != source.DesignAssignment {
-		return PlannerInput{}, ErrChanged
-	}
-	if r.Previous != "" {
-		if _, err = s.project.Revision(r.Previous); err != nil {
-			return PlannerInput{}, err
-		}
 	}
 	content, err := s.designContent(source.Revision, source.Review, offer, a)
 	if err != nil {
@@ -116,9 +83,6 @@ func (s *Store) ReviewPlanning(actor project.Session, c Comparison) (DesignRevie
 	}
 	source, err := planningSource(s.db, r)
 	if err != nil {
-		return DesignReview{}, err
-	}
-	if _, err = s.planningMaterial(r, source); err != nil {
 		return DesignReview{}, err
 	}
 	err = s.change(func(tx *sql.Tx) error {
