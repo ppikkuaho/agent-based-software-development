@@ -18,7 +18,7 @@ import (
 	"gui2/internal/work"
 )
 
-var all = []func(facts) Figure{cost, ticketTime, throughput, quality, components, steering, planning}
+var all = []func(facts) Figure{cost, ticketTime, throughput, quality, safeguards, components, steering, planning}
 
 type facts struct {
 	work.History
@@ -30,6 +30,7 @@ type facts struct {
 	partly  map[string]bool                                    // the tickets of which not every call has a price
 	main    func(file func(name string, content []byte)) error // the newest version
 	open    []work.Span
+	trials  []trial
 	changed func(version string, file func(name string, lines int)) error // with a version of main
 }
 
@@ -78,6 +79,9 @@ func Read(p project.Project, m merging.Merger) ([]Figure, error) {
 		return nil, err
 	}
 	if f.open, err = s.OpenWork(); err != nil {
+		return nil, err
+	}
+	if f.trials, err = readTrials(s); err != nil {
 		return nil, err
 	}
 	f.readCalls(p.Manager)
