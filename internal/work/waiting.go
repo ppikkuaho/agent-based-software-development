@@ -380,10 +380,10 @@ type Untaken struct {
 	Count   int
 }
 
-// Untaken leaves out what is only on its way. During a pause nothing is
-// delivered, and that is no reason of its own.
+// Untaken leaves out what is only on its way. During a pause a message
+// begins no turn, and that is no reason of its own.
 func (s *Store) Untaken() ([]Untaken, error) {
-	held, err := s.messages(`WHERE ` + pending + ` AND problem IS NOT NULL`)
+	held, err := s.messages(`WHERE ` + wakes + ` AND problem IS NOT NULL`)
 	if err != nil {
 		return nil, err
 	}

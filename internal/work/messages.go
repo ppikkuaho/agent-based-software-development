@@ -183,16 +183,22 @@ func (s *Store) Sent(actor project.Session) ([]Message, error) {
 	return s.messages(`WHERE sender_home=? AND sender=?`, actor.Home, actor.ID)
 }
 
-const pending = `accepted IS NULL AND NOT (SELECT paused FROM project_control)`
-
-// Pending is input the recipient has not saved yet. A paused project holds it.
+// Pending is input the recipient has not saved yet. A running turn takes it,
+// also during a pause. Whoever would begin a turn for it asks Wakes.
 func (s *Store) Pending(to project.Session) ([]Message, error) {
-	return s.messages(`WHERE recipient_home=? AND recipient=? AND `+pending, to.Home, to.ID)
+	return s.messages(`WHERE recipient_home=? AND recipient=? AND accepted IS NULL`, to.Home, to.ID)
 }
 
-// PendingRecipients returns the first held message for each conversation.
+const wakes = `accepted IS NULL AND NOT (SELECT paused FROM project_control)`
+
+// Wakes is the pending input that may begin a turn: none during a pause.
+func (s *Store) Wakes(to project.Session) ([]Message, error) {
+	return s.messages(`WHERE recipient_home=? AND recipient=? AND `+wakes, to.Home, to.ID)
+}
+
+// PendingRecipients returns the first message that may begin a turn, for each conversation.
 func (s *Store) PendingRecipients() ([]Message, error) {
-	return s.messages(`WHERE id IN (SELECT min(id) FROM messages WHERE ` + pending + ` GROUP BY recipient_home,recipient)`)
+	return s.messages(`WHERE id IN (SELECT min(id) FROM messages WHERE ` + wakes + ` GROUP BY recipient_home,recipient)`)
 }
 
 // Accept follows the recipient's own save of the text. It says the message is

@@ -4,16 +4,19 @@ from __future__ import annotations
 import contextlib
 import json
 import os
+import queue
 import shlex
 import socket
+import sqlite3
 import subprocess
 import sys
 import tempfile
+import threading
 import unittest
 from argparse import Namespace
 from pathlib import Path
 from typing import Any
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from freehand import cli, hooks, session, ui
 from freehand.runtime import compaction, gui2, providers
@@ -271,6 +274,74 @@ class ManagerContext(unittest.TestCase):
                     pwd = app.agent.tool_bash({"command": "pwd"}, 0).splitlines()[0]
                     self.assertTrue(Path(pwd).samefile(home))
                     self.assertEqual([e.kwargs["cwd"] for e in events.call_args_list], [Path(home), Path(home)])
+
+    def test_pause_reaches_a_running_turn_and_wakes_no_window(self) -> None:
+        # Both ask the same bridge. With the wrong question either nobody at work can be reached, or a pause wakes
+        # the manager. The Go tests know the two answers, but not who asks for which.
+        binary = str(Path(os.environ["GUI2_TEST_BIN"]).resolve(strict=True))
+        seen: list[str] = []
+
+        def send(_: Any, url: str, headers: Any, body: dict[str, Any], read: Any) -> dict[str, Any]:
+            seen.append(json.dumps(body))
+            if len(seen) == 1:              # it arrives while the turn runs
+                message("during the turn")
+                return {"status": "completed", "output": [{"type": "function_call", "name": "bash", "call_id": "c",
+                                                           "arguments": json.dumps({"command": "true"})}]}
+            return {"status": "completed", "output": [{
+                "type": "message", "role": "assistant", "content": [{"type": "output_text", "text": "ok"}]}]}
+
+        with (tempfile.TemporaryDirectory() as home, patch.dict(os.environ, {
+                "HOME": home, "FREEHAND_HOME": str(Path(home) / "freehand"), "GUI2_BRIDGE": binary}),
+              patch.object(session, "credentials_problem", return_value=None),
+              patch.object(Agent, "credentials", return_value=(None, "local")), patch.object(providers, "_post", send)):
+            directory = session.create(Path(home), interactive=True, overrides={"mid_turn_steering": "off"})
+            agent = Agent(directory)
+            agent.gui2 = manager = Manager(binary, "", False)
+            agent.start()
+            with agent._session_lock():
+                gui2.call(binary, agent, "session-input", b"[]")
+                agent.tool_bash({"command": shlex.join([binary, "establish", str(Path(home) / "project")])}, 0)
+                agent.tool_bash({"command": shlex.join([binary, "message", "sent"])}, 0)    # makes the records
+            database, = Path(home).rglob("work.sqlite")
+
+            def sql(statement: str, *args: Any) -> list[Any]:
+                with contextlib.closing(sqlite3.connect(database, timeout=10)) as db, db:
+                    return db.execute(statement, args).fetchall()
+
+            def message(text: str) -> None:
+                sql("INSERT INTO messages(sender_home,sender,sender_role,recipient_home,recipient,body,sent) "
+                    "VALUES('h','w','T/1',?,?,?,'2026-01-01T00:00:00Z')", str(directory.resolve().parents[1]), directory.name, text)
+
+            sql("UPDATE project_control SET paused=1")
+            self.assertEqual(agent.submit("work")[0], "replied")
+            self.assertEqual((seen[0].count("during the turn"), seen[1].count("during the turn")), (0, 1))
+            self.assertEqual(sql("SELECT count(*) FROM messages WHERE accepted IS NULL"), [(0,)])
+
+            message("after the turn")
+            turns: queue.Queue[str] = queue.Queue()
+            app = Mock(gui2=(directory, manager), agent=agent, busy=False, queue_lock=threading.RLock(),
+                       start_turn=turns.put)
+            asked = threading.Semaphore(0)
+            original = Manager._call
+
+            def call(*args: Any) -> Any:
+                try:
+                    return original(*args)
+                finally:
+                    asked.release()
+
+            with patch.object(Manager, "_call", call):
+                gui2.listen(app)            # a bound manager looks at once
+                self.assertTrue(asked.acquire(timeout=20))
+                with app.queue_lock:        # that look is over
+                    self.assertTrue(turns.empty())
+                sql("UPDATE project_control SET paused=0")
+                with open(directory / ".state" / "gui2-input", "wb", buffering=0) as pipe:
+                    pipe.write(b"\n")
+                text = turns.get(timeout=20)
+            self.assertIn("after the turn", text)
+            self.assertEqual(agent.submit(text)[0], "replied")
+            self.assertEqual(seen[-1].count("after the turn"), 1)
 
     def test_commands_keep_the_path_of_gui2(self) -> None:
         # Freehand starts login shells, and a profile puts its own folders first. An agent would then silently use

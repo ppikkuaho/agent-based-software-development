@@ -59,10 +59,13 @@ func run(args []string) error {
 		return message(args[1:])
 	}
 	if args[0] == "session-input" && len(args) == 1 {
-		return sessionInput((*work.Store).Accept)
+		return sessionInput((*work.Store).Accept, (*work.Store).Pending)
+	}
+	if args[0] == "session-wake" && len(args) == 1 {
+		return sessionInput((*work.Store).Accept, (*work.Store).Wakes)
 	}
 	if args[0] == "session-return" && len(args) == 1 {
-		return sessionInput((*work.Store).GiveBack)
+		return sessionInput((*work.Store).GiveBack, (*work.Store).Pending)
 	}
 	if args[0] == "session-turn" && len(args) == 3 {
 		p, err := project.Open(args[1])

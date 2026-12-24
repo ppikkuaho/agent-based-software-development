@@ -65,13 +65,22 @@ func TestNewsFromAnAgentEndsAWait(t *testing.T) {
 		t.Fatal(open, err)
 	}
 	must(s.Pause(manager, true))
-	if held, err := s.Pending(worker.Session); err != nil || len(held) != 0 {
-		t.Fatal("paused project delivered input", held, err)
+	if held, err := s.Wakes(worker.Session); err != nil || len(held) != 0 {
+		t.Fatal("a message may wake somebody during a pause", held, err)
+	}
+	if held, err := s.PendingRecipients(); err != nil || len(held) != 0 {
+		t.Fatal("somebody is to be woken during a pause", held, err)
+	}
+	if held, err := s.Pending(worker.Session); err != nil || len(held) != 1 || held[0].ID != crossing.ID {
+		t.Fatal("a running turn is not reached during a pause", held, err)
 	}
 	if sent, err := s.Sent(manager); err != nil || sent[0].Problem != "project paused" {
 		t.Fatal("sender cannot see why input is held", sent, err)
 	}
 	must(s.Pause(manager, false))
+	if held, err := s.Wakes(worker.Session); err != nil || len(held) != 1 || held[0].ID != crossing.ID {
+		t.Fatal("not taken up after the pause", held, err)
+	}
 	waits := func(want int64) {
 		t.Helper()
 		if open, err := s.Unfinished(); err != nil || len(open) != 1 || open[0].WaitingFor != want {
