@@ -273,7 +273,7 @@ func TestAnOrderWaitsForWhatItsClaimSays(t *testing.T) {
 	decisions(t, f.p)
 	f.waits("T", "", "", "", nil)
 	f.waits("V", two, work.NeedsTicket, "Title T", work.ErrDependency)
-	f.waits("E", three, work.NeedsStage, "read", work.ErrDependency)
+	f.waits("E", three, work.NeedsTicket, "Title T", work.ErrDependency)
 	f.waits("W", "", work.NeedsImplementer, "", nil) // T comes first and takes the only place.
 	f.must(f.s.Pause(f.p.Manager, true))
 	for ticket, revision := range map[string]string{"T": one, "V": two, "W": four, "E": three} {

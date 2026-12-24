@@ -1,6 +1,7 @@
 package work_test
 
 import (
+	"encoding/json"
 	"errors"
 	"slices"
 	"strings"
@@ -168,21 +169,37 @@ func TestOnlyAHoldStopsStartedWork(t *testing.T) {
 	}
 }
 
-// What is accepted is on main. If a new decision about its design could shut
-// it again, whatever is built on it would wait for a version nobody has.
-func TestAcceptedStageCanBeBuiltOn(t *testing.T) {
+// An order can start once what it needs is on main, whether or not anybody has
+// judged it. What is accepted stays so: if a new decision about its design could
+// shut it again, whatever is built on it would wait for a version nobody has.
+func TestOrderStartsWhenWhatItNeedsIsOnMain(t *testing.T) {
 	f := producing(t)
 	f.must(f.s.SetAllowance(f.p.Manager, "fixture", 1))
-	f.land(f.start("T", f.order(f.plan(f.read, "read", "", "T"), "T")).Attempt, "")
+	reader := f.plan(f.read, "read", "", "T", "I")
 	f.must(f.s.AssignPlanning(f.edit))
 	plan, ref := f.plan(f.edit, "edit", "", "E", "G"), work.StageRef{Stage: "read", Revision: f.read.Output}
 	before := f.order(plan, "E", ref)
-	f.waits("E", before, work.NeedsStage, "read", work.ErrDependency)
-	_, err := f.s.Assess(f.coordinator, work.StageAssessment{StageRef: ref, IntegratedVersion: "main-T", Evidence: "shown"}, work.Coverage{Version: "main-T", Publications: map[string]string{"T": "main-T"}})
-	f.must(err)
-	held := f.review(f.read, f.read.Release, "hold")
+	f.waits("E", before, work.NeedsTicket, "Title T", work.ErrDependency)
+	f.land(f.start("T", f.order(reader, "T")).Attempt, "")
+	f.waits("E", before, work.NeedsTicket, "Title I", work.ErrDependency) // Nobody has ordered it yet.
+	f.land(f.start("I", f.order(reader, "I")).Attempt, "")
 	f.waits("E", "", "", "", nil)
-	f.must(f.s.ReturnDesign(f.review(f.read, held, "return")))
 	f.land(f.start("E", before).Attempt, "")
+
+	_, err := f.s.Assess(f.coordinator, work.StageAssessment{StageRef: ref, IntegratedVersion: "main-I", Evidence: "shown"}, work.Coverage{Version: "main-I", Publications: map[string]string{"T": "main-T", "I": "main-I"}})
+	f.must(err)
+	returned := f.review(f.read, f.read.Release, "return")
+	f.must(f.s.ReturnDesign(returned))
+	raw, err := f.p.Revision(f.read.Output)
+	f.must(err)
+	var design work.FunctionalDesign
+	f.must(json.Unmarshal([]byte(raw), &design))
+	design.Design = "read differently"
+	next, err := f.s.OfferFunctional(project.Session{Home: f.p.Manager.Home, ID: "designer"}, design)
+	f.must(err)
+	replacing := work.PlanningRequest{Job: next.PlanningJob, Output: next.Output}
+	replacing.Release = f.review(replacing, "", "release")
+	f.must(f.s.AssignPlanning(replacing))
+	f.plan(replacing, "read", "", "N")
 	f.start("G", f.order(plan, "G", ref))
 }

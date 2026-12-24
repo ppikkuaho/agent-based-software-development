@@ -16,11 +16,6 @@ func (q Queue) Coverage(view work.StageEvidence, version string) (work.Coverage,
 	if err != nil {
 		return work.Coverage{}, err
 	}
-	for _, dep := range view.Prerequisites {
-		if !slices.Contains(history, dep.IntegratedVersion) {
-			return work.Coverage{}, fmt.Errorf("assessed version does not contain accepted stage %s at %s", dep.Stage, dep.IntegratedVersion)
-		}
-	}
 	covered := make(map[string]string)
 	for _, ticket := range view.Tickets {
 		if ticket.CompletionEvidence == "" || len(ticket.Attempts) == 0 {
@@ -35,7 +30,7 @@ func (q Queue) Coverage(view work.StageEvidence, version string) (work.Coverage,
 		}
 		covered[ticket.Order.Ticket] = last.Combined
 	}
-	return work.Coverage{Version: version, Publications: covered, Prerequisites: slices.Clone(view.Prerequisites)}, nil
+	return work.Coverage{Version: version, Publications: covered}, nil
 }
 
 func (q Queue) MainlineAt(version string) ([]string, error) {
