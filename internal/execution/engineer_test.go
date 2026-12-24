@@ -345,3 +345,71 @@ func TestAVersionTurnedBackIsToldOnceWhereItWasPutIntoUse(t *testing.T) {
 	told(engineer)
 	told(p.Manager, text)
 }
+
+// The nightly copy fails without a word to anybody, so this message is all that
+// says it before the copy is needed. It must come once for each good copy that
+// became too old. The lines are those that copy.sh writes.
+func TestAMissingNightlyCopyIsToldOnceForEachGoodCopy(t *testing.T) {
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	must(err)
+	t.Setenv("HOME", root)
+	repo := filepath.Join(root, "project")
+	must(os.Mkdir(repo, 0700))
+	must(exec.Command("git", "init", "-q", "-b", "main", repo).Run())
+	p, err := project.Establish(project.Session{Home: root, ID: "manager"}, "test", repo)
+	must(err)
+	s, err := work.Open(p)
+	must(err)
+	defer s.Close()
+	worktest.Production(t, p, s, 1)
+	w := &watcher{Runner: Runner{Project: p, Settings: Settings{Authority: repo, Modules: filepath.Join(root, "modules")}}, s: s}
+	told := func(want ...string) {
+		t.Helper()
+		for range 2 { // The second look finds it told.
+			must(w.tellDue())
+		}
+		all, err := s.Pending(p.Manager)
+		must(err)
+		var texts []string
+		for _, m := range all {
+			if strings.HasPrefix(m.Text, "No second copy ") {
+				texts = append(texts, m.Text)
+			}
+		}
+		if !slices.Equal(texts, want) {
+			t.Fatalf("told %q, want %q", texts, want)
+		}
+	}
+	copied := func(lines string) {
+		t.Helper()
+		must(os.WriteFile(filepath.Join(root, ".local/share/gui2/copy.txt"), []byte(lines), 0600))
+	}
+	ago := func(days int) string { return time.Now().AddDate(0, 0, -days).Format(time.DateOnly) }
+	text := func(day, line string) string {
+		return "No second copy of the code and the records has been made since " + day + ". It should be made every night on srv1. The last attempt said: " + line + ". Tell the user."
+	}
+	const away, full = "ssh: connect to host srv1 port 22: Operation timed out", "less than 11 GB are free on srv1"
+	failed := "failed " + ago(0) + " 03:10: "
+
+	told() // not installed
+	copied("last good copy: none\n" + failed + away + "\n")
+	told()
+	copied("last good copy: " + ago(3) + "\n" + failed + away + "\n")
+	told()
+	first := text(ago(9), away)
+	copied("last good copy: " + ago(9) + "\n" + failed + away + "\n")
+	told(first)
+	copied("last good copy: " + ago(9) + "\n" + failed + full + "\n") // the same copy, another failure
+	told(first)
+	partly := "last good copy: " + ago(4) + ", without /x/project/.gui2\n"
+	copied(partly) // a good one
+	told(first)
+	copied(partly + failed + full + "\n") // too old in its turn
+	told(first, text(ago(4), full))
+}

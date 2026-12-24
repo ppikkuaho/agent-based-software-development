@@ -432,6 +432,11 @@ func (r Runner) notices(s *work.Store) (due []notice, problem error) {
 	for _, l := range lost {
 		due = append(due, notice{l.Worker, "taken " + l.Ticket, plain(taken(l))})
 	}
+	made, said, err := r.copyMissing()
+	problem = errors.Join(problem, err)
+	if made != "" {
+		due = append(due, notice{r.Project.Manager, "no copy since " + made, plain(noCopy(made, said))})
+	}
 	judged, err := s.Judgments()
 	coordinator, unknown := r.coordinator(s)
 	if problem = errors.Join(problem, err, unknown); unknown != nil {
@@ -462,6 +467,32 @@ func (r Runner) notices(s *work.Store) (due []notice, problem error) {
 		due = append(due, notice{engineer, about, plain(text)})
 	}
 	return due, errors.Join(problem, err)
+}
+
+// copyMissing reads what copy.sh wrote: the day of the last good copy, if that
+// was more than three days ago, and why the last attempt failed. It is empty if
+// there is no such day or no failure, because the words need both.
+func (r Runner) copyMissing() (made, said string, err error) {
+	dir, err := r.Project.ExistingOperations()
+	if err != nil {
+		return "", "", err
+	}
+	text, err := os.ReadFile(filepath.Join(dir, "..", "..", "copy.txt"))
+	if errors.Is(err, os.ErrNotExist) {
+		return "", "", nil // The copy is not installed.
+	}
+	good, failed, _ := strings.Cut(strings.TrimSpace(string(text)), "\n")
+	made, _, _ = strings.Cut(strings.TrimPrefix(good, "last good copy: "), ",") // What it is without follows.
+	if err != nil || made == "none" || failed == "" {
+		return "", "", err
+	}
+	day, err := time.ParseInLocation(time.DateOnly, made, time.Local)
+	// The hour is not known, so the day itself does not count.
+	if err != nil || time.Now().Before(day.AddDate(0, 0, 4)) {
+		return "", "", err
+	}
+	_, said, _ = strings.Cut(failed, ": ") // after "failed DATE TIME"
+	return made, said, nil
 }
 
 func (w *watcher) tellDue() error {
