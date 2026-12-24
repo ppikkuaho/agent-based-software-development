@@ -22,7 +22,7 @@ import (
 
 const (
 	// The owner asked for a check about once a minute that every open
-	// assignment is being worked on (D68; 2026-12-23).
+	// assignment is being worked on (2026-12-23).
 	regular = time.Minute
 	// How soon a recorded change is noticed.
 	cadence = 2 * time.Second
