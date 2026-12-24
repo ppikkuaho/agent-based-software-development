@@ -101,6 +101,18 @@ func (s *Store) UntoldUse(commit string) (*Trial, error) {
 	return first(s.trials(`WHERE test='use' AND outcome='pass' AND substr(version,1,12)=? AND NOT EXISTS(SELECT 1 FROM messages WHERE about='trial '||t.test||' '||t.version) ORDER BY rowid DESC LIMIT 1`, commit))
 }
 
+// NewInUse lists the versions that came into use since somebody was last told of
+// them, or ever, and says since when. It lists none within a day of that message.
+func (s *Store) NewInUse() (since string, used []Trial, err error) {
+	err = s.db.QueryRow(`SELECT coalesce((SELECT sent FROM messages WHERE about LIKE 'into use %' ORDER BY id DESC LIMIT 1),
+ (SELECT ended FROM trials WHERE test='use' AND outcome='pass' ORDER BY rowid LIMIT 1),'')`).Scan(&since)
+	if err == nil {
+		used, err = s.trials(`WHERE test='use' AND outcome='pass' AND julianday(ended)>=julianday(?)
+ AND NOT EXISTS(SELECT 1 FROM messages WHERE about LIKE 'into use %' AND julianday(sent)>julianday('now')-1) GROUP BY version ORDER BY min(rowid)`, since)
+	}
+	return since, used, err
+}
+
 // Tried says whether a long test has ever ended.
 func (s *Store) Tried() (tried bool, err error) {
 	err = s.db.QueryRow(`SELECT EXISTS(SELECT 1 FROM trials)`).Scan(&tried)

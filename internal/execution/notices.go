@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"gui2/internal/merging"
 	"gui2/internal/project"
@@ -154,6 +155,11 @@ func longFailed(t work.Trial, lastPass string, merges []string) string {
 // wasTurnedBack has the owner's words (2026-12-24).
 func wasTurnedBack(b back) string {
 	return fmt.Sprintf("Version %s could not start an agent and was turned back to %s. What it said: %s.", b.Version, b.to, b.file)
+}
+
+// cameIntoUse has the owner's words (2026-12-24). since is a recorded local time.
+func cameIntoUse(since string, versions []string) string {
+	return fmt.Sprintf("Since %s these versions came into use: %s. The one in use now is %s. Tell the user.", since[:len(time.DateOnly)], strings.Join(versions, ", "), versions[len(versions)-1])
 }
 
 // overBudget has the owner's words (2026-12-24).
