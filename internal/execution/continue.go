@@ -883,10 +883,20 @@ func (r Runner) Ticket(ticket string) error {
 		if work.Refused(err) || errors.Is(err, work.ErrAttempt) { // Or it was taken before its agent started.
 			return refused("ticket "+ticket, err)
 		}
-		return errors.Join(err, r.tellCoordinator(s, "unstarted "+ticket+" "+revision, notStarted("Ticket "+ticket, err)))
+		return errors.Join(err, r.tellCoordinator(s, unstarted(ticket+" "+revision, err), notStarted("Ticket "+ticket, err)))
 	}
 	Continue(r.Project)
 	return err
+}
+
+// unstarted is the name under which a failed start is told once. A refusal has
+// its reason in it, or nobody would hear of a second one after the first is
+// mended. Other reasons can differ at each try, and would be told each minute.
+func unstarted(what string, err error) string {
+	if failed := (*sessions.StartFailure)(nil); errors.As(err, &failed) && failed.Refusal {
+		what += ": " + failed.Error()
+	}
+	return "unstarted " + what
 }
 
 // refused leaves the reason in the log and ends the process in order. That is

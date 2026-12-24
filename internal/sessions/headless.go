@@ -98,6 +98,9 @@ type StartFailure struct {
 func (e *StartFailure) Error() string { return e.cause.Error() }
 func (e *StartFailure) Unwrap() error { return e.cause }
 
+// Refusal is a start that is refused for a reason of its own.
+func Refusal(reason string) error { return &StartFailure{errors.New(reason), true} }
+
 // Refused says why nothing may start without a named login: Freehand's active
 // connection is not Claude's, so it would go to another maker, perhaps to a
 // paid key. It ends like any time in which Claude answers nobody.
@@ -181,7 +184,7 @@ func (h Headless) observe(events *json.Decoder, attach func(project.Session) err
 		return Outcome{}, fmt.Errorf("%w: %w", ErrNoSession, err)
 	}
 	if e.Type == "result" && e.Status == "error" && e.Session == "" {
-		return Outcome{}, &StartFailure{errors.New(e.Summary), true}
+		return Outcome{}, Refusal(e.Summary)
 	}
 	ref, err := h.identify(e)
 	if err != nil {

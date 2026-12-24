@@ -164,7 +164,7 @@ with trial(sys.argv[1], ROLES | {"planner": planner, "implementer": implementer}
 
     for case in CASES:
         t.until(f"it asks before: {case}", lambda: seen.get("next") == case and seen.get("asked") and t.sql(
-            "SELECT 1 FROM messages WHERE body LIKE 'What does it say?%' AND accepted IS NOT NULL HAVING count(*)=?", list(CASES).index(case) + 1))
+            "SELECT 1 FROM (SELECT count(*) AS n FROM messages WHERE body LIKE 'What does it say?%' AND accepted IS NOT NULL) WHERE n=?", list(CASES).index(case) + 1))
         [session] = t.sql("SELECT session FROM targets WHERE ticket='made'")[0]
         meta = t.freehand / "sessions" / session / ".state/meta.json"
         t.until("its turn has ended", lambda: json.loads(meta.read_text())["status"] != "running")

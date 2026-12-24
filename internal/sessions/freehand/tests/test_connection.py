@@ -150,5 +150,5 @@ class Connection(unittest.TestCase):
             auth.Store(self.home).path.unlink(missing_ok=True)
             last = json.loads(self.freehand("go on", "--resume", json.loads(begun.stdout.splitlines()[0])["id"]).stdout.splitlines()[-1])
             self.assertEqual((last["status"], last["summary"]), ("stopped_unanswered", "The login maker-key has no saved key.")
-                             if name == "maker-key" else ("done", "ok"))
+                             if name == "maker-key" else ("replied", "ok"))
         self.assertEqual([key for _, key, _ in self.asked], [f"Bearer {KEY}", None, None])

@@ -205,7 +205,7 @@ func (r Runner) launch(s *work.Store, run *Run) (err error) {
 		if papers, err := (development.Workspace{Root: r.Project.Workspace, Base: w.Base}).Has(".gui2"); err != nil {
 			return err
 		} else if papers {
-			return errors.New(papersOnMain(entry.Maker))
+			return sessions.Refusal(papersOnMain(entry.Maker))
 		}
 	}
 	log, err := os.Create(filepath.Join(run.Evidence, "stderr.log"))
