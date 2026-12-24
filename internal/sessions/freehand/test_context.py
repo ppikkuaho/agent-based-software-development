@@ -457,12 +457,28 @@ class Front(unittest.TestCase):
                                      key != unread, f"{key}: {current}, and last {everything[last:last + 40]}")
             return json.dumps(agent.items[len(kept):] if front else agent.items)
 
-        agent.submit("an idea")
+        def compact(name: str, room: int) -> None:
+            """This much room is left without the front, which Freehand does not count."""
+            agent.cfg["compaction"] = {"enabled": False, "keep_recent_tokens": 10}
+            agent.cfg["context_window"] = compaction.settings(agent.cfg)["reserve_tokens"] + compaction.context_tokens(agent) + room
+            asked = len(self.asked)
+            after = step(name, test_claude.say("the summary"), front=False)
+            agent.cfg["context_window"] = 1_000_000
+            self.assertEqual((len(self.asked) - asked, self.asked[asked]["tools"]), (2, []))
+            self.assertNotIn("edited at", after)
+            self.assertNotIn("as it is now", after)
+            for file in files.values():
+                self.assertEqual(self.asked[-1]["system"].count(file.read_text()), 1)
+
+        agent.submit("an idea " * 10_000)
         establish = step("establish", test_claude.call(shlex.join([binary, "establish", str(workspace)])))
         self.assertEqual((establish.count("as it is now, Charter"), establish.count("as it is now, CurrentWork")), (1, 1))
         self.assertNotIn("earlier text above", establish)
         files |= {k: Path(v) for k, v in json.loads(subprocess.check_output([binary, "open", workspace]))["Records"].items()
                   if k in gui2.FILES}
+        files["Charter"].write_text(text("Charter"))
+        files["CurrentWork"].write_text(text("CurrentWork"))
+        compact("a compaction", -1)
         self.assertIn("beginning of your context", step("two saves", save("Charter"), save("CurrentWork"), save("CurrentWork")))
         self.assertIn("edited at", step("an edit during work", outside("Charter"), unread="Charter"))
         self.assertIn("it counts:", step("a conflict", save("Charter")))
@@ -498,16 +514,7 @@ class Front(unittest.TestCase):
         # The usual compaction: only the finished request, with the front, does not fit. An edit came just before it.
         step("history " * 20_000)
         files["Charter"].write_text(text("Charter"))
-        agent.cfg["compaction"] = {"enabled": False, "keep_recent_tokens": 10}
-        agent.cfg["context_window"] = compaction.settings(agent.cfg)["reserve_tokens"] + compaction.context_tokens(agent) + 500
-        asked = len(self.asked)
-        print("DBG", agent.cfg["context_window"], compaction.settings(agent.cfg), compaction.context_tokens(agent), compaction.estimate([agent.prompt, agent.items, agent.tools]), {k: len(d["Text"]) for k, d in agent.gui2.front.items()})
-        after = step("a compaction", test_claude.say("the summary"), front=False)
-        self.assertEqual((len(self.asked) - asked, self.asked[asked]["tools"]), (2, []))
-        self.assertNotIn("edited at", after)
-        self.assertNotIn("as it is now", after)
-        for file in files.values():
-            self.assertEqual(self.asked[-1]["system"].count(file.read_text()), 1)
+        compact("another compaction", 500)
         agent = process()
         step("after it", save("Charter"))
 
