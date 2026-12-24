@@ -29,7 +29,7 @@ within 1200 offload any --project gui2 -n uncached-linux --class background --nc
 	-- bash -c "$job" 2>"$work/offload"
 ended=$?
 cat "$work/offload"
-id=$(grep -o '[^ ]*-uncached-linux-[0-9]*-[0-9]*-[0-9a-f]*' "$work/offload" | head -n 1)
+id=$(grep -o '[^ ]*-uncached-linux-[0-9]*-[0-9]*-[0-9a-f]*' "$work/offload" | tail -n 1) # before it, offload can name old jobs
 if [ -n "$id" ] && [ ! -f "$work/result/out/status" ]; then
 	# A slow answer at the end can leave the outcome of a finished job behind: seen on 2026-12-24, after all had passed.
 	sleep 10
