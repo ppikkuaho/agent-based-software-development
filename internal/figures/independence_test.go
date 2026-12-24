@@ -52,10 +52,12 @@ func TestIndependence(t *testing.T) {
 			Tickets: []work.TicketHistory{{Ticket: "early", Merged: true}, {Ticket: "a", Merged: true},
 				{Ticket: "b", Attempts: []work.AttemptHistory{{Started: at(11), Taken: at(12)}}}},
 			Merges: []work.MergeHistory{
-				{Submitted: at(6), MergeAnswer: work.MergeAnswer{Outcome: work.Merged}},
+				{Who: work.Outside, Submitted: at(6), MergeAnswer: work.MergeAnswer{Outcome: work.Merged}}, // by whomever, in an earlier build
+				{Who: "test engineer", Submitted: at(7), MergeAnswer: work.MergeAnswer{Outcome: work.Merged}},
+				{Who: work.Outside, Submitted: at(8), MergeAnswer: work.MergeAnswer{Outcome: work.Merged}},
 				{Ticket: "a", MergeAnswer: work.MergeAnswer{Outcome: work.Merged}},
-				{MergeAnswer: work.MergeAnswer{Outcome: work.NotMerged}},
-				{MergeAnswer: work.MergeAnswer{Outcome: work.StillWaits}}}}}
+				{Who: work.Outside, MergeAnswer: work.MergeAnswer{Outcome: work.NotMerged}},
+				{Who: work.Outside, MergeAnswer: work.MergeAnswer{Outcome: work.StillWaits}}}}}
 	lock := filepath.Join(home, "sessions", "r", ".state")
 	if err := os.MkdirAll(lock, 0700); err != nil {
 		t.Fatal(err)
@@ -75,10 +77,14 @@ func TestIndependence(t *testing.T) {
 		t.Errorf("%q", got)
 	}
 	missing := strings.Join(r.Missing, "\n")
-	for _, m := range []string{"had to step in or wanted to", "leave no trace", "from outside until", "pauses before", "when 1 turns ended", "never confirmed"} {
+	for _, m := range []string{"had to step in or wanted to", "leave no trace", "from outside until", "whether 1 commits", "pauses before", "when 1 turns ended", "never confirmed"} {
 		if !strings.Contains(missing, m) {
 			t.Errorf("%q is not in\n%s", m, missing)
 		}
+	}
+	f.Merges = f.Merges[:1] // Only an earlier build has submitted.
+	if got := independence(f).Values(nil)[0]; !strings.Contains(got, notKnown) {
+		t.Error(got)
 	}
 	f.now = at(1) // The records are from a build that kept no pauses.
 	if got := independence(f).Values(nil)[2]; !strings.Contains(got, notKnown) {

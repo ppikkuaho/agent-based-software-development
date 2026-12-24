@@ -19,14 +19,21 @@ func independence(f facts) Figure {
 			"whether somebody had to step in or wanted to",
 			"changes made by hand to files outside GUI 2, which leave no trace",
 		}}
-	outside, recorded := 0, map[string]bool{}
+	outside, unclear, recorded := 0, 0, map[string]bool{}
+	told, last := false, time.Time{} // An agent in who shows that its build told agents from outsiders.
 	for _, m := range f.Merges {
+		told = told || m.Ticket == "" && m.Who != work.Outside
 		if m.Outcome == work.Merged {
 			recorded[m.Ticket] = true
-			if m.Ticket == "" {
+			if m.Ticket == "" && m.Who == work.Outside && told {
 				outside++
+			} else if m.Ticket == "" && m.Who == work.Outside {
+				unclear, last = unclear+1, m.Submitted
 			}
 		}
+	}
+	if unclear > 0 {
+		r.Missing = append(r.Missing, fmt.Sprintf("whether %d commits without a ticket until %s are from outside or from an agent of the project, as nothing shows that this was recorded yet", unclear, last.Local().Format("2006-01-02 15:04")))
 	}
 	for _, t := range f.Tickets {
 		if t.Merged && !recorded[t.Ticket] { // An earlier build merged it, and kept no list of what came to main.
@@ -50,7 +57,12 @@ func independence(f facts) Figure {
 	idle, open := f.idle()
 	count := func([]row, bool) string { return "" } // show adds the number of cases
 	r.values = []value{
-		{"commits put on main from outside", make([]row, outside), count},
+		{"commits put on main from outside", make([]row, outside), func([]row, bool) string {
+			if !told && unclear > 0 {
+				return notKnown
+			}
+			return ""
+		}},
 		{"texts typed to the manager", make([]row, f.typed), count},
 		{"hours in which no agent had a turn, a case is a time without a break", idle, func(rows []row, _ bool) string {
 			if open == 0 {
