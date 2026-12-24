@@ -325,6 +325,67 @@ echo '{"type":"result","session":"'"$d"'","model":"m","status":"done"}'
 	turn("a message was waiting after the withdrawal", "news")
 }
 
+// An agent can outlive its runner. At work it must not hear that it stopped, and
+// afterwards only what is true. The other tests of a stop have no process that
+// still has the conversation.
+func TestAgentThatOutlivesItsRunnerHasNotStopped(t *testing.T) {
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	for status, want := range map[string]string{"running": cutOff(nil), "done": ""} {
+		t.Run(status, func(t *testing.T) {
+			root, err := filepath.EvalSymlinks(t.TempDir())
+			must(err)
+			p, s, a := working(t, root)
+			dir, err := p.Operations()
+			must(err)
+			self, err := os.Executable()
+			must(err)
+			command := filepath.Join(filepath.Dir(self), "gui2") // The next turn does nothing here.
+			t.Cleanup(func() { os.Remove(command) })
+			must(os.WriteFile(command, []byte("#!/bin/sh\n"), 0700))
+			worker := a.Target.Session
+			state := filepath.Join(root, "sessions", worker.ID, ".state")
+			must(os.MkdirAll(state, 0700))
+			must(os.WriteFile(filepath.Join(state, "meta.json"), []byte(`{"status":"`+status+`"}`), 0600))
+			must(os.WriteFile(lockPath(dir, root), nil, 0600))
+			must(remember(dir, lockPath(dir, root), sessions.Headless{Home: root, Directory: root}, worker))
+			w := &watcher{Runner: Runner{Project: p}, dir: dir, s: s, running: map[string]bool{}, tried: map[string]bool{}}
+			look := func(want ...string) {
+				t.Helper()
+				// Between two regular looks there are others, without resumeCut.
+				must(w.attendTicket(a))
+				for range 2 {
+					must(w.resumeCut())
+					must(w.attendTicket(a))
+				}
+				held, err := s.Pending(worker)
+				must(err)
+				var got []string
+				for _, m := range held {
+					got = append(got, m.Text)
+				}
+				up, err := s.Pending(p.Manager) // There is no coordinator.
+				must(err)
+				if !slices.Equal(got, want) || len(up) != 0 {
+					t.Fatalf("told %q, want %q; the coordinator %v", got, want, up)
+				}
+			}
+			if want == "" {
+				want = reminder(a.Attempt)
+			}
+			process, err := lockJob(filepath.Join(state, "session.lock"), work.ErrOwned)
+			must(err)
+			look()
+			must(process.Close())
+			look(want)
+		})
+	}
+}
+
 // A returning manager that hears that nobody merges a change resumes production.
 // For a design it holds itself that moves nothing, so it must not hear it then,
 // and has to once the hold ends: nothing else says it. The tests of the page
