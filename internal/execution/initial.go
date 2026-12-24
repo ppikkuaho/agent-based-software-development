@@ -157,10 +157,10 @@ func (r Runner) Job(job string, published func(string) ([]string, error)) error 
 		err = work.ErrStale
 	}
 	if err != nil && !out.ProcessStarted {
-		if !work.Refused(err) {
-			err = errors.Join(err, r.tellCoordinator(s, "unstarted "+job, notStarted("Job "+job, err, r.Project.Workspace)))
+		if work.Refused(err) {
+			return refused("job "+job, err)
 		}
-		return err
+		return errors.Join(err, r.tellCoordinator(s, "unstarted "+job, notStarted("Job "+job, err, r.Project.Workspace)))
 	}
 	Continue(r.Project)
 	return err
@@ -206,6 +206,7 @@ func (r Runner) runRole(job string, role sessions.Role, prepare func(*work.Store
 	}
 	input, directory, err := prepare(s, evidence)
 	if err != nil {
+		os.Remove(evidence) // Only if it is empty. This can repeat every minute.
 		return out, err
 	}
 	data, err := json.Marshal(input)

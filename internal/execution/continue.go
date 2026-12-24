@@ -144,7 +144,7 @@ func (r Runner) Watch(land func(*work.Store, work.Attempt) error) error {
 		return err
 	}
 	name := filepath.Join(dir, "continue.lock")
-	w := &watcher{Runner: r, dir: dir, s: s, land: land, running: map[string]bool{}, tried: map[string]bool{}, ended: make(chan string)}
+	w := &watcher{Runner: r, dir: dir, s: s, land: land, running: map[string]bool{}, tried: map[string]bool{}, ended: make(chan ended)}
 	for {
 		lock, err := lockJob(name, errLooking)
 		if errors.Is(err, errLooking) {
@@ -175,8 +175,14 @@ type watcher struct {
 	s              *work.Store
 	land           func(*work.Store, work.Attempt) error
 	running, tried map[string]bool // what this process has started
-	ended          chan string
+	ended          chan ended
+	again          bool      // what ended in order may have been refused and still be due
 	checked        time.Time // the last regular check
+}
+
+type ended struct {
+	key    string
+	failed bool
 }
 
 func (w *watcher) run(commits func() (int64, error)) (seen int64, err error) {
@@ -188,6 +194,7 @@ func (w *watcher) run(commits func() (int64, error)) (seen int64, err error) {
 			// Try again what failed, in case its reason is gone.
 			w.checked = time.Now()
 			clear(w.tried)
+			w.again = false
 			err = notifyAll(w.Project, w.s)
 		}
 		open, landing, problem := w.look()
@@ -196,16 +203,18 @@ func (w *watcher) run(commits func() (int64, error)) (seen int64, err error) {
 		if err != nil {
 			fmt.Fprintln(os.Stderr, time.Now().Format(time.RFC3339), err)
 		}
-		if !open && !landing && len(w.running) == 0 && len(held) == 0 {
+		if !open && !landing && !w.again && len(w.running) == 0 && len(held) == 0 {
 			return seen, nil
 		}
 		for n := seen; n == seen; {
 			select {
 			case what := <-w.ended:
 				// Whatever it left is in the store. If it never started, only
-				// the regular check tries it again.
-				delete(w.running, what)
-				w.tried[what] = true
+				// the regular check tries it again. A refusal waits for that check
+				// also in a quiet project; a failure was told and does not.
+				delete(w.running, what.key)
+				w.tried[what.key] = true
+				w.again = w.again || !what.failed
 				n = seen - 1
 				continue
 			case <-time.After(cadence):
@@ -330,8 +339,7 @@ func (w *watcher) start(kind, id, key string) error {
 	}
 	w.running[key] = true
 	go func() {
-		_ = cmd.Wait()
-		w.ended <- key
+		w.ended <- ended{key, cmd.Wait() != nil}
 	}()
 	return nil
 }
@@ -483,7 +491,8 @@ func (w *watcher) tellCoordinator(about, text string) error {
 }
 
 // Ticket runs one ready order from its claim to the end of its worker's turn.
-// A lost race is no news. A start that failed is, and sets off nothing more.
+// A refused claim is no news and no failure: the watcher tries again what is
+// still due. A start that failed is news, and sets off nothing more.
 func (r Runner) Ticket(ticket string, base func() (string, error)) error {
 	s, err := work.Open(r.Project)
 	if err != nil {
@@ -496,13 +505,20 @@ func (r Runner) Ticket(ticket string, base func() (string, error)) error {
 	}
 	run, err := r.Start(ticket, revision, base)
 	if err != nil && (run.NotStarted || run.Assignment.Ticket == "") {
-		if !work.Refused(err) {
-			err = errors.Join(err, r.tellCoordinator(s, "unstarted "+ticket+" "+revision, notStarted("Ticket "+ticket, err, r.Project.Workspace)))
+		if work.Refused(err) {
+			return refused("ticket "+ticket, err)
 		}
-		return err
+		return errors.Join(err, r.tellCoordinator(s, "unstarted "+ticket+" "+revision, notStarted("Ticket "+ticket, err, r.Project.Workspace)))
 	}
 	Continue(r.Project)
 	return err
+}
+
+// refused leaves the reason in the log and ends the process in order. That is
+// how the watcher tells a refusal from a failure.
+func refused(what string, err error) error {
+	fmt.Fprintln(os.Stderr, time.Now().Format(time.RFC3339), what, "was refused:", err)
+	return nil
 }
 
 // Unattended tells a returning manager what is unfinished with nobody at work
