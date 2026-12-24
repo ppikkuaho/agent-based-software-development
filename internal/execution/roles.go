@@ -31,25 +31,28 @@ var guidance = map[string]string{
 	"code":          principles + " A finding about the design names the principle that is broken and what that costs. A matter of taste is not a finding. Ask of every new test which fault it catches that nothing else would, and whether that is worth its time.",
 }
 
-// RoleSetting is what can be changed about a role without a new build. It
-// counts for sessions started afterwards. A session keeps its own.
-type RoleSetting struct{ Model, Effort string }
+// RoleSetting is what can be changed about a role without a new build. A
+// session keeps the model and the effort that it was started with. Cache, how
+// long Claude keeps what a turn has read, "5m" or "1h", counts from the next
+// turn of every session, and for the manager from its next process.
+type RoleSetting struct{ Model, Effort, Cache string }
 
 // standard is what production begins with, recorded in the project's settings
 // (effort: owner, 2026-12-23: xhigh for the architect, high to medium for
-// the rest).
+// the rest; cache: owner, 2026-12-24: an hour for those that wait long
+// between two turns).
 func standard() map[string]RoleSetting {
 	return map[string]RoleSetting{
-		"manager":       {model, "high"},
-		"architect":     {model, "xhigh"},
-		"coordinator":   {model, "medium"},
-		"delegate":      {model, "medium"},
-		"designer":      {model, "high"},
-		"planner":       {model, "high"},
-		"implementer":   {model, "medium"},
-		"test-engineer": {model, "high"},
-		"qa":            {model, "high"},
-		"code":          {model, "high"},
+		"manager":       {model, "high", "1h"},
+		"architect":     {model, "xhigh", "1h"},
+		"coordinator":   {model, "medium", "1h"},
+		"delegate":      {model, "medium", "5m"},
+		"designer":      {model, "high", "5m"},
+		"planner":       {model, "high", "1h"},
+		"implementer":   {model, "medium", "1h"},
+		"test-engineer": {model, "high", "1h"},
+		"qa":            {model, "high", "5m"},
+		"code":          {model, "high", "5m"},
 	}
 }
 
@@ -60,7 +63,9 @@ func (set Settings) role(name, instruction string) sessions.Role {
 		instruction += " "
 	}
 	r := standard()[name]
-	return sessions.Role{Model: cmp.Or(set.Roles[name].Model, r.Model), Effort: cmp.Or(set.Roles[name].Effort, r.Effort), Instruction: instruction + messaging}
+	own := set.Roles[name]
+	return sessions.Role{Name: name, Model: cmp.Or(own.Model, r.Model), Effort: cmp.Or(own.Effort, r.Effort),
+		Cache: cmp.Or(own.Cache, r.Cache), Instruction: instruction + messaging}
 }
 
 // Manager supplies the owner's words verbatim.

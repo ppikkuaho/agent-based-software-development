@@ -56,6 +56,18 @@ func TestEditedSettingsApply(t *testing.T) {
 	if set, err = edit(`"OrdersAhead": 4`, `"OrdersAhead": 7`); err != nil || set.OrdersAhead != 7 {
 		t.Fatal(set.OrdersAhead, err)
 	}
+	// A file from before the field has the standard; a slip is named, not ignored.
+	set, err = edit(`"Cache": "1h"`, `"Cache": ""`)
+	must(err)
+	if got := [2]string{set.role("architect", "").Cache, set.role("designer", "").Cache}; got != [2]string{"1h", "5m"} {
+		t.Fatal(got)
+	}
+	if set, err = edit(`"Cache": "5m"`, `"Cache": "1h"`); err != nil || set.role("code", "").Cache != "1h" {
+		t.Fatal(set.Roles, err)
+	}
+	if _, err = edit(`"Cache": "5m"`, `"Cache": "2h"`); err == nil || !strings.Contains(err.Error(), `"5m" or "1h"`) {
+		t.Fatal(err)
+	}
 	set, err = edit(`"designer": {`, `"tester": {"Model": "x", "Patience": 1},
     "designer": {
       "Patience": 1,`)

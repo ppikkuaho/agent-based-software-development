@@ -12,7 +12,15 @@ import (
 	"gui2/internal/project"
 )
 
-type Role struct{ Model, Effort, Instruction string }
+type Role struct{ Name, Model, Effort, Cache, Instruction string }
+
+// Env is what Freehand reads anew at the start of each of its processes.
+func (r Role) Env() (env []string) {
+	if r.Cache != "" {
+		env = append(env, "CLAUDE_CODE_PROMPT_CACHE_TTL="+r.Cache)
+	}
+	return env
+}
 
 // A manager's terminal belongs to a private tmux server, one per Freehand
 // home. A window only shows it, so closing the window leaves the manager
@@ -131,6 +139,7 @@ func start(p *project.Project, role Role, home, cwd, bin string) ([]string, erro
 	// private paths belong to this manager. Nothing else is carried over.
 	env := []string{"FREEHAND_HOME=" + home, "GUI2_BRIDGE=" + filepath.Join(bin, "gui2"), "GUI2_INSTRUCTION=" + role.Instruction,
 		"GUI2_TMUX=" + filepath.Join(home, "gui2-tmux")}
+	env = append(env, role.Env()...)
 	for _, key := range []string{"GUI2_AUTHORITY", "GUI2_QUEUE_STATE", "GUI2_GO_SDK", "GUI2_GO_MODULES"} {
 		if value, ok := os.LookupEnv(key); ok {
 			env = append(env, key+"="+value)

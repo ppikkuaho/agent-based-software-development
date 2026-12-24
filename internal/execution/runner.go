@@ -166,12 +166,12 @@ func saveJSON(dir, name string, result any) error {
 
 // headless is a conversation in root with the programs of this build. An
 // implementer is known by its lock, also in a later turn.
-func (r Runner) headless(model, effort, root, lock string) sessions.Headless {
+func (r Runner) headless(role sessions.Role, root, lock string) sessions.Headless {
 	dir := filepath.Dir(lock) // that of the project's records
 	h := sessions.Headless{
 		Binary: filepath.Join(r.Bin, "gui2-freehand"), Home: r.Home, Directory: root,
-		Model: model, Effort: effort,
-		Env: append(merging.GoEnv(dir),
+		Model: role.Model, Effort: role.Effort,
+		Env: append(append(merging.GoEnv(dir), role.Env()...),
 			"HOME="+os.Getenv("HOME"), "USER=local", "LOGNAME=local", "TZ=Europe/Helsinki",
 			"PATH="+r.Bin+string(os.PathListSeparator)+os.Getenv("PATH"),
 			"GUI2_PROJECT="+r.Project.Workspace, "GUI2_BRIDGE="+filepath.Join(r.Bin, "gui2"),
@@ -187,6 +187,7 @@ func (r Runner) headless(model, effort, root, lock string) sessions.Headless {
 func (r Runner) launch(s *work.Store, run *Run) error {
 	a, w := run.Assignment, run.Workspace
 	role := r.Implementer()
+	role.Effort = cmp.Or(a.Order.Effort, role.Effort)
 	log, err := os.Create(filepath.Join(run.Evidence, "stderr.log"))
 	if err != nil {
 		return err
@@ -194,7 +195,7 @@ func (r Runner) launch(s *work.Store, run *Run) error {
 	defer log.Close()
 	dir := filepath.Dir(run.Evidence)
 	lock := lockPath(dir, w.Root)
-	h := r.headless(role.Model, cmp.Or(a.Order.Effort, role.Effort), w.Root, lock)
+	h := r.headless(role, w.Root, lock)
 	order, err := json.MarshalIndent(struct {
 		work.Order
 		Earlier []work.Earlier `json:",omitempty"`
@@ -208,7 +209,7 @@ func (r Runner) launch(s *work.Store, run *Run) error {
 	}
 	run.Outcome, err = start(h, task, log, func() error { return s.MayRun(a.Attempt) }, func(ref project.Session) error {
 		h.Resume = &ref
-		return errors.Join(s.Attach(work.Target{Attempt: a.Attempt, Root: w.Root, Base: w.Base, Session: ref}), remember(dir, lock, h, ref))
+		return errors.Join(s.Attach(work.Target{Attempt: a.Attempt, Root: w.Root, Base: w.Base, Session: ref}), remember(dir, lock, role.Name, h, ref))
 	})
 	if err != nil {
 		return err

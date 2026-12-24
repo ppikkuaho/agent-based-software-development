@@ -74,6 +74,11 @@ func ReadSettings(p project.Project) (Settings, error) {
 	if err = json.NewDecoder(f).Decode(&set); err != nil {
 		return set, fmt.Errorf("%s: %w", name, err)
 	}
+	for role, r := range set.Roles {
+		if r.Cache != "" && r.Cache != "5m" && r.Cache != "1h" {
+			return set, fmt.Errorf("%s: Cache of %s is %q; it can be \"5m\" or \"1h\"", name, role, r.Cache)
+		}
+	}
 	return set, nil
 }
 
