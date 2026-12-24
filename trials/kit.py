@@ -305,6 +305,8 @@ class Trial:
         while True:
             if self.error:
                 raise self.error
+            if (refused := self.folder / "claude/refused").exists():
+                raise SystemExit(f"the scripted Claude refused a call: {refused.read_text()}")
             if found := happened():
                 return found
             if time.monotonic() > end:
