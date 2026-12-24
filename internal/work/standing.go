@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"slices"
 
 	"gui2/internal/project"
@@ -390,8 +391,7 @@ type FindingProgress struct {
 	CorrectionTicket string `json:",omitempty"`
 }
 
-// OpenFindings lists the findings without a decision that ends them. Dismissed,
-// deferred, closed, or corrected and rechecked as met end one.
+// OpenFindings lists the findings without a decision that ends them.
 func (s *Store) OpenFindings() ([]FindingProgress, error) {
 	tx, err := s.db.Begin()
 	if err != nil {
@@ -451,12 +451,17 @@ func findingState(tx *sql.Tx, f *FindingProgress) error {
 		return err
 	}
 	f.Since, f.Decider = d.Recorded, Coordinator
+	o, known := outcomes[d.Disposition]
+	if !known {
+		return fmt.Errorf("%w: %q", errOutcome, d.Disposition)
+	}
 	// Once referred, a finding is the manager's. An unmet recheck that came
 	// after the decision is news, whatever that decision was.
 	var referred bool
 	var late string
-	if err = tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM finding_decisions WHERE report=?1 AND number=?2 AND disposition='refer'),
- coalesce((SELECT recorded FROM finding_rechecks WHERE decision=?3 AND result='unresolved' AND julianday(recorded)>=julianday(?4)),'')`,
+	if err = tx.QueryRow(`SELECT `+managersFinding+`,
+ coalesce((SELECT recorded FROM finding_rechecks WHERE decision=?3 AND result='unresolved' AND julianday(recorded)>=julianday(?4)),'')
+ FROM (SELECT ?1 AS report,?2 AS number) d`,
 		f.Report, f.Number, d.Previous, d.Recorded).Scan(&referred, &late); err != nil {
 		return err
 	}
@@ -467,12 +472,7 @@ func findingState(tx *sql.Tx, f *FindingProgress) error {
 		f.State, f.Since = CorrectionUnresolved, late
 		return nil
 	}
-	switch d.Disposition {
-	case "refer":
-		f.State = FindingReferred
-	case "investigate":
-		f.State = FindingInvestigated
-	case "correct":
+	if f.State = o.state; f.State == untilMet {
 		return correctionState(tx, f, d.Revision)
 	}
 	return nil

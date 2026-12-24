@@ -254,6 +254,8 @@ QA explores actual use by people, agents and components against original require
 
 `assess(finding, disposition, closingCondition)` records the unmet condition, evidence and practical consequence for a fix. After merge create a new linked ticket, never reopen the landed attempt. The coordinator can assign a simple fix directly, favoring useful retained context. Route broader work through planning or design. After normal verification and landing, the original reviewer rechecks the agreed condition and directly affected behavior. Close when met, assess new observations separately and return unresolved evidence to the responsible coordinator or manager. Missing reviewer access is a gap to resolve. A preference for another implementation is insufficient to reopen the finding.
 
+What each outcome of a finding means is said once, in the table `outcomes` in Work (`findings.go`): dismissed, deferred and closed end the finding; referred and under investigation leave it open; correct leaves it open until the recheck meets the condition. Once referred, a finding is the manager's. An outcome that is not in the table is an error and never counts as ended. Deciding, telling and closing a stage ask this table, and the status page shows what they answer.
+
 ## Change and evidence
 
 ### Concurrent changes and observable effects
