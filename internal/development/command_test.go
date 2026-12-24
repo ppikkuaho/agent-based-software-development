@@ -28,9 +28,15 @@ func TestMain(m *testing.M) {
 			C GoCheck
 			W Workspace
 			R []string
+			F string
 		}
 		if err := json.Unmarshal([]byte(os.Args[1]), &a); err != nil {
 			panic(err)
+		}
+		if a.F != "" {
+			_, err := a.C.Follow(a.W.Root, a.F)
+			fmt.Println(err)
+			os.Exit(0)
 		}
 		_, err := a.C.Check(a.W, What{Command: &Command{Run: a.R}})
 		fmt.Println(err)

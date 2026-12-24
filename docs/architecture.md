@@ -193,6 +193,16 @@ Every job states its memory and waits for it: 512 MiB, and 2 GiB for a command o
 
 A request that is repeated while it is unfinished goes on with its job. While another process follows it, the answer names the run. `dev result RUN` says how far an unfinished run is: not sent, waiting with the pool's state and free room, or running since a time. The pool reports a paused job on the Mac as running. A request for several checks goes on with the job of each part; if a definition or an input has changed since, it is given up as a whole. If the pool has no job of a run, the run ends as unavailable, and only the next repeat sends a new one. A check that was sent with another script or other inputs than today's, for example by an earlier build, is given up and does not hold up its commit.
 
+`dev check --background`, with any form of `dev check`, records the commit and the request, leaves a note under `runs/background` with the worktree and the attempt, prints the run and returns. It starts no job. The watcher sees a new note within two seconds and at each look goes over the notes of every open assignment, not over all runs:
+
+| It finds | It does |
+|---|---|
+| No result, and no process holds the request's lock | Starts `gui2 follow WORKSPACE RUN` as a process of its own. The first start and the recovery after a crash are the same step; a follower that died is replaced at the next regular look, after about a minute at most |
+| No result | Counts the assignment as busy: no reminder, no word to the coordinator |
+| A result | Tells the implementer once, through `Tell`, then drops the note. The words are the owner's and wait for approval in `notices.go`. Until then nothing is sent, and an implementer that has stopped gets the usual reminder |
+
+The follower sends or collects the one job and takes the commit from the project's repository, because the worktree can have moved on. It never replaces a job: one that the pool does not have ends the run as unavailable. While the pool cannot say whether it has the job, the run stays open and is asked for again every minute. A follower lives on without the watcher and sets off production at its end. During a pause nothing is started or told; both follow after it. A check of an earlier attempt, or of a ticket that was submitted or withdrawn, is not told, also not when the ticket comes back; its result stays. When nobody looks at the project, only a check that a process follows counts as work under way, so a returning manager hears of the others.
+
 Development handles allocation, placement, caching, collection and cleanup. Favor the pool for larger checks and require it for landing tests. Check space for the source, transfer, scratch, outputs and retained work against actual budgets. Reclaim unused work only after verifying it is no longer needed. Use host-local Go caches. Lack of storage, or of the toolchain and inputs that GUI 2 itself brings, is an unavailable operation, neither a failed product test nor a pass. A tool that a project's own command expects on the machine is different: if it is missing, the command fails, with "not found" in its last lines. Such a command may rely only on what every machine of its place has.
 
 ### L. Submission, landing and correction
