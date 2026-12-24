@@ -29,13 +29,7 @@ func throughput(f facts) Figure {
 		}
 		for _, a := range t.Attempts {
 			// Several implementers at once count several times.
-			end := f.now
-			for _, e := range []time.Time{a.Submitted, a.Taken, t.Withdrawn} {
-				if !e.IsZero() && e.Before(end) {
-					end = e
-				}
-			}
-			held += max(0, end.Sub(a.Started))
+			held += max(0, earliest(f.now, a.Submitted, a.Taken, t.Withdrawn).Sub(a.Started))
 		}
 	}
 	hours := func(d time.Duration) together {

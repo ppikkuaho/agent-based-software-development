@@ -2,6 +2,7 @@ package merging
 
 import (
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 
@@ -48,6 +49,23 @@ func (m Merger) Published(version string) ([]string, error) {
 		return nil, err
 	}
 	return mainline, m.fetch(version)
+}
+
+// Changed is how many lines came and went with a version of main, together and
+// without those of tests: files named for a test, and folders of them.
+func (m Merger) Changed(version string) (lines int, err error) {
+	args := []string{"diff", "--numstat", version + "^1", version, "--", "."}
+	for _, tests := range []string{"*_test.*", "test_*", "test.*", "test/**", "tests/**", "*test/**", "testdata/**", "trials/**"} {
+		args = append(args, ":(exclude,glob)**/"+tests)
+	}
+	out, err := m.git(args...)
+	for _, line := range strings.Split(out, "\n") {
+		var added, removed int
+		if n, _ := fmt.Sscan(line, &added, &removed); n == 2 { // A binary file has none.
+			lines += added + removed
+		}
+	}
+	return lines, err
 }
 
 // MergeCheck is how a version of main was checked before it was published. Run

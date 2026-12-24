@@ -13,15 +13,18 @@ import (
 	"strings"
 	"time"
 
+	"gui2/internal/merging"
 	"gui2/internal/project"
 	"gui2/internal/work"
 )
 
-var all = []func(facts) Figure{throughput}
+var all = []func(facts) Figure{throughput, planning}
 
 type facts struct {
 	work.History
 	changes []work.ProductionChange
+	open    []work.Span
+	changed func(version string) (lines int, err error) // see merging.Merger
 	now     time.Time
 }
 
@@ -50,9 +53,10 @@ func ofTicket(t work.TicketHistory, value float64) row {
 	return row{value: value, kind: t.Kind, lines: t.ExpectedLines}
 }
 
-// Read gives all figures of a project whose production has begun.
-func Read(p project.Project) ([]Figure, error) {
-	f := facts{now: time.Now()} // before the snapshot, whose missing tables begin with it
+// Read gives all figures of a project whose production has begun. Of m it needs
+// only the repository.
+func Read(p project.Project, m merging.Merger) ([]Figure, error) {
+	f := facts{now: time.Now(), changed: m.Changed} // before the snapshot, whose missing tables begin with it
 	s, err := work.Snapshot(p)
 	if err != nil {
 		return nil, err
@@ -65,6 +69,9 @@ func Read(p project.Project) ([]Figure, error) {
 		return nil, errors.New("production has not begun")
 	}
 	if f.changes, err = s.ProductionChanges(); err != nil {
+		return nil, err
+	}
+	if f.open, err = s.OpenWork(); err != nil {
 		return nil, err
 	}
 	var result []Figure

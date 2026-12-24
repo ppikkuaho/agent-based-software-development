@@ -442,3 +442,24 @@ func TestFolderFollowsMain(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// Protects: the real size of a change is that of the merge, with lines that go,
+// and without tests, as the planner estimates it.
+func TestChangedLines(t *testing.T) {
+	f := newFixture(t)
+	f.must(os.WriteFile(filepath.Join(f.workspace, "old"), []byte("1\n2\n3\n"), 0600))
+	f.git(f.workspace, "add", ".")
+	f.git(f.workspace, "commit", "-qm", "before")
+	f.git(f.workspace, "checkout", "-qb", "side")
+	for name, text := range map[string]string{"old": "1\n4\n", "new": "1\n2\n", "bin": "\x00", "a_test.go": "1\n", "a/test_b.py": "1\n", "a/worktest/c": "1\n", "trials/d": "1\n"} {
+		f.must(os.MkdirAll(filepath.Dir(filepath.Join(f.workspace, name)), 0700))
+		f.must(os.WriteFile(filepath.Join(f.workspace, name), []byte(text), 0600))
+	}
+	f.git(f.workspace, "add", ".")
+	f.git(f.workspace, "commit", "-qm", "change")
+	f.git(f.workspace, "checkout", "-q", "-")
+	f.git(f.workspace, "merge", "-q", "--no-ff", "-m", "merge", "side")
+	if n, err := (merging.Merger{Authority: f.workspace}).Changed(f.git(f.workspace, "rev-parse", "HEAD")); err != nil || n != 5 {
+		t.Error(n, err)
+	}
+}

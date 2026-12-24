@@ -22,7 +22,7 @@ The guiding question for every change, from [How we build here](docs/principles.
 | `internal/development` | The worktrees of tickets and reviews |
 | `internal/merging` | The one way to main: joins a submitted commit with main, runs the checks that `pipeline.json` names, moves main and records it |
 
-Imports go one way: work → project; sessions → project; development → project; merging → project, work; figures → project, work; execution → development, merging, project, sessions, work.
+Imports go one way: work → project; sessions → project; development → project; merging → project, work; figures → merging, project, work; execution → development, merging, project, sessions, work.
 
 ## Build and test
 

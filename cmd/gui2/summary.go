@@ -10,7 +10,9 @@ import (
 	"slices"
 	"strings"
 
+	"gui2/internal/execution"
 	"gui2/internal/figures"
+	"gui2/internal/merging"
 	"gui2/internal/project"
 	"gui2/internal/sessions"
 	"gui2/internal/work"
@@ -68,7 +70,11 @@ func printFigures(workspace string, by []string) error {
 	if err != nil {
 		return err
 	}
-	list, err := figures.Read(p)
+	set, err := execution.ReadSettings(p)
+	if err != nil && !errors.Is(err, os.ErrNotExist) { // Read says that production has not begun.
+		return err
+	}
+	list, err := figures.Read(p, merging.Merger{Authority: set.Authority})
 	if err != nil {
 		return err
 	}

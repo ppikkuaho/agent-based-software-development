@@ -56,11 +56,12 @@ func (s *Store) SetAllowance(manager project.Session, decision string, slots int
 	})
 }
 
-// ProductionChange is one change of the pause. What held before the first one
-// is not known.
+// ProductionChange is one change of the pause or of the number of implementers,
+// with both after it. What held before the first one is not known.
 type ProductionChange struct {
 	When   time.Time
 	Paused bool
+	Slots  int // 0 also before a number was set: nobody may start
 }
 
 func (s *Store) ProductionChanges() ([]ProductionChange, error) {
@@ -69,8 +70,8 @@ func (s *Store) ProductionChanges() ([]ProductionChange, error) {
 		return nil, err
 	}
 	defer tx.Rollback()
-	return list(tx, func(r *sql.Rows, c *ProductionChange) error { return r.Scan(moment{&c.When}, &c.Paused) },
-		`SELECT recorded,paused FROM production_changes ORDER BY rowid`)
+	return list(tx, func(r *sql.Rows, c *ProductionChange) error { return r.Scan(moment{&c.When}, &c.Paused, &c.Slots) },
+		`SELECT recorded,paused,coalesce(slots,0) FROM production_changes ORDER BY rowid`)
 }
 
 func productionRoom(tx *sql.Tx) (int, error) {
