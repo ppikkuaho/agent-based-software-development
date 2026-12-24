@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 )
 
@@ -119,6 +120,48 @@ func (s *Store) Merge(id int64) (*Merge, error) { return readMerge(s.db, `WHERE 
 func (s *Store) MergedAs(version string) (id int64, err error) {
 	err = s.db.QueryRow(`SELECT coalesce(max(id),0) FROM merges WHERE joined=? AND outcome='merged'`, version).Scan(&id)
 	return id, err
+}
+
+// Slow says that the last ten merges took longer than the budget in the middle,
+// how long, and what a notice of it is about. It says so until somebody was
+// told since they became slow. All times are in seconds, from submission to main.
+func (s *Store) Slow(budget float64) (about string, middle float64, err error) {
+	rows, err := s.db.Query(`SELECT ended,(julianday(ended)-julianday(submitted))*86400 FROM merges WHERE outcome='merged' ORDER BY julianday(ended) DESC,id DESC`)
+	if err != nil {
+		return "", 0, err
+	}
+	defer rows.Close()
+	var ends []string
+	var took []float64
+	since := ""
+	for rows.Next() { // Back to the merge that made them slow.
+		var end string
+		var seconds float64
+		if err = rows.Scan(&end, &seconds); err != nil {
+			return "", 0, err
+		}
+		if ends, took = append(ends, end), append(took, seconds); len(took) < 10 {
+			continue
+		}
+		ten := slices.Sorted(slices.Values(took[len(took)-10:]))
+		now := (ten[4] + ten[5]) / 2
+		if now <= budget {
+			break
+		}
+		if since == "" {
+			middle = now
+		}
+		since = ends[len(ends)-10]
+	}
+	if err = errors.Join(rows.Err(), rows.Close()); since == "" || err != nil {
+		return "", 0, err
+	}
+	var told bool
+	err = s.db.QueryRow(`SELECT EXISTS(SELECT 1 FROM messages WHERE about LIKE 'slow %' AND julianday(sent)>=julianday(?))`, since).Scan(&told)
+	if told || err != nil {
+		return "", 0, err
+	}
+	return "slow " + since, middle, nil
 }
 
 // NextMerge is the oldest commit in line that nobody has looked at yet.

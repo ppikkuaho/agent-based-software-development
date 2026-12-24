@@ -33,9 +33,17 @@ type pipeline struct {
 	Long   map[string]longTest
 }
 
+func (p pipeline) budget() float64 { return cmp.Or(p.Budget, 60) }
+
+// Budget is the seconds that main allows a merge.
+func (m Merger) Budget() (float64, error) {
+	p, _, err := m.checks("refs/heads/main")
+	return p.budget(), err
+}
+
 // limit ends a check that hangs.
 func (p pipeline) limit() time.Duration {
-	return time.Duration(3 * cmp.Or(p.Budget, 60) * float64(time.Second))
+	return time.Duration(3 * p.budget() * float64(time.Second))
 }
 
 var errNoChecks = errors.New(`name the project's checks in pipeline.json: {"fast": {"NAME": {"run": "COMMAND", "uses": ["PATH"]}}}`)

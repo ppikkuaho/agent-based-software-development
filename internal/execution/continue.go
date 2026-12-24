@@ -335,7 +335,7 @@ func (w *watcher) look() (open bool, problem error) {
 	// An agent that is already there gets its next assignment as a message, when
 	// the next look finds that it owes it.
 	starts, err := w.s.Assign()
-	problem = errors.Join(problem, err, w.tellFailures())
+	problem = errors.Join(problem, err, w.tellFailures(), w.tellSlow())
 	for _, f := range starts {
 		problem = errors.Join(problem, w.start("job", f.Job, "job "+f.Job))
 	}
@@ -455,6 +455,13 @@ func Untold(p project.Project, s *work.Store) (bool, error) {
 	owed, err := s.Owed()
 	if len(starts)+len(owed) > 0 || problem != nil || err != nil {
 		return len(starts)+len(owed) > 0, errors.Join(problem, err)
+	}
+	set, err := ReadSettings(p)
+	if err != nil {
+		return false, nil // The page names settings that cannot be read.
+	}
+	if about, _, err := set.slow(p, s); about != "" || err != nil {
+		return about != "", err
 	}
 	ready, err := s.Ready(nil)
 	if err != nil {
