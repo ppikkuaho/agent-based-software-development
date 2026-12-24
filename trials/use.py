@@ -11,6 +11,7 @@ REPO = Path(__file__).resolve().parents[1]
 folder = Path(tempfile.mkdtemp(prefix="gui2-use-")).resolve()
 share = folder / "home/.local/share/gui2"               # never the real one: both scripts work on $HOME
 app, projects = share / "app", [folder / "one", folder / "two"]
+note = share / "keeper.txt"
 env = {"HOME": str(folder / "home"), "PATH": "/usr/bin:/bin:/usr/sbin:/sbin"}
 keeper = folder / "keeper.sh"
 started = []
@@ -70,16 +71,92 @@ def turned_back(version, to, why):
 
 
 def scenario():
+    going_on()
+    installed()
+    shutil.rmtree(folder / "home")
+    shutil.rmtree(folder / "builds")
     for p in projects:
-        p.mkdir()
+        p.rmdir()
+    turning_back()
+
+
+def projects_in_use(gui2):
+    """Both projects, and a build in use with nothing on trial."""
+    for p in projects:
+        p.mkdir(exist_ok=True)
         (share / "projects").mkdir(parents=True, exist_ok=True)
         (share / f"projects/.{p.name}.json").write_text(f'{{"Workspace": "{p}"}}')
     text = (REPO / "keeper.sh").read_text()
     assert "alarm 30" in text
     keeper.write_text(text.replace("alarm 30", "alarm 2"))
     app.mkdir()
-    shutil.copytree(build("good"), app / name("good"))
+    shutil.copytree(build("good", gui2), app / name("good"))
     (app / "current").symlink_to(name("good"))
+
+
+def continued():
+    """The projects that gui2 continue was called for since the last time."""
+    calls = folder / "calls"
+    said = calls.read_text().splitlines() if calls.exists() else []
+    calls.unlink(missing_ok=True)
+    return said
+
+
+def going_on():
+    projects_in_use(f'echo "$1 $2" >> {folder}/calls')
+    one, two = projects
+    both = [f"continue {one}", f"continue {two}"]
+    keep()
+    assert continued() == both and note.read_text() == f"{one}: can be read\n{two}: can be read\n", note.read_text()
+    one.chmod(0)
+    keep()
+    one.chmod(0o755)
+    assert continued() == both[1:] and f"{one}: ls: {one}: Permission denied\n" in note.read_text(), note.read_text()
+    one.rename(folder / "away")
+    keep()
+    (folder / "away").rename(one)
+    assert continued() == both[1:] and note.read_text() == f"{two}: can be read\n", note.read_text()
+    print("every project goes on, except where the folder cannot be read, which is noted, or is gone")
+
+    use(build("bad", "exit 1"))
+    keep()
+    assert current() == name("good") and continued()[-2:] == both
+    print("after a build was turned back the projects go on with the one before it")
+
+
+def installed():
+    plist = folder / "home/Library/LaunchAgents/local.gui2.keeper.plist"
+    shim, loaded = folder / "launchctl-shim", folder / "loaded"
+    shim.mkdir()
+    (shim / "launchctl").write_text(f"""#!/bin/sh
+case $1 in
+bootstrap) test ! -e {loaded} && cp "$3" {loaded} && sh {share}/keeper.sh & ;;
+bootout) rm {loaded};;
+print) test -e {loaded};;
+esac
+""")
+    (shim / "launchctl").chmod(0o755)
+    before = {f: f.read_bytes() for f in (folder / "home").rglob("*") if f.is_file()}
+
+    def helper(what, script=REPO / "keeper.sh"):
+        done = subprocess.run(["sh", script, what], env=env | {"PATH": f"{shim}:{env['PATH']}"}, capture_output=True, text=True)
+        assert done.returncode == 0 and not done.stderr, done
+        return done.stdout
+
+    projects[0].chmod(0)
+    said = helper("install")
+    projects[0].chmod(0o755)
+    assert "Permission denied" in said and f"{projects[1]}: can be read" in said, said
+    assert loaded.read_bytes() == plist.read_bytes() == (REPO / plist.name).read_bytes()
+    assert (share / "keeper.sh").read_bytes() == (REPO / "keeper.sh").read_bytes()
+    assert "denied" not in helper("install")            # again, as for a new version
+    helper("remove", share / "keeper.sh")
+    assert not loaded.exists() and {f: f.read_bytes() for f in (folder / "home").rglob("*") if f.is_file()} == before
+    print("installed, installed again and removed; the installation says what can be read")
+
+
+def turning_back():
+    projects_in_use("exit 0")
 
     a = build("a")
     assert use(a).returncode == 0
