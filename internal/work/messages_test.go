@@ -74,8 +74,8 @@ func TestNewsFromAnAgentEndsAWait(t *testing.T) {
 	must(s.Pause(manager, false))
 	waits := func(want int64) {
 		t.Helper()
-		if got, err := s.Waiting(a.Attempt); err != nil || got != want {
-			t.Fatal("waits for", got, "want", want, err)
+		if open, err := s.Unfinished(); err != nil || len(open) != 1 || open[0].WaitingFor != want {
+			t.Fatal("waits for", open, "want", want, err)
 		}
 		must(s.MayRun(a.Attempt)) // It can submit all the same.
 	}

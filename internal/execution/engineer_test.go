@@ -54,12 +54,14 @@ func TestAFailedLongTestIsToldOnceWithItsMerges(t *testing.T) {
 		must(s.RecordTrial(work.Trial{Test: "story", Version: version, Began: "b", Ended: "e", Outcome: outcome, Folder: "/out"}))
 		var texts []string
 		for range 2 { // The second look finds it told.
-			must(w.tellFailures())
+			must(w.tellDue())
 		}
 		all, err := s.Pending(p.Manager)
 		must(err)
 		for _, m := range all {
-			texts = append(texts, m.Text)
+			if strings.HasPrefix(m.Text, "The long test ") {
+				texts = append(texts, m.Text)
+			}
 		}
 		return texts
 	}
