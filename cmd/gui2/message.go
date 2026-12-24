@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 
 	"gui2/internal/execution"
 	"gui2/internal/project"
@@ -17,8 +18,12 @@ import (
 
 const messageUsage = `gui2 message send RECIPIENT    put the text on stdin into that conversation
 gui2 message reply MESSAGE     the same, to whoever sent you that message
-gui2 message sent              what you sent, whether it was taken, and why not
-gui2 message peers             who is on the project, by role or session
+gui2 message sent              what you sent: number, to whom, when, whether it was
+                               taken or why not, and the first line
+gui2 message read MESSAGE      one message whole, if you sent or received it
+gui2 message peers [all]       who is on the project, by role or session; only with
+                               all also implementers whose ticket is merged or
+                               withdrawn. You can write to them either way
 The recipient reads it like typed input, marked as coming from you. It asks for
 no answer and grants nothing. The command returns once the message is saved.
 A worker that cannot go on without the answer can then use dev wait.`
@@ -59,12 +64,22 @@ func message(args []string) error {
 	var to string
 	var reply int64
 	switch {
-	case len(args) == 1 && args[0] == "peers":
-		peers, err := s.Peers(actor)
+	case args[0] == "peers" && (len(args) == 1 || len(args) == 2 && args[1] == "all"):
+		peers, err := s.Peers(actor, len(args) == 2)
 		return errors.Join(err, out.Encode(peers))
 	case len(args) == 1 && args[0] == "sent":
 		sent, err := s.Sent(actor)
-		return errors.Join(err, out.Encode(sent))
+		return errors.Join(err, out.Encode(firstLines(sent)))
+	case len(args) == 2 && args[0] == "read":
+		id, err := strconv.ParseInt(args[1], 10, 64)
+		if err != nil {
+			return err
+		}
+		m, err := s.Read(actor, id)
+		if err != nil {
+			return err
+		}
+		return out.Encode(m)
 	case len(args) == 2 && args[0] == "send":
 		to = args[1]
 	case len(args) == 2 && args[0] == "reply":
@@ -84,6 +99,23 @@ func message(args []string) error {
 	}
 	execution.Notify(*p, s, m.Recipient())
 	return out.Encode(struct{ Message int64 }{m.ID})
+}
+
+type sentLine struct {
+	Message           int64
+	To, Sent          string
+	Accepted, Problem string `json:",omitempty"`
+	FirstLine         string
+}
+
+// firstLines is enough to find a message. gui2 message read gives the rest.
+func firstLines(sent []work.Message) []sentLine {
+	lines := []sentLine{}
+	for _, m := range sent {
+		first, _, _ := strings.Cut(strings.TrimSpace(m.Text), "\n")
+		lines = append(lines, sentLine{m.ID, m.To, m.Sent, m.Accepted, m.Problem, first})
+	}
+	return lines
 }
 
 // sessionInput is the private bridge for a Freehand turn. It records what

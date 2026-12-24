@@ -90,7 +90,7 @@ func ownStore(p project.Project, db *sql.DB) (*Store, error) {
 	return &Store{db, p}, nil
 }
 
-const definitions = schema + mergeSchema + trialSchema + messageSchema + acceptanceSchema + entrySchema + directionSchema + launchSchema + architectureSchema + proposalSchema + planningSchema + designReturnSchema + plannerSchema + planSchema + sharedSchema + detailSchema + waitSchema + allowanceSchema + normalSchema + startedSchema + firstSchema + reviewSchema + findingSchema + fixSchema + recheckSchema + designStartsSchema
+const definitions = schema + mergeSchema + trialSchema + messageSchema + acceptanceSchema + entrySchema + directionSchema + launchSchema + architectureSchema + proposalSchema + planningSchema + designReturnSchema + plannerSchema + planSchema + sharedSchema + detailSchema + waitSchema + allowanceSchema + productionChangeSchema + normalSchema + startedSchema + firstSchema + reviewSchema + findingSchema + fixSchema + recheckSchema + designStartsSchema
 
 // Two builds can use the same records at the same time, so they only gain. An
 // existing table changes only by a new column that may be empty or has a

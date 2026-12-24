@@ -6,8 +6,10 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"gui2/internal/project"
 	"gui2/internal/work"
@@ -168,4 +170,64 @@ func TestProjectWithATrialGrantOpensAsItWas(t *testing.T) {
 	}
 	must(s.Pause(manager, false))
 	must(s.MayRun(a.Attempt))
+}
+
+// When production stood still, and how many could have worked, is read long
+// afterwards from these rows. A missing one gives a wrong figure and no error.
+func TestChangesOfPauseAndImplementersAreKept(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	manager := project.Session{Home: home, ID: "manager"}
+	p, err := project.Establish(manager, "test", filepath.Join(home, "project"))
+	must(err)
+	s, err := work.Open(p)
+	must(err)
+	defer s.Close()
+	worktest.Production(t, p, s, 2)
+	must(s.SetAllowance(manager, "another reason", 2)) // the same number
+	must(s.Pause(manager, false))                      // as it was
+	must(s.Pause(manager, true))
+	must(s.Pause(manager, true))
+	must(s.SetAllowance(manager, "none", 0))
+	must(s.Pause(manager, false))
+	if err = s.Pause(project.Session{Home: home, ID: "other"}, true); !errors.Is(err, work.ErrAuthority) {
+		t.Fatal(err)
+	}
+	dir, err := p.Operations()
+	must(err)
+	db, err := sql.Open("sqlite3", filepath.Join(dir, "work.sqlite"))
+	must(err)
+	defer db.Close()
+	rows, err := db.Query(`SELECT recorded,printf('%d %s %s',paused,coalesce(slots,'unset'),coalesce(session,'nobody')) FROM production_changes ORDER BY rowid`)
+	must(err)
+	defer rows.Close()
+	var got []string
+	var last time.Time
+	for rows.Next() {
+		var recorded, row string
+		must(rows.Scan(&recorded, &row))
+		at, err := time.Parse(time.RFC3339Nano, recorded)
+		must(err)
+		if at.Before(last) {
+			t.Fatal("not in the order of time", recorded)
+		}
+		last, got = at, append(got, row)
+	}
+	must(rows.Err())
+	if want := []string{"0 unset nobody", "0 2 manager", "1 2 manager", "1 0 manager", "0 0 manager"}; !slices.Equal(got, want) {
+		t.Fatalf("kept %q, want %q", got, want)
+	}
+
+	// What counts is the one row that is overwritten, whatever these say.
+	_, err = db.Exec(`UPDATE production_changes SET paused=1,slots=7`)
+	must(err)
+	if v, err := work.Inspect(p); err != nil || v.Paused || v.Slots == nil || *v.Slots != 0 {
+		t.Fatal("the kept rows were asked what holds now", v, err)
+	}
 }

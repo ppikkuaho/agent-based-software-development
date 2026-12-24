@@ -632,7 +632,7 @@ func (w *watcher) resumeCut() error {
 	if err != nil {
 		return err
 	}
-	peers, problem := w.s.Peers(w.Project.Manager)
+	peers, problem := w.s.Peers(w.Project.Manager, true)
 	for _, p := range slices.Backward(peers) { // The last attempt names the work.
 		c, err := recalled(recallPath(w.dir, p.Session))
 		if errors.Is(err, os.ErrNotExist) || isLost(lost, p.Session) {
