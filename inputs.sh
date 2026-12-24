@@ -1,6 +1,6 @@
 #!/bin/sh
 # inputs.sh FOLDER: fetches what build.sh, pipeline.json and the workers need from outside, from public sources, into the
-# folder that OFFLOAD_INPUTS names. What is there already is kept, so the same command goes on after an interruption; to
+# folder that GUI2_INPUTS names. What is there already is kept, so the same command goes on after an interruption; to
 # get something anew, remove it first. It needs python3.14 with pip, go, curl and tar. FOLDER/python uses that python3.14.
 # The version of Go for Linux has to be the one installed here, or no worker is asked. build.sh checks the archive of
 # Freehand, and go.sum the modules; the other digests are here.
