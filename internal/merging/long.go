@@ -228,15 +228,21 @@ func (m Merger) Long(s *work.Store) (err error) {
 			return err
 		}
 		_, gone := os.Stat(place)
-		// Otherwise it has passed, or no test would be due. It can have been made before the list named such a model.
-		if made == nil || made.Version != r.version || r.closed && gone != nil {
+		// Otherwise it has passed, or no test would be due. It can lie in the other place, from before the list changed.
+		if made == nil || made.Version != r.version || gone != nil {
 			if err = errors.Join(os.RemoveAll(kept), os.MkdirAll(filepath.Dir(place), 0700)); err != nil {
 				return err
 			}
 			if outcome, err := try(build, r.Build); err != nil || outcome != work.Pass {
 				return err
 			}
-			if err = clear(filepath.Dir(kept), filepath.Base(kept)); err != nil {
+			keep := []string{filepath.Base(kept)}
+			if last, err := s.LastTrial(use); err != nil {
+				return err
+			} else if last != nil && wasNotRun(*last) { // The command that was told needs its build.
+				keep = append(keep, last.Version+".closed")
+			}
+			if err = clear(filepath.Dir(kept), keep...); err != nil {
 				return err
 			}
 		}
@@ -266,14 +272,14 @@ func (m Merger) Long(s *work.Store) (err error) {
 
 // clear removes every other build, unless a process has its folder in its
 // command: that one runs from it, or was given it.
-func clear(builds, keep string) error {
+func clear(builds string, keep ...string) error {
 	running, err := run(exec.Command("ps", "-axwwo", "command="))
 	if err != nil {
 		return err
 	}
 	old, err := os.ReadDir(builds)
 	for _, b := range old {
-		if place := filepath.Join(builds, b.Name()); b.Name() != keep && !strings.Contains(running, place) {
+		if place := filepath.Join(builds, b.Name()); !slices.Contains(keep, b.Name()) && !strings.Contains(running, place) {
 			err = errors.Join(err, os.RemoveAll(place))
 		}
 	}
