@@ -36,7 +36,8 @@ unmerged() { # as refspecs: the commit of each worktree, by the name under which
 	echo "$trees" | while read -r key value; do
 		case $key in worktree) root=$value;; HEAD) case $root in "$from"/*) echo "+$value:refs/gui2/worktrees/$(sum "$root")";; esac;; esac
 	done
-	sqlite3 "$to/work.sqlite" "SELECT DISTINCT '+' || revision || ':refs/gui2/submitted/' || revision FROM merges WHERE outcome IS NULL"
+	test -z "$(sqlite3 "$to/work.sqlite" "SELECT 1 FROM sqlite_master WHERE name='merges'")" || # older records have no such table
+		sqlite3 "$to/work.sqlite" "SELECT DISTINCT '+' || revision || ':refs/gui2/submitted/' || revision FROM merges WHERE outcome IS NULL"
 }
 gather() { # The database first: what it names is there by then, and what comes after it is taken up as after a crash.
 	rm -rf "$NEW"; mkdir -p "$NEW/projects" "$NEW/freehand"
