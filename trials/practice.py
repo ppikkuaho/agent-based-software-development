@@ -1,0 +1,278 @@
+"""practice.py BUILD LIST N [--places P] [--copy FOLDER] [--keep]: a practice project made from our own repository as it was at
+an earlier commit, with orders that we have built already, and thrown away at the end. N is how many of the list, from its
+beginning, or names with commas. Here a script hands in our own change of each ticket. A scenario of its own brings another
+implementer, and more if it wants:
+
+    with trial(sys.argv[1], {"implementer": mine}) as t:
+        tickets = practice(t, "trials/practice.json", 10, places=10)
+
+LIST is {"Base": COMMIT, "Tickets": [{"Ticket", "Order", "Merged", "Kind", "Lines", "Sensitive", "Meets"}]}. Our repository and
+our records are only read. What an order points to outside the repository lies in the folder SOURCES of the practice one."""
+import argparse
+import contextlib
+import hashlib
+import json
+import re
+import shutil
+import sqlite3
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+from kit import HERE, REPO, answer, command, trial
+
+SOURCES = "sources"
+SHARE = Path.home() / ".local/share"
+# Only from here a file is brought. Beside it are logins and the records of other projects, and a model of another maker may read this.
+OPEN = [Path.home() / "Documents/artifacts", Path.home() / ".claude/skills", SHARE / "gui2-foundation", SHARE / "gui2-reference",
+        SHARE / "gui2/setup", SHARE / "gui2/freehand/sessions", Path("/private/tmp")]
+LARGE = 1_000_000                                       # bytes of one file or folder
+
+
+def ours(*args, text=True):
+    """Git in our repository, only to read."""
+    return subprocess.run(["git", *args], cwd=REPO, capture_output=True, text=text, check=True).stdout
+
+
+WORK = Path(ours("rev-parse", "--path-format=absolute", "--git-common-dir").strip()).parent
+LIVE = SHARE / "gui2/projects" / hashlib.sha256(str(WORK).encode()).hexdigest()
+POINTS = re.compile(rf"""gui2\ (?P<what>\w+\ \w+)\ {re.escape(str(WORK))}(?![\w/-])(?:\ (?P<ref>[0-9a-f]{{12,64}})\b)?
+    |(?<![\w./-])(?P<path>(?:~|/Users|/tmp|/private/tmp|\.gui2)/[\w./@+-]*\w)|\b(?P<bare>[0-9a-f]{{12,64}})\b""", re.X)
+
+
+def record(query, *args):
+    with contextlib.closing(sqlite3.connect(f"file:{LIVE}/work.sqlite?mode=ro", uri=True, timeout=20)) as db:
+        return next(iter(db.execute(query, args)), (None,))[0]
+
+
+def chosen(file, which):
+    """Base and the tickets, in the order in which they came to our main: if two meet, ours of the later one has the earlier one."""
+    given = json.loads(Path(file).read_text())
+    rows = given["Tickets"]
+    if str(which).isdigit():
+        which = [r["Ticket"] for r in rows[:int(which)]]
+    elif isinstance(which, str):
+        which = which.split(",")
+    if not which or (unknown := set(which) - {r["Ticket"] for r in rows}):
+        raise SystemExit(f"not in {file}: {', '.join(unknown) if which else 'no ticket asked for'}")
+    return given["Base"], sorted((r for r in rows if r["Ticket"] in which), key=lambda r: int(ours("rev-list", "--count", r["Merged"])))
+
+
+def plain(value):
+    if isinstance(value, dict):
+        return "\n\n".join(f"{k}: {plain(v)}" for k, v in value.items() if v)
+    return "\n\n".join(f"{n}. {plain(v)}" for n, v in enumerate(value, 1)) if isinstance(value, list) else str(value)
+
+
+class Sources:
+    """Brings what the orders point to into the practice project, and says what it cannot bring."""
+    def __init__(self, project, base):
+        self.project, self.said = project, set()
+        self.files = set(ours("ls-tree", "-r", "-t", "--name-only", base).splitlines())
+
+    def order(self, row):
+        o = json.loads((LIVE / "revisions" / row["Order"]).read_text())
+        self.ticket, self.began = row["Ticket"], record("SELECT min(started) FROM attempts WHERE ticket=?", row["Ticket"])
+        o["Reason"] = (o.get("Planned") or {}).get("Description") or o["Title"]
+        for name in o.get("Files") or []:
+            if name not in self.files:
+                self.say(f"{name}, one of its Files, is not in the repository at Base")
+        texts = {k: POINTS.sub(self.point, o[k]) for k in ("Goal", "Boundaries", "Sources", "Verification", "Acceptance", "Reason")}
+        return texts | {k: o[k] for k in ("Ticket", "Title", "Kind", "ExpectedLines", "Sensitive", "Files") if o.get(k) is not None}
+
+    def say(self, what):
+        if (self.ticket, what) not in self.said:
+            self.said.add((self.ticket, what))
+            print(f"{self.ticket}: {what}", flush=True)
+
+    def point(self, found):
+        if found["path"]:
+            return self.path(found["path"])
+        kind, ref = (found["what"] or "text").split()[0], found["ref"] or found["bare"]
+        if not ref and found["what"] == "architecture show":
+            ref = record("SELECT revision FROM architecture_offers WHERE julianday(offered)<=julianday(?) ORDER BY rowid DESC", self.began)
+        if not ref and found["what"] == "prepared inspect":
+            kind, ref = "assignment", record("SELECT assignment FROM assignment_changes WHERE julianday(recorded)<=julianday(?) ORDER BY number DESC",
+                                             self.began) or record("SELECT assignment FROM production_entry")
+        there = list((LIVE / "revisions").glob(f"{ref}*")) if ref else []
+        if len(there) != 1:
+            if found["what"]:                           # a bare number can be that of a commit or a file
+                self.say(f"{found[0]} gives no text that could be brought")
+            return found[0].replace(str(WORK), str(self.project))
+        text = there[0].read_text()
+        with contextlib.suppress(ValueError):
+            text = plain(json.loads(text))
+        return self.keep(f"{kind}-{there[0].name[:12]}.md", text)
+
+    def path(self, name):
+        path = WORK / name if name.startswith(".gui2/") else Path(name).expanduser()
+        if path == WORK:
+            return str(self.project)
+        real, roots = path.resolve(), OPEN
+        if path.is_relative_to(WORK):
+            if (inside := str(path.relative_to(WORK))) in self.files:
+                return inside
+            roots = [WORK / ".gui2"]
+        root = next((r for r in roots if real.is_relative_to(r) and real != r), None)
+        if not path.exists():
+            self.say(f"{name} is not there any more")
+        elif not root:
+            self.say(f"{name} is not brought: it is not in one of the folders that are open for this")
+        else:
+            files = sorted(f for f in real.rglob("*") if f.is_file() and not f.is_symlink()) if real.is_dir() else [real]
+            if sum(f.stat().st_size for f in files) > LARGE:
+                self.say(f"{name} is not brought: it is larger than {LARGE} bytes")
+                return name
+            for f in files:
+                try:
+                    text = f.read_text()
+                except UnicodeDecodeError:
+                    self.say(f"{f} is not brought: it is no text")
+                    continue
+                if record("SELECT julianday(?,'unixepoch')>julianday(?)", f.stat().st_mtime, self.began):
+                    self.say(f"{f} has changed since the ticket began; it is brought as it is now")
+                there = self.keep(f"{root.name}/{f.relative_to(root)}", text)
+                if f == real:
+                    return there
+            return f"{SOURCES}/{root.name}/{real.relative_to(root)}"
+        return name
+
+    def keep(self, name, text):
+        file = self.project / SOURCES / (name + ".txt" * name.endswith(".go"))      # Go would compile it
+        file.parent.mkdir(parents=True, exist_ok=True)
+        file.write_text(text.replace(str(WORK), str(self.project)))
+        return str(file.relative_to(self.project))
+
+
+def practice(t, file, which, places=2):
+    """Makes the project in this trial and begins production. Returns the tickets, once all their orders are in line."""
+    base, tickets = chosen(file, which)
+    t.git("fetch", "-q", "--no-tags", "--no-write-fetch-head", WORK, base)
+    t.git("reset", "-q", "--hard", base)                # the kit's own first commit goes
+    t.git("reflog", "expire", "--expire=now", "--all")
+    t.git("prune", "--expire=now")
+    sources = Sources(t.project, base)
+    orders = [sources.order(row) for row in tickets]
+    # No build and no long tests of main: they work on this Mac as a whole, one with the real Claude, and the kit has the build.
+    pipeline = t.project / "pipeline.json"
+    was = pipeline.read_text()
+    text = re.sub(r",(\s*\}\s*)$", r"\1", re.sub(r'^  "(?:build|long|use)": .*\n(?:   .*\n)*', "", was, flags=re.M))
+    assert json.loads(text) == {k: v for k, v in json.loads(was).items() if k not in ("build", "long", "use")}, text
+    pipeline.write_text(text)
+    t.git("add", "-f", "pipeline.json", *[SOURCES] * (t.project / SOURCES).exists())
+    t.git("commit", "-qm", "Practice: what the orders point to, and no long tests")
+
+    def architect(order):
+        answer((yield command(f"gui2 architecture offer {HERE}", Job=order["Job"], Architecture="See docs/architecture.md.", Trace="t", Rationale="r",
+                              Assignments=[{"ID": "practice", "Basis": "b"}])))
+        for o in orders:
+            answer((yield command(f"gui2 plan detail {HERE}", **o)))
+
+    t.roles["architect"] = architect
+    t.roles.setdefault("reviewer", reviewer)
+    t.begin(implementers=0, assignment="Build the tickets that are in line.")
+    settings = t.records() / "settings.json"            # the archive of Go modules and, beside it, the other inputs of the checks
+    settings.write_text(json.dumps(json.loads(settings.read_text()) | {"Modules": json.loads((LIVE / "settings.json").read_text())["Modules"]}))
+    t.compiled()
+    t.until("all orders are in line", lambda: t.sql("SELECT count(*) FROM ticket_details")[0][0] == len(orders))
+    t.manager("gui2", "production", "allowance", t.project, Slots=places, Decision="trial")
+    return tickets
+
+
+def reviewer(order):
+    job = {k: order[k] for k in ("Job", "Kind", "Accepted", "Stage", "Revision", "IntegratedVersion")}
+    answer((yield command(f"gui2 review record {HERE}", **job, Evidence="nobody has looked: a practice project")))
+
+
+def our_change(t, tickets):
+    """An implementer that hands in what we have merged for its ticket."""
+    rows = {r["Ticket"]: r for r in tickets}
+
+    def join(row, root):
+        merged = row["Merged"]
+        for line in ours("diff", "--no-renames", "--raw", f"{merged}^1", merged).splitlines():
+            modes, name = line.split("\t")
+            file, mode = root / name, modes.split()[1]
+            if mode == "000000":
+                file.unlink(missing_ok=True)
+                continue
+            before = b"" if modes.endswith("A") else ours("show", f"{merged}^1:{name}", text=False)
+            text, now = ours("show", f"{merged}:{name}", text=False), file.read_bytes() if file.exists() else b""
+            if now != before:                           # others were here first
+                with tempfile.TemporaryDirectory(dir=t.folder / "tmp") as d:
+                    three = [Path(d, n) for n in ("now", "before", "ours")]
+                    for f, content in zip(three, (now, before, text)):
+                        f.write_bytes(content)
+                    done = subprocess.run(["git", "merge-file", "-p", *three], capture_output=True)
+                    if done.returncode:
+                        print(f"{row['Ticket']}: {name} has the lines of both sides", flush=True)
+                        done = subprocess.run(["git", "merge-file", "-p", "--union", *three], capture_output=True, check=True)
+                    text = done.stdout
+            file.parent.mkdir(parents=True, exist_ok=True)
+            file.write_bytes(text)
+            file.chmod(int(mode[-3:], 8))
+
+    def implementer(order):
+        row = rows[order["Ticket"]]
+        root = Path(re.search(r"^/.*", (yield "pwd"), re.M)[0])
+        earlier = [n for n in list(rows)[:list(rows).index(row["Ticket"])] if n in row["Meets"]]
+        while True:
+            join(row, root)
+            yield f"git add -A && git commit -qm 'Our own change of {row['Ticket']}'"
+            while not all(t.complete(n) for n in earlier):
+                yield "sleep 1"
+            while not re.search(r"^\{", told := (yield command("dev submit", Changes="ours", Verification="ours")), re.M):
+                if "killed after" not in told:
+                    raise SystemExit(f"{row['Ticket']}: {told}")
+            told = answer(told)
+            if told["Outcome"] == "merged":
+                return
+            if not told.get("Conflicts"):
+                raise SystemExit(f"{row['Ticket']} is not merged: {json.dumps(told, indent=1)}")
+            print(f"{row['Ticket']}: conflict in {', '.join(told['Conflicts'])}", flush=True)
+            yield f"git reset -q --hard {told['Main']}"
+
+    return implementer
+
+
+def copy(t, folder):
+    """What the results are read from: authority.git and records, without checkouts and compiled code."""
+    records, to = t.records(), Path(folder).resolve() / "records"
+    to.mkdir(parents=True)
+    t.git("clone", "-q", "--bare", "--no-hardlinks", t.authority, to.parent / "authority.git")
+    with contextlib.closing(sqlite3.connect(records / "work.sqlite")) as old, contextlib.closing(sqlite3.connect(to / "work.sqlite")) as new:
+        old.backup(new)
+    for place in [records / "revisions", records / "merging/output", *records.glob("execution-*")]:
+        if place.exists():
+            shutil.copytree(place, to / place.relative_to(records), ignore=shutil.ignore_patterns("checkout"))
+    for name in ("settings.json", "continue.log"):
+        shutil.copy(records / name, to)
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    for name in ("build", "list", "which"):
+        p.add_argument(name)
+    p.add_argument("--places", type=int, default=2)
+    p.add_argument("--copy")
+    p.add_argument("--keep", action="store_true")
+    a = p.parse_args()
+    if a.copy and Path(a.copy).exists():
+        raise SystemExit(f"{a.copy} is there already")
+    tickets = chosen(a.list, a.which)[1]
+    with trial(a.build, {}) as t:
+        t.roles["implementer"] = our_change(t, tickets)
+        try:
+            practice(t, a.list, a.which, a.places)
+            for row in tickets:
+                t.until(f"{row['Ticket']} is merged", lambda: t.complete(row["Ticket"]), 1800)
+                print(f"{row['Ticket']} is merged", flush=True)
+            t.until("every change is reviewed", lambda: t.sql("SELECT count(*) FROM review_reports")[0][0] == len(tickets))
+        finally:
+            if a.copy and list(t.home.glob(".local/share/gui2/projects/*/settings.json")):
+                copy(t, a.copy)
+
+
+if __name__ == "__main__":
+    main()

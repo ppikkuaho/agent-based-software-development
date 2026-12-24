@@ -376,4 +376,5 @@ def trial(build, roles, place="/tmp"):
             signal.signal(number, signal.SIG_IGN)           # a second Ctrl-C must not leave half of it
         kill(folder)
         if "--keep" not in sys.argv:
+            subprocess.run(["chmod", "-R", "u+rwx", folder], stderr=subprocess.DEVNULL)     # Go closes its modules for writing
             shutil.rmtree(folder)
