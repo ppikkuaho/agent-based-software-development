@@ -4,7 +4,6 @@
 # ends without the status of a check, ends without an outcome: then the next place does it.
 case $1 in
 check) # FILES INPUTS CACHE MODULES HOME PATH COMMAND
-	[ -z "${RUNNING-}" ] || echo $$ >"$RUNNING" # On the Mac: the group of all that it starts.
 	chmod -R u+rwx "$6" 2>/dev/null
 	rm -rf "$6" && mkdir "$6" && cd "$2" || exit
 	exec env -i HOME="$6" PATH="$7" TZ=Europe/Helsinki OFFLOAD_INPUTS="$3" \

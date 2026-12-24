@@ -72,26 +72,24 @@ func (m Merger) offer(j job, log *os.File, avoid int) (status, place int, err er
 }
 
 // take locks the folder of a check, and first ends what a merge that was killed
-// left running there. All of that has the lock, so the number of its group is
-// still its own.
+// left running there: whatever still has the lock from it.
 func take(place string) (*os.File, error) {
 	file := filepath.Join(place, "running")
-	for end := time.Now().Add(5 * time.Second); ; time.Sleep(100 * time.Millisecond) {
+	for end := time.Now().Add(5 * time.Second); ; {
 		lock, err := project.Lock(file)
-		if lock != nil {
-			// A program that is just being started here can hold any lock for a
-			// moment, so no number stays that could be somebody else's by now.
-			err = lock.Truncate(0)
-		}
 		if lock != nil || err != nil {
 			return lock, err
 		}
 		if time.Now().After(end) {
 			return nil, fmt.Errorf("what an earlier check left running in %s does not end", place)
 		}
-		text, _ := os.ReadFile(file)
-		if group, _ := strconv.Atoi(strings.TrimSpace(string(text))); group > 1 {
-			_ = syscall.Kill(-group, syscall.SIGKILL)
+		// A program that is just being started here has it too, for a moment.
+		time.Sleep(200 * time.Millisecond)
+		holders, _ := exec.Command("lsof", "-w", "-t", file).Output()
+		for _, pid := range strings.Fields(string(holders)) {
+			if n, _ := strconv.Atoi(pid); n > 1 && n != os.Getpid() {
+				_ = syscall.Kill(n, syscall.SIGKILL)
+			}
 		}
 	}
 }
@@ -115,7 +113,7 @@ func (m Merger) here(j job, log *os.File) (int, error) {
 	// TMPDIR is not set, because the path of a socket can have only 104 characters.
 	cmd := exec.CommandContext(ctx, "bash", "-c", script, "worker.sh", "check", j.files, j.inputs,
 		m.Dir, filepath.Join(modules, "modules"), j.home, m.Path, j.Run)
-	cmd.Stdout, cmd.Stderr, cmd.Env = log, log, []string{"PATH=" + m.Path, "RUNNING=" + running.Name()}
+	cmd.Stdout, cmd.Stderr, cmd.Env = log, log, []string{"PATH=" + m.Path}
 	cmd.ExtraFiles = []*os.File{running} // Whatever it starts has the lock too.
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
