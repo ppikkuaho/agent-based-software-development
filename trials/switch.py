@@ -44,7 +44,8 @@ def implementer(order):
 
 
 def watchers():
-    """The builds whose watcher runs."""
+    """The builds whose watcher runs. Each recorded change starts one more, which ends at once if there is one already: so
+    wait for what is wanted, and do not ask only once."""
     return re.findall(rf"^{re.escape(str(app))}/(\w+)/gui2 watch ", t.run("ps", "-axwwo", "command="), re.M)
 
 
@@ -77,13 +78,14 @@ with trial(old, roles | {"architect": alone}) as t:
 
     t.begin(implementers=3)
     t.until("the architect has said who runs it", lambda: "alone" in turns)
-    assert turns["alone"] == {"old"} and watchers() == ["old"], (turns, watchers())
+    assert turns["alone"] == {"old"}, turns
+    t.until("only the watcher of the old build runs", lambda: watchers() == ["old"], 30)
     print("without a link beside it, a build starts everything from its own folder")
     turn("old")
     t.plan()
     t.until("one agent works, one change is checked and one is in line", lambda: (t.folder / "working").exists()
             and (t.folder / "merges").exists() and t.sql("SELECT count(*) FROM merges") == [(2,)])
-    assert watchers() == ["old"], watchers()
+    t.until("still only the watcher of the old build runs", lambda: watchers() == ["old"], 30)
 
     t.manager("gui2", "production", "allowance", t.project, Slots=5, Decision="trial")
     turn("new")
