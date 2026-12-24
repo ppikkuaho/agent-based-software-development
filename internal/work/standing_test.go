@@ -573,7 +573,7 @@ func TestStageIsClosedOnlyWhenNothingOfItIsOpen(t *testing.T) {
 	}; !slices.Equal(got, want) {
 		t.Fatalf("history\n got %q\nwant %q", got, want)
 	}
-	if m := h.Merges; len(m) != 4 || m[0].Outcome != work.NotMerged || m[0].Ended.IsZero() || m[1].Ticket != "T" || m[1].Main != "main-T" {
+	if m := h.Merges; len(m) != 4 || m[0].Outcome != work.NotMerged || m[0].Ended.IsZero() || m[1].Ticket != "T" || m[1].Who != "worker" || m[1].Main != "main-T" {
 		t.Fatalf("tries to get to main: %+v", m)
 	}
 	if k := h.Stages[0]; k.First.IsZero() || !k.Merged.After(k.First) || !k.Judged.After(k.Merged) || !k.Ended.After(k.Judged) {

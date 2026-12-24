@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"os/exec"
+	"slices"
 	"strings"
 
 	"gui2/internal/execution"
@@ -30,7 +31,17 @@ func submit(workspace, revision string) error {
 		return err
 	}
 	defer s.Close()
-	return execution.Submit(p, s, work.Merge{Who: "outside", Revision: strings.TrimSpace(string(full))}, os.Stdout)
+	who := work.Outside
+	if actor, _, err := conversation(); err == nil {
+		all, err := s.Peers(project.Session{}, true)
+		if err != nil {
+			return err
+		}
+		if slices.ContainsFunc(all, func(p work.Peer) bool { return p.Session == actor.ID }) {
+			who = actor.ID // as dev submit records it
+		}
+	}
+	return execution.Submit(p, s, work.Merge{Who: who, Revision: strings.TrimSpace(string(full))}, os.Stdout)
 }
 
 // merge makes the first runs last, when what needed the merged tickets has begun.

@@ -110,9 +110,14 @@ type RecheckHistory struct {
 	Merged, Recorded   time.Time `json:",omitzero"`
 }
 
+// Outside is who submitted a commit if it was no agent of the project. Earlier
+// builds wrote it for every commit without a ticket.
+const Outside = "outside"
+
 // MergeHistory is one try to get a commit to main, also a refused one.
 type MergeHistory struct {
-	Ticket           string    `json:",omitempty"` // none for a commit from outside
+	Ticket           string    `json:",omitempty"` // none for one of gui2 submit, by an agent or from outside
+	Who              string    `json:"-"`          // the session that submitted it, or Outside; for the key figures
 	Attempt          int       `json:",omitempty"`
 	Submitted, Ended time.Time `json:",omitzero"`
 	MergeAnswer                // Outcome is empty while nobody has looked at it
@@ -420,12 +425,12 @@ func pastAttempts(tx *sql.Tx, ticket string) ([]AttemptHistory, error) {
 func pastMerges(tx *sql.Tx, h *History) (err error) {
 	h.Merges, err = list(tx, func(r *sql.Rows, m *MergeHistory) error {
 		var result string
-		err := r.Scan(&m.Ticket, &m.Attempt, moment{&m.Submitted}, moment{&m.Ended}, &result)
+		err := r.Scan(&m.Who, &m.Ticket, &m.Attempt, moment{&m.Submitted}, moment{&m.Ended}, &result)
 		if err == nil {
 			err = json.Unmarshal([]byte(result), &m.MergeAnswer)
 		}
 		return err
-	}, `SELECT coalesce(ticket,''),coalesce(attempt,0),submitted,coalesce(ended,''),coalesce(result,json_object('Commit',revision)) FROM merges ORDER BY id`)
+	}, `SELECT who,coalesce(ticket,''),coalesce(attempt,0),submitted,coalesce(ended,''),coalesce(result,json_object('Commit',revision)) FROM merges ORDER BY id`)
 	return err
 }
 
