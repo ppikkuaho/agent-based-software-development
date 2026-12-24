@@ -134,6 +134,29 @@ func (s *Store) CheckModel(name string) error {
 	return nil
 }
 
+// Sandboxed says whether the list names a model that runs in the sandbox. records is the folder of the project's records.
+func Sandboxed(records string) (bool, error) {
+	data, err := os.ReadFile(filepath.Join(records, "settings.json"))
+	if errors.Is(err, os.ErrNotExist) {
+		return false, nil
+	}
+	var set struct {
+		Models []struct {
+			Sandbox bool
+			Maker   string
+		}
+	}
+	if err == nil {
+		err = json.Unmarshal(data, &set)
+	}
+	for _, m := range set.Models {
+		if m.Sandbox || m.Maker != "" {
+			return true, err
+		}
+	}
+	return false, err
+}
+
 func checkEffort(level string) error {
 	if level != "" && !slices.Contains([]string{"low", "medium", "high", "xhigh", "max"}, level) {
 		return fmt.Errorf("effort %q: use low, medium, high, xhigh or max, or leave it out", level)

@@ -329,6 +329,9 @@ func (m Merger) ask(i int, word string, j job, log *os.File) (int, error) {
 	for n, sum := range j.sums {
 		paths[sum], args = filepath.Join(j.inputs, j.Inputs[n]), append(args, sum)
 	}
+	if j.closed != "" {
+		args = append(args, "none") // Another name for "ready": its cache is another one, and still empty.
+	}
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	// A connection of its own notices a lost machine as soon as the worker's sign of life would.
@@ -381,7 +384,11 @@ func (j job) send(to io.Writer, kept string, missing []string, paths map[string]
 			_, err = io.Copy(w, from)
 		}
 	}
-	for name, text := range map[string]string{"run": j.Run, "limit": strconv.Itoa(int(j.limit.Seconds())), "worker.sh": script} {
+	small := map[string]string{"run": j.Run, "limit": strconv.Itoa(int(j.limit.Seconds())), "worker.sh": script}
+	if j.closed != "" {
+		small["closed"] = j.closed
+	}
+	for name, text := range small {
 		add(tar.Header{Name: name, Size: int64(len(text))}, strings.NewReader(text))
 	}
 	for n, input := range j.Inputs {
@@ -505,6 +512,9 @@ func (m Merger) RunCommand(root, command string, out io.Writer) (bool, error) {
 		return false, err
 	}
 	j.limited = true
+	if j.closed != "" {
+		j.closed = "closed" // Its cache is not that of the checks.
+	}
 	output := filepath.Join(place, "output")
 	status, _, err := m.runCheck(j, output, nowhere)
 	if err != nil {

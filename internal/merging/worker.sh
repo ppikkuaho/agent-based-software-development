@@ -15,19 +15,36 @@ clear_up() { # CACHE
 
 case $1 in
 check) # FILES INPUTS CACHE MODULES HOME PATH COMMAND: MODULES is empty in a project without that archive
+	# With this file in the request the command is closed in; it holds the name of the folder for the cache. It is no argument,
+	# because a worker that an earlier build started would leave out one that it does not know, and the command would run open.
+	closed=${2%/files}/closed cache=$4 box=()
+	[ ! -e "$closed" ] || cache=$4/$(cat "$closed") || exit
 	chmod -R u+rwx "$6" 2>/dev/null
 	rm -rf "$6" && mkdir "$6" && cd "$2" || exit
 	# Tests write databases, and a disk would sync each write. The pool gives each job a /dev/shm of its own.
 	tmp=${OFFLOAD_NCPUS:+/dev/shm/check}
 	[ -z "$tmp" ] || { chmod -R u+rwx $tmp 2>/dev/null; rm -rf $tmp && mkdir $tmp; } || exit
-	work=${tmp:-$4/gotmp} && mkdir -p "$work" || exit
+	work=${tmp:-$cache/gotmp} && mkdir -p "$work" || exit
+	if [ -e "$closed" ]; then
+		mkdir -p "$cache/gocache" "$cache/gomodules" || exit
+		# Inside, the environment of bwrap itself can be read, so it gets none. Only the folders in the cache are open, not the
+		# cache: with a link in place of one, clear_up would remove files elsewhere.
+		box=(env -i PATH="$PATH" bwrap --unshare-all --die-with-parent --proc /proc --dev /dev --tmpfs /tmp --ro-bind /usr /usr)
+		for f in bin sbin lib lib64; do box+=(--symlink "usr/$f" "/$f"); done
+		for f in alternatives ssl passwd group ld.so.cache localtime; do box+=(--ro-bind-try "/etc/$f" "/etc/$f"); done
+		for f in "$2" "$6" "$work" "$cache/gocache" "$cache/gomodules"; do box+=(--bind "$f" "$f"); done
+		for f in "${7%%/bin:*}" ${5:+"$5"} "$3"; do box+=(--ro-bind-try "$f" "$f"); done
+		for f in "$3"/*; do [ ! -L "$f" ] || box+=(--ro-bind "$(readlink "$f")" "$(readlink "$f")"); done
+		box+=(--remount-ro / --chdir "$2") # Whatever is written elsewhere is refused, and not only lost.
+		"${box[@]}" true || { touch "${closed%closed}no-border"; exit 1; } # Never open: the next place does it.
+	fi
 	# The zone is fixed and not that of the Mac: it is not part of the name of a pass, so the same commit could pass here
 	# and fail elsewhere unseen. One that is not UTC finds mistakes with local time.
-	env -i HOME="$6" PATH="$7" TZ=Europe/Helsinki GUI2_INPUTS="$3" \
-		GOCACHE="$4/gocache" GOMODCACHE="$4/gomodules" ${5:+GOPROXY="file://$5" GOSUMDB=off} GOTOOLCHAIN=local \
+	"${box[@]}" env -i HOME="$6" PATH="$7" TZ=Europe/Helsinki GUI2_INPUTS="$3" \
+		GOCACHE="$cache/gocache" GOMODCACHE="$cache/gomodules" ${5:+GOPROXY="file://$5" GOSUMDB=off} GOTOOLCHAIN=local \
 		GOTMPDIR="$work" GOFLAGS=-trimpath ${tmp:+GOMAXPROCS="$OFFLOAD_NCPUS" TMPDIR=$tmp} sh -c "$8" </dev/null
 	status=$?
-	clear_up "$4" 2>/dev/null
+	clear_up "$cache" 2>/dev/null
 	exit $status
 	;;
 clear) # - - CACHE: only what "check" does at its end, for a Mac whose checks run elsewhere
@@ -57,6 +74,7 @@ work)
 		done
 		kill -9 -- -$pid 2>/dev/null # also what it left running
 		wait $pid && status=41 || status=42
+		[ ! -e "$r/no-border" ] || status=1
 		# If it failed because this job is being ended, there is no job a second later.
 		[ $status = 41 ] || sleep 1
 		echo ${late:-$status} >"$r/code" && mv "$r/code" "$r/status" || exit
@@ -86,7 +104,8 @@ ask | first) # KEPT GO MODULES INPUT...: the last three by their digests, or "no
 		sleep 0.2
 	done
 	status=$(cat "$r/status")
-	[ "$status" = 43 ] || touch "$mark" # Too late is no end: the compiled code is not all there.
+	# Too late is no end: the compiled code is not all there. And without a border nothing has run.
+	[ "$status" = 43 ] || [ "$status" = 1 ] || touch "$mark"
 	cat "$r/output" && exit "$status"
 	exit 1
 	;;

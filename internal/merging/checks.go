@@ -269,13 +269,19 @@ type job struct {
 	files, home, inputs, key string
 	sums                     []string
 	limit                    time.Duration
-	limited                  bool // a dev run, which needs a lock to run on this Mac
+	limited                  bool   // a dev run, which needs a lock to run on this Mac
+	closed                   string // the folder of its cache, if it runs in the sandbox
 }
 
 // prepare makes the folder, and the name of a pass from the files, the command,
 // where it can run and the inputs.
 func (m Merger) prepare(place, commit string, d definition, limit time.Duration) (job, error) {
 	j := job{definition: d, files: filepath.Join(place, "sent", "files"), home: filepath.Join(place, "home"), inputs: filepath.Join(place, "inputs"), limit: limit}
+	if sandboxed, err := work.Sandboxed(filepath.Dir(m.Dir)); err != nil {
+		return j, err
+	} else if sandboxed {
+		j.closed = "closed-checks"
+	}
 	if err := os.MkdirAll(j.files, 0700); err != nil {
 		return j, err
 	}
