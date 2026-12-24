@@ -40,16 +40,20 @@ func strs(q interface {
 // started. Kind says which one, and what else is set.
 type FirstStart struct {
 	Job, Kind                     string
-	Entry                         Entry           // Coordinator and Architecture, with the assignment in force
+	Entry                         Entry           // Coordinator, Architecture and TestEngineer, with the assignment in force
 	Revision, Assignment, Release string          // Design, in the current architecture
 	Planning                      PlanningRequest // Planning
 	Review                        ReviewJob       // FunctionalQA and CodeReview
 }
 
 // FirstStarts lists them: the two roles that production begins with, a designer
-// for each release, the planner, and the reviews that an acceptance or the
-// manager asked for.
+// for each release, the planner, the reviews that an acceptance or the manager
+// asked for, and the test engineer once a long test has ended.
 func (s *Store) FirstStarts() (due []FirstStart, problem error) {
+	tried, err := s.Tried()
+	if err != nil {
+		return nil, err
+	}
 	tx, err := s.db.Begin()
 	if err != nil {
 		return nil, err
@@ -73,6 +77,9 @@ func (s *Store) FirstStarts() (due []FirstStart, problem error) {
 	}
 	add(FirstStart{Job: e.CoordinatorJob, Kind: Coordinator, Entry: *e})
 	add(FirstStart{Job: e.ArchitectureJob, Kind: Architecture, Entry: *e})
+	if tried {
+		add(FirstStart{Job: TestEngineer, Kind: TestEngineer, Entry: *e})
+	}
 	designs, err := designsDue(tx)
 	problem = errors.Join(problem, err)
 	for _, d := range designs {
@@ -174,6 +181,7 @@ const (
 	Design       = "design"
 	Planning     = "plan"
 	Review       = "review"
+	TestEngineer = "test-engineer" // also its job; it owes nothing, so it is never reminded
 )
 
 func (s *Store) Owed() ([]Owed, error) {

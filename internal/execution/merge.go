@@ -10,11 +10,11 @@ import (
 	"gui2/internal/work"
 )
 
-// MainFails tells the coordinator once that a commit on main does not pass a
+// MainFails tells the test engineer once that a commit on main does not pass a
 // check.
 func MainFails(p project.Project, s *work.Store) func(commit, check, output string) error {
 	return func(commit, check, output string) error {
-		return Runner{Project: p}.tellCoordinator(s, "main "+commit+" "+check, mainFails(commit, check, output))
+		return Runner{Project: p}.tellTestEngineer(s, "main "+commit+" "+check, mainFails(commit, check, output))
 	}
 }
 
