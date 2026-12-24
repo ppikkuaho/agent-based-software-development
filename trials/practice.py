@@ -73,10 +73,12 @@ class Sources:
         self.files = set(ours("ls-tree", "-r", "-t", "--name-only", base).splitlines())
 
     def order(self, row):
-        o = json.loads((LIVE / "revisions" / row["Order"]).read_text())
+        o = given = json.loads((LIVE / "revisions" / row["Order"]).read_text())
+        if "Goal" not in o:                             # the correction of a finding: this is the decision, and the ticket has the order
+            o = json.loads(record("SELECT details FROM tickets WHERE ticket=?", row["Ticket"]))
         self.text = "\n".join(v for v in o.values() if isinstance(v, str))
         self.ticket, self.began = row["Ticket"], record("SELECT min(started) FROM attempts WHERE ticket=?", row["Ticket"])
-        o["Reason"] = (o.get("Planned") or {}).get("Description") or o["Title"]
+        o["Reason"] = (o.get("Planned") or {}).get("Description") or given.get("Reason") or o["Title"]
         for name in o.get("Files") or []:
             if name not in self.files:
                 self.say(f"{name}, one of its Files, is not in the repository at Base")
@@ -141,7 +143,7 @@ class Sources:
 
     def beside(self, file):
         """Orders say: the patch PATH, and its trial beside it, NAME."""
-        return [f for f in file.parent.iterdir() if f != file and f.is_file() and re.search(rf"(?<![\w./-]){re.escape(f.name)}(?![\w-])", self.text)]
+        return [f for f in file.parent.iterdir() if f != file and f.suffix and f.is_file() and re.search(rf"(?<![\w./-]){re.escape(f.name)}(?![\w-])", self.text)]
 
     def keep(self, name, text):
         file = self.project / SOURCES / (name + ".txt" * name.endswith(".go"))      # Go would compile it
