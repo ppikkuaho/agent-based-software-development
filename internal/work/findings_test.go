@@ -2,8 +2,11 @@ package work_test
 
 import (
 	"database/sql"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -463,11 +466,21 @@ func judged(t *testing.T, s *work.Store, kind string) (found []work.Judgment) {
 }
 
 // Whoever knows which ticket a fault came from can say so. A name that cannot
-// be meant is refused with those that can, and refuses no later report.
+// be meant is refused with those that can, and refuses no later report. The
+// correction of the fault takes the mark of that ticket.
 func TestFaultNamesItsTicket(t *testing.T) {
 	f := producing(t)
 	f.must(f.s.SetAllowance(f.p.Manager, "fixture", 3))
 	plan := f.plan(f.read, "read", "", "T", "U", "V", "W")
+	raw, err := f.p.Revision(plan)
+	f.must(err)
+	var marked work.ImplementationPlan
+	f.must(json.Unmarshal([]byte(raw), &marked))
+	yes, no := true, false
+	marked.Previous, marked.Tickets[0].Sensitive, marked.Tickets[1].Sensitive = plan, &no, &yes
+	again, err := f.s.RecordPlan(f.planner, marked)
+	f.must(err)
+	plan = again.Revision
 	f.land(f.start("T", f.order(plan, "T")).Attempt)
 	f.start("U", f.order(plan, "U"))
 	f.order(plan, "V")
@@ -480,7 +493,7 @@ func TestFaultNamesItsTicket(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	_, err := f.s.Detail(f.planner, d)
+	_, err = f.s.Detail(f.planner, d)
 	refused(err, "T, U")
 	d.FromTicket = "T"
 	r, err := f.s.Detail(f.planner, d)
@@ -501,19 +514,37 @@ func TestFaultNamesItsTicket(t *testing.T) {
 	f.must(f.s.AttachInitial(launch, reviewer))
 	unknown := work.Finding{Condition: "c", Evidence: "e", Consequence: "q"}
 	known := unknown
-	report := work.ReviewReport{ReviewJob: job, Findings: []work.Finding{unknown, known}}
+	report := work.ReviewReport{ReviewJob: job, Findings: []work.Finding{unknown, known, unknown}}
 	for _, name := range []string{"V", "D", "W"} { // not started; of another stage; withdrawn
 		report.Findings[1].FromTicket = name
 		_, err = f.s.RecordReview(reviewer, report)
 		refused(err, "T, U")
 	}
-	report.Findings[1].FromTicket = "U"
-	_, err = f.s.RecordReview(reviewer, report)
+	report.Findings[1].FromTicket, report.Findings[2].FromTicket = "U", "T"
+	receipt, err := f.s.RecordReview(reviewer, report)
 	f.must(err)
+	marks := map[string]*bool{"F1": nil, "F2": &yes, "F3": &no}
+	for i := range report.Findings {
+		decided, err := f.s.DecideFinding(f.coordinator, work.FindingDecision{FindingRef: work.FindingRef{Report: receipt.Revision, Number: i + 1}, Disposition: "correct", Reason: "r", ClosingCondition: "fixed"})
+		f.must(err)
+		fix := work.FixRequest{Decision: decided.Revision, Ticket: fmt.Sprintf("F%d", i+1), Title: "Fix", Goal: "g", Boundaries: "b", Sources: "s", Verification: "v"}
+		for range 2 { // The same request again gets the same order.
+			o, err := f.s.IssueFix(f.coordinator, fix)
+			f.must(err)
+			if !reflect.DeepEqual(o.Sensitive, marks[fix.Ticket]) {
+				t.Fatal(o)
+			}
+		}
+	}
 	h := ask(t, f.p, (*work.Store).History)
 	i := slices.IndexFunc(h.Tickets, func(k work.TicketHistory) bool { return k.Ticket == "D" })
 	if h.Findings[0].FromTicket != "" || h.Findings[1].FromTicket != "U" || h.Tickets[i].FromTicket != "T" {
 		t.Fatal("the history has other tickets", h.Findings, h.Tickets[i])
+	}
+	for _, k := range h.Tickets {
+		if mark, fix := marks[k.Ticket]; fix && !reflect.DeepEqual(k.Sensitive, mark) {
+			t.Fatal("the history has another mark", k)
+		}
 	}
 }
 

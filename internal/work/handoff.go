@@ -54,6 +54,7 @@ type Order struct {
 	Title, Goal, Size, Boundaries, Sources, Acceptance, Verification string
 	ExpectedLines                                                    *uint  `json:",omitempty"`
 	Kind                                                             string `json:",omitempty"`
+	Sensitive                                                        *bool  `json:",omitempty"`
 	Requires                                                         []string
 	RequiresStages                                                   []StageRef  `json:",omitempty"`
 	BeforeAcceptance                                                 *Correction `json:",omitempty"`

@@ -526,18 +526,21 @@ func designName(q queryer, output string) (name string, err error) {
 
 // title is what the ticket is called where it was last ordered or planned.
 func (s *Store) title(q queryer, ticket string) (string, error) {
-	title, _, err := s.titleKind(q, ticket)
-	return title, err
+	t, err := s.described(q, ticket)
+	return t.Title, err
 }
 
-func (s *Store) titleKind(q queryer, ticket string) (title, kind string, err error) {
+// described has the title, the kind and the mark of a ticket, from its order
+// or else from its plan.
+func (s *Store) described(q queryer, ticket string) (d PlannedTicket, err error) {
 	var order, plan string
 	err = q.QueryRow(`SELECT coalesce((SELECT json_extract(details,'$.Title') FROM tickets WHERE ticket=?1),''),
  coalesce((SELECT json_extract(details,'$.Kind') FROM tickets WHERE ticket=?1),''),
+ (SELECT json_extract(details,'$.Sensitive') FROM tickets WHERE ticket=?1),
  coalesce((SELECT revision FROM ticket_details WHERE ticket=?1 ORDER BY rowid DESC LIMIT 1),''),
- coalesce((SELECT p.revision FROM plan_tickets t JOIN plans p USING(revision) WHERE t.ticket=?1 ORDER BY p.rowid DESC LIMIT 1),'')`, ticket).Scan(&title, &kind, &order, &plan)
-	if err != nil || title != "" {
-		return title, kind, err
+ coalesce((SELECT p.revision FROM plan_tickets t JOIN plans p USING(revision) WHERE t.ticket=?1 ORDER BY p.rowid DESC LIMIT 1),'')`, ticket).Scan(&d.Title, &d.Kind, &d.Sensitive, &order, &plan)
+	if err != nil || d.Title != "" {
+		return d, err
 	}
 	if order != "" {
 		var o Order
@@ -545,7 +548,7 @@ func (s *Store) titleKind(q queryer, ticket string) (title, kind string, err err
 		if err == nil {
 			err = json.Unmarshal([]byte(raw), &o)
 		}
-		return o.Title, o.Kind, err
+		return PlannedTicket{Title: o.Title, Kind: o.Kind, Sensitive: o.Sensitive}, err
 	}
 	var p ImplementationPlan
 	raw, err := s.project.Revision(plan)
@@ -554,10 +557,10 @@ func (s *Store) titleKind(q queryer, ticket string) (title, kind string, err err
 	}
 	for _, t := range p.Tickets {
 		if t.Ticket == ticket {
-			title, kind = t.Title, t.Kind
+			d = t
 		}
 	}
-	return title, kind, err
+	return d, err
 }
 
 func list[T any](tx *sql.Tx, scan func(*sql.Rows, *T) error, query string, args ...any) ([]T, error) {

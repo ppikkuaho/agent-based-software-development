@@ -47,12 +47,15 @@ func TestValuesOfRows(t *testing.T) {
 	}
 
 	rows := slices.Concat(made("repair", 201, 1), made("", 0, 1), made("part", 200, 1, 0, 0, 0, 1), made("repair", 50, 1, 1), made("repair", 0, 1))
+	yes, no := true, false
+	rows[0].sensitive, rows[1].sensitive, rows[2].sensitive = &yes, &no, &no
 	f := Figure{divides: true, values: []value{{"good", rows, share}}}
 	for by, want := range map[string]string{
 		"": "good: 70% (cases: 10)",
 		"kind,size": "good, part, up to 200 lines: 40% (cases: 5)\ngood, repair, up to 50 lines: (cases: 2)\ngood, repair, more than 200 lines: (cases: 1)\n" +
 			"good, repair, not known: (cases: 1)\ngood, not known, not known: (cases: 1)",
-		"model": "good, not known: 70% (cases: 10)",
+		"model":     "good, not known: 70% (cases: 10)",
+		"sensitive": "good, not sensitive: (cases: 2)\ngood, sensitive: (cases: 1)\ngood, not known: 57% (cases: 7)",
 	} {
 		if got := strings.Join(f.Values(strings.FieldsFunc(by, func(r rune) bool { return r == ',' })), "\n"); got != want {
 			t.Errorf("by %s:\n%s\nwant\n%s", by, got, want)
