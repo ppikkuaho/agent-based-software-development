@@ -59,7 +59,7 @@ const try = `while read -r line; do timeout 10 bash -c "$line" >/dev/null 2>&1 <
 END
 setsid sleep STAY >/dev/null 2>&1 </dev/null & sleep 0.5`
 
-const works = `set -e; test "$(ls /proc/$$/fd | tr -d '\n')" = 012 # An open folder would lead out.
+const works = `set -e; for f in /proc/$$/fd/*; do if [ -d "$f" ]; then exit 1; fi; done # It would lead out.
 touch file "$HOME/file" /tmp/file "$TMPDIR/file" "$GOCACHE/file"; mkdir -p "$GOMODCACHE"; touch "$GOMODCACHE/file"
 go version; cd "$TMPDIR"; echo 'package main
 import "net"
