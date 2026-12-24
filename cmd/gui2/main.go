@@ -81,7 +81,7 @@ func run(args []string) error {
 			return err
 		}
 		if args[0] == "job" {
-			return r.Job(args[2], q.Published)
+			return r.Job(args[2], q)
 		}
 		if args[0] == "ticket" {
 			return r.Ticket(args[2], q.Base)

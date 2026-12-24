@@ -113,7 +113,7 @@ func review(args []string) error {
 			if err != nil {
 				return err
 			}
-			checkout, err := runner.RecheckInput(s, actor, req.Decision, queue.Published)
+			checkout, err := runner.RecheckInput(s, actor, req.Decision, queue)
 			if err != nil {
 				return err
 			}

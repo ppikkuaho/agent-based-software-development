@@ -9,6 +9,8 @@ import (
 	"gui2/internal/work"
 )
 
+var errOtherCandidate = errors.New("gate checked a different candidate")
+
 // Refuse to infer success from a pushed ref, a check of the ticket, or a
 // successful process exit.
 // A nil observation with no error means the train has not reported yet.
@@ -73,7 +75,7 @@ func (q Queue) verify(row queueResult) (work.Observation, error) {
 		return blank, err
 	}
 	if check.Revision != row.Tested {
-		return blank, errors.New("gate checked a different candidate")
+		return blank, errOtherCandidate
 	}
 	o := work.Observation{Base: ids[1], Combined: row.Tested, QueueID: row.ID, Evidence: run}
 	switch row.Outcome {
