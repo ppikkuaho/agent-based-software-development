@@ -14,11 +14,15 @@
     (require-not (literal "/usr/libexec/path_helper")))                         ; a login shell would put /usr/bin before the compiler
   (subpath "/bin") (subpath "/sbin") (subpath "/Library/Apple")
   (subpath "/Library/Developer") (subpath "/Applications/Xcode.app/Contents")
-  (subpath "/opt/homebrew")
+  (require-all (subpath "/opt/homebrew") (require-not (subpath "/opt/homebrew/var"))    ; there the databases of the person's services are
+    (require-not (subpath "/opt/homebrew/etc")))                                ; and there their settings, some with passwords, but for:
+  (literal "/opt/homebrew/etc/gitconfig") (literal "/opt/homebrew/etc/gitattributes")
+  (subpath "/opt/homebrew/etc/ca-certificates") (subpath "/opt/homebrew/etc/clang")
+  (require-all (regex #"^/opt/homebrew/etc/openssl@[^/]+(/|$)") (require-not (regex #"^/opt/homebrew/etc/openssl@[^/]+/private(/|$)")))
   (subpath "/private/etc") (subpath "/private/var/select") (subpath "/private/var/db/timezone")
   (literal "/Library/Preferences/com.apple.dt.Xcode.plist")))                   ; that the licence of the compiler was accepted
 (allow file-read* file-test-existence file-map-executable process-exec* (tools) READ WRITE)
-(allow file-read-metadata file-test-existence ABOVE (literal "/private") (literal "/private/var") (literal "/private/var/db") (literal "/opt")
+(allow file-read-metadata file-test-existence ABOVE (literal "/private") (literal "/private/var") (literal "/private/var/db") (literal "/opt") (literal "/opt/homebrew/etc")
   (literal "/Library") (literal "/Library/Preferences") (literal "/Applications") (literal "/Applications/Xcode.app"))
 (allow file-read* file-test-existence (literal "/tmp") (literal "/var") (literal "/etc"))    ; links, which lead to closed folders too
 (allow file-test-existence (subpath "/etc") (subpath "/var/select") (subpath "/var/db/timezone"))    ; asked before a link is followed
@@ -45,5 +49,5 @@
   (global-name "MARK")                                                          ; nobody answers to it: End knows its processes by it
   (global-name "com.apple.system.opendirectoryd.libinfo") (global-name "com.apple.system.opendirectoryd.membership")    ; users, groups
   (global-name "com.apple.system.notification_center") (global-name "com.apple.system.logger")                          ; the system library
-  (global-name "com.apple.logd") (global-name "com.apple.diagnosticd")
-  (global-name "com.apple.trustd") (global-name "com.apple.trustd.agent"))                                              ; certificates
+  (global-name "com.apple.logd") (global-name "com.apple.diagnosticd"))
+; Not trustd: it would fetch, from outside, any address that a certificate made in here names for its issuer.
