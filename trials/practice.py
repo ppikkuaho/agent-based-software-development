@@ -180,12 +180,11 @@ def begin(t, file, which, places):
     t.git("prune", "--expire=now")
     sources = Sources(t.project, base)
     orders = [sources.order(row) for row in tickets]
-    # No build and no long tests of main: they work on this Mac as a whole, one with the real Claude, and the kit has the build.
+    # No long tests of main: they are for this Mac as a whole, and one asks the real Claude. Under another name nobody runs them, and
+    # a ticket that changes them still can.
     pipeline = t.project / "pipeline.json"
-    was = pipeline.read_text()
-    text = re.sub(r",(\s*\}\s*)$", r"\1", re.sub(r'^  "(?:build|long|use)": .*\n(?:   .*\n)*', "", was, flags=re.M))
-    assert json.loads(text) == {k: v for k, v in json.loads(was).items() if k not in ("build", "long", "use")}, text
-    pipeline.write_text(text)
+    pipeline.write_text(re.sub(r'^  "(long|use)":', r'  "\1, not in practice":', pipeline.read_text(), flags=re.M))
+    assert not {"long", "use"} & json.loads(pipeline.read_text()).keys(), "pipeline.json has long tests in another form"
     t.git("add", "-f", "pipeline.json", *[SOURCES] * (t.project / SOURCES).exists())
     t.git("commit", "-qm", "Practice: what the orders point to, and no long tests")
 
@@ -267,12 +266,18 @@ def our_change(t, tickets):
 
 
 def copy(t, folder):
-    """What the results are read from: authority.git and records, without checkouts and compiled code."""
+    """What the results are read from: authority.git, records without checkouts and compiled code, and the model of each implementer."""
     records, to = t.records(), Path(folder).resolve() / "records"
     to.mkdir(parents=True)
     t.git("clone", "-q", "--bare", "--no-hardlinks", t.authority, to.parent / "authority.git")
     with contextlib.closing(sqlite3.connect(records / "work.sqlite")) as old, contextlib.closing(sqlite3.connect(to / "work.sqlite")) as new:
         old.backup(new)
+        sessions = new.execute("SELECT home,session FROM targets").fetchall()
+        with new:                                       # these say with which model and effort each has worked
+            new.execute("UPDATE targets SET home=?", (str(to.parent / "freehand"),))
+    for home, session in sessions:
+        (to.parent / "freehand/sessions" / session).mkdir(parents=True)
+        shutil.copy(Path(home, "sessions", session, "config.json"), to.parent / "freehand/sessions" / session)
     for place in [records / "revisions", records / "merging/output", *records.glob("execution-*")]:
         if place.exists():
             shutil.copytree(place, to / place.relative_to(records), ignore=shutil.ignore_patterns("checkout"))
