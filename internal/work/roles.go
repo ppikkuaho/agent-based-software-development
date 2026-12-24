@@ -354,11 +354,15 @@ func judgments(tx *sql.Tx, query string) ([]Judgment, error) {
 
 // Demand is a need for more orders than are prepared.
 type Demand struct {
-	Slots, Ready int
-	Unordered    []string // planned tickets without a current order
-	Planner      project.Session
-	Fact         string // changes with each answer of the planner
+	Slots, Ready, More int
+	Unordered          []string // planned tickets without a current order
+	Planner            project.Session
+	Fact               string // changes with each answer of the planner
 }
+
+// leastReady is how many orders should be ready however few implementers may
+// work (owner, 2026-12-23: start with 4 and adjust). It is no grant of slots.
+const leastReady = 4
 
 // supply is what the planner's word that it can prepare no more depends on:
 // what has ended of the tickets it waits for, the orders and the plans.
@@ -369,14 +373,16 @@ func supply(awaited string) string {
 
 // Demand returns nil if enough is prepared, nothing can be prepared now, the
 // planner owes a plan first, or it has said that it can prepare no more yet.
-func (s *Store) Demand(have Supply, reserve int) (*Demand, error) {
+func (s *Store) Demand(have Supply) (*Demand, error) {
 	tx, err := s.db.Begin()
 	if err != nil {
 		return nil, err
 	}
 	defer tx.Rollback()
 	d := Demand{Ready: len(have.Ready) + have.More}
-	if d.Slots, err = productionRoom(tx); err != nil || d.Slots == 0 || d.Ready >= reserve {
+	d.Slots, err = productionRoom(tx)
+	d.More = max(d.Slots, leastReady) - d.Ready
+	if err != nil || d.Slots == 0 || d.More <= 0 {
 		if err != nil && Refused(err) {
 			err = nil
 		}

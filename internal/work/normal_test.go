@@ -75,7 +75,7 @@ func TestPlannedOrderAdmission(t *testing.T) {
 	if unstaffed() {
 		t.Fatal("told although one may start")
 	}
-	if d, err := s.Demand(work.Supply{}, 4); err != nil || d != nil {
+	if d, err := s.Demand(work.Supply{}); err != nil || d != nil {
 		t.Fatal("asked for orders again after an edit of the prose", d, err)
 	}
 	if err = s.SetAllowance(p.Manager, "", 2); err == nil {
