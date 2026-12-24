@@ -51,6 +51,7 @@ type Order struct {
 	Planned                                                          *OrderBasis `json:",omitempty"`
 	Ticket, Stage, Revision                                          string
 	Title, Goal, Size, Boundaries, Sources, Acceptance, Verification string
+	ExpectedLines                                                    *uint `json:",omitempty"`
 	Requires                                                         []string
 	RequiresStages                                                   []StageRef  `json:",omitempty"`
 	BeforeAcceptance                                                 *Correction `json:",omitempty"`

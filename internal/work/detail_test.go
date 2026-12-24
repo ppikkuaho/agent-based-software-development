@@ -3,7 +3,9 @@ package work_test
 import (
 	"encoding/json"
 	"errors"
+	"reflect"
 	"slices"
+	"strings"
 	"testing"
 
 	"gui2/internal/project"
@@ -115,5 +117,55 @@ func TestDetailPreservesReviewedWork(t *testing.T) {
 	must(err)
 	if len(inv.Details) != 2 || len(inv.Attempts) != 0 || inv.Slots != nil {
 		t.Fatal(inv)
+	}
+}
+
+// The expected size reaches the order as a number, from the plan or, without a
+// design, from the planner's order. Texts without it stay as they were.
+func TestExpectedLines(t *testing.T) {
+	f := producing(t)
+	text := func(ref string) string {
+		raw, err := f.p.Revision(ref)
+		f.must(err)
+		return raw
+	}
+	expects := func(ref string, want *uint) {
+		t.Helper()
+		var o work.Order
+		f.must(json.Unmarshal([]byte(text(ref)), &o))
+		if !reflect.DeepEqual(o.ExpectedLines, want) || want == nil && strings.Contains(text(ref), "ExpectedLines") {
+			t.Fatal(text(ref))
+		}
+	}
+	lines := uint(35)
+	plain := f.plan(f.read, "read", "", "T")
+	if strings.Contains(text(plain), "ExpectedLines") {
+		t.Fatal(text(plain))
+	}
+	old := f.order(plain, "T")
+	expects(old, nil)
+	var plan work.ImplementationPlan
+	f.must(json.Unmarshal([]byte(text(plain)), &plan))
+	plan.Previous, plan.Tickets[0].ExpectedLines = plain, &lines
+	sized, err := f.s.RecordPlan(f.planner, plan)
+	f.must(err)
+	d := work.TicketDetail{Ticket: "T", Plans: []string{sized.Revision}, Previous: old, Goal: "g", Boundaries: "b", Sources: "s", Verification: "v"}
+	r, err := f.s.Detail(f.planner, d)
+	f.must(err)
+	expects(r.Revision, &lines)
+	d.Previous, d.ExpectedLines = r.Revision, &lines
+	if _, err = f.s.Detail(f.planner, d); err == nil {
+		t.Fatal("the number of a planned ticket has two sources")
+	}
+	none := uint(0)
+	for ticket, want := range map[string]*uint{"D": &lines, "Z": &none, "N": nil} {
+		r, err = f.s.Detail(f.planner, work.TicketDetail{Ticket: ticket, Title: "Repair " + ticket, Reason: "r", Acceptance: "a", Goal: "g", Boundaries: "b", Sources: "s", Verification: "v", ExpectedLines: want})
+		f.must(err)
+		expects(r.Revision, want)
+	}
+	for _, v := range []any{&work.PlannedTicket{}, &work.TicketDetail{}} {
+		if json.Unmarshal([]byte(`{"ExpectedLines":-1}`), v) == nil {
+			t.Fatal("a number below zero was accepted")
+		}
 	}
 }
