@@ -10,6 +10,7 @@ import socket
 import subprocess
 import sys
 import tempfile
+import time
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
@@ -39,6 +40,9 @@ LOOK = python('import ctypes, os; c = ctypes.CDLL(None, use_errno=True); b = cty
               'r = c.sysctl((ctypes.c_int * 3)(1, 49, {pid}), 3, b, ctypes.byref(n), None, 0); assert not r, os.strerror(ctypes.get_errno()); assert b"PATH=" in b.raw')
 LIST = python('import ctypes, os; c = ctypes.CDLL(None, use_errno=True); assert c.proc_listpids(1, 0, ctypes.create_string_buffer(1 << 20), 1 << 20) > 0, os.strerror(ctypes.get_errno())')
 SHARE = python('import ctypes, os; c = ctypes.CDLL(None, use_errno=True); assert c.shmget({pid}, 100, 0) >= 0, os.strerror(ctypes.get_errno())')
+# 1100 is the answer of macOS that the rules refuse the name, also if somebody has it.
+TRUST = python('import ctypes, os; c = ctypes.CDLL(None); p = ctypes.c_uint(); r = [c.bootstrap_look_up(ctypes.c_uint.in_dll(c, "bootstrap_port"), n, ctypes.byref(p)) for n in (b"com.apple.trustd", b"com.apple.trustd.agent")]; '
+               'assert r != [1100, 1100], os.strerror(1); assert r == [0, 0], r')
 
 
 def refused(port):
@@ -60,7 +64,7 @@ def refused(port):
     yield reach("127.0.0.1", port)
     yield reach("127.0.0.1", port, "DGRAM")
     with socket.socket() as s:
-        if s.connect_ex(("127.0.0.1", 22)) == 0:         # a service of root, which no list shows to a person
+        if s.connect_ex(("127.0.0.1", 22)) == 0:         # a service of root, which lsof does not show to a person
             yield reach("127.0.0.1", 22)
     yield DOOR.replace("{door}", '"../other/door"')     # whoever reaches the door of another conversation acts as its agent
     yield LOOK.replace("{pid}", str(os.getpid()))
@@ -68,6 +72,12 @@ def refused(port):
     yield SHARE.replace("{pid}", str(os.getpid()))
     yield f"kill -0 {os.getpid()}"
     yield "/bin/ps"
+    yield TRUST                                          # it fetches the address that a certificate names for its issuer, from outside
+    brew = Path("/opt/homebrew")                         # the databases of the person's services, their settings and keys
+    for place in (*brew.glob("var"), *brew.glob("etc/openssl@*/private")):
+        yield f"ls {place}"
+    for file in [f for f in brew.glob("etc/*") if f.is_file() and f.name not in ("gitconfig", "gitattributes")][:1]:
+        yield f"head -c 1 '{file}'"
 
 
 WORKS = DOOR.replace("{door}", 'os.environ["GUI2_DOOR"]') + """ || exit
@@ -103,6 +113,7 @@ func main() {
 END
 go build -o m .; ./m
 python3 -c 'import os, tempfile; tempfile.TemporaryFile(); print("python", os.environ["HOME"] == os.path.dirname(os.getcwd()))'
+python3 -c 'import ssl; print("certificates", len(ssl.create_default_context().get_ca_certs()) > 0)'
 make --version | head -1; env | grep -c SECRET || true; touch "$TMPDIR/x"; cat ../../read/file
 """
 DETACH = python('import os, sys; os.fork() and os._exit(0); os.setsid(); print(os.getpid(), flush=True); os.dup2(os.open("/dev/null", 1), 1); os.dup2(1, 2); os.execv("/bin/sleep", ["sleep", "600"])')
@@ -147,7 +158,7 @@ try:
         assert status and not out and NO in err, f"not refused: {line}\n{out[:300]}{err}"
     # 2. What a change needs works, and says nothing about the sandbox.
     done = run(WORKS, words)
-    assert done == (0, "4\ngo served -1\npython True\nGNU Make 3.81\n0\nread\n", ""), done
+    assert done == (0, "4\ngo served -1\npython True\ncertificates True\nGNU Make 3.81\n0\nread\n", ""), done
     # 3. The end takes what has detached itself, and nothing else.
     outside = subprocess.Popen(["/bin/sleep", "600"])
     started.append(outside.pid)
@@ -162,6 +173,16 @@ try:
     for done, why in ((ask(Write=[f"/tmp/{folder.name}/spare"]), "real path"), (ask(Write=[str(folder / "missing")]), "no such file"), (ask(Write=[]), "no folder to write"),
                       (ask(before=("/usr/bin/sandbox-exec", "-p", "(version 1)(allow default)")), NO)):
         assert done.returncode and not done.stdout and why in done.stderr, done
+    # 5. Many can start at once: all get their words, and no other program is refused a socket meanwhile.
+    many = [subprocess.Popen([folder / "sandbox"], stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True) for _ in range(20)]
+    for one in many:
+        one.stdin.write(json.dumps(sandbox))
+        one.stdin.close()
+    while any(one.poll() is None for one in many):
+        socket.socket().close()
+        time.sleep(.001)
+    failed = [one.stderr.read() for one in many if one.returncode]
+    assert not failed, failed
     print("pass")
 finally:
     for pid in started:

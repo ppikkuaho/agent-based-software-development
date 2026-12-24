@@ -143,7 +143,10 @@ func unreachable(what, reason string) string {
 }
 
 // noLongerAllowed ends without a point, as unreachable sets one.
-func noLongerAllowed(model string) string {
+func noLongerAllowed(model string, why work.NotAllowed) string {
+	if strings.HasPrefix(string(why), work.UnknownField) {
+		return string(why) + " Give the ticket to another implementer with gui2 plan reassign"
+	}
 	return fmt.Sprintf(work.OffTheList+"%s. Give the ticket to another implementer with gui2 plan reassign, or allow the model again", model)
 }
 

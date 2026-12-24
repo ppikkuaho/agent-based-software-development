@@ -196,12 +196,12 @@ func (m Merger) Long(s *work.Store) (err error) {
 			} else if r.Build != "" {
 				read = append(read, place)
 			}
-			var in *inside
-			if in, err = m.enter(forChecks, filepath.Dir(checkout), read, write, own...); err != nil {
+			var in *Inside
+			if in, err = m.Enter(forChecks, filepath.Dir(checkout), false, read, write, own...); err != nil {
 				return "", err
 			}
-			defer func() { err = errors.Join(err, in.leave()) }()
-			words = append(words, in.words...)
+			defer func() { err = errors.Join(err, in.Leave()) }()
+			words = append(words, in.Words...)
 		}
 		cmd := exec.Command("nice", append(words, "sh", "-c", command)...)
 		cmd.Dir, cmd.Env = checkout, slices.Concat(os.Environ(), GoEnv(dir), []string{"PATH=" + m.Path}, own)

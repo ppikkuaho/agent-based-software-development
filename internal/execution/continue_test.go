@@ -423,7 +423,7 @@ echo '{"type":"result","session":"'"$d"'","model":"m","status":"done"}'
 		_, err := s.Tell(worker, name, "news")
 		must(err)
 		// This stand-in for Freehand leaves its messages to the test.
-		if out, err := inputTurn(s, h, os.Stderr); out == nil || out.Status != "done" {
+		if out, err := inputTurn(s, h, os.Stderr, noDoor); out == nil || out.Status != "done" {
 			t.Fatal(name, out, err)
 		}
 		held, err := s.Pending(worker)
@@ -443,11 +443,11 @@ echo '{"type":"result","session":"'"$d"'","model":"m","status":"done"}'
 	_, err = s.Tell(worker, "late", "late")
 	must(err)
 	must(s.Pause(p.Manager, true))
-	if out, err := inputTurn(s, h, os.Stderr); out != nil || err != nil {
+	if out, err := inputTurn(s, h, os.Stderr, noDoor); out != nil || err != nil {
 		t.Fatal("a turn during a pause", out, err)
 	}
 	must(s.Pause(p.Manager, false))
-	if out, err := inputTurn(s, h, os.Stderr); out == nil || err == nil { // It says that nobody took it.
+	if out, err := inputTurn(s, h, os.Stderr, noDoor); out == nil || err == nil { // It says that nobody took it.
 		t.Fatal("no turn after the pause", out, err)
 	}
 	late, err := s.Pending(worker)
@@ -1294,6 +1294,9 @@ func TestEachPlannerIsStartedAndRemindedForItsDesign(t *testing.T) {
 		t.Fatal(text)
 	}
 }
+
+// noDoor is what an implementer outside the sandbox has.
+func noDoor(_ project.Session, err error) error { return err }
 
 // Protects: a folder that has to stay does not hold up the watcher at every
 // look, and still goes after another turn of its agent, or once main has its change.

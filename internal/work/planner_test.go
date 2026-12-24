@@ -1,7 +1,9 @@
 package work_test
 
 import (
+	"encoding/json"
 	"errors"
+	"slices"
 	"testing"
 
 	"gui2/internal/project"
@@ -125,4 +127,68 @@ func TestFirstPlannerReservation(t *testing.T) {
 	if len(inv.PlannerAssignments) != 1 || !inv.PlannerAssignments[0].NeedsImpactReview || len(inv.ReleasedPlanning) != 1 || inv.ReleasedPlanning[0].PlanningJob != lose.PlanningRequest.Job {
 		t.Fatal(inv)
 	}
+}
+
+// Protects: a planner that rightly waits for a better design gets it, and is not
+// held to a plan for a version that no longer counts. The other tests return a
+// design only after its plan, where nothing stands in the way of the next one.
+func TestReturnedDesignIsNotOwedAPlan(t *testing.T) {
+	f := producing(t)
+	owes := func(when string, want ...string) {
+		t.Helper()
+		starts, err := f.s.Assign()
+		f.must(err)
+		for _, start := range starts {
+			if start.Kind == work.Planning && start.Planning != f.edit {
+				t.Fatal(when, "another planner starts", start)
+			}
+		}
+		duties, err := f.s.Duties() // Owed, as the page has it
+		f.must(err)
+		var got []string
+		for _, d := range duties {
+			if d.Kind == work.Planning {
+				if d.Job != work.Planner || *d.Session != f.planner {
+					t.Fatal(when, "owed by", d)
+				}
+				got = append(got, d.Subject+" "+d.Decision)
+			}
+		}
+		if !slices.Equal(got, want) {
+			t.Fatal(when, "owed", got, "want", want)
+		}
+	}
+	first := f.read.Output + " " // Its first prompt had this one.
+	owes("at first", first)
+	held := f.review(f.read, f.read.Release, "hold")
+	owes("on hold", first)
+	again := f.review(f.read, held, "release")
+	owes("released again", first)
+	returned := f.review(f.read, again, "return")
+	owes("returned")
+
+	raw, err := f.p.Revision(f.read.Output)
+	f.must(err)
+	var design work.FunctionalDesign
+	f.must(json.Unmarshal([]byte(raw), &design))
+	design.Design, design.Return = "corrected", &work.DesignReturn{Review: design.Review, Output: f.read.Output, Decision: returned}
+	fixed, err := f.s.OfferFunctional(project.Session{Home: f.p.Manager.Home, ID: "designer"}, design)
+	f.must(err)
+	owes("handed in again")
+	next := work.PlanningRequest{Job: fixed.PlanningJob, Output: fixed.Output}
+	next.Release = f.review(next, "", "release")
+	owes("the new version", next.Output+" "+next.Release) // With its release it is sent as a message.
+
+	// The architecture replaces the assignment by one with another text.
+	inv, err := work.Inspect(f.p)
+	f.must(err)
+	raw, err = f.p.Revision(inv.Architecture.Offer.Revision)
+	f.must(err)
+	var draft work.ArchitectureDraft
+	f.must(json.Unmarshal([]byte(raw), &draft))
+	draft.Previous = inv.Architecture.Offer.Revision
+	draft.Assignments[0].Basis = "another reader"
+	_, err = f.s.OfferDraft(project.Session{Home: f.p.Manager.Home, ID: "architect"}, draft)
+	f.must(err)
+	owes("replaced")
 }

@@ -1,13 +1,8 @@
 package sessions
 
 /*
-#include <ifaddrs.h>
 #include <libproc.h>
-#include <netinet/in.h>
 #include <stdlib.h>
-#include <string.h>
-#include <sys/socket.h>
-#include <unistd.h>
 
 // Not in a header of macOS: 0 if the process may, 1 if not.
 int sandbox_check(pid_t, const char *operation, int filter, ...);
@@ -16,51 +11,17 @@ int sandbox_check(pid_t, const char *operation, int filter, ...);
 static int may_ask(pid_t pid, const char *name) {
 	return sandbox_check(pid, "mach-lookup", 2 | 0x40000000, name) == 0;
 }
-
-// Whether the port cannot be had at this address. "again" leaves out a connection that has ended a moment ago.
-static int refused(const struct sockaddr *address, int port, int again) {
-	union { struct sockaddr any; struct sockaddr_in four; struct sockaddr_in6 six; } a;
-	memcpy(&a, address, address->sa_len);
-	a.four.sin_port = htons(port); // It lies at the same place in both.
-	int s = socket(a.any.sa_family, SOCK_STREAM, 0), on = 1;
-	setsockopt(s, IPPROTO_IPV6, IPV6_V6ONLY, &on, sizeof on);
-	if (again)
-		setsockopt(s, SOL_SOCKET, SO_REUSEADDR, &on, sizeof on);
-	int failed = bind(s, &a.any, a.any.sa_len);
-	close(s);
-	return failed != 0;
-}
-
-static const struct sockaddr_in four = {.sin_len = sizeof four, .sin_family = AF_INET};
-static const struct sockaddr_in6 six = {.sin6_len = sizeof six, .sin6_family = AF_INET6};
-
-static int everywhere(int port, int again) {
-	return refused((struct sockaddr *)&four, port, again) || refused((struct sockaddr *)&six, port, again);
-}
-
-// Whether anybody has the port, listening or connected, at all addresses or at one of them.
-static int taken(int port) {
-	if (!everywhere(port, 0))
-		return 0;
-	struct ifaddrs *all = NULL;
-	int found = everywhere(port, 1) || getifaddrs(&all) != 0;
-	for (struct ifaddrs *i = all; i && !found; i = i->ifa_next)
-		if (i->ifa_addr && (i->ifa_addr->sa_family == AF_INET || i->ifa_addr->sa_family == AF_INET6))
-			found = refused(i->ifa_addr, port, 1);
-	freeifaddrs(all);
-	return found;
-}
 */
 import "C"
 
 import (
 	"bufio"
+	"context"
 	"crypto/sha256"
 	_ "embed"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"maps"
 	"net"
 	"os/exec"
 	"os/user"
@@ -98,7 +59,10 @@ func (s Sandbox) Command() ([]string, error) {
 		return nil, err
 	}
 	defer service.Close()
-	ports := services()
+	ports, err := services("/usr/bin/nettop")
+	if err != nil {
+		return nil, err
+	}
 	if _, port, _ := net.SplitHostPort(service.Addr().String()); !slices.Contains(ports, port) {
 		return nil, errors.New("cannot see which services listen on this Mac")
 	}
@@ -163,31 +127,36 @@ func realPath(folder string) error {
 }
 
 // services are the ports on which something listens on this Mac, at whatever
-// address: the rules call each address of this Mac localhost. macOS shows a
-// person only who listens among the person's own processes. The services of
-// root, such as the login from outside, show in that their port is taken.
-func services() (ports []string) {
-	taken := map[string]bool{}
-	for port := 1; port < 1<<16; port++ {
-		if C.taken(C.int(port)) != 0 {
-			taken[strconv.Itoa(port)] = true
+// address: the rules call each address of this Mac localhost. nettop also shows
+// those of root, such as the login from outside; lsof and netstat do not. On a
+// busy Mac it can hang, or end with status 0 before it has heard of all of them:
+// of 1,321 looks 5 lacked some, and with the next one none did. So three are joined.
+func services(nettop string) (ports []string, err error) {
+	for tries, looks := 0, 0; looks < 3; tries++ {
+		if tries == 10 {
+			return nil, fmt.Errorf("cannot see which services listen on this Mac: %w", err)
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		out, failed := exec.CommandContext(ctx, nettop, "-m", "tcp", "-L", "1", "-n", "-x", "-J", "state").Output()
+		if ctx.Err() != nil {
+			failed = errors.New("nettop did not end within two seconds")
+		}
+		cancel()
+		if failed != nil {
+			err = failed
+			continue
+		}
+		looks++
+		// "tcp4 127.0.0.1:80<->*:*,Listen," or "tcp6 ::1.80<->*.*,Listen,"
+		for _, line := range strings.Split(string(out), "\n") {
+			if here, listens := strings.CutSuffix(line, ",Listen,"); listens {
+				here, _, _ = strings.Cut(here, "<->")
+				ports = append(ports, here[strings.LastIndexAny(here, ":.")+1:])
+			}
 		}
 	}
-	// It also fails if it could not read one process. Command looks for a port that it knows.
-	out, _ := exec.Command("/usr/sbin/lsof", "-nP", "-iTCP", "-FnT").Output()
-	port := ""
-	for _, line := range strings.Split(string(out), "\n") {
-		if name, ok := strings.CutPrefix(line, "n"); ok {
-			name, _, _ = strings.Cut(name, "->")
-			port = name[strings.LastIndex(name, ":")+1:]
-			delete(taken, port) // A mere connection stays open: its port can soon be one of the sandbox's own servers.
-		} else if line == "TST=LISTEN" {
-			ports = append(ports, port)
-		}
-	}
-	ports = slices.AppendSeq(ports, maps.Keys(taken))
 	slices.Sort(ports)
-	return slices.Compact(ports)
+	return slices.Compact(ports), nil
 }
 
 // environment has the real folders of the compiler and of make before
@@ -298,9 +267,11 @@ func (s Sandbox) End() error {
 
 // inside says whether the process is in the sandbox with this mark. One
 // without rules, or with others, may also ask for a name that nobody has.
+// That name comes first: a process can enter another sandbox between the two
+// questions. Rules never go away, so one that is refused it has its final ones.
 func inside(pid int, mark string) bool {
 	own, other := C.CString(mark), C.CString(mark+".other")
 	defer C.free(unsafe.Pointer(own))
 	defer C.free(unsafe.Pointer(other))
-	return C.may_ask(C.pid_t(pid), own) != 0 && C.may_ask(C.pid_t(pid), other) == 0
+	return C.may_ask(C.pid_t(pid), other) == 0 && C.may_ask(C.pid_t(pid), own) != 0
 }

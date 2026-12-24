@@ -236,11 +236,15 @@ func (s *Store) Pending(to project.Session) ([]Message, error) {
 // model left the project's list.
 const OffTheList = "The project's list no longer allows "
 
+// UnknownField begins it if the entry of the model has a field that this build
+// does not know.
+const UnknownField = "This build does not know "
+
 // Once its ticket is merged or was taken from it, a message refused for that reason
 // has nobody left to decide about it. It begins no turn any more, and
 // stays recorded as not taken. If the implementer gets a turn after all, it takes it.
 var wakes = `accepted IS NULL AND NOT (SELECT paused FROM project_control)
- AND NOT (coalesce(problem,'') LIKE '` + strings.ReplaceAll(OffTheList, "'", "''") + `%' AND NOT EXISTS(SELECT 1 FROM targets a JOIN tickets USING(ticket)
+ AND NOT ((coalesce(problem,'') LIKE '` + strings.ReplaceAll(OffTheList, "'", "''") + `%' OR coalesce(problem,'') LIKE '` + UnknownField + `%') AND NOT EXISTS(SELECT 1 FROM targets a JOIN tickets USING(ticket)
   WHERE home=recipient_home AND session=recipient AND completed IS NULL AND ticket NOT IN (SELECT ticket FROM withdrawn) AND ` + notTaken + `))`
 
 // Wakes is the pending input that may begin a turn: none during a pause, and
