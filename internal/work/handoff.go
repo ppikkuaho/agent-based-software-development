@@ -57,6 +57,7 @@ type Order struct {
 	BeforeAcceptance                                                 *Correction `json:",omitempty"`
 	PostAcceptance                                                   *Correction `json:",omitempty"`
 	Effort                                                           string      `json:",omitempty"` // empty for the role's own
+	FromTicket                                                       string      `json:",omitempty"` // the ticket that one without a design corrects
 }
 
 func checkEffort(level string) error {
