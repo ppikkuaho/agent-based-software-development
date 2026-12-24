@@ -120,7 +120,6 @@ func (s *Store) TakeDesign(revision, id, review, evidence string) (DesignStart, 
 	if err != nil {
 		return DesignStart{}, Reservation{}, err
 	}
-	reservation.design = &result
 	return result, reservation, nil
 }
 

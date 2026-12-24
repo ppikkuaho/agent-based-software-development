@@ -94,7 +94,7 @@ func checkCurrentPlanning(tx *sql.Tx, request PlanningRequest) error {
 }
 
 // TakeFirstPlanning reserves the single planner and the first assignment
-// together. Only a definite non-start may reset this choice.
+// together. Only NotStarted resets this choice.
 func (s *Store) TakeFirstPlanning(request PlanningRequest, evidence string) (Reservation, error) {
 	return s.reserveLaunch(Planner, evidence, func(tx *sql.Tx) error {
 		return s.assignPlanning(tx, request)
