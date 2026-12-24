@@ -60,18 +60,18 @@ func TestFirstPlannerReservation(t *testing.T) {
 	hold := work.Comparison{Revision: edit.Output, Assignment: edit.Job, Previous: edit.Release, Decision: "hold", Reason: "clarification", Evidence: "new example"}
 	decision, err := s.ReviewPlanning(p.Manager, hold)
 	must(err)
-	if _, err = s.TakeFirstPlanning(edit, t.TempDir()); !errors.Is(err, work.ErrStale) {
+	if _, err = s.TakeFirstPlanning(work.Planner, edit, t.TempDir()); !errors.Is(err, work.ErrStale) {
 		t.Fatal(err)
 	}
 	hold.Previous, hold.Decision = decision.Ref, "release"
 	now, err := s.ReviewPlanning(p.Manager, hold)
 	must(err)
 	edit.Release = now.Ref
-	r, err := s.TakeFirstPlanning(read, t.TempDir())
+	r, err := s.TakeFirstPlanning(work.Planner, read, t.TempDir())
 	must(err)
 	must(s.NotStarted(r, "exec failed"))
 	must(s.Pause(p.Manager, true))
-	if _, err = s.TakeFirstPlanning(edit, t.TempDir()); !errors.Is(err, work.ErrPaused) {
+	if _, err = s.TakeFirstPlanning(work.Planner, edit, t.TempDir()); !errors.Is(err, work.ErrPaused) {
 		t.Fatal(err)
 	}
 	must(s.Pause(p.Manager, false))
@@ -89,7 +89,7 @@ func TestFirstPlannerReservation(t *testing.T) {
 		evidence := t.TempDir()
 		go func() {
 			<-ready
-			reservation, err := client.TakeFirstPlanning(req, evidence)
+			reservation, err := client.TakeFirstPlanning(work.Planner, req, evidence)
 			results <- result{req, reservation, err}
 		}()
 	}
@@ -105,7 +105,7 @@ func TestFirstPlannerReservation(t *testing.T) {
 	reopened, err := work.Open(p)
 	must(err)
 	defer reopened.Close()
-	if _, err = reopened.TakeFirstPlanning(lose.PlanningRequest, t.TempDir()); !errors.Is(err, work.ErrReserved) {
+	if _, err = reopened.TakeFirstPlanning(work.Planner, lose.PlanningRequest, t.TempDir()); !errors.Is(err, work.ErrReserved) {
 		t.Fatal("unconfirmed first launch retried", err)
 	}
 	inv, err := work.Inspect(p)
