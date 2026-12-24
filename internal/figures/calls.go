@@ -21,6 +21,12 @@ type call struct {
 	price        *float64         // in US dollars, nil without tokens or if the list does not have the model
 }
 
+// heard is what happened in one conversation, in order.
+type heard struct {
+	role   string
+	events []sessions.Event
+}
+
 // prices are Anthropic's list prices in US dollars for a million tokens, read
 // on December 24, 2026: https://platform.claude.com/docs/en/about-claude/pricing
 var prices = []struct {
@@ -68,6 +74,7 @@ func (f *facts) readCalls(manager project.Session) {
 			f.partly[c.Ticket] = true
 		}
 		unreadable += j.Unreadable
+		f.heard = append(f.heard, heard{c.Role, j.Events})
 		model := ""
 		for _, e := range j.Events {
 			if e.Call == nil {

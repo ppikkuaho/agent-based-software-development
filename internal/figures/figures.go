@@ -1,7 +1,7 @@
 // Package figures works out the key figures of a project from what others
 // recorded. It only reads, and nobody else asks it.
 //
-// A figure is a function in a file of its own and a line in all. It gives rows
+// A figure is a function in a file of its own, which adds it. It gives rows
 // and says how their values are put together. The rest is done here, once.
 package figures
 
@@ -9,6 +9,7 @@ import (
 	"cmp"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"time"
@@ -18,13 +19,23 @@ import (
 	"gui2/internal/work"
 )
 
-var all = []func(facts) Figure{cost, ticketTime, throughput, quality, safeguards, components, steering, planning}
+var all = map[int]func(facts) Figure{}
+
+// add is called by the init of each figure's file, so that a new one changes
+// no line that others change too.
+func add(number int, figure func(facts) Figure) {
+	if all[number] != nil {
+		panic(fmt.Sprintf("two figures have the number %d", number))
+	}
+	all[number] = figure
+}
 
 type facts struct {
 	work.History
 	changes []work.ProductionChange
 	now     time.Time
 	calls   []call
+	heard   []heard
 	models  map[string]string                                  // of each ticket, what the implementer of its latest attempt used
 	lost    []string                                           // what the journals do not say
 	partly  map[string]bool                                    // the tickets of which not every call has a price
@@ -86,8 +97,9 @@ func Read(p project.Project, m merging.Merger) ([]Figure, error) {
 	}
 	f.readCalls(p.Manager)
 	var result []Figure
-	for _, figure := range all {
-		r := figure(f)
+	for _, number := range slices.Sorted(maps.Keys(all)) {
+		r := all[number](f)
+		r.Number = number
 		for _, v := range slices.Concat(r.values, r.ofTickets) {
 			for i := range v.rows {
 				if t := v.rows[i].ticket; t != "" {
@@ -190,6 +202,16 @@ func sumBy(number func([]row) float64) together {
 			sum += r.value
 		}
 		return fmt.Sprintf("%.2f", sum/by)
+	}
+}
+
+// partOf is the share that the sum has in a whole.
+func partOf(whole float64) together {
+	return func(rows []row, few bool) string {
+		if few {
+			return ""
+		}
+		return sumBy(func([]row) float64 { return whole })(rows, few)
 	}
 }
 

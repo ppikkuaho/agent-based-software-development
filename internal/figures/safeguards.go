@@ -10,8 +10,10 @@ import (
 	"gui2/internal/work"
 )
 
+func init() { add(5, safeguards) }
+
 func safeguards(f facts) Figure {
-	r := Figure{Number: 5, Name: "Tests and reviews",
+	r := Figure{Name: "Tests and reviews",
 		Definition: "For each check, long test and kind of review: how often, how long, cost, how many failed or found something. " +
 			"False alarm of a check: it refused a commit that later passed unchanged. False alarm of a review: a finding that was dismissed."}
 	r.values = slices.Concat(f.checks(), f.longTests(), f.reviews())
