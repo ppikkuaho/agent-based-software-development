@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"gui2/internal/development"
 	"gui2/internal/project"
 	"gui2/internal/work"
 )
@@ -34,6 +35,10 @@ type Merger struct {
 	MainFails func(commit, check, output string) error
 	// LongFails hears why a round of long tests cannot run, at each try. Long needs it.
 	LongFails func(version string, reason error) error
+
+	// FromClosed says that the files come from a closed folder. Then they run in the
+	// sandbox, whatever the project's list says by now.
+	FromClosed bool
 
 	// Replaced, if set, is asked between two changes. Once it says yes, HandOver
 	// has another process do the rest of the line.
@@ -277,7 +282,11 @@ func (l *line) try(group []work.Merge) ([]work.Merge, work.MergeAnswer, error) {
 	if err = os.MkdirAll(output, 0700); err != nil {
 		return group, none, err
 	}
-	answer, err := l.check(joined, main, output, seconds, l.broken, len(group) == 1)
+	m := l.Merger
+	if m.FromClosed, err = l.fromClosed(group); err != nil {
+		return group, none, err
+	}
+	answer, err := m.check(joined, main, output, seconds, l.broken, len(group) == 1)
 	if err == nil && answer.Outcome == work.NotMerged {
 		answer.Main = main
 		err = l.fetch(main)
@@ -303,6 +312,23 @@ func (l *line) try(group []work.Merge) ([]work.Merge, work.MergeAnswer, error) {
 	}
 	_, err = l.record(group, seconds)
 	return nil, none, err
+}
+
+// fromClosed says whether any of the changes was made in a closed folder.
+func (l *line) fromClosed(group []work.Merge) (bool, error) {
+	for _, c := range group {
+		if c.Ticket == "" {
+			continue
+		}
+		root, err := l.s.Root(c.Attempt)
+		if err != nil {
+			return false, err
+		}
+		if closed, err := development.OpenClosed(project.Project{}, root); closed != nil || err != nil {
+			return closed != nil, err
+		}
+	}
+	return false, nil
 }
 
 // unchecked marks a version of main that was checked only together with the

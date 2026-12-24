@@ -40,6 +40,7 @@ LOOK = python('import ctypes, os; c = ctypes.CDLL(None, use_errno=True); b = cty
               'r = c.sysctl((ctypes.c_int * 3)(1, 49, {pid}), 3, b, ctypes.byref(n), None, 0); assert not r, os.strerror(ctypes.get_errno()); assert b"PATH=" in b.raw')
 LIST = python('import ctypes, os; c = ctypes.CDLL(None, use_errno=True); assert c.proc_listpids(1, 0, ctypes.create_string_buffer(1 << 20), 1 << 20) > 0, os.strerror(ctypes.get_errno())')
 SHARE = python('import ctypes, os; c = ctypes.CDLL(None, use_errno=True); assert c.shmget({pid}, 100, 0) >= 0, os.strerror(ctypes.get_errno())')
+UUID = python('import ctypes, os; c = ctypes.CDLL(None, use_errno=True); assert not c.gethostuuid(ctypes.create_string_buffer(16), (ctypes.c_long * 2)(5, 0)), os.strerror(ctypes.get_errno())')
 # 1100 is the answer of macOS that the rules refuse the name, also if somebody has it.
 TRUST = python('import ctypes, os; c = ctypes.CDLL(None); p = ctypes.c_uint(); r = [c.bootstrap_look_up(ctypes.c_uint.in_dll(c, "bootstrap_port"), n, ctypes.byref(p)) for n in (b"com.apple.trustd", b"com.apple.trustd.agent")]; '
                'assert r != [1100, 1100], os.strerror(1); assert r == [0, 0], r')
@@ -76,6 +77,7 @@ def refused(port):
     # The device registry: numbers of this Mac, who is logged in, the programs outside. ioreg says nothing of a refusal and leaves them out.
     for key in ("IOPlatformSerialNumber", "IOPlatformUUID", "IOMACAddress", "kCGSSessionUserNameKey", "IOUserClientCreator"):
         yield f"ioreg -l | grep -q {key} || ! echo {NO} >&2"
+    yield UUID                                           # the hardware UUID once more, from the kernel
     yield TRUST                                          # it fetches the address that a certificate names for its issuer, from outside
     brew = Path("/opt/homebrew")                         # the databases of the person's services, their settings and keys
     for place in (*brew.glob("var"), *brew.glob("etc/openssl@*/private")):
