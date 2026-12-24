@@ -335,20 +335,29 @@ func (s *Store) asked(session project.Session) (*Party, error) {
 type Agent struct {
 	Job string
 	Party
+	Session *project.Session // nil if its start was never confirmed
 }
 
 func (s *Store) Agents() ([]Agent, error) {
-	jobs, err := strs(s.db, `SELECT job FROM initial_launches WHERE not_started IS NULL ORDER BY rowid`)
+	tx, err := s.db.Begin()
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback()
+	started, err := launches(tx)
 	if err != nil {
 		return nil, err
 	}
 	var result []Agent
-	for _, job := range jobs {
-		p, err := partyOf(s.db, job)
+	for _, l := range started {
+		if l.NotStarted != "" {
+			continue
+		}
+		p, err := partyOf(tx, l.Job)
 		if err != nil {
 			return nil, err
 		}
-		result = append(result, Agent{job, p})
+		result = append(result, Agent{l.Job, p, l.Session})
 	}
 	return result, nil
 }

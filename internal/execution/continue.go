@@ -347,7 +347,7 @@ func (w *watcher) look() (open bool, problem error) {
 	}
 	if paused { // Only who still has a turn can use a worker.
 		for _, a := range unfinished {
-			live, err := held(lockPath(w.dir, rootOf(w.dir, a)))
+			live, err := ticketAtWork(w.dir, a)
 			open, problem = open || live, errors.Join(problem, err)
 		}
 		return open, problem
@@ -372,7 +372,7 @@ func (w *watcher) look() (open bool, problem error) {
 	}
 	// In the middle of a turn the planner may already be preparing more. Look at
 	// its lock before the orders.
-	busy, err := ownerLive(initialLock(w.dir, work.Planner))
+	busy, err := held(initialLock(w.dir, work.Planner))
 	ready, problems := w.s.Ready(w.tried)
 	problem = errors.Join(problem, problems)
 	if !busy && err == nil && problems == nil {
@@ -580,12 +580,12 @@ func Untold(p project.Project, s *work.Store) (bool, error) {
 
 func name(a work.Attempt) string { return fmt.Sprintf("%s/%d", a.Ticket, a.Number) }
 
-// idle says that no process holds a ticket and that Work knows no reason why it
-// stands. Its worker stopped, or it and its runner died. Ask Work after the
+// idle says that nobody is at work on a ticket and that Work knows no reason why
+// it stands. Its worker stopped, or it and its runner died. Ask Work after the
 // lock: a runner lets go only when what its worker did is recorded.
 func idle(s *work.Store, dir string, a work.Outstanding) (bool, error) {
-	live, err := ownerLive(lockPath(dir, rootOf(dir, a)))
-	if live || err != nil && !errors.Is(err, os.ErrNotExist) {
+	live, err := ticketAtWork(dir, a)
+	if live || err != nil {
 		return false, err
 	}
 	return s.WithImplementer(a.Attempt)
@@ -593,8 +593,8 @@ func idle(s *work.Store, dir string, a work.Outstanding) (bool, error) {
 
 // idleRole is the same for a role. A question it asked counts as waiting.
 func idleRole(s *work.Store, dir string, o work.Owed) (bool, error) {
-	live, err := ownerLive(initialLock(dir, o.Job))
-	if live || err != nil && !errors.Is(err, os.ErrNotExist) {
+	live, err := atWork(initialLock(dir, o.Job), o.Session)
+	if live || err != nil {
 		return false, err
 	}
 	owed, err := s.Owed()
@@ -609,14 +609,10 @@ func idleRole(s *work.Store, dir string, o work.Owed) (bool, error) {
 }
 
 func (w *watcher) attendTicket(a work.Outstanding) error {
-	var worker *project.Session
-	if a.Target != nil {
-		worker = &a.Target.Session
-	}
 	if free, err := idle(w.s, w.dir, a); !free || err != nil {
 		return err
 	}
-	return w.attend(name(a.Attempt), fmt.Sprintf("ticket %s (attempt %d)", a.Ticket, a.Number), worker, reminder(a.Attempt), a.Ticket, false)
+	return w.attend(name(a.Attempt), fmt.Sprintf("ticket %s (attempt %d)", a.Ticket, a.Number), workerOf(a), reminder(a.Attempt), a.Ticket, false)
 }
 
 func (w *watcher) attendRole(o work.Owed) error {
@@ -635,13 +631,10 @@ func (w *watcher) attendRole(o work.Owed) error {
 // reached, the coordinator decides, but not while Claude answers nobody. New help from an agent earns one new
 // reminder, and so does a hold of the ticket's design. A notice never does. A
 // turn that was cut off is treated the same, with another text.
+// Its callers have asked whether the agent is at work.
 func (w *watcher) attend(name, what string, agent *project.Session, text, ticket string, cut bool) error {
 	if agent == nil {
 		return w.tellCoordinator("unreachable "+name, unreachable(what, "its start did not confirm a session"))
-	}
-	// It can outlive its runner, and has not stopped then.
-	if busy, err := sessions.HasProcess(*agent); busy || err != nil {
-		return err
 	}
 	if now, err := sessions.WasCutOff(*agent); now != cut || err != nil {
 		return err // The regular look sees to a turn that was cut off.
@@ -697,7 +690,7 @@ func (w *watcher) resumeCut() error {
 		}
 		busy, cut := false, false
 		if err == nil {
-			busy, err = ownerLive(c.Lock)
+			busy, err = held(c.Lock)
 		}
 		if err == nil && !busy {
 			cut, err = sessions.WasCutOff(*c.Resume)
