@@ -61,9 +61,14 @@ func (f fixture) commit(name string) string {
 
 func (f fixture) submit(ticket, revision string) *work.Merge {
 	f.Helper()
+	return f.submitFrom(f.root, ticket, revision)
+}
+
+func (f fixture) submitFrom(root, ticket, revision string) *work.Merge {
+	f.Helper()
 	a, err := f.s.Take(ticket, f.order(ticket))
 	f.must(err)
-	f.must(f.s.Attach(work.Target{Attempt: a.Attempt, Session: project.Session{Home: f.root, ID: "worker-" + ticket}, Root: f.root, Base: "base"}))
+	f.must(f.s.Attach(work.Target{Attempt: a.Attempt, Session: project.Session{Home: f.root, ID: "worker-" + ticket}, Root: root, Base: "base"}))
 	m, err := f.s.Submit(work.Merge{Attempt: a.Attempt, Who: ticket, Revision: revision, Report: work.Report{Changes: work.Lines(ticket)}})
 	f.must(err)
 	return m

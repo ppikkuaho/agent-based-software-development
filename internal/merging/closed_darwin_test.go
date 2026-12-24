@@ -277,3 +277,29 @@ chmod 0 shut/in
 		t.Error("the file outside has other permissions:", info, err)
 	}
 }
+
+// Protects: what an implementer in the sandbox wrote is checked there also after
+// the list has given up the model, and so is every change that is checked together
+// with it. trials/closed.py has one such change alone; which ones are checked
+// together it cannot say.
+func TestChangeFromClosedFolderIsCheckedInside(t *testing.T) {
+	if merging.Apart(t) {
+		return
+	}
+	f, m, records := closedFixture(t)
+	f.must(os.WriteFile(filepath.Join(records, "settings.json"), []byte(`{"Models":[]}`), 0600))
+	f.must(os.WriteFile(filepath.Join(f.workspace, "pipeline.json"), []byte(fmt.Sprintf(`{"fast": {"inside": {"run": "! head -c 1 '%s/HEAD'"}}}`, f.authority)), 0600))
+	f.start()
+	root := filepath.Join(f.root, "folder")
+	f.must(os.WriteFile(root+".closed", []byte("[]"), 0600))
+	open, closed := f.submit("open", f.commit("open")), f.submitFrom(root, "closed", f.commit("closed"))
+	f.must(m.Run(f.s))
+	if a, b := f.answer(open), f.answer(closed); a.Outcome != work.Merged || b.Outcome != work.Merged || a.Main != b.Main {
+		t.Fatalf("not checked together in the sandbox: %+v %+v", a, b)
+	}
+	alone := f.submit("alone", f.commit("alone"))
+	f.must(m.Run(f.s))
+	if a := f.answer(alone); a.Outcome == work.Merged {
+		t.Fatal("a change from any other folder was checked in the sandbox")
+	}
+}
