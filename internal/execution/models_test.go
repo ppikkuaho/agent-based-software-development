@@ -38,7 +38,9 @@ func TestTheListIsAskedAtEachStartAndTurn(t *testing.T) {
 		says  string
 	}{"gone": {`[]`, true, "The project's list no longer allows small. Give the ticket to another implementer with gui2 plan reassign, or allow the model again"},
 		"unknown field": {`[{"Model":"small","Later":true}]`, false,
-			"This build does not know Later at small in Models, so it does not allow that model. Give the ticket to another implementer with gui2 plan reassign"}} {
+			"This build does not know Later at small in Models, so it does not allow that model. Give the ticket to another implementer with gui2 plan reassign"},
+		"needs the sandbox": {`[{"Model":"small","Sandbox":true}]`, false,
+			"The project's list no longer allows small outside the sandbox, where this conversation works. Give the ticket to another implementer with gui2 plan reassign"}} {
 		t.Run(name, func(t *testing.T) {
 			home, err := filepath.EvalSymlinks(t.TempDir())
 			must(err)
@@ -226,8 +228,22 @@ echo '{"type":"result","session":"'"$d"'","model":"'"$2"'","status":"done"}'
 			turn(small) // It can still be written to if it can have a turn.
 			set(c.list, "other")
 
+			if strings.Contains(c.list, "Sandbox") { // It changes between making the folder and asking for the model.
+				set(listed, "other")
+				real, err := exec.LookPath("git")
+				must(err)
+				must(os.WriteFile(filepath.Join(home, "between"), []byte(settings(c.list, "other")), 0600))
+				must(os.WriteFile(filepath.Join(home, "git"), []byte("#!/bin/sh\n'"+real+`' "$@" || exit
+case "$*" in *"worktree add"*) mv "$HOME/between" "`+dir+`/settings.json";; esac
+`), 0700))
+				t.Setenv("PATH", home+":"+os.Getenv("PATH"))
+			}
+
 			// Neither a start nor the turns of the role's own model depend on the list.
 			fallen := start("LATE", late)
+			if _, err := os.Stat(filepath.Join(home, "between")); err == nil {
+				t.Fatal("the list has not changed in between")
+			}
 			turn(fallen)
 			turn(usual)
 			models("usual", "small", "small", "small", "small", "small", "other", "other", "usual")

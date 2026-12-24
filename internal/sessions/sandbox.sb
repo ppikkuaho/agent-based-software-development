@@ -2,8 +2,10 @@
 ; What a command in a Sandbox may do. Everything else is closed. Sandbox.Command puts its folders, its door, the ports and its mark
 ; where a word stands in capitals. Each permission names exactly what it opens: a later deny does not always take back an earlier allow.
 (deny default)
-; "default" leaves out some of these, such as the arguments of any process and shared memory.
-(deny file* file-test-existence network* mach* ipc* iokit* nvram* process* process-info* signal sysctl* system* user-preference* job-creation)
+; "default" leaves out some of these, such as the arguments of any process and shared memory. "iokit*" leaves out
+; iokit-get-properties: the device registry, with the serial number of this Mac and the programs that have a device open.
+(deny file* file-test-existence network* mach* ipc* iokit* iokit-get-properties nvram* process* process-info* signal sysctl* system* user-preference* job-creation)
+(deny syscall-unix (syscall-number SYS_gethostuuid))                            ; the hardware UUID, which names this Mac for good
 (allow process-fork)
 (allow signal process-info* (target same-sandbox))
 

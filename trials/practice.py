@@ -8,6 +8,9 @@ implementer, and more if it wants:
         with practice(t, "trials/practice.json", 10, places=10) as tickets:
             t.until("the first is merged", lambda: t.complete(tickets[0]["Ticket"]), 3600)
 
+If its implementers are to work in the sandbox, it begins with places=0, puts Models into settings.json of t.records(), and
+then gives the places with gui2 production allowance: whoever starts before Models is there works outside.
+
 LIST is {"Base": COMMIT, "Tickets": [{"Ticket", "Order", "Merged", "Kind", "Lines", "Sensitive", "Meets"}]}. Our repository and
 our records are only read. What an order points to outside the repository lies in the folder SOURCES of the practice one. Base's
 own checks run before each merge, also while the project's list names a model in the sandbox; CHECKS says what is left out there."""
@@ -169,8 +172,9 @@ class Sources:
 @contextlib.contextmanager
 def practice(t, file, which, places=2):
     """Makes the project in this trial and begins production. Gives the tickets, once all their orders are in line. At the
-    end it waits for the checks that run, a minute or two on a busy Mac: they have folders of their own in /tmp, which
-    only they can remove. Another Ctrl-C ends them at once and can leave these."""
+    end it waits for the checks that run, a minute or two on a busy Mac: outside the sandbox they have folders of their own
+    in /tmp, which only they can remove. Another Ctrl-C ends them at once and can leave these. So can a dev run outside the
+    sandbox that is under way, because nothing waits for it. What was in the sandbox leaves nothing: the kit removes it."""
     try:
         yield begin(t, file, which, places)
     finally:

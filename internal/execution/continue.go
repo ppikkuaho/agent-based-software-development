@@ -43,6 +43,8 @@ type Settings struct {
 	// machine by the name that the pool has for it. Merging takes them over into
 	// the list of all projects if there is none yet; after that only that counts.
 	Workers []string `json:",omitempty"`
+
+	closed bool // Models names one in the sandbox
 }
 
 // Merger is what puts commits on main with these settings.
@@ -80,7 +82,8 @@ func ReadSettings(p project.Project) (Settings, error) {
 			return set, fmt.Errorf("%s: CompactAt of %s is %d; it has to be at least %d, because a compaction can leave more than half of that", name, role, r.CompactAt, leastCompactAt)
 		}
 	}
-	return set, nil
+	set.closed, err = work.Sandboxed(filepath.Dir(name))
+	return set, err
 }
 
 // Record keeps the first settings. Changing them later is an edit of the file.
