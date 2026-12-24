@@ -143,8 +143,8 @@ type outcome struct {
 
 // check runs the checks of the joined commit side by side. An answer without
 // an outcome means that all have passed. Only a change that is alone has main's
-// own check asked, and keeps the output of what failed. broken has, by the name of a pass,
-// the output of what this process has seen fail on main alone.
+// own check asked, and keeps the output of what failed. broken has, by the place inside
+// or outside and the name of a pass, the output of what this process has seen fail on main alone.
 func (m Merger) check(joined, main, output string, seconds map[string]float64, broken map[string]string, alone bool) (work.MergeAnswer, error) {
 	var none work.MergeAnswer
 	checks, wrong, err := m.checks(joined)
@@ -173,7 +173,7 @@ func (m Merger) check(joined, main, output string, seconds map[string]float64, b
 			failsOnMain := func(j job) string {
 				known.Lock()
 				defer known.Unlock()
-				return broken[j.key]
+				return broken[j.closed+j.key]
 			}
 			j, err := m.prepare(m.place(name), joined, checks.Fast[name], checks.limit())
 			if r.err = err; err != nil {
@@ -215,7 +215,7 @@ func (m Merger) check(joined, main, output string, seconds map[string]float64, b
 				if status, _, r.err = m.runCheck(j, file, nowhere); r.err == nil && status == failed {
 					r.mainFails = file
 					known.Lock()
-					broken[j.key] = file
+					broken[j.closed+j.key] = file
 					known.Unlock()
 				}
 			}
@@ -288,7 +288,7 @@ func (m Merger) prepare(place, commit string, d definition, limit time.Duration)
 	running.Close()
 	if closed, err := work.Sandboxed(filepath.Dir(m.Dir)); err != nil {
 		return j, err
-	} else if closed {
+	} else if closed || m.FromClosed {
 		j.closed = forChecks
 	}
 	if err = errors.Join(os.RemoveAll(j.inputs), os.Mkdir(j.inputs, 0700)); err != nil {
