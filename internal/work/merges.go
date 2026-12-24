@@ -275,5 +275,5 @@ func (s *Store) RecordMerge(m Merge, a MergeAnswer, base, evidence string) error
 
 // Blank says that a report has no text.
 func (r Report) Blank() bool {
-	return strings.TrimSpace(r.Changes+r.Verification+r.Tests+r.Refactoring+r.Limits+r.OpenIssues) == ""
+	return strings.TrimSpace(string(r.Changes+r.Verification+r.Tests+r.Refactoring+r.Limits+r.OpenIssues)) == ""
 }

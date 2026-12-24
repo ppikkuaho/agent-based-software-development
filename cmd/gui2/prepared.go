@@ -33,7 +33,7 @@ func input(v any) error {
 	d := json.NewDecoder(os.Stdin)
 	d.DisallowUnknownFields()
 	if err := d.Decode(v); err != nil {
-		return err
+		return work.Refusal(v, err)
 	}
 	if err := d.Decode(new(any)); err != io.EOF {
 		return errors.New("expected one JSON object")

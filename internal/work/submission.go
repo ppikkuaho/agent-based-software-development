@@ -4,7 +4,10 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"path/filepath"
+	"reflect"
+	"strings"
 
 	"gui2/internal/project"
 )
@@ -74,7 +77,41 @@ func (s *Store) Assigned(session project.Session) (Target, error) {
 	return target(s.db, a)
 }
 
-type Report struct{ Changes, Verification, Tests, Refactoring, Limits, OpenIssues string }
+type Report struct{ Changes, Verification, Tests, Refactoring, Limits, OpenIssues Lines }
+
+// Lines is a text that an agent may also give as a list, one text a line.
+type Lines string
+
+func (l *Lines) UnmarshalJSON(data []byte) error {
+	var list []string
+	if json.Unmarshal(data, (*string)(l)) == nil {
+		return nil
+	}
+	if json.Unmarshal(data, &list) != nil {
+		return notLines{l}
+	}
+	*l = Lines(strings.Join(list, "\n"))
+	return nil
+}
+
+type notLines struct{ at *Lines }
+
+func (notLines) Error() string { return "takes a text or a list of texts" }
+
+// Refusal adds the name of the field, which only the report itself knows, if
+// something else was given in one of its Lines.
+func Refusal(report any, err error) error {
+	var not notLines
+	if errors.As(err, &not) {
+		for r, i := reflect.ValueOf(report).Elem(), 0; i < r.NumField(); i++ {
+			if r.Field(i).Addr().Interface() == any(not.at) {
+				return fmt.Errorf("%s %w", r.Type().Field(i).Name, err)
+			}
+		}
+	}
+	return err
+}
+
 type Submission struct {
 	Attempt
 	Revision, Run string

@@ -39,7 +39,7 @@ type Finding struct {
 
 type ReviewReport struct {
 	ReviewJob
-	Examined, Checks, Evidence, Gaps, Conclusion string
+	Examined, Checks, Evidence, Gaps, Conclusion Lines
 	Findings                                     []Finding `json:",omitempty"`
 }
 
@@ -358,7 +358,7 @@ func (s *Store) RecordReview(actor project.Session, report ReviewReport) (Review
 	if _, err := reviewer(s.db, actor, job); err != nil {
 		return ReviewReceipt{}, err
 	}
-	if len(report.Findings) == 0 && !completeRefs(report.Evidence) {
+	if len(report.Findings) == 0 && !completeRefs(string(report.Evidence)) {
 		return ReviewReceipt{}, errors.New("review evidence required")
 	}
 	// These supply the sources of a linked correction. The proposed
