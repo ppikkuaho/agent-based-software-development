@@ -200,3 +200,19 @@ echo Filesystem 1024-blocks Used Available Capacity Mounted; echo "/dev/x 1 1 $(
     subjects = t.git("log", "--format=%s", "main", cwd=t.authority).splitlines()
     assert all(subjects.count(f"{ticket['Ticket']} is made") == 1 for ticket in TICKETS), subjects
     print("each agent went on where its last commit was, and production came to its end")
+
+    t.until("nothing changes any more", quiet)
+    (t.folder / "full").unlink()
+    good("2026-01-11")
+    refs = dict(line.split()[::-1] for line in t.git("for-each-ref", "--format=%(objectname) %(refname)", "refs/gui2").splitlines())
+    trees = re.findall(r"^worktree (.*)\nHEAD (\w+)", t.git("worktree", "list", "--porcelain"), re.M)[1:]
+    now = {f"refs/gui2/worktrees/{hashlib.sha256(path.encode()).hexdigest()}": commit for path, commit in trees}
+    assert refs.keys() & now.keys(), (refs, now)        # a worktree that also has a ref, as after each restore
+    bundle = nightly / "2026-01-11/projects" / record.name / "authority.bundle"
+    copied = dict(line.split()[::-1] for line in t.git("bundle", "list-heads", bundle).splitlines())
+    assert (refs | now).items() <= copied.items(), (refs, now, copied)
+    (t.project / ".git").rename(t.project / "git")
+    done = copy("2026-01-12 03:10")
+    assert done.returncode and says() == ["last good copy: 2026-01-11", "failed 2026-01-12 03:10: and the repository exists."], (done, says())
+    (t.project / "git").rename(t.project / ".git")
+    print("a copy after the restore has every ref and worktree, and one that cannot fetch them fails")
