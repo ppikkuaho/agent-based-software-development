@@ -9,5 +9,9 @@
       "uses": ["cmd", "internal", "go.mod", "go.sum", "build.sh"],
       "inputs": ["FreeHand-5415e45.zip", "freehand-python.tar.gz"]
     }
-  }
+  },
+  "build": "FREEHAND=$OFFLOAD_INPUTS/FreeHand-5415e45.zip PYTHON=$OFFLOAD_INPUTS/python/bin/python ./build.sh \"$GUI2_BUILD\"",
+  "budget": 60,
+  "long": {"story": {"run": "python3 trials/story.py \"$GUI2_BUILD\"", "every": "merge", "use": true},
+           "crash": {"run": "python3 trials/crash.py \"$GUI2_BUILD\"", "every": "24h"}}
 }
