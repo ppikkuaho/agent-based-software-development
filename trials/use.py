@@ -137,7 +137,9 @@ def scenario():
     (shim / "mv").chmod(0o755)
     for when, there in (("before", "old"), ("after", "after")):
         b = build(when)
+        starting(200)                                   # by the build before
         assert use(b, WHEN=when, PATH=f"{shim}:{env['PATH']}").returncode == -9
+        keep()                                          # and nothing counts against the new one
         assert current() == name(there) and (app / "current/gui2").exists() and trying() == name("old")
         assert use(b).returncode == 0 and (current(), trying()) == (name(when), name("old"))
         starting(200)
