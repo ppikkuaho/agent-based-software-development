@@ -127,7 +127,7 @@ class Way:
         t.env |= {"GUI2_AUTHORITY": str(t.authority), "GUI2_GO_MODULES": str(modules),
                   "GUI2_GO_SDK": str(modules), "GUI2_QUEUE_STATE": str(modules.parent)}    # asked for, not used
         (t.project / "pipeline.json").write_text(json.dumps({"fast": {"check": {"run": "sh check.sh"}}}))
-        # The project's own check, the same for every way: a change with the word "broken" does not pass.
+        # The project's own check: a change with the word "broken" does not pass.
         (t.project / "check.sh").write_text("! grep broken *.txt\n")
         t.git("add", "pipeline.json", "check.sh")
         t.git("commit", "-qm", "seed")
