@@ -205,7 +205,8 @@ func (h *History) stageTimes() error {
 				later(&p.Merged, t.Completed)
 			}
 		}
-		if p.State == Planned || p.State == InWork || unknown {
+		open := p.StageProgress.Merged < p.Tickets || slices.ContainsFunc(p.Open, func(o OpenMatter) bool { return o.Kind == OpenTicket })
+		if p.Judged.IsZero() && open || unknown {
 			p.Merged = time.Time{}
 		}
 		for _, r := range h.Reviews {

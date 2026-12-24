@@ -413,6 +413,9 @@ func TestStageIsClosedOnlyWhenNothingOfItIsOpen(t *testing.T) {
 	if told := judged(t, f.s, work.Assessable); len(told) != 0 {
 		t.Fatal(told)
 	}
+	if h := ask(t, f.p, (*work.Store).History); h.Stages[0].Merged.IsZero() {
+		t.Fatal("a hold hides when the stage was merged")
+	}
 	release = f.review(f.read, held, "release")
 	stands(work.Ripe, "acceptance")
 	if told := judged(t, f.s, work.Assessable); len(told) != 1 {
