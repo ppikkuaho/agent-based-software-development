@@ -1,22 +1,4 @@
-## North star
-
-**Simple machinery for sophisticated agents and sound software architecture are equally important** (D185, D198, D202).
-
-**How little software do intelligent, capable agents need to operate this factory effectively?**
-
-> We control the system through agents. We don’t control the agents through the system.
-
-Build a simple system operated by sophisticated agents. Assume they are already highly capable and reliable. Give them the context, tools and delegated authority to do their work. They decide how to do it and tell the system what to pick up next. The owner designs the agents. Keep interventions minimal: the more capable the agents, the less the software should prescribe (D195, D197–D198).
-
-**Give agents simple primitives they can combine for purposes we did not anticipate** (D206–D207). A primitive is one useful action with a clear result. The agent supplies what it wants done, not the steps the software must take. The agent decides why, when and how to combine actions. The software does the operation reliably and hides the mechanics.
-
-For example, send a message to a session. Supply the recipient and text. The system delivers it like typed input and marks it as coming from an agent, not the user. A new reason for contacting that session should need no new command, wake path or role-specific code. Asking a question and reporting a decision use the same link. A message is not itself an authorization.
-
-**If the agents were considerably more intelligent tomorrow, how much of the software I'm building today would become unnecessary?**
-
-Use this question to challenge complexity today. The assignment serving as the prompt is one handoff detail, not the guiding principle (D199, D202).
-
-**Deep modules, simple interfaces.** Give each changing rule one owner. A module should do substantial work while asking the caller to understand very little. Keep related decisions together and hide them so other parts can change independently and in parallel. Trace a change across the component boundaries: changing how a check runs should not require editing the planner. Under time pressure, reduce scope rather than compromise the architecture (D32, D57, D86–D87, D185, D202).
+The principles behind this project are in [How we build here](principles.md).
 
 ## Vision
 
@@ -44,49 +26,6 @@ Keep setup and resume together in the first stage. In parallel, check that the e
 Check that the manager does not overwrite an unseen edit whenever it can save to a shared file (D171). Test live updates separately when supported: save twice during a tool call and check which revision the manager uses. The proposed first delivery does not depend on live updates (D172).
 
 Claude Code is the launch point. D150 concerns the conversation in which the user establishes the project. The record does not require importing Claude Code transcripts into Freehand.
-
-## Development guide
-
-Apply these practices at the level of the work. Make a short commitment in the existing plan, for example, “I will deliver ___, leave ___ unchanged and check ___ by ___.” At handoff, compare the result with that commitment. Cite the work or check that shows it, and disclose any gap. The examples below are guidance, not new approval steps (D21, D47, D163, D168).
-
-### Development approach
-
-- Apply YAGNI (You Aren’t Gonna Need It) and Simple Design. Deliver the smallest useful behavior that satisfies the assignment. Add a mechanism when a present need justifies it. Give the implementer a clear objective, boundaries, relevant examples and access to the project. Leave ordinary implementation choices to the implementer (D11, D21, D47, D60, D98–D100).
-- Work in usable increments. Outline the whole functional area, specify near-term behavior, and add ticket detail near execution. Keep related changes together when splitting them increases rework. Show the user an example of the proposed division of work (D24, D41–D46, D81).
-- Keep the agreed design stable. Compare each handoff to the original intent. Correct drift. Refer evidence for changing an agreed decision to the user (D5, D23, D65).
-
-#### Check the scope
-
-Start with a user action and the result that would satisfy it. Name any nearby work that could be mistaken for part of the task. For example, “I’ll show that the resumed project receives the edited charter. I’ll leave the graphical panel for later.” Before handoff, point to the need for each substantial addition. Remove speculative work and raise any conflict with the original goal.
-
-### Design and change
-
-- Group responsibilities that change together. Hide decisions behind small interfaces that do substantial work. Give each rule one owner. Trace its effects to callers, tests and instructions, then check an observable result (D57, D83, D86).
-- Design interfaces from the caller's tasks. Compare two independent proposals on the same scenarios. Identify where simultaneous changes by different actors would require repeated edits to the same code, tests or documents (D31, D61, D87–D91).
-- Keep role policy separate from job execution. For example, changing ticket sizing guidance should not require a new ticket format or a runner change. Apply the project's approval rules to instructions and harness behavior (D30, D32, D138).
-
-#### Trace a change
-
-Name the decision owner, a caller and a likely change. Trace that change through both interface proposals when designing an interface, or through the existing code when modifying one. For example, if ticket sizing changes, check the order the planner receives. Explain any edits needed outside the owner, including shared files another actor might be changing.
-
-### Implementation
-
-- Follow consistent coding conventions so a fresh implementer can work in unfamiliar code. Apply offensive programming inside trusted boundaries: rely on established contracts, expose programming errors promptly and handle expected external failures at the boundary (December 13 design discussion, D11).
-- Practice continuous refactoring. Make local simplifications within the assignment and disclose them. Plan broader refactoring separately. State the actual difficulty, who encounters it, what would improve and the cost of the change (D13–D16, D48, D51).
-
-#### Review the diff
-
-Identify the local convention and the boundary where input can fail. For example, handle a missing external check result where it enters the system. Review the diff for repeated validation of the same internal guarantee, unrelated edits and unnecessary abstractions. For a refactor, run the same behavior check before and after and disclose what moved.
-
-### Verification
-
-- Exercise the delivered behavior through a stable public interface. Use temporary checks freely. Before adding a permanent test, name the requirement, consequence of failure and gap in existing coverage. Prefer the least costly test that detects the failure and survives changes to internals (D9–D12, D29).
-- Use continuous integration. Check the submitted version and the combined result. Keep required checks fast. Reuse evidence only when it covers the relevant inputs. Leave heavier checks on a separate schedule. Track useful findings and remove checks that do not earn their cost (D96, D107–D111).
-- Apply the quality floor. Set the closing condition when accepting a finding. Recheck that condition and affected behavior. A preference for another implementation does not justify another correction (D125–D128, D145).
-
-#### Demonstrate the result
-
-State what would fail if the behavior were missing. Run the check and inspect the output. For steering, change the charter while the session is closed and inspect the first manager request after resume for the full revision. A successful resume alone cannot prove delivery. At submission, link the result to the version tested, explain any permanent test and name what remains unverified.
 
 ## Constraints and sources
 
