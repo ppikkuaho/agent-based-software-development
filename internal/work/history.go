@@ -523,8 +523,7 @@ func (s *Store) pastFinding(tx *sql.Tx, p FindingProgress) (f FindingHistory, er
 		return f, err
 	}
 	f.FindingProgress, f.Condition, f.FromTicket = p, text.Condition, text.FromTicket
-	if err = tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM finding_fixes x JOIN finding_decisions d ON d.revision=x.decision
- WHERE d.report=? AND d.number=? AND x.ticket NOT IN (SELECT ticket FROM withdrawn) AND x.ticket NOT IN `+superseded+`)`, p.Report, p.Number).Scan(&f.Corrected); err != nil {
+	if err = tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM `+corrections+` WHERE report=? AND number=?)`, p.Report, p.Number).Scan(&f.Corrected); err != nil {
 		return f, err
 	}
 	if f.CorrectionTicket != "" {

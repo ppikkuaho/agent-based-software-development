@@ -28,6 +28,9 @@ func start(h sessions.Headless, task string, log *os.File, authorize func() erro
 		if err := authorize(); err != nil {
 			return err
 		}
+		if err := h.Refused(); err != nil { // Before the note: this is not the build's fault.
+			return err
+		}
 		if _, err := os.Stat(trying); err != nil || !current() {
 			return nil
 		}

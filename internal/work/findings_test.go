@@ -108,7 +108,7 @@ func checkFindingDecisions(t *testing.T, p project.Project, s *work.Store, recei
 	}
 	replay, err := s.IssueFix(coordinator, req)
 	must(err)
-	if order.PostAcceptance == nil || order.PostAcceptance.Reviewer != "code" || *order.PostAcceptance != *replay.PostAcceptance || order.PostAcceptance.Finding != receipt.Revision+"#1" || order.Acceptance != order.PostAcceptance.ClosingCondition {
+	if order.PostAcceptance == nil || order.PostAcceptance.Reviewer != "code" || !reflect.DeepEqual(order.PostAcceptance, replay.PostAcceptance) || order.PostAcceptance.Finding != receipt.Revision+"#1" || order.Acceptance != order.PostAcceptance.ClosingCondition {
 		t.Fatal(order)
 	}
 	req.Ticket = "another"
@@ -579,6 +579,146 @@ func TestRefusalsOfTheEarlierQueue(t *testing.T) {
 		f.must(err)
 		if a := ask(t, f.p, (*work.Store).History).Tickets[0].Attempts[0]; a.Refused != want {
 			t.Error(observation, a.Refused)
+		}
+	}
+}
+
+// Protects: no finding is lost when one order corrects several. Those in Also
+// are closed with it, the first alone waits for the recheck or comes back, a
+// refusal changes nothing, and the key figures count each of them.
+func TestOneOrderCorrectsSeveralFindings(t *testing.T) {
+	f := producing(t)
+	f.must(f.s.SetAllowance(f.p.Manager, "fixture", 3))
+	f.land(f.start("T", f.order(f.plan(f.read, "read", "", "T"), "T")).Attempt)
+	version := work.StageVersion{StageRef: work.StageRef{Stage: "read", Revision: f.read.Output}, IntegratedVersion: "main-T"}
+	for _, how := range []string{"met", "unresolved", "withdrawn", "replaced"} {
+		job, err := f.s.RequestCode(f.p.Manager, work.CodeRequest{StageVersion: version, Key: how, Assignment: "look"}, []string{"main-T"})
+		f.must(err)
+		var findings []work.Finding
+		for _, n := range []string{"1", "2", "3"} {
+			findings = append(findings, work.Finding{Condition: how + " condition " + n, Evidence: how + " evidence " + n, Consequence: how + " consequence " + n})
+		}
+		report := f.report(job, "code-"+how, findings...)
+		latest := func(number int) (revision string) {
+			inv, err := work.Inspect(f.p)
+			f.must(err)
+			for _, d := range inv.FindingDecisions {
+				if d.Report == report && d.Number == number {
+					revision = d.Revision
+				}
+			}
+			return revision
+		}
+		request := func(number int, ticket string, also ...int) work.FixRequest {
+			t.Helper()
+			d, err := f.s.DecideFinding(f.coordinator, work.FindingDecision{FindingRef: work.FindingRef{Report: report, Number: number}, Previous: latest(number), Disposition: "correct", Reason: "for " + ticket, ClosingCondition: "all are there"})
+			f.must(err)
+			return work.FixRequest{Decision: d.Revision, Ticket: ticket, Title: ticket, Goal: "g", Boundaries: "b", Sources: "s", Verification: "v", Also: also}
+		}
+		refused := func(req work.FixRequest, why string) {
+			t.Helper()
+			before := contents(t, f.p)
+			if _, err := f.s.IssueFix(f.coordinator, req); err == nil || !strings.Contains(err.Error(), why) {
+				t.Fatal(why, err)
+			}
+			if contents(t, f.p) != before {
+				t.Fatal("a refusal left something behind:", why)
+			}
+		}
+		open := func(want ...string) {
+			t.Helper()
+			var got []string
+			for _, o := range ask(t, f.p, (*work.Store).OpenFindings) {
+				if o.Report == report {
+					got = append(got, fmt.Sprintf("%d %s", o.Number, o.State))
+				}
+			}
+			if !slices.Equal(got, want) {
+				t.Fatalf("%s: open %q, want %q", how, got, want)
+			}
+		}
+		corrected := func(want bool) {
+			t.Helper()
+			n := 0
+			for _, x := range ask(t, f.p, (*work.Store).History).Findings {
+				if x.Report != report {
+					continue
+				}
+				n++
+				if x.Corrected != want {
+					t.Fatal(how, "corrected", x.Number, x.Corrected)
+				}
+				if reason := fmt.Sprintf("Corrected together with finding 1 in ticket %s.", how); x.Number > 1 && (x.Disposition != "close" || x.Reason != reason) {
+					t.Fatal(x.Disposition, x.Reason)
+				}
+			}
+			if n != 3 {
+				t.Fatal(n)
+			}
+		}
+
+		req := request(1, how, 2, 4)
+		refused(req, "finding 4 in Also")
+		req.Also = []int{2, 2}
+		refused(req, "finding 2")
+		req.Also = []int{1}
+		refused(req, "finding 1")
+		req.Also = []int{2, 3}
+		order, err := f.s.IssueFix(f.coordinator, req)
+		f.must(err)
+		for _, x := range findings {
+			if !strings.Contains(order.Sources, x.Condition+"\n"+x.Evidence+"\n"+x.Consequence) {
+				t.Fatal(order.Sources)
+			}
+		}
+		link := order.PostAcceptance
+		if how == "met" {
+			link = order.BeforeAcceptance
+		}
+		if link == nil || !slices.Equal(link.Also, req.Also) {
+			t.Fatal(link)
+		}
+		before := contents(t, f.p)
+		if again, err := f.s.IssueFix(f.coordinator, req); err != nil || !reflect.DeepEqual(again, order) || contents(t, f.p) != before {
+			t.Fatal("the same request again", err)
+		}
+		open("1 " + work.CorrectionOrdered)
+		corrected(true)
+
+		switch how {
+		case "met", "unresolved":
+			f.land(f.start(how, order.Revision).Attempt)
+			_, err = f.s.RecordRecheck(project.Session{Home: f.p.Manager.Home, ID: "code-" + how}, work.Recheck{Decision: req.Decision, IntegratedVersion: "main-" + how, Result: how, ConditionEvidence: "read", AffectedBehavior: "none"})
+			f.must(err)
+			if how == "met" {
+				open()
+				// The later orders come after the acceptance, which names their link differently.
+				_, err = f.s.Assess(f.coordinator, work.StageAssessment{StageRef: version.StageRef, IntegratedVersion: "main-met", Evidence: "shown"}, []string{"main-met", "main-T"})
+				f.must(err)
+			} else {
+				open("1 " + work.CorrectionUnresolved)
+			}
+			corrected(true)
+			// After its recheck a correction is not under way any more.
+			_, err = f.s.IssueFix(f.coordinator, request(3, how+" again", 1, 2))
+			f.must(err)
+		case "withdrawn":
+			f.start(how, order.Revision)
+			f.must(f.s.End(f.coordinator, work.Ended{Ticket: how, Reason: "the wrong way"}, false))
+			open("1 " + work.CorrectionWithdrawn)
+			corrected(false)
+			// One under way as the first of its order, and one in the Also of another.
+			_, err = f.s.IssueFix(f.coordinator, request(3, "W3", 2))
+			f.must(err)
+			refused(request(1, "W1", 3), "finding 3 in Also is already under way: ticket W3")
+			refused(request(1, "W1", 2), "finding 2 in Also is already under way: ticket W3")
+		case "replaced":
+			req = request(1, "again", 2, 3)
+			open("1 " + work.CorrectionUnordered)
+			corrected(false)
+			_, err = f.s.IssueFix(f.coordinator, req)
+			f.must(err)
+			open("1 " + work.CorrectionOrdered)
 		}
 	}
 }

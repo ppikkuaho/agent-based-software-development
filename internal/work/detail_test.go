@@ -325,3 +325,48 @@ func TestAnOrderStartsAsItWasStored(t *testing.T) {
 		t.Fatalf("not the stored order: %+v", a.Order)
 	}
 }
+
+// Left out, the plans are those that an order has to name, also one that only
+// borrows the ticket. A repeat after a later plan still gets its receipt, and a
+// new version gets the later plan.
+func TestAnOrderFindsItsPlans(t *testing.T) {
+	f := producing(t)
+	owner := f.plan(f.read, "read", "", "T")
+	d := work.TicketDetail{Ticket: "T", Goal: "g", Boundaries: "b", Sources: "s", Verification: "v"}
+	covers := func(revision string, want ...string) {
+		t.Helper()
+		raw, err := f.p.Revision(revision)
+		f.must(err)
+		var o work.Order
+		f.must(json.Unmarshal([]byte(raw), &o))
+		var got []string
+		for _, stage := range o.Planned.Coverage {
+			got = append(got, stage.Plan)
+		}
+		slices.Sort(got)
+		slices.Sort(want)
+		if !slices.Equal(got, want) {
+			t.Fatal("the order has the plans", got, "not", want)
+		}
+	}
+	first, err := f.s.Detail(f.planner, d)
+	f.must(err)
+	covers(first.Revision, owner)
+	f.must(f.s.AssignPlanning(f.edit))
+	borrows, err := f.s.RecordPlan(f.planner, work.ImplementationPlan{PlanningRequest: f.edit, Sequence: "any", Verification: "show",
+		Shared: []work.SharedCoverage{{Stage: "edit", Ticket: "T", Plan: owner}}})
+	f.must(err)
+	if again, err := f.s.Detail(f.planner, d); err != nil || again != first {
+		t.Fatal("a repeat after a later plan got", again, err)
+	}
+	next, err := f.s.Ordered(first.Revision)
+	f.must(err)
+	next.Previous = first.Revision
+	second, err := f.s.Detail(f.planner, next)
+	f.must(err)
+	covers(second.Revision, owner, borrows.Revision)
+	d.Ticket = "nowhere"
+	if _, err = f.s.Detail(f.planner, d); err == nil || !strings.Contains(err.Error(), "no plan in force has ticket nowhere") {
+		t.Fatal(err)
+	}
+}

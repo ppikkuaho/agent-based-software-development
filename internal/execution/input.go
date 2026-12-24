@@ -149,7 +149,7 @@ func receive(p project.Project, s *work.Store, ref project.Session) error {
 		return err
 	}
 	h := Runner{Project: p, Bin: own, Settings: set}.headless(role, c.Directory, c.Lock)
-	h.Resume = c.Resume
+	h.Connection, h.Resume = c.Connection, c.Resume
 	lock, err := lockJob(c.Lock, work.ErrOwned)
 	if errors.Is(err, work.ErrOwned) {
 		return nil // Its runner takes the input, or looks again on release.

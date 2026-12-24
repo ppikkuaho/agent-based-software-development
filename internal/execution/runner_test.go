@@ -49,6 +49,7 @@ func TestWorkerNonStart(t *testing.T) {
 	git("init", "-q", "-b", "main")
 	git("-c", "user.name=fixture", "-c", "user.email=fixture@example.invalid", "commit", "-q", "--allow-empty", "-m", "test")
 	tip := git("rev-parse", "HEAD")
+	must(os.WriteFile(filepath.Join(home, "config.json"), []byte(`{"provider":"claude"}`), 0600))
 	bin := t.TempDir()
 	launcher := filepath.Join(bin, "gui2-freehand")
 	for _, name := range []string{"gui2-freehand", "dev", "sdk", "modules"} {

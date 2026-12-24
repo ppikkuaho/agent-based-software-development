@@ -16,7 +16,11 @@ import (
 )
 
 func main() {
-	if err := run(os.Args[1:]); err != nil {
+	err := sessions.ThroughDoor("gui2", os.Args[1:])
+	if err == nil {
+		err = run(os.Args[1:])
+	}
+	if err != nil {
 		fmt.Fprintln(os.Stderr, "gui2:", err)
 		os.Exit(1)
 	}
@@ -55,7 +59,19 @@ func run(args []string) error {
                                        can. The answer has the line as it now is, and the names that have no order yet
        gui2 message --help              write to another conversation of the project
        gui2 assess --help               private coordinator assessment
-       gui2 review --help               private independent review jobs and reports`
+       gui2 review --help               private independent review jobs and reports
+
+Every command that takes an object on stdin takes it as JSON, beginning with {, or as plain text without any escaping:
+  ## Goal
+  Any text, with "quotes", \ and line breaks, up to the next line that begins with "## " and a name.
+  ### A heading inside a text has three #
+  ## Files
+  docs/one.md
+  docs/two.md
+  ## Sensitive
+  true
+A text is taken as it is, without empty lines at both ends. A list of texts has one on each line. Everything else is JSON,
+such as true, 120 or a list of objects. An unknown name, a name given twice and text before the first name are refused.`
 	if len(args) > 1 && slices.Contains(args, "--help") {
 		args = []string{args[0], "--help"} // Agents ask at the action they need.
 	}

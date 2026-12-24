@@ -73,6 +73,7 @@ func TestTheListIsAskedAtEachStartAndTurn(t *testing.T) {
 			own, err := sessions.OwnFolder()
 			must(err)
 			freehand(t, "")
+			must(os.WriteFile(filepath.Join(home, "config.json"), []byte(`{"provider":"claude"}`), 0600))
 			dev := filepath.Join(own, "dev")
 			t.Cleanup(func() { os.Remove(dev) })
 			must(os.WriteFile(dev, []byte("#!/bin/sh\n"), 0700))

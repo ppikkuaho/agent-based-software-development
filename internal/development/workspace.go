@@ -97,6 +97,10 @@ func (w Workspace) File(path string) (text string, found bool) {
 	return text, err == nil && utf8.ValidString(text) && !strings.Contains(text, "\x00")
 }
 
+// Here is the checkout that a command is called in. A reviewer has one for each
+// version it judges, and its shell starts in the first.
+func Here() (string, error) { return git(".", "rev-parse", "--show-toplevel") }
+
 // Pin refuses uncommitted inputs. All subsequent operations name the full
 // object, not HEAD. Verify the base is still part of the submitted history.
 func (w Workspace) Pin() (string, error) {

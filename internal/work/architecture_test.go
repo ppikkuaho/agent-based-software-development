@@ -4,6 +4,7 @@ import (
 	"errors"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 
 	"gui2/internal/project"
@@ -42,6 +43,9 @@ func TestArchitectureReview(t *testing.T) {
 	must(err)
 	must(s.AttachInitial(r, architect))
 	want(s.offerArchitecture(manager, o), ErrAuthority)
+	if _, err = s.Detail(architect, TicketDetail{Ticket: "early"}); err == nil || !strings.Contains(err.Error(), "offer an architecture first") {
+		t.Fatal("ordered a ticket that could not be reviewed:", err)
+	}
 	must(s.offerArchitecture(architect, o))
 	must(open().offerArchitecture(architect, o))
 	bad := o

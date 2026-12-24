@@ -145,15 +145,7 @@ func (s *Store) DecideFinding(actor project.Session, d FindingDecision) (Finding
 	case manager && outcome.managers:
 		return FindingReceipt{}, errors.New("only the coordinator refers a finding, and it refers to the manager. Decide with another disposition")
 	}
-	data, err := json.Marshal(struct {
-		FindingDecision
-		DecidedBy string
-		Manager   bool
-	}{d, actor.ID, manager})
-	if err != nil {
-		return FindingReceipt{}, err
-	}
-	ref, err := s.project.Retain(string(data))
+	ref, err := s.retainDecision(actor, d)
 	if err != nil {
 		return FindingReceipt{}, err
 	}
@@ -190,12 +182,29 @@ func (s *Store) DecideFinding(actor project.Session, d FindingDecision) (Finding
 		if d.Previous != previous.Revision {
 			return fmt.Errorf("Previous has to name the latest decision on this finding (empty if there is none), which is %q: %s", previous.Revision, previous.Disposition)
 		}
-		result = FindingReceipt{FindingRef: d.FindingRef, Revision: ref, Previous: d.Previous, Disposition: d.Disposition, DecidedBy: actor.ID, Recorded: now()}
-		_, err = tx.Exec(`INSERT INTO finding_decisions(revision,report,number,previous,disposition,decided_by,recorded) VALUES(?,?,?,?,?,?,?)`, ref, d.Report, d.Number, d.Previous, d.Disposition, actor.ID, result.Recorded)
+		result, err = recordDecision(tx, actor, ref, d)
 		return err
 	})
 	if err != nil {
 		return FindingReceipt{}, err
 	}
 	return result, nil
+}
+
+func (s *Store) retainDecision(actor project.Session, d FindingDecision) (string, error) {
+	data, err := json.Marshal(struct {
+		FindingDecision
+		DecidedBy string
+		Manager   bool
+	}{d, actor.ID, actor == s.project.Manager})
+	if err != nil {
+		return "", err
+	}
+	return s.project.Retain(string(data))
+}
+
+func recordDecision(tx *sql.Tx, actor project.Session, ref string, d FindingDecision) (FindingReceipt, error) {
+	r := FindingReceipt{FindingRef: d.FindingRef, Revision: ref, Previous: d.Previous, Disposition: d.Disposition, DecidedBy: actor.ID, Recorded: now()}
+	_, err := tx.Exec(`INSERT INTO finding_decisions(revision,report,number,previous,disposition,decided_by,recorded) VALUES(?,?,?,?,?,?,?)`, ref, d.Report, d.Number, d.Previous, d.Disposition, actor.ID, r.Recorded)
+	return r, err
 }

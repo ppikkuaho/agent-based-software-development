@@ -145,7 +145,7 @@ func (r Runner) Job(job string) error {
 		if work.Refused(err) {
 			return refused("job "+job, err)
 		}
-		return errors.Join(err, r.tellCoordinator(s, "unstarted "+job, notStarted("Job "+job, err, r.Project.Workspace)))
+		return errors.Join(err, r.tellCoordinator(s, "unstarted "+job, notStarted("Job "+job, err)))
 	}
 	Continue(r.Project)
 	return err

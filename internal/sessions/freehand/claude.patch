@@ -132,6 +132,16 @@
      mode = str(cfg.get("auth") or "auto")
      env = str(providers.key_env(cfg, prov) or "")
      if mode == "google":
+@@ -540,6 +540,9 @@
+ def new_config(cwd: Path, *, interactive: bool, overrides: dict[str, Any] | None = None) -> dict[str, Any]:
+     """The config.json a session started in *cwd* now would get: the settings, the gateway's route, the overrides."""
+     settings = load_settings()
++    if name := (overrides or {}).get("connection"):     # it stays in the session's config, which says whose this is
++        from freehand.runtime import gui2
++        settings = gui2.connection(settings, name)
+     gw = settings.get("gateway")
+     gw = gw if isinstance(gw, dict) and gw.get("api_base") else None
+     if (overrides or {}).get("provider"):
 --- a/src/freehand/ui.py
 +++ b/src/freehand/ui.py
 @@ -227,7 +227,7 @@
@@ -170,3 +180,97 @@
      except KeyboardInterrupt:
          if not tidied:
              stopped()
+--- a/src/freehand/runtime/agent.py
++++ b/src/freehand/runtime/agent.py
+@@ -1210,9 +1210,9 @@
+         try:
+             if self.gui2 is not None and self._summary_request is None:
+                 with self.gui2.request(self):
+-                    out = self.provider.send(self, token, kind)
++                    out = self.provider.send(self.names.request(self), token, kind)
+             else:
+-                out = self.provider.send(self._summary_request or self, token, kind)
++                out = self.provider.send(self.names.request(self._summary_request or self), token, kind)
+         except BaseException as exc:
+             self._outcome(False, latency_s=round(now() - t1, 3), error_type=type(exc).__name__,
+                           status=getattr(exc, "status", None), code=getattr(exc, "code", None),
+@@ -1612,7 +1612,7 @@
+ 
+     def tool_bash(self, args: dict[str, Any], k: int) -> str:
+         self._wait_for_snapshot()
+-        cmd = str(args.get("command") or "")
++        cmd = self.names.back(str(args.get("command") or ""))
+         raw_timeout = args.get("timeout_s") if args.get("timeout_s") is not None else (
+             self.cfg.get("bash_timeout_s") or 120)
+         try:
+@@ -1688,7 +1688,7 @@
+         text = text[len(prefix):] if text.startswith(prefix) else text
+         self.meta["bash_calls"] += 1
+         self.journal("tool_result", tool="bash", exit_code=rc, killed=killed, duration_s=round(dur, 1), chars=len(text), output=str(outfile))
+-        shown = truncate_middle(text, int(self.cfg.get("tool_output_max_chars") or 40000), str(outfile))
++        shown = truncate_middle(self.names.text(text), int(self.cfg.get("tool_output_max_chars") or 40000), str(outfile))
+         tail = f"[killed after {timeout}s timeout]" if killed else f"[exit {rc}, {dur:.1f}s]"
+         return (shown.rstrip("\n") + "\n" if shown.strip() else "") + tail
+ 
+@@ -1814,6 +1814,8 @@
+         self.provider = _providers.get(self.cfg.get("provider"))
+         if self.cfg.get("provider") in (_providers.COPILOT, _providers.CLAUDE):
+             self.provider.apply_window(self)
++        from .names import Names
++        self.names = Names(self)
+         self.load_prompt()
+         self.meta["src_hash"] = src_hash(RUNTIME_DIR)   # the code running now is what is on disk
+         if resumed:
+--- a/src/freehand/cli.py
++++ b/src/freehand/cli.py
+@@ -600,7 +600,7 @@
+     console = Console(stderr=True, highlight=False)
+     json_out = sys.stdout if as_json else None
+     if d is not None:
+-        bound = [k for k in ("provider", "api_base", "api_key_env") if k in overrides]
++        bound = [k for k in ("provider", "api_base", "api_key_env", "connection") if k in overrides]
+         if bound:                                    # a session keeps the API it was started with
+             flags = ", ".join("--" + k.replace("_", "-") for k in bound)
+             print(f"Ignored for a resumed session: {flags}.", file=sys.stderr)
+@@ -635,7 +635,7 @@
+     return rc
+ 
+ 
+-VALUE_OPTIONS = {"-p", "--print", "--model", "--effort", "--provider", "--api-base", "--api-key-env"}
++VALUE_OPTIONS = {"-p", "--print", "--model", "--effort", "--provider", "--api-base", "--api-key-env", "--connection"}
+ 
+ 
+ def first_message(argv: list[str], commands: set[str]) -> tuple[list[str], str | None]:
+@@ -733,7 +733,7 @@
+         app.agent.gui2 = Manager(bridge, instruction, exact)
+         app.gui2 = (d, app.agent.gui2)
+     if resumed:
+-        bound = [k for k in ("provider", "api_base", "api_key_env") if k in overrides]
++        bound = [k for k in ("provider", "api_base", "api_key_env", "connection") if k in overrides]
+         if bound:                                    # the transcript is in the session's provider format
+             print(f"Ignored for a resumed session: {', '.join('--' + k.replace('_', '-') for k in bound)}.", file=sys.stderr)
+         for key, value in overrides.items():         # model and effort apply to it, without becoming defaults
+@@ -1275,6 +1275,7 @@
+                              "(--api-base)")
+     parser.add_argument("--api-base", help="API base URL, e.g. https://openrouter.ai/api/v1 for --provider openai-chat")
+     parser.add_argument("--api-key-env", help="environment variable that holds the API key")
++    parser.add_argument("--connection", metavar="NAME", help="the saved connection of a new session")
+     sub = parser.add_subparsers(dest="command")
+     p = sub.add_parser("login", help="Continue with ChatGPT (your ChatGPT plan), or save an API key: "
+                                      "`login openai`, `login anthropic`, or sign in with `login copilot`")
+@@ -1401,7 +1402,14 @@
+     cwd = Path.cwd()
+     overrides = {k: v for k, v in (("model", args.session_model), ("reasoning_effort", args.session_effort),
+                                     ("provider", args.provider), ("api_base", args.api_base),
+-                                    ("api_key_env", args.api_key_env)) if v}
++                                    ("api_key_env", args.api_key_env), ("connection", args.connection)) if v}
++    if args.connection is not None:
++        from freehand.runtime import gui2
++        try:
++            gui2.connection(session.read_settings(), args.connection)
++        except ValueError as exc:
++            print(exc, file=sys.stderr)
++            return 2
+     if args.provider == "openai-chat" and not (args.api_base and args.session_model):
+         print("--provider openai-chat needs --api-base and --model (for example --api-base https://openrouter.ai/api/v1 "
+               "--model <model id> --api-key-env OPENROUTER_API_KEY).", file=sys.stderr)

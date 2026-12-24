@@ -4,6 +4,7 @@ import (
 	"testing"
 	"time"
 
+	"gui2/internal/project"
 	"gui2/internal/work"
 )
 
@@ -45,6 +46,10 @@ func TestRecorded(t *testing.T) {
 	var plan, order string
 	does("planner", func() error { plan = f.plan(f.read, "read", "", "T"); return nil })
 	does("planner", func() error { order = f.order(plan, "T"); return nil })
+	does("architect", func() error {
+		_, err := f.s.Detail(project.Session{Home: f.p.Manager.Home, ID: "architect"}, work.TicketDetail{Ticket: "D", Title: "Repair", Reason: "r", Acceptance: "a", Goal: "g", Boundaries: "b", Sources: "s", Verification: "v"})
+		return err
+	})
 	since := time.Now()
 	f.must(f.s.Exhausted(f.planner, "all ordered"))
 	if got := count("planner", since); got != 0 {
