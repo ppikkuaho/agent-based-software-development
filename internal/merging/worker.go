@@ -90,8 +90,11 @@ func take(place string) (*os.File, error) {
 			return lock, err
 		}
 		for _, holder := range holders.FindAllSubmatch(open, -1) {
-			if pid, _ := strconv.Atoi(string(holder[1])); pid > 1 && pid != os.Getpid() {
-				_ = syscall.Kill(pid, syscall.SIGKILL)
+			// Its group, because Python closes the file for what it starts.
+			pid, _ := strconv.Atoi(string(holder[1]))
+			group, err := syscall.Getpgid(pid)
+			if err == nil && pid != os.Getpid() && group != syscall.Getpgrp() {
+				_ = syscall.Kill(-group, syscall.SIGKILL)
 			}
 		}
 	}
