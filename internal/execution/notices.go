@@ -121,8 +121,14 @@ func duty(o work.Owed) string {
 	return "the " + o.Kind + " " + o.Subject
 }
 
-func cutOff(file string) string {
-	return fmt.Sprintf("Your process was stopped while a command was running. The command may still be running. %s has its output so far.", file)
+// cutOff has the owner's words (2026-12-24). A free lock does not prove that a
+// command has stopped. What to do about it is the agent's to judge.
+func cutOff(files []string) string {
+	text := "Your process was stopped in the middle of your turn. Go on where you were."
+	for _, file := range files {
+		text += fmt.Sprintf(" A command was running, and it may still be. %s has its output so far.", file)
+	}
+	return text
 }
 
 func stoppedAgain(what string, session project.Session) string {
