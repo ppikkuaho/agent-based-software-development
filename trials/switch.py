@@ -1,6 +1,7 @@
-"""switch.py BUILD: another build comes into use while agents work. Two copies of the build lie in one folder, and the
-link `current` beside them is turned during a turn and during a merge. What is under way stays on its build, what is
-started afterwards is of the other, the watcher and the merge hand over by themselves, and nothing is done twice."""
+"""switch.py NEW [OLD]: another build comes into use while agents work. OLD, the build in use, and NEW lie in one folder;
+without OLD both are copies of NEW. The link `current` beside them is turned during a turn and during a merge. What is
+under way stays on its build, what is started afterwards is of the other, the watcher and the merge hand over by
+themselves, and nothing is done twice."""
 import json
 import os
 import re
@@ -61,11 +62,13 @@ def alone(order):
     yield from architect(order)
 
 
-with trial(sys.argv[1], roles | {"architect": alone}) as t:
+new, old = ([a for a in sys.argv[1:] if a != "--keep"] * 2)[:2]
+with trial(old, roles | {"architect": alone}) as t:
     app = t.folder / "app"
     app.mkdir()
     t.bin.rename(app / "old")
-    shutil.copytree(app / "old", app / "new", symlinks=True)
+    shutil.copytree(new, app / "new", symlinks=True)
+    print("new build", (app / "new/commit").read_text()[:12], flush=True)
     t.bin.symlink_to(app / "old")                       # the manager's own commands stay with the old build throughout
     (t.project / "check.sh").write_text(f"ps -axwwo command= | grep '^{app}/.*/gui2 merge ' >> '{t.folder}/merges'\n"
                                         f"until test -e '{t.folder}/release'; do sleep 0.1; done\n")
