@@ -29,9 +29,13 @@ CREATE TEMP VIEW IF NOT EXISTS ticket_planners AS SELECT t.ticket,d.planner FROM
 -- Who wrote an order that has Plans: the planner of the plan that had the ticket then, also if none has it now.
 CREATE TEMP VIEW IF NOT EXISTS order_planners AS SELECT d.revision,d.ticket,a.planner FROM ticket_details d JOIN detail_waits w USING(revision)
  JOIN json_each(w.plans) j JOIN plan_tickets t ON t.revision=j.value AND t.ticket=d.ticket JOIN plans p ON p.revision=t.revision JOIN planner_assignments a USING(job);
--- The planner still owes these a plan.
+-- The planner still owes these a plan. A version that was returned, or whose assignment has another text by now,
+-- is not owed. One on hold is.
 CREATE TEMP VIEW IF NOT EXISTS open_planning AS SELECT a.*,(SELECT count(*) FROM planner_assignments n WHERE n.planner=a.planner)=1 AS first
- FROM planner_assignments a WHERE NOT EXISTS(SELECT 1 FROM plans p WHERE p.job=a.job);
+ FROM planner_assignments a JOIN planning_reviews r ON r.ref=a.release JOIN design_reviews d ON d.ref=r.source
+ JOIN design_assignments b USING(revision,assignment) WHERE NOT EXISTS(SELECT 1 FROM plans p WHERE p.job=a.job)
+ AND 'return'<>(SELECT decision FROM planning_reviews WHERE output=r.output ORDER BY rowid DESC LIMIT 1)
+ AND EXISTS(SELECT 1 FROM ` + currentOffer + ` JOIN design_assignments c USING(revision) WHERE c.assignment=b.assignment AND c.basis=b.basis);
 -- This planner said that it can prepare no more. Demands says how long this holds.
 CREATE TABLE IF NOT EXISTS exhausted (reason TEXT NOT NULL, supply TEXT NOT NULL, recorded TEXT NOT NULL, awaited TEXT,
  planner TEXT NOT NULL DEFAULT 'planner');`
