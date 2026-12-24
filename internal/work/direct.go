@@ -42,6 +42,7 @@ func (s *Store) directOrder(o Order, d TicketDetail) (Order, []PlanningRequest, 
 	}
 	o.Stage, o.Revision, o.Title, o.Acceptance = d.Title, ref, d.Title, d.Acceptance
 	o.FromTicket, o.ExpectedLines, o.Kind, o.Sensitive = d.FromTicket, d.ExpectedLines, d.Kind, d.Sensitive
+	o.Requires = addNames(nil, d.RequiresTickets)
 	o.Planned = &OrderBasis{Description: d.Reason, Coverage: []OrderStage{{StageRef: StageRef{d.Title, ref}, Criteria: d.Acceptance}}}
 	return o, nil, nil
 }
