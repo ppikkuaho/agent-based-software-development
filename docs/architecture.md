@@ -183,7 +183,8 @@ Start with questions the records can answer. How many agreed capabilities reache
 - *Missing is not zero.* A time or number that is not known is left out or has the reason beside it (`Missing`), never 0 or a made-up date. A time is also left out if it has not come yet. Freehand writes 0 input tokens if the service reported no usage: `Unmeasured` counts those answers, and `Unreadable` the lines of the journal that cannot be read. With either, the tokens are only a minimum.
 - *Once.* A compaction is a call. A refresh of the cache is none, but its tokens count. A ticket for two stages is one ticket.
 - *Tokens belong to conversations.* `Input` includes `Cached`. An implementer's covers all attempts, a reviewer's its rechecks. Those of the manager, coordinator, architect and planner are not divided among stages. The manager's include its work before production. Conversations that GUI 2 did not start are not in it.
-- *Not stored:* pauses, why an order waited in the past, when work on a new version began that nobody had asked for, and the tokens of answers that broke off.
+- *Not given:* pauses. Work keeps them ([W](../internal/work/architecture.md)), but `History` does not read them.
+- *Not stored:* why an order waited in the past, when work on a new version began that nobody had asked for, and the tokens of answers that broke off.
 
 ### Architecture checks when software exists
 
