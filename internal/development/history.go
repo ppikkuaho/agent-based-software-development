@@ -19,10 +19,10 @@ type Ran struct {
 	Typed bool // a command that the project does not name
 	// The commit that was checked. Empty if that is not known.
 	Revision string
-	Started  time.Time
-	Outcome  string // empty without a result
-	Why      string // the first failure
-	Missing  string // why there is no result, or that it cannot be read
+	Started  time.Time `json:",omitzero"`
+	Outcome  string    // empty without a result
+	Why      string    // the first failure
+	Missing  string    // why there is no result, or that it cannot be read
 	Checks   []RanCheck
 }
 

@@ -300,7 +300,7 @@ Keep objectives, requirements, authority, priorities, significant decisions and 
 
 Start with questions the records can answer. How many agreed capabilities reached acceptance, with what elapsed time, cost and rework? Where did work wait? How often did conflicts or changed assumptions require another attempt? What did each check, including design review, find that mattered? Drop checks that do not find significant issues (D96). If removal would change an agreed requirement, seek user approval first. Compare arrival and landing rates, queue age, check duration, pool waits, disk use and failed attempts before changing grouping or capacity. Avoid using ticket counts as a proxy for delivered value. Metrics, sampling, retention of bulky artifacts, simulation and forecasting methods remain open.
 
-`gui2 summary WORKSPACE` answers them for one project. It collects and stores nothing, and gives no score, estimate or price. Each owner reads its own facts, and the command adds them up:
+`gui2 summary WORKSPACE` gives out the figures for them, for one project, as one JSON object without prose. An agent that is asked for a summary reads it and writes one. The command collects and stores nothing, adds nothing up, and gives no score, estimate or price. Each owner reads its own facts:
 
 | Fact | Owner |
 |---|---|
@@ -308,10 +308,10 @@ Start with questions the records can answer. How many agreed capabilities reache
 | The tokens of a conversation | Sessions, `ReadUsage`, from Freehand's journal |
 | The runs of checks, also those of older builds | Development, `History`, from the results. It does not ask the pool |
 
-- *Missing is not zero.* What cannot be read is named with the reason, and every total it belongs to says "at least". What has not ended has no duration. Freehand writes 0 input tokens if the service reported no usage: that call counts, and its tokens are missing.
+- *Missing is not zero.* A time or number that is not known is left out or has the reason beside it (`Missing`, `ChecksMissing`), never 0 or a made-up date. A time is also left out if it has not come yet. Freehand writes 0 input tokens if the service reported no usage: `Unmeasured` counts those answers, and `Unreadable` the lines of the journal that cannot be read. With either, the tokens are only a minimum.
 - *Once.* A compaction is a call. A refresh of the cache is none, but its tokens count. A ticket for two stages is one ticket. A check of several parts is one run. The merge queue's runs are those named under `gates/`, and those that carry no implementer's request, for example a gate that is still running.
-- *Tokens belong to conversations.* An implementer's covers all attempts, a reviewer's its rechecks. Those of the manager, coordinator, architect and planner are not divided among stages.
-- *Not stored:* pauses, why an order waited in the past, when work on a new version began that nobody had asked for, the tokens of answers that broke off, and the name of the Go check in a run of that check alone. The summary calls it `go`.
+- *Tokens belong to conversations.* `Input` includes `Cached`. An implementer's covers all attempts, a reviewer's its rechecks. Those of the manager, coordinator, architect and planner are not divided among stages. The manager's include its work before production. Conversations that GUI 2 did not start are not in it.
+- *Not stored:* pauses, why an order waited in the past, when work on a new version began that nobody had asked for, the tokens of answers that broke off, and the name of the Go check in a run of that check alone. It is given as `go`.
 
 ### Architecture checks when software exists
 
