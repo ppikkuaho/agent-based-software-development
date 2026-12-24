@@ -396,6 +396,16 @@ func TestBothDecideAboutAnyFinding(t *testing.T) {
 	f.must(f.s.MayRun(a.Attempt))
 	f.must(f.s.MayMerge(work.Merge{Attempt: a.Attempt}))
 	f.land(a.Attempt)
+	crossed := decide(f.coordinator, 1, "correct")
+	newer := decide(f.p.Manager, 1, "dismiss")
+	_, err = f.s.IssueFix(f.coordinator, work.FixRequest{Decision: crossed, Ticket: "H", Title: "t", Goal: "g", Boundaries: "b", Sources: "s", Verification: "v"})
+	if err == nil || !strings.Contains(err.Error(), newer) {
+		t.Fatal("a correction that crossed the latest decision:", err)
+	}
+	_, err = f.s.DecideFinding(f.p.Manager, work.FindingDecision{FindingRef: work.FindingRef{Report: report, Number: 1}, Previous: newer, Disposition: "refer", Reason: "r"})
+	if err == nil || !strings.Contains(err.Error(), "only the coordinator refers") {
+		t.Fatal("the manager referred to itself:", err)
+	}
 	if open := ask(t, f.p, (*work.Store).OpenFindings); len(open) != 0 {
 		t.Fatal("dismissed and still open", open)
 	}

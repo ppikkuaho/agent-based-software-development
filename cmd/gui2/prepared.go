@@ -101,7 +101,7 @@ func managing(p project.Project) (project.Session, error) {
 func clients(p project.Project) (execution.Runner, merging.Merger, error) {
 	var r execution.Runner
 	var m merging.Merger
-	bin, err := os.Executable()
+	own, err := sessions.OwnFolder()
 	if err != nil {
 		return r, m, err
 	}
@@ -120,5 +120,5 @@ func clients(p project.Project) (execution.Runner, merging.Merger, error) {
 		}
 	}
 	m, err = set.Merger(p)
-	return execution.Runner{Project: p, Bin: filepath.Dir(bin), Settings: set}, m, err
+	return execution.Runner{Project: p, Bin: own, Settings: set}, m, err
 }
