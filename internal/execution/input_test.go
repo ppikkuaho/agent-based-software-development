@@ -61,6 +61,7 @@ func conversation(t *testing.T, dir, root, id, role, lock string) {
 // instruction again. If it does not, nothing fails: every turn just costs more,
 // and after a compaction the agent no longer knows what it was told to do. With
 // a TZ it would read and write the wrong time wherever that is not the zone.
+// Without the last one Python leaves a cache, and the worktree is never removed.
 func TestLaterTurnHasWhatItsRoleHasNow(t *testing.T) {
 	must := func(err error) {
 		t.Helper()
@@ -74,7 +75,7 @@ func TestLaterTurnHasWhatItsRoleHasNow(t *testing.T) {
 	dir, err := p.Operations()
 	must(err)
 	must(Settings{Home: root}.Record(p))
-	freehand(t, `echo "$CLAUDE_CODE_PROMPT_CACHE_TTL|$GUI2_COMPACT_AT|$GUI2_INSTRUCTION|${TZ-the zone of the Mac}" > "$d/given"
+	freehand(t, `echo "$CLAUDE_CODE_PROMPT_CACHE_TTL|$GUI2_COMPACT_AT|$GUI2_INSTRUCTION|${TZ-the zone of the Mac}|$PYTHONDONTWRITEBYTECODE" > "$d/given"
 echo '{"type":"result","session":"'"$d"'","model":"m","status":"done"}'
 `)
 	must(os.Mkdir(filepath.Join(root, ".git"), 0700)) // The worktree is there.
@@ -90,7 +91,7 @@ echo '{"type":"result","session":"'"$d"'","model":"m","status":"done"}'
 		must(s.Accept(to, []int64{m.ID}))
 		given, err := os.ReadFile(filepath.Join(root, "sessions", id, "given"))
 		must(err)
-		if got, want := strings.TrimSpace(string(given)), life+"|"+compactAt+"|"+instruction+"|the zone of the Mac"; got != want {
+		if got, want := strings.TrimSpace(string(given)), life+"|"+compactAt+"|"+instruction+"|the zone of the Mac|1"; got != want {
 			t.Fatalf("%s has %q, want %q", id, got, want)
 		}
 	}
