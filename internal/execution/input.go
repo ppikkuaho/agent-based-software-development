@@ -142,7 +142,7 @@ func receive(p project.Project, s *work.Store, ref project.Session) error {
 	}
 	lock.Close()
 	lookAgain(p, s, ref) // More input gets a process of its own, of the build in use then.
-	Continue(p) // An agent has stopped.
+	Continue(p)          // An agent has stopped.
 	return nil
 }
 
