@@ -106,13 +106,10 @@ func reviewRequest(q queryer, job ReviewJob) (string, error) {
 	return ref, err
 }
 
-func reviewJobs(tx *sql.Tx, haveReports, haveRequests bool) ([]ReviewStatus, error) {
-	query := `SELECT DISTINCT c.stage,c.revision,a.integrated,a.accepted,'' AS job FROM normal_coverage c
- JOIN acceptances a ON a.stage=c.release_key AND a.revision=c.revision`
-	if haveRequests {
-		query += ` UNION ALL SELECT stage,revision,integrated,'',job FROM code_requests`
-	}
-	rows, err := tx.Query(query + ` ORDER BY 1,2,5`)
+func reviewJobs(tx *sql.Tx) ([]ReviewStatus, error) {
+	rows, err := tx.Query(`SELECT DISTINCT c.stage,c.revision,a.integrated,a.accepted,'' AS job FROM normal_coverage c
+ JOIN acceptances a ON a.stage=c.release_key AND a.revision=c.revision
+ UNION ALL SELECT stage,revision,integrated,'',job FROM code_requests ORDER BY 1,2,5`)
 	if err != nil {
 		return nil, err
 	}
@@ -137,7 +134,7 @@ func reviewJobs(tx *sql.Tx, haveReports, haveRequests bool) ([]ReviewStatus, err
 			if err != nil && !errors.Is(err, sql.ErrNoRows) {
 				return nil, err
 			}
-			if haveReports && status.Reviewer != "" {
+			if status.Reviewer != "" {
 				status.Report, err = reviewReceipt(tx, status.Job)
 				if err != nil {
 					return nil, err
@@ -220,7 +217,7 @@ func (s *Store) PrepareReview(job ReviewJob, mainline []string) (ReviewCall, err
 	}); err != nil {
 		return ReviewCall{}, err
 	}
-	v, err := Stage(s.project, job.Stage, job.Revision)
+	v, err := s.Stage(job.Stage, job.Revision)
 	if err != nil {
 		return ReviewCall{}, err
 	}

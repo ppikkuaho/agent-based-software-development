@@ -140,16 +140,10 @@ func proposalPairs(tx *sql.Tx) ([]ProposalPair, error) {
 // ProposalLaunches returns the latest reservation of each call, including
 // definite non-starts. An unclaimed call has only its job identity.
 func ProposalLaunches(p project.Project, key string) ([2]Launch, error) {
-	var calls [2]Launch
-	dir, err := p.ExistingOperations()
-	if err != nil {
-		return calls, err
-	}
-	s, err := openStore(p, dir, false)
-	if err != nil {
-		return calls, err
-	}
-	defer s.Close()
+	return asked(p, func(s *Store) ([2]Launch, error) { return s.launchesOf(key) })
+}
+
+func (s *Store) launchesOf(key string) (calls [2]Launch, err error) {
 	tx, err := s.db.Begin()
 	if err != nil {
 		return calls, err

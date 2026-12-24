@@ -203,14 +203,5 @@ func architect(q queryer, manager, actor project.Session, job string) error {
 
 // ReadArchitecture never creates operating state or migrates a project.
 func ReadArchitecture(p project.Project, revision string) (ArchitectureView, error) {
-	dir, err := p.ExistingOperations()
-	if err != nil {
-		return ArchitectureView{}, err
-	}
-	s, err := openStore(p, dir, false)
-	if err != nil {
-		return ArchitectureView{}, err
-	}
-	defer s.Close()
-	return s.Architecture(revision)
+	return asked(p, func(s *Store) (ArchitectureView, error) { return s.Architecture(revision) })
 }

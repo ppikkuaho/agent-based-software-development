@@ -403,7 +403,7 @@ func (s *Store) OpenFindings() ([]FindingProgress, error) {
 }
 
 func (s *Store) reviewed(tx *sql.Tx) ([]ReviewStatus, []FindingProgress, error) {
-	reviews, err := reviewJobs(tx, true, true)
+	reviews, err := reviewJobs(tx)
 	if err != nil {
 		return nil, nil, err
 	}
