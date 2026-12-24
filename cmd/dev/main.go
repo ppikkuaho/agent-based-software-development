@@ -10,7 +10,6 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
-	"strconv"
 	"strings"
 
 	"gui2/internal/development"
@@ -44,7 +43,7 @@ dev check --background ...
                    names the same run while it is unfinished. It counts for dev submit like any other.
                    A project pause holds back a check that was not sent yet
 dev result RUN     the result, or how far the check is
-dev wait MESSAGE   after asking with that message: you are not reminded of the ticket until you have taken a message
+dev wait           after asking with gui2 message: you are not reminded of the ticket until you have taken a message
                    from another agent. Then end the turn; the message gives you a new one. You can check and submit all the same
 Ask with gui2 message send planner|coordinator|manager (order, routine operations, user intent).
 Submit reads a JSON report on stdin: Changes, Verification, Tests (including prior rationale), Refactoring, Limits, OpenIssues.`
@@ -98,12 +97,8 @@ func run(args []string) error {
 	checks := development.GoCheck{SDK: os.Getenv("GUI2_GO_SDK"), Modules: os.Getenv("GUI2_GO_MODULES"), Runs: filepath.Join(dir, "runs")}
 	out := json.NewEncoder(os.Stdout)
 	switch {
-	case args[0] == "wait" && len(args) == 2:
-		message, err := strconv.ParseInt(args[1], 10, 64)
-		if err != nil {
-			return err
-		}
-		open, err := store.Wait(t, message)
+	case args[0] == "wait" && len(args) == 1:
+		open, err := store.Wait(t)
 		if err != nil {
 			return err
 		}

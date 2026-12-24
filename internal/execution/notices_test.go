@@ -85,7 +85,7 @@ func TestOnlyDutiesWithACommandSayHowTheyEnd(t *testing.T) {
 	for _, name := range inputs {
 		data, err := os.ReadFile(name)
 		must(err)
-		between, input, _ := strings.Cut(strings.TrimPrefix(string(data), messaging+"\n\n"), "{")
+		between, input, _ := strings.Cut(strings.Replace(string(data), messaging+"\n\n", "", 1), "{")
 		switch {
 		case strings.Contains(input, `"CoordinatorAssignment"`):
 			found["coordinator "+between]++
@@ -95,7 +95,7 @@ func TestOnlyDutiesWithACommandSayHowTheyEnd(t *testing.T) {
 			found["architect "+between]++
 		}
 	}
-	want := "architect It ends with gui2 architecture offer " + p.Workspace + ".\n\n"
+	want := "architect " + guidance["architect"] + " It ends with gui2 architecture offer " + p.Workspace + ".\n\n"
 	if len(inputs) != 4 || found["coordinator "] != 1 || found["proposal "] != 2 || found[want] != 1 {
 		t.Fatalf("%q", found)
 	}

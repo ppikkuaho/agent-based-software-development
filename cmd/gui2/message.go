@@ -21,7 +21,7 @@ gui2 message sent              what you sent, whether it was taken, and why not
 gui2 message peers             who is on the project, by role or session
 The recipient reads it like typed input, marked as coming from you. It asks for
 no answer and grants nothing. The command returns once the message is saved.
-A worker that cannot go on without the answer can then use dev wait MESSAGE.`
+A worker that cannot go on without the answer can then use dev wait.`
 
 // conversation is this Freehand session, by its locked turn, and its project.
 // An interactive session has none until the user establishes one.

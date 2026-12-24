@@ -59,7 +59,7 @@ func (r Runner) firstTurn(f work.FirstStart, main Mainline) (sessions.Outcome, e
 		return s.ReserveInitial(f.Entry, f.Job, evidence)
 	}
 	role := func(name string) sessions.Role {
-		set := r.role(name, "")
+		set := r.role(name, guidance[name])
 		if end := ending(work.Owed{Kind: f.Kind}, r.Project.Workspace); end != "" {
 			set.Instruction += "\n\n" + end
 		}

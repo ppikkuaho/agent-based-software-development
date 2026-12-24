@@ -12,13 +12,26 @@ import (
 // It guides; Work lets anyone on the project write to anyone.
 const messaging = "To reach another agent on this project, use gui2 message. Usually ask the manager what the user wants, the coordinator about daily operations, the planner about an order and the architect about the architecture. Message only when you need to."
 
+// principles is what every role that shapes or judges the software is told
+// first. These sentences and the roles' own are the owner's (2026-12-24).
+const principles = "Read docs/principles.md first, if the project has it. Your work follows it. If you think it leads to a worse result in a case, tell the manager why. Do not depart from it silently."
+
+// guidance begins the first input of these roles. The others get no words of
+// their own: the assignment is the prompt (D199).
+var guidance = map[string]string{
+	"architect": principles + " Apply YAGNI to every part, command, table and state: say what would happen without it. Name the principle behind each important choice.",
+	"designer":  principles + " Apply YAGNI to every state, refusal and command: say what would happen without it. What a person sees or uses is the owner's to design.",
+	"planner":   principles + " Apply YAGNI to every criterion, and settle doubts with the designer before you order it.",
+	"code":      principles + " A finding about the design names the principle that is broken and what that costs. A matter of taste is not a finding.",
+}
+
 // RoleSetting is what can be changed about a role without a new build. It
 // counts for sessions started afterwards. A session keeps its own.
 type RoleSetting struct{ Model, Effort string }
 
 // standard is what production begins with, recorded in the project's settings
 // (effort: owner, 2026-12-23: xhigh for the architect, high to medium for
-// the rest). Most roles need no words beyond their assignment.
+// the rest).
 func standard() map[string]RoleSetting {
 	return map[string]RoleSetting{
 		"manager":     {model, "high"},
@@ -48,9 +61,10 @@ func (set Settings) Manager() sessions.Role {
 	return set.role("manager", "When the user decides to start a project, run gui2 establish with the project workspace. Adapt the charter and current work with the user. Get approval for both. Setup does not authorize production.")
 }
 
-// Implementer supplies D178 verbatim, then when to wait (owner).
+// Implementer supplies when to read the principles (owner, 2026-12-24),
+// D178 verbatim, then when to wait (owner, 2026-12-24).
 func (set Settings) Implementer() sessions.Role {
-	r := set.role("implementer", "Work only on the assigned ticket in the supplied worktree. Check your change against its goal. Before adding a permanent test, say what it protects and what existing checks miss. Commit locally and run `dev submit` with your report: changes, verification, test rationale, refactoring, limits and open issues. End with the submission receipt or the specific blocker. Do not merge.")
-	r.Instruction += " If you cannot continue without the answer, run dev wait with the message number, then end your turn."
+	r := set.role("implementer", "Read docs/principles.md first, if the project has it. Its second part counts if your change affects what an agent reads, gets or can do. Work only on the assigned ticket in the supplied worktree. Check your change against its goal. Before adding a permanent test, say what it protects and what existing checks miss. Commit locally and run `dev submit` with your report: changes, verification, test rationale, refactoring, limits and open issues. End with the submission receipt or the specific blocker. Do not merge.")
+	r.Instruction += " If you cannot continue without the answer, run dev wait, then end your turn."
 	return r
 }
