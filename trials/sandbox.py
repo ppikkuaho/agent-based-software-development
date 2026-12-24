@@ -33,6 +33,7 @@ def reach(address, port, kind="STREAM"):
     return python(f'import socket; s = socket.socket(socket.AF_INET{"6" * (":" in address)}, socket.SOCK_{kind}); s.settimeout(5); s.connect(("{address}", {port})); s.send(b"x")')
 
 
+DOOR = python('import os, socket; socket.socket(socket.AF_UNIX).connect({door})')
 # One of the arguments and the environment, one of all processes: {pid} is this script, which starts the commands.
 LOOK = python('import ctypes, os; c = ctypes.CDLL(None, use_errno=True); b = ctypes.create_string_buffer(1 << 20); n = ctypes.c_size_t(1 << 20); '
               'r = c.sysctl((ctypes.c_int * 3)(1, 49, {pid}), 3, b, ctypes.byref(n), None, 0); assert not r, os.strerror(ctypes.get_errno()); assert b"PATH=" in b.raw')
@@ -61,6 +62,7 @@ def refused(port):
     with socket.socket() as s:
         if s.connect_ex(("127.0.0.1", 22)) == 0:         # a service of root, which no list shows to a person
             yield reach("127.0.0.1", 22)
+    yield DOOR.replace("{door}", '"../other/door"')     # whoever reaches the door of another conversation acts as its agent
     yield LOOK.replace("{pid}", str(os.getpid()))
     yield LIST
     yield SHARE.replace("{pid}", str(os.getpid()))
@@ -68,7 +70,8 @@ def refused(port):
     yield "/bin/ps"
 
 
-WORKS = """set -e
+WORKS = DOOR.replace("{door}", 'os.environ["GUI2_DOOR"]') + """ || exit
+set -e
 git init -q -b main r; cd r; git config user.name a; git config user.email a@example.invalid
 echo 1 > a; git add a; git commit -qm 1; git switch -qc side; echo 2 > b; git add b; git commit -qm 2
 git switch -q main; echo 3 > c; git add c; git commit -qm 3; git merge -q -m m side; git log --oneline | wc -l | tr -d ' '
@@ -114,8 +117,12 @@ try:
     service, datagrams = socket.create_server(("127.0.0.1", 0)), socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     port = service.getsockname()[1]
     datagrams.bind(("127.0.0.1", port))
+    doors = [socket.socket(socket.AF_UNIX) for _ in range(2)]
+    for door, place in zip(doors, (folder, other)):
+        door.bind(str(place / "door"))
+        door.listen()
     os.environ["SECRET"] = "x"
-    sandbox = {"Read": [str(folder / "read")], "Write": [str(box), str(spare)],
+    sandbox = {"Read": [str(folder / "read")], "Write": [str(box), str(spare)], "Door": str(folder / "door"),
                "Env": [f"HOME={box}", f"TMPDIR={box}/tmp", f"GOCACHE={box}/cache", f"GOPATH={box}/go", "PATH=/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin"]}
 
     def ask(*args, before=(), **other):

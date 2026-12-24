@@ -37,7 +37,7 @@
 (allow network-outbound (remote tcp "localhost:*"))
 (deny network-outbound PORTS (with message "taken before"))
 (allow network-bind network-inbound network-outbound WRITE)
-(allow network-outbound DOOR)
+(allow network-outbound file-read-metadata file-test-existence DOOR)           ; a connection to a socket also looks for its file
 
 (allow sysctl-read)
 (deny sysctl-read (sysctl-name-prefix "kern.proc"))                              ; other processes and their environment
