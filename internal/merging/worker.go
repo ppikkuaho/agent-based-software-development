@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"gui2/internal/project"
+	"gui2/internal/work"
 )
 
 //go:embed worker.sh
@@ -54,14 +55,19 @@ func (j job) ended(log io.Writer, status int, where string) (int, error) {
 }
 
 func (m Merger) offer(j job, log *os.File, avoid int) (status, place int, err error) {
-	mac := len(m.Workers)
+	mac, words := len(m.Workers), []string{"ask"}
+	if j.On == "linux" {
+		words = append(words, "first") // No other place can do it.
+	}
 	for began := time.Now(); ; time.Sleep(time.Second) {
-		for i := range m.Workers {
-			if i == avoid || j.On == "mac" {
-				continue
-			}
-			if status, err = m.ask(i, j, log); status != 0 || err != nil {
-				return status, i, err
+		for _, word := range words {
+			for i := range m.Workers {
+				if i == avoid || j.On == "mac" {
+					continue
+				}
+				if status, err = m.ask(i, word, j, log); status != 0 || err != nil {
+					return status, i, err
+				}
 			}
 		}
 		if j.On != "linux" && (avoid != mac || j.On == "mac" || mac == 0) {
@@ -74,6 +80,45 @@ func (m Merger) offer(j job, log *os.File, avoid int) (status, place int, err er
 		}
 		avoid = nowhere
 	}
+}
+
+// FirstRuns makes the first run of each fast check of main at every worker whose
+// machine has not had one, so that no merge has to bring the files there. Nobody
+// waits for it. One without an outcome is made again after a later merge.
+func (m Merger) FirstRuns(s *work.Store) error {
+	if next, err := s.NextMerge(); err != nil || next != nil || len(m.Workers) == 0 {
+		return err // Whoever merges that one comes here afterwards.
+	}
+	lock, err := project.Lock(filepath.Join(filepath.Dir(m.Dir), "first.lock"))
+	if err != nil || lock == nil {
+		return err
+	}
+	defer lock.Close()
+	p, wrong, err := m.checks("refs/heads/main")
+	if err != nil || wrong != nil {
+		return err
+	}
+	for name, d := range p.Fast {
+		if d.On == "mac" {
+			continue
+		}
+		place := filepath.Join(m.Dir, "first", name)
+		j, err := m.prepare(place, "refs/heads/main", d, p.limit())
+		if err != nil {
+			return err
+		}
+		log, err := os.Create(filepath.Join(place, "output"))
+		if err != nil {
+			return err
+		}
+		defer log.Close()
+		for i := range m.Workers {
+			if _, err = m.ask(i, "first", j, log); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }
 
 // take locks the folder of a check, and first ends what a merge that was killed
@@ -163,15 +208,16 @@ func execute(cmd *exec.Cmd, place string, log *os.File, limit time.Duration) (st
 }
 
 // ask brings the check to a worker and waits for the outcome. Without one the
-// status is 0, whatever the reason. An error is one of this Mac.
-func (m Merger) ask(i int, j job, log *os.File) (int, error) {
+// status is 0, whatever the reason. An error is one of this Mac. The word is that
+// of worker.sh: "ask", or "first" for a machine that is not ready yet.
+func (m Merger) ask(i int, word string, j job, log *os.File) (int, error) {
 	said, _ := os.ReadFile(m.worker(i))
 	starts := started.FindAllStringSubmatch(string(said), -1)
 	if starts == nil {
 		return 0, nil
 	}
 	at := starts[len(starts)-1] // its machine, its folder there and the one that is kept
-	args := []string{at[1], "bash", at[2] + "/work/worker.sh", "ask", at[3]}
+	args := []string{at[1], "bash", at[2] + "/work/worker.sh", word, at[3]}
 	paths := map[string]string{} // by digest
 	for _, path := range []string{m.SDK, m.Modules} {
 		sum, err := digest(path)

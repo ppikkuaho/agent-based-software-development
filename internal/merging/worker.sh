@@ -1,7 +1,8 @@
 #!/bin/bash
 # The places of a check. "check" runs one, the same way on Linux and on the Mac. "work" is a job of the pool that runs
-# one after the other in its folder there, and "ask" brings it one from the Mac and waits for the outcome. Whatever
-# ends without the status of a check, ends without an outcome: then the next place does it.
+# one after the other in its folder there, and "ask" brings it one from the Mac and waits for the outcome, but only if
+# one with the same Go, modules and inputs has ended on this machine before. "first" brings that one, and nothing once
+# it has ended. Whatever ends without the status of a check, ends without an outcome: then the next place does it.
 case $1 in
 check) # FILES INPUTS CACHE MODULES HOME PATH COMMAND
 	chmod -R u+rwx "$6" 2>/dev/null
@@ -39,12 +40,14 @@ work)
 		last=$r idle=$SECONDS
 	done
 	;;
-ask) # KEPT GO MODULES INPUT...: the last three by their digests
-	kept=$2 go=$3 modules=$4
+ask | first) # KEPT GO MODULES INPUT...: the last three by their digests
+	word=$1 kept=$2 go=$3 modules=$4
 	cd "$(dirname "$0")/.." || exit 1
 	lives() { [ -n "$(find alive -newermt '-4 seconds' 2>/dev/null)" ]; }
-	lives && exec 9>lock && flock -w 2 9 && mkdir -p "$kept/inputs" || exit 1
 	shift 2
+	mark=$kept/ready.$(echo "$@" | sha256sum | cut -c 1-64)
+	if [ -e "$mark" ]; then [ $word = ask ]; else [ $word = first ]; fi || exit 1
+	lives && exec 9>lock && flock -w 2 9 && mkdir -p "$kept/inputs" || exit 1
 	for sum; do [ -e "$kept/inputs/$sum" ] || echo "$sum"; done
 	echo
 	rm -rf r.*
@@ -59,7 +62,9 @@ ask) # KEPT GO MODULES INPUT...: the last three by their digests
 		lives && echo || exit 1 # The line fails when the Mac is gone.
 		sleep 0.2
 	done
-	cat "$r/output" && exit "$(cat "$r/status")"
+	status=$(cat "$r/status")
+	[ "$status" = 43 ] || touch "$mark" # Too late is no end: the compiled code is not all there.
+	cat "$r/output" && exit "$status"
 	exit 1
 	;;
 esac

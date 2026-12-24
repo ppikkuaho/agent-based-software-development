@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"os"
 	"os/exec"
 	"strings"
@@ -33,7 +34,10 @@ func submit(workspace, revision string) error {
 	return execution.Submit(p, s, work.Merge{Who: "outside", Revision: strings.TrimSpace(string(full))}, os.Stdout)
 }
 
-func merge(workspace string) error { return onMain(workspace, merging.Merger.Run) }
+// merge makes the first runs last, when what needed the merged tickets has begun.
+func merge(workspace string) error {
+	return errors.Join(onMain(workspace, merging.Merger.Run), onMain(workspace, merging.Merger.FirstRuns))
+}
 
 // long takes second place to whatever else runs here, and so does what it starts.
 func long(workspace string) error {
