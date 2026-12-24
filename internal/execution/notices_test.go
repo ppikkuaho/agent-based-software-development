@@ -65,7 +65,7 @@ func TestOnlyDutiesWithACommandSayHowTheyEnd(t *testing.T) {
 	due, err := s.FirstStarts()
 	must(err)
 	for _, f := range due {
-		if out, err := r.firstTurn(f, nil); err == nil || out.ProcessStarted {
+		if out, err := r.firstTurn(f); err == nil || out.ProcessStarted {
 			t.Fatal(f.Kind, "started", err)
 		}
 	}

@@ -20,6 +20,7 @@ import (
 type Runner struct {
 	Project project.Project
 	Bin     string
+	Main    merging.Merger // answers for the versions on main
 	Settings
 }
 

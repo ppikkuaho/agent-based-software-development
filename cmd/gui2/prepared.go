@@ -8,7 +8,6 @@ import (
 	"os"
 
 	"gui2/internal/execution"
-	"gui2/internal/merging"
 	"gui2/internal/project"
 	"gui2/internal/sessions"
 	"gui2/internal/work"
@@ -99,17 +98,15 @@ func managing(p project.Project) (project.Session, error) {
 	return actor, err
 }
 
-func clients(p project.Project) (execution.Runner, merging.Merger, error) {
-	var r execution.Runner
-	var m merging.Merger
+func client(p project.Project) (execution.Runner, error) {
 	own, err := sessions.OwnFolder()
 	if err != nil {
-		return r, m, err
+		return execution.Runner{}, err
 	}
 	set, err := execution.ReadSettings(p)
 	if err != nil {
-		return r, m, err
+		return execution.Runner{}, err
 	}
-	m, err = set.Merger(p)
-	return execution.Runner{Project: p, Bin: own, Settings: set}, m, err
+	m, err := set.Merger(p)
+	return execution.Runner{Project: p, Bin: own, Main: m, Settings: set}, err
 }

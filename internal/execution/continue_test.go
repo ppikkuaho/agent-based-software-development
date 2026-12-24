@@ -206,7 +206,7 @@ func TestRefusedStartIsTriedAgainInAQuietProject(t *testing.T) {
 	dir, err := p.Operations()
 	must(err)
 	// A claim that comes too late is a refusal, and ends its process in order.
-	must(Runner{Project: p}.Job("no longer due", nil))
+	must(Runner{Project: p}.Job("no longer due"))
 
 	// The watcher runs the gui2 beside its own program. This one starts nothing.
 	self, err := os.Executable()
