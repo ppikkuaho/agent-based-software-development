@@ -16,6 +16,11 @@ clear_up() { # CACHE
 	find "$1/gotmp" -mindepth 1 -maxdepth 1 -mmin +180 -exec rm -rf {} + && return $status
 }
 
+# The owner wants 10 GB free on every machine. The folder of the worker, the current one, can be on another disk than the kept one.
+room() { # KEPT
+	df -Pk "$1" . | awk 'NR > 1 { n++; if ($4 < 10 * 1024 * 1024) low = 1 } END { exit low || n < 2 }'
+}
+
 case $1 in
 check) # FILES INPUTS CACHE MODULES HOME PATH COMMAND [WORD...]: MODULES is empty in a project without that archive. The words
 	# go before the command in the sandbox of the Mac and have its whole environment.
@@ -58,6 +63,8 @@ clear) # - - CACHE: only what "check" does at its end, for a Mac whose checks ru
 	exit $status
 	;;
 work)
+	# The pool takes the place of a job for others only once. A new job, which the next regular look sends, can be moved again.
+	! grep -q '^NumJobStarts = [1-9]' "${_CONDOR_JOB_AD:-/dev/null}" || exit 0
 	cd "$OFFLOAD_JOB_DIR" && touch alive lock request || exit
 	echo "worker: $OFFLOAD_MACHINE $PWD $BASE"
 	last='' idle=$SECONDS
@@ -71,20 +78,23 @@ work)
 		path=$BASE/$(cat "$r/go")/go/bin:/usr/local/bin:/usr/bin:/bin
 		setsid bash "$r/worker.sh" check "$p/files" "$p/inputs" "$BASE" "$modules" \
 			"$p/home" "$path" "$(cat "$r/run")" >"$r/output" 2>&1 &
-		pid=$! began=$SECONDS late=
+		pid=$! began=$SECONDS looked=$SECONDS ended=
 		while kill -0 $pid 2>/dev/null; do
 			touch alive "$BASE/.last-sync"
 			sleep 0.1
-			[ $((SECONDS - began)) -lt "$limit" ] || late=43
+			[ $((SECONDS - began)) -lt "$limit" ] || ended=43
+			[ $SECONDS = $looked ] || { looked=$SECONDS && room "$BASE"; } || ended=1
 			# The next one comes only when nobody waits for this one any more.
-			if [ -n "$late" ] || [ "$(cat request)" != "$r" ]; then break; fi
+			if [ -n "$ended" ] || [ "$(cat request)" != "$r" ]; then break; fi
 		done
 		kill -9 -- -$pid 2>/dev/null # also what it left running
 		wait $pid && status=41 || status=42
 		[ ! -e "$r/no-border" ] || status=1
+		# Nobody reads what it wrote, and the next request, which would remove it, comes only when there is room.
+		[ "$ended" != 1 ] || { chmod -R u+rwx "$r/files" "$r/home"; rm -rf "$r/files" "$r/home"; : >"$r/output"; }
 		# If it failed because this job is being ended, there is no job a second later.
 		[ $status = 41 ] || sleep 1
-		echo ${late:-$status} >"$r/code" && mv "$r/code" "$r/status" || exit
+		echo ${ended:-$status} >"$r/code" && mv "$r/code" "$r/status" || exit
 		last=$r idle=$SECONDS
 	done
 	;;
@@ -100,12 +110,10 @@ ask | first | run) # KEPT GO MODULES INPUT...: the last three by their digests, 
 	first) [ ! -e "$mark" ] ;;
 	run) there "$go" && there "$modules" ;;
 	esac || exit 1
-	# The owner wants 10 GB free on every machine. If old compiled code does not make room, the next place does it.
-	# The folder of the worker, the current one, can be on another disk than the kept one.
-	room() { df -Pk "$kept" . | awk 'NR > 1 { n++; if ($4 < 10 * 1024 * 1024) low = 1 } END { exit low || n < 2 }'; }
-	if ! room; then
+	# If old compiled code does not make room, the next place does it.
+	if ! room "$kept"; then
 		for cache in "$kept" "$kept/closed" "$kept/closed-checks"; do clear_up "$cache"; done
-		room || exit 1
+		room "$kept" || exit 1
 	fi 2>/dev/null
 	lives && exec 9>lock && flock -w 2 9 && mkdir -p "$kept/inputs" || exit 1
 	for sum; do [ "$sum" = none ] || [ -e "$kept/inputs/$sum" ] || echo "$sum"; done
