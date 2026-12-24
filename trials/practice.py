@@ -3,6 +3,7 @@ an earlier commit, with orders that we have built already, and thrown away at th
 beginning, or names with commas. Here a script hands in our own change of each ticket. A scenario of its own brings another
 implementer, and more if it wants:
 
+    SANDBOX = True                                      # before the import of kit
     with trial(sys.argv[1], {"implementer": mine}) as t:
         tickets = practice(t, "trials/practice.json", 10, places=10)
 
@@ -16,10 +17,10 @@ import re
 import shutil
 import sqlite3
 import subprocess
-import sys
 import tempfile
 from pathlib import Path
 
+SANDBOX = True                                          # for kit.py: the tests of some tickets start one. A scenario says it itself
 from kit import HERE, REPO, answer, command, trial
 
 SOURCES = "sources"
