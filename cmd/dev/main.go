@@ -1,4 +1,4 @@
-// Command dev is installed beside the private gui2 binary for ticket shells.
+// Command dev is installed beside the private gui2 binary for the shells of agents.
 package main
 
 import (
@@ -27,6 +27,8 @@ dev run -- COMMAND...
                    any command with the files of your worktree as they are, also uncommitted ones, without .git: on a worker of
                    the pool that is free or else on this Mac, from an empty environment with Go and its modules if the
                    project has given the archives of them; in a Go project without them always on this Mac.
+                   Without a ticket, as in a review, it takes the checkout that you call it in, also with your own changes;
+                   dev submit and dev wait need a ticket.
                    Prints what came out. It ends after three times the budget in pipeline.json and does not count for dev submit
 dev wait           after asking with gui2 message: you are not reminded of the ticket until you have taken a message
                    from another agent. Then end the turn; the message gives you a new one. You can submit all the same
@@ -68,6 +70,10 @@ func run(args []string) error {
 	}
 	defer store.Close()
 	t, err := store.Assigned(session)
+	// Not errors.Is: a ticket that was taken away wraps it, and stays refused.
+	if err == work.ErrAttempt && args[0] == "run" {
+		t.Root, err = development.Here()
+	}
 	if err != nil {
 		return err
 	}
