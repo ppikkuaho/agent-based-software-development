@@ -778,8 +778,8 @@ func TestFolderFollowsMain(t *testing.T) {
 	}
 }
 
-// Protects: the code of a change does not run outside its border because GUI 2
-// uses Git, also in a project that keeps its hooks among its files.
+// Protects: a hook that a change brings does not run outside its border because
+// GUI 2 uses Git, in a project that keeps its hooks among its files.
 func TestNoHookOfAChangeRuns(t *testing.T) {
 	if merging.Apart(t) {
 		return
