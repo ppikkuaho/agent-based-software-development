@@ -76,6 +76,9 @@ func (m Merger) offer(j job, log *os.File, avoid int) (status, place int, err er
 	if j.On == "linux" {
 		words = append(words, "first") // No other place can do it.
 	}
+	if mac > 0 && j.On != "mac" && !m.sameGo() {
+		m.Workers = nil // of this copy
+	}
 	pause := time.Second
 	for began := time.Now(); ; time.Sleep(pause) {
 		for _, word := range words {
@@ -136,6 +139,9 @@ func (m Merger) FirstRuns(s *work.Store) error {
 		return err
 	}
 	defer lock.Close()
+	if !m.sameGo() {
+		return nil
+	}
 	p, wrong, err := m.checks("refs/heads/main")
 	if err != nil || wrong != nil {
 		return err
@@ -196,7 +202,11 @@ func take(place string) (*os.File, error) {
 // its lock. A backup only reads it.
 var holders = regexp.MustCompile(`(?m)^p(\d+)\nf.*\nau$`)
 
-// here runs the check on this Mac.
+// withCaller goes before the script for a dev run, whose input is a pipe that only
+// dev run holds. When dev run ends, however it does, the group of the script ends.
+const withCaller = "(read; kill -9 0) <&0 &\n"
+
+// here runs the check on this Mac. That of a merge goes on if the merge is killed.
 func (m Merger) here(j job, log *os.File) (int, error) {
 	modules := ""
 	if m.Modules != "" {
@@ -214,6 +224,12 @@ func (m Merger) here(j job, log *os.File) (int, error) {
 	cmd := exec.Command("bash", "-c", script, "worker.sh", "check", j.files, j.inputs,
 		m.Dir, modules, j.home, m.Path, j.Run)
 	cmd.Env = []string{"PATH=" + m.Path}
+	if j.limited {
+		cmd.Args[2] = withCaller + script
+		if _, err := cmd.StdinPipe(); err != nil { // Open until the command or this process ends.
+			return 0, err
+		}
+	}
 	status, inTime, err := execute(cmd, filepath.Dir(j.home), log, j.limit)
 	switch {
 	case err != nil:
@@ -284,10 +300,6 @@ func (m Merger) ask(i int, word string, j job, log *os.File) (int, error) {
 	said, _ := os.ReadFile(m.worker(i))
 	starts := started.FindAllStringSubmatch(string(said), -1)
 	if starts == nil {
-		return 0, nil
-	}
-	if _, err := run(exec.Command("sh", "-c", sameGo, m.SDK)); err != nil {
-		fmt.Fprintln(os.Stderr, time.Now().Format(time.RFC3339), "no worker is asked:", err)
 		return 0, nil
 	}
 	at := starts[len(starts)-1] // its machine, its folder there and the one that is kept
@@ -406,9 +418,18 @@ func shared(pool string, own []string) (list []string, err error) {
 
 // A check has to say the same on both systems. Without a Go in the archive there
 // is nothing to compare. The worker does not know: it serves every project.
-const sameGo = `test -n "$0" && command -v go >/dev/null || exit 0
+const compareGo = `test -n "$0" && command -v go >/dev/null || exit 0
 there=$(tar -xzOqf "$0" go/VERSION 2>/dev/null | head -n 1)
 test -z "$there" || test "$there" = "$(go env GOVERSION)" || { echo "$0 holds another version of Go than the installed one" >&2; exit 1; }`
+
+// sameGo says whether workers can be asked, and on stderr why not.
+func (m Merger) sameGo() bool {
+	_, err := run(exec.Command("sh", "-c", compareGo, m.SDK))
+	if err != nil {
+		fmt.Fprintln(os.Stderr, time.Now().Format(time.RFC3339), "no worker is asked:", err)
+	}
+	return err == nil
+}
 
 // StartWorkers sends the pool one job for each worker that it does not have. It
 // does not wait for it.

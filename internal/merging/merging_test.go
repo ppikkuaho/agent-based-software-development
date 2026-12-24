@@ -10,7 +10,9 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -533,6 +535,55 @@ func TestDevRunsLeaveTheMacToMerges(t *testing.T) {
 	}
 	if out.String() != "ran\n\nRan on this Mac.\n" || said() != "No place is free for this command. It waits.\n" {
 		t.Errorf("%q, and on stderr %q", &out, said())
+	}
+}
+
+// Protects: a dev run that is killed, as the shell tool does after its timeout,
+// leaves nothing running on this Mac beside the runs that get its lock.
+func TestKilledDevRunEndsItsCommand(t *testing.T) {
+	if workspace := os.Getenv("KILLED_RUN"); workspace != "" {
+		p, err := project.Open(workspace)
+		if err != nil {
+			t.Fatal(err)
+		}
+		m, err := merging.New(p, filepath.Join(filepath.Dir(workspace), "authority.git"), "", "", os.Getenv("PATH"), nil)
+		if err == nil {
+			_, err = m.RunCommand(workspace, os.Getenv("COMMAND"), io.Discard)
+		}
+		t.Fatal("the run ended by itself:", err)
+	}
+	if merging.Apart(t) {
+		return
+	}
+	f := newFixture(t)
+	for n := range 5 {
+		pids := filepath.Join(f.root, fmt.Sprintf("pids-%d", n))
+		cmd := exec.Command(os.Args[0], "-test.run=^"+t.Name()+"$")
+		cmd.Env = append(os.Environ(), "KILLED_RUN="+f.workspace, "TMPDIR="+f.root,
+			fmt.Sprintf("COMMAND=sleep 60 & echo $$ $! >%[1]s.new; mv %[1]s.new %[1]s; wait", pids))
+		f.must(cmd.Start())
+		var text []byte
+		for began := time.Now(); len(text) == 0 && time.Since(began) < 20*time.Second; time.Sleep(20 * time.Millisecond) {
+			text, _ = os.ReadFile(pids)
+		}
+		f.must(cmd.Process.Kill())
+		_ = cmd.Wait()
+		if len(text) == 0 {
+			t.Fatal("the command did not begin in run", n)
+		}
+		for _, word := range strings.Fields(string(text)) {
+			pid, err := strconv.Atoi(word)
+			f.must(err)
+			began := time.Now()
+			for syscall.Kill(pid, 0) == nil {
+				if time.Since(began) > 5*time.Second {
+					_ = syscall.Kill(pid, syscall.SIGKILL)
+					t.Errorf("run %d left process %d", n, pid)
+					break
+				}
+				time.Sleep(20 * time.Millisecond)
+			}
+		}
 	}
 }
 
