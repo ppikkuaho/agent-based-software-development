@@ -1,6 +1,6 @@
 # Factory production
 
-The factory turns agreed work into working software. Project intake precedes the recurring production process (D17, D18). The north star applies to every handoff: agents direct the system (D198).
+The factory turns agreed work into working software. Project intake precedes the recurring production process (D17, D18). [How we build here](principles.md) applies to every handoff: agents direct the system (D198).
 
 ## Initial build
 
@@ -82,7 +82,7 @@ The coordinator judges whether to investigate a production stall or suspend rout
 
 ## Software and agent responsibilities
 
-Apply the north star to each operation. The owner accepted this division on December 22 (D197–D198). The software preserves the work and enforces the constraints necessary to carry it out. Agents decide how to use those capabilities.
+Apply [How we build here](principles.md) to each operation. The owner accepted this division on December 22 (D197–D198). The software preserves the work and enforces the constraints necessary to carry it out. Agents decide how to use those capabilities.
 
 | Software responsibility | Agent responsibility |
 |---|---|
@@ -139,11 +139,9 @@ Any agent on a project can message any other. The software does not restrict it;
 
 In the manual simulation, a factory builds GUI 2, including its interface and factory. Assume production is authorized only for this exercise. Start with one pending architecture job and no downstream jobs. Intake is separate. The examples below describe information exchanged, not required files or an approved product breakdown.
 
-When choosing module boundaries, keep together responsibilities that change together (high cohesion). Minimize what independently evolving parts need to know about each other (loose coupling). Check what decisions each interface hides and how much work it provides. Add abstractions for concrete needs (D57).
-
 When comparing module structures, ask: If several actors implemented different features at the same time, where would they repeatedly need to change the same code or documents? (D88, D90)
 
-Give each decision one owner. Use the module map and requirements traceability to connect each feature to the modules, settings, agent instructions and checks that implement or use it. Point to the authoritative source of a changing value. Where the same fact appears elsewhere, make those locations easy to find. Start without a separate registry (D83, D86).
+Use the module map and requirements traceability to connect each feature to the modules, settings, agent instructions and checks that implement or use it. Point to the authoritative source of a changing value. Where the same fact appears elsewhere, make those locations easy to find. Start without a separate registry (D83, D86).
 
 Establish the project structure early. Refine modules and interfaces as needed (D42). Recommended sequence (D34): establish quality goals and likely changes, map domains, compare component structures, select one and define its modules. Write the interface assignments. Compare the returned proposals, consolidate the architecture and issue functional design assignments. Keep the assignment template below at its current size (D37). Establish architecture checks and test the architecture against a working implementation when available (D8).
 
@@ -164,13 +162,11 @@ Make the architecture available to the designer. The project manager checks alig
 The architect delegates two independent interface proposals to two subagents or their equivalent within one architecture job. Both receive the same architecture, module responsibilities and relevant documentation. The same architect evaluates both proposals on the same scenarios, records the choice and continues with the architecture. Use the delegation command. Claude Code and Codex are possible reference patterns. The prompt template remains open (D8, D31, D34, D61, D69).
 
 1. **Caller-first design:** Identify who uses the module and what they need to do. Compare how each alternative handles those tasks.
-2. **Information hiding and deep modules:** Provide substantial functionality through a simple interface. Hide internal decisions from callers.
-3. **Least surprise:** Make the effects and failures of each operation predictable to callers.
-4. **Scenario-based evaluation:** Try a likely change against both designs. Compare what callers must know and which other modules would need edits.
+2. **Scenario-based evaluation:** Try a likely change against both designs. Compare what callers must know and which other modules would need edits.
 
 ## Architecture checks
 
-Recommended approach (D51): use language visibility rules and automated checks for permitted dependencies, published interfaces and dependency cycles. Review whether each responsibility has a clear owner, simple interfaces hide implementation details and related work stays together in independently changeable modules. If the project adds separate architecture reviews, the user favors a schedule or an event trigger (D52).
+Recommended approach (D51): use language visibility rules and automated checks for permitted dependencies, published interfaces and dependency cycles. Review whether the modules follow [How we build here](principles.md). If the project adds separate architecture reviews, the user favors a schedule or an event trigger (D52).
 
 ## Functional design
 
@@ -184,7 +180,7 @@ Turn the agreed design and architecture into the simplest set of coherent, indep
 
 ## How to divide work
 
-For each project, show the user an example slice and confirm the approach. Prefer **vertical slicing**: deliver a useful result through all the parts it needs. When the end use is uncertain, it can make more sense to develop and refine a building block first (D24).
+For each project, show the user an example slice and confirm the approach. Prefer **vertical slicing**. When the end use is uncertain, it can make more sense to develop and refine a building block first (D24).
 
 Favor work across stages when it lets implementers proceed independently. Different stages can share a dependency, and tickets in the same stage can be independent. To reduce merge conflicts and rework, favor independently changeable modules with clear interfaces and little shared state. Use current dependency information and consider which parts of the code each ticket will change (D25, D87).
 
