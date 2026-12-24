@@ -321,7 +321,8 @@
 +            if self.gui2 is not None:
 +                self.gui2.notice(self)              # after a compaction, which brings the files themselves
              self.observe("model_call", turn=m["turn"])
-             checkpoint = _compaction.usage_checkpoint(self) if _compaction.settings(self.cfg)["enabled"] else None
+-            checkpoint = _compaction.usage_checkpoint(self) if _compaction.settings(self.cfg)["enabled"] else None
++            checkpoint = _compaction.usage_checkpoint(self)     # also without a limit: one set later needs the size
              try:
 -                resp = self.call_model()
 +                with receipt(self, taken, turn):

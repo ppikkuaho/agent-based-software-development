@@ -42,10 +42,12 @@ type RoleSetting struct {
 	CompactAt            int `json:",omitempty"`
 }
 
-// leastCompactAt has room for what a compaction leaves: the last 20,000 tokens
-// or a little more, a summary of up to 16,384, the prompt and the instruction.
-// Below that, every call of the model could compact again.
-const leastCompactAt = 50000
+// leastCompactAt has room for what a compaction leaves, and for some work after
+// it. The last 20,000 tokens that Freehand keeps are its own count, characters
+// divided by 4; as Claude counts, they are about 36,000. With a summary of up to
+// 16,384, the prompt and the instruction a trial had 54,463 left. At 50,000 each
+// turn compacted again.
+const leastCompactAt = 100000
 
 // standard is what production begins with, recorded in the project's settings
 // (effort: owner, 2026-12-23: xhigh for the architect, high to medium for
