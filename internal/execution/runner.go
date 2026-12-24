@@ -195,7 +195,7 @@ func (r Runner) launch(s *work.Store, run *Run) error {
 	if err = os.WriteFile(filepath.Join(run.Evidence, "order.txt"), []byte(task), 0600); err != nil {
 		return err
 	}
-	run.Outcome, err = h.Start(task, log, func() error { return s.MayRun(a.Attempt) }, func(ref project.Session) error {
+	run.Outcome, err = start(h, task, log, func() error { return s.MayRun(a.Attempt) }, func(ref project.Session) error {
 		h.Resume = &ref
 		return errors.Join(s.Attach(work.Target{Attempt: a.Attempt, Root: w.Root, Base: w.Base, Session: ref}), remember(dir, lockPath(dir, w.Root), h, ref))
 	})
