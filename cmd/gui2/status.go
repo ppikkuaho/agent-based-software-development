@@ -22,7 +22,11 @@ import (
 // status prints one page for a person: how the project stands. Each owner
 // answers for its own facts and this joins them. It decides and changes
 // nothing. It has names and titles, and no ID of a commit, design or session.
-func status(p project.Project) error {
+func status(workspace string) error {
+	p, err := project.Open(workspace)
+	if err != nil {
+		return err
+	}
 	v, err := settled(p)
 	if err != nil {
 		return err
@@ -271,7 +275,7 @@ func (v *view) headline(w *writer) {
 		}
 		w.text(0, "Production is paused. Nothing new starts, is merged or is told until the manager resumes it.")
 		if busy > 0 {
-			w.text(0, "Running agents finish their turn: "+count(busy, "agent is", "agents are")+" still working.")
+			w.text(0, "Running agents finish their turn. Still working: "+count(busy, "agent")+".")
 		} else {
 			w.text(0, "Nobody is working.")
 		}
@@ -290,7 +294,7 @@ func (v *view) headline(w *writer) {
 			text = "Production has begun."
 		}
 		if o.Slots != nil {
-			text += fmt.Sprintf(" %d of %s taken.", o.Taken, count(*o.Slots, "implementer place is", "implementer places are"))
+			text += fmt.Sprintf(" Implementer places taken: %d of %d.", o.Taken, *o.Slots)
 		}
 		w.text(0, text)
 	case !v.moves() && len(v.decisions) > 0:
@@ -322,11 +326,11 @@ func (v *view) waiting(w *writer) {
 	}
 	w.failed("Which messages are not delivered", v.unread["messages"])
 	for _, m := range v.untaken {
-		messages := count(m.Count, "message waits", "messages wait")
+		messages := count(m.Count, "message")
 		if m.To.Role == work.Manager {
-			w.text(2, "The manager is not running, and "+messages+" for it. To continue: "+v.command("resume"))
+			w.text(2, "The manager is not running and has not read "+messages+". To continue: "+v.command("resume"))
 		} else {
-			w.text(2, fmt.Sprintf("%s for %s and cannot be delivered: %s", messages, who(m.To), plain(m.Problem)))
+			w.text(2, fmt.Sprintf("%s for %s cannot be delivered: %s", messages, who(m.To), plain(m.Problem)))
 		}
 	}
 	questions := "Questions for you, if there are any, are in " + v.p.Records.CurrentWork
@@ -371,7 +375,7 @@ func (v *view) decision(w *writer, d work.Decision) string {
 	if what == "" {
 		return fmt.Sprintf("%s: %q, %s.", d.Kind, d.Name, since)
 	}
-	return fmt.Sprintf(what+", open %s: %q", d.Name, since, d.Detail)
+	return fmt.Sprintf(what+", open %s: %q", d.Name, since, line(d.Detail))
 }
 
 func (v *view) stages(w *writer) {
@@ -406,7 +410,11 @@ func (v *view) stages(w *writer) {
 
 func (v *view) stage(s work.StageProgress) string {
 	var parts []string
-	merged := fmt.Sprintf("%d of %s merged", s.Merged, count(s.Tickets, "ticket", "tickets"))
+	replaced := ""
+	if s.Replaced {
+		replaced = ", its design was replaced"
+	}
+	merged := fmt.Sprintf("%d of %s merged", s.Merged, count(s.Tickets, "ticket"))
 	switch s.State {
 	case work.Closed:
 	case work.Accepted:
@@ -416,27 +424,23 @@ func (v *view) stage(s work.StageProgress) string {
 			case work.OpenFinding:
 				findings++
 			case work.OpenTicket:
-				parts = append(parts, fmt.Sprintf("ticket %q open", o.Name))
+				parts = append(parts, fmt.Sprintf("ticket %q", short(o.Name)))
 			case work.OpenReview:
-				parts = append(parts, reviews[o.Name]+" not finished")
+				parts = append(parts, reviewName(o.Name))
 			}
 		}
 		if findings > 0 {
-			parts = append(parts, count(findings, "finding", "findings")+" open")
+			parts = append(parts, count(findings, "finding"))
 		}
+		return "open: " + strings.Join(parts, ", ") + replaced
 	default:
 		parts = append(parts, merged)
 		for _, name := range s.After {
 			parts = append(parts, fmt.Sprintf("after %q", name))
 		}
 	}
-	if s.Replaced {
-		parts = append(parts, "its design was replaced")
-	}
-	return strings.Join(parts, ", ")
+	return strings.TrimPrefix(strings.Join(parts, ", ")+replaced, ", ")
 }
-
-var reviews = map[string]string{work.FunctionalQA: "functional test", work.CodeReview: "code review"}
 
 func (v *view) underWay(w *writer) {
 	w.section("UNDER WAY")
@@ -602,7 +606,7 @@ func (v *view) ordered(w *writer) {
 		w.row(2, 21, o.Title, text)
 	}
 	if n := len(v.orders.Unordered); n > 0 {
-		w.text(2, count(n, "planned ticket has", "planned tickets have")+" no order yet. The planner writes it when it is due.")
+		w.text(2, fmt.Sprintf("Planned tickets without an order yet: %d. The planner writes one when it is due.", n))
 	}
 }
 
@@ -635,8 +639,7 @@ func (v *view) found(w *writer) {
 		default:
 			text = f.State
 		}
-		by := reviews[f.Review]
-		w.row(2, 21, f.Stage.Stage, fmt.Sprintf("%s%s: %q", strings.ToUpper(by[:1]), by[1:], f.Condition))
+		w.row(2, 21, f.Stage.Stage, fmt.Sprintf("%s: %q", reviewName(f.Review), line(f.Condition)))
 		w.row(2, 21, "", text)
 	}
 }
@@ -675,7 +678,7 @@ func duty(d work.Duty) string {
 func title(p work.Party) string {
 	switch p.Role {
 	case work.FunctionalQA:
-		return "Tester"
+		return "QA"
 	case work.CodeReview:
 		return "Code reviewer"
 	}
@@ -683,18 +686,11 @@ func title(p work.Party) string {
 }
 
 func who(p work.Party) string {
-	name := "the " + strings.ToLower(title(p))
+	name := "the " + strings.Replace(strings.ToLower(title(p)), "qa", "QA", 1)
 	if p.About != "" {
 		name += fmt.Sprintf(" of %q", p.About)
 	}
 	return name
-}
-
-func count(n int, one, more string) string {
-	if n == 1 {
-		return "1 " + one
-	}
-	return fmt.Sprintf("%d %s", n, more)
 }
 
 // An ID of a commit, record, session or run. In a path the first kinds are
@@ -709,7 +705,7 @@ func plain(text string) string {
 		}
 		return "…"
 	})
-	return strings.TrimRight(strings.Join(strings.Fields(text), " "), ".")
+	return strings.TrimRight(line(text), ".")
 }
 
 const wide = 100
