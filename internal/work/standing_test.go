@@ -564,7 +564,7 @@ func TestEachOutcomeOfAFindingMeansTheSameEverywhere(t *testing.T) {
 	f.must(err)
 	f.report(inv.Reviews[0].ReviewJob, "qa")
 	d := work.FindingDecision{FindingRef: work.FindingRef{Report: f.report(inv.Reviews[1].ReviewJob, "code", work.Finding{Condition: "last line", Evidence: "lost", Consequence: "missing"}), Number: 1}, Reason: "r"}
-	// Once referred, the finding stays the manager's, so what is told then comes last.
+	// Once referred, the finding waits for the manager, so that comes last.
 	for _, c := range []struct {
 		by                         project.Session
 		outcome, stage, open, told string

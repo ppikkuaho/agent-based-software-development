@@ -19,11 +19,14 @@ const reviewUsage = `gui2 review ACTION WORKSPACE [REVISION]
           not an acceptance. The review starts by itself.
   read    retrieve a retained report or decision by revision
   decisions  list finding decisions and their original report references
-  decide  attached coordinator; for referred matters, the bound interactive manager:
-          Report (revision), Number (one-based finding), Previous (prior decision or empty),
+  decide  attached coordinator or bound manager, about any finding, also during a pause:
+          Report (revision), Number (one-based finding), Previous (latest decision or empty),
           Disposition (investigate, defer, dismiss, refer, correct, close), Reason,
-          ClosingCondition (required for correct only)
-  fix     attached coordinator: Decision (correction revision), new Ticket, Title, Goal,
+          ClosingCondition (required for correct, no effect otherwise). Only the coordinator refers.
+          If somebody else decided meanwhile, it is refused and names the latest decision.
+          A new decision does not stop a correction that has started, and its reviewer is not asked to check it;
+          gui2 plan withdraw stops it. A correction that has not started does not start any more.
+  fix     attached coordinator, also during a pause: Decision (correction revision), new Ticket, Title, Goal,
           Boundaries, Sources, Verification and optional Size and Effort. Uses the original finding and closing condition.
   checkout  original reviewer: Decision. Return the order and separate published fix checkout.
   recheck   original reviewer: Decision, IntegratedVersion, Result (met or unresolved),

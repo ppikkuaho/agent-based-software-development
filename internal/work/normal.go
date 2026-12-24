@@ -205,15 +205,6 @@ func activeTicket(tx *sql.Tx, ticket string) (int, error) {
 	} else if gone {
 		return 0, fmt.Errorf("%w: ticket %s was withdrawn", ErrAttempt, ticket)
 	}
-	var decision string
-	if err = tx.QueryRow(`SELECT coalesce((SELECT decision FROM fix_authority WHERE ticket=?),'')`, ticket).Scan(&decision); err != nil {
-		return 0, err
-	}
-	if decision != "" {
-		if err = currentFix(tx, decision); err != nil {
-			return 0, err
-		}
-	}
 	return slots, mayGoOn(tx, ticket)
 }
 
