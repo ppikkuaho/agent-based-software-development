@@ -92,6 +92,9 @@ func (d *Door) answer(c *net.UnixConn, bin string, env []string) {
 		return
 	}
 	cmd := exec.CommandContext(ctx, filepath.Join(bin, words[0]), words[1:]...)
+	// Without a ticket dev run takes the checkout it is called in. This process may be
+	// in the person's folder, and Git settings in the agent's own can point there.
+	cmd.Dir = "/"
 	cmd.Env, cmd.Stdin, cmd.Stdout, cmd.Stderr = env, files[0], files[1], files[2]
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) } // as Freehand ends a command
