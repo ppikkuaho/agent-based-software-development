@@ -13,7 +13,7 @@ check) # FILES INPUTS CACHE MODULES HOME PATH COMMAND: MODULES is empty in a pro
 	work=${tmp:-$4/gotmp} && mkdir -p "$work" || exit
 	# The zone is fixed and not that of the Mac: it is not part of the name of a pass, so the same commit could pass here
 	# and fail elsewhere unseen. One that is not UTC finds mistakes with local time.
-	env -i HOME="$6" PATH="$7" TZ=Europe/Helsinki OFFLOAD_INPUTS="$3" \
+	env -i HOME="$6" PATH="$7" TZ=Europe/Helsinki GUI2_INPUTS="$3" OFFLOAD_INPUTS="$3" \
 		GOCACHE="$4/gocache" GOMODCACHE="$4/gomodules" ${5:+GOPROXY="file://$5" GOSUMDB=off} GOTOOLCHAIN=local \
 		GOTMPDIR="$work" GOFLAGS=-trimpath ${tmp:+GOMAXPROCS="$OFFLOAD_NCPUS" TMPDIR=$tmp} sh -c "$8" </dev/null
 	status=$?
