@@ -75,7 +75,12 @@ with trial(old, roles | {"architect": alone}) as t:
                                         f"until test -e '{t.folder}/release'; do sleep 0.1; done\n")
     t.git("commit", "-qam", "a check that waits")
 
+    # An earlier build does not make the repository itself. So this also shows a project whose repository is named.
+    named = t.folder / "authority.git"
+    t.git("clone", "-q", "--bare", t.project, named)
+    t.env["GUI2_AUTHORITY"] = str(named)
     t.begin(implementers=3)
+    assert t.authority == named
     t.until("the architect has said who runs it", lambda: "alone" in turns)
     assert turns["alone"] == {"old"}, turns
     t.until("only the watcher of the old build runs", lambda: watchers() == ["old"], 30)

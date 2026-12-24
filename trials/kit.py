@@ -158,7 +158,8 @@ class Trial:
         shutil.copytree(build, self.bin, symlinks=True)
         for d in (self.project, self.home / "chat", folder / "tmp", folder / "claude/config", self.freehand / "sessions/manager/.state"):
             d.mkdir(parents=True)
-        self.env = {"HOME": str(self.home), "TMPDIR": str(folder / "tmp"), "TZ": "Europe/Helsinki",
+        # The home is GUI 2's own. It is named for switch.py: an earlier build looks for it elsewhere.
+        self.env = {"HOME": str(self.home), "FREEHAND_HOME": str(self.freehand), "TMPDIR": str(folder / "tmp"), "TZ": "Europe/Helsinki",
                     "TERM": "xterm-256color", "LANG": "en_US.UTF-8", "PATH": f"{self.bin}:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin", "GUI2_PROJECT": str(self.project)}
         (self.home / ".gitconfig").write_text("[user]\n name = trial\n email = trial@example.invalid\n[gc]\n auto = 0\n[maintenance]\n auto = false\n")
         self.claude()
@@ -283,8 +284,8 @@ class Trial:
 
     @property
     def authority(self):
-        """The private repository, which begin() makes from what the project has committed."""
-        return self.records() / "authority.git"
+        """The private repository, which begin() makes from what the project has committed, if none is named."""
+        return Path(json.loads((self.records() / "settings.json").read_text())["Authority"])
 
     def sql(self, query, *args):
         # Not mode=ro: SQLite then fails if a journal is there that has to be rolled back, or seems to be for a moment.
