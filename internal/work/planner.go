@@ -14,7 +14,7 @@ CREATE TABLE IF NOT EXISTS planner_assignments (
  job TEXT PRIMARY KEY NOT NULL, release TEXT NOT NULL REFERENCES planning_reviews(ref), started TEXT NOT NULL
 );
 -- The planner still owes these a plan.
-CREATE VIEW IF NOT EXISTS open_planning AS SELECT a.*,(SELECT count(*) FROM planner_assignments)=1 AS first
+CREATE TEMP VIEW IF NOT EXISTS open_planning AS SELECT a.*,(SELECT count(*) FROM planner_assignments)=1 AS first
  FROM planner_assignments a WHERE NOT EXISTS(SELECT 1 FROM plans p WHERE p.job=a.job);
 -- The planner said that it can prepare no more. This holds until a ticket is
 -- finished or a plan changes.
@@ -216,7 +216,7 @@ func plannerAssignments(tx *sql.Tx, current ArchitectureView, tables map[string]
 		a.NeedsImpactReview = err != nil || current.Reviews[id].Ref != source
 		if tables["plans"] {
 			var r PlanReceipt
-			err = tx.QueryRow(inspectPlans+`SELECT job,revision,previous,recorded,NOT EXISTS(SELECT 1 FROM effective_plans e WHERE e.revision=p.revision) FROM current_plans p WHERE job=?`, a.Job).Scan(&r.Job, &r.Revision, &r.Previous, &r.Recorded, &a.Superseded)
+			err = tx.QueryRow(`SELECT job,revision,previous,recorded,NOT EXISTS(SELECT 1 FROM effective_plans e WHERE e.revision=p.revision) FROM current_plans p WHERE job=?`, a.Job).Scan(&r.Job, &r.Revision, &r.Previous, &r.Recorded, &a.Superseded)
 			if err == nil {
 				a.Plan = &r
 			} else if !errors.Is(err, sql.ErrNoRows) {

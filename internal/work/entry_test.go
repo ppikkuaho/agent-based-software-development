@@ -145,7 +145,7 @@ func TestProjectWithATrialGrantOpensAsItWas(t *testing.T) {
 	must(err)
 	defer db.Close()
 	_, err = db.Exec(`CREATE TABLE IF NOT EXISTS authority(singleton INTEGER PRIMARY KEY,manager_home TEXT NOT NULL,manager_id TEXT NOT NULL,decision TEXT NOT NULL,slots INTEGER NOT NULL,paused INTEGER NOT NULL DEFAULT 0);
- INSERT INTO authority VALUES(1,?,?,'trial',1,0); PRAGMA user_version=1`, manager.Home, manager.ID)
+ INSERT INTO authority VALUES(1,?,?,'trial',1,0)`, manager.Home, manager.ID)
 	must(err)
 
 	// The records themselves name the manager, whatever the project's binding says.

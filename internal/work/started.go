@@ -21,7 +21,7 @@ CREATE TABLE IF NOT EXISTS taken (
  ticket TEXT NOT NULL, attempt INTEGER NOT NULL, reason TEXT NOT NULL, recorded TEXT NOT NULL,
  PRIMARY KEY(ticket,attempt), FOREIGN KEY(ticket,attempt) REFERENCES attempts(ticket,attempt)
 );
-CREATE VIEW IF NOT EXISTS withdrawn AS SELECT ticket FROM started_decisions WHERE decision='withdraw';`
+CREATE TEMP VIEW IF NOT EXISTS withdrawn AS SELECT ticket FROM started_decisions WHERE decision='withdraw';`
 
 const notTaken = `(a.ticket,a.attempt) NOT IN (SELECT ticket,attempt FROM taken)`
 

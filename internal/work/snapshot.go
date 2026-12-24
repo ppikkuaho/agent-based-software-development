@@ -16,8 +16,8 @@ import (
 )
 
 // Snapshot returns a private copy of the project's records as they are now, for
-// asking questions. The project's own database is only read, also if an older
-// build made it: the copy is what is brought to this build's definitions.
+// asking questions. The project's own database is only read, also if another
+// build made it: what this build needs and it does not have is added to the copy.
 //
 // The copy is in this process's memory. Nobody else can read it, and it is gone
 // with Close or with the process, however that ends. Nothing recorded in it
@@ -41,7 +41,7 @@ func Snapshot(p project.Project) (*Store, error) {
 	if _, err = rand.Read(id[:]); err != nil {
 		return nil, err
 	}
-	db, err := sql.Open("sqlite3", fmt.Sprintf("file:/snapshot-%x?vfs=memdb&_txlock=immediate&_foreign_keys=on", id))
+	db, err := sql.Open(driverName, fmt.Sprintf("file:/snapshot-%x?vfs=memdb&_txlock=immediate&_foreign_keys=on", id))
 	if err != nil {
 		return nil, err
 	}

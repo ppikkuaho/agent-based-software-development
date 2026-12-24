@@ -40,28 +40,24 @@ CREATE TABLE IF NOT EXISTS plan_tickets (
  revision TEXT NOT NULL REFERENCES plans(revision), ticket TEXT NOT NULL,
  stage TEXT NOT NULL, requires TEXT NOT NULL, PRIMARY KEY(revision,ticket)
 );
-CREATE VIEW IF NOT EXISTS current_plans AS SELECT p.* FROM plans p
+CREATE TEMP VIEW IF NOT EXISTS current_plans AS SELECT p.* FROM plans p
  WHERE NOT EXISTS (SELECT 1 FROM plans n WHERE n.previous=p.revision AND n.job=p.job);
 -- current_plans keeps the final revision of each job for recovery. A design
 -- correction creates a different job under the same design release. Only
 -- retire the older graph once a later assignment has recorded its plan.
-CREATE VIEW IF NOT EXISTS effective_plans AS ` + effectivePlans + `;
+CREATE TEMP VIEW IF NOT EXISTS effective_plans AS
+ SELECT p.*,r.source FROM current_plans p JOIN planner_assignments a USING(job)
+ JOIN planning_reviews r ON a.release=r.ref
+ WHERE NOT EXISTS (SELECT 1 FROM planner_assignments n JOIN planning_reviews nr ON nr.ref=n.release
+ JOIN current_plans np ON np.job=n.job WHERE nr.source=r.source AND n.rowid>a.rowid);
 -- What an order pinned about its own ticket can still hold in the current
 -- plan of the same job, whatever else that plan has changed. The ticket keeps
 -- its basis, and a plan that borrows it keeps exactly the same links.
-CREATE VIEW IF NOT EXISTS order_plans AS
+CREATE TEMP VIEW IF NOT EXISTS order_plans AS
  SELECT old.revision AS pinned,v.ticket,cur.revision AS current FROM ticket_versions v JOIN plans old USING(revision)
  JOIN effective_plans cur USING(job) JOIN ticket_versions n ON n.revision=cur.revision AND n.ticket=v.ticket AND n.basis=v.basis
  UNION SELECT old.revision,l.ticket,cur.revision FROM ticket_links l JOIN plans old USING(revision)
  JOIN effective_plans cur USING(job) JOIN ticket_links n ON n.revision=cur.revision AND n.ticket=l.ticket AND n.links=l.links;`
-
-// Read-only inspection must also work before a writable schema upgrade.
-const effectivePlans = `
- SELECT p.*,r.source FROM current_plans p JOIN planner_assignments a USING(job)
- JOIN planning_reviews r ON a.release=r.ref
- WHERE NOT EXISTS (SELECT 1 FROM planner_assignments n JOIN planning_reviews nr ON nr.ref=n.release
- JOIN current_plans np ON np.job=n.job WHERE nr.source=r.source AND n.rowid>a.rowid)`
-const inspectPlans = `WITH effective_plans AS (` + effectivePlans + `) `
 
 func plannerFor(q queryer, actor project.Session, request PlanningRequest) error {
 	var ok bool
