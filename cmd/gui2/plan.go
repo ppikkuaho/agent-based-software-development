@@ -18,6 +18,7 @@ const planUsage = `gui2 plan ACTION WORKSPACE [REVISION]
            Suggested narrative: Sequence, Parallel, Verification, Alignment (design and architecture checks),
            Tickets (array of Ticket, Stage, Title, Description, Size, optional Also: other covered stages,
            and optional Requires: implementation ticket IDs).
+           ExpectedLines (optional number in a ticket, or in detail without a design): lines added plus removed, without tests.
            Shared (optional array of Stage, Ticket, Plan: link a local stage to a ticket in another current plan).
            A plan is not an executable order or approval. It has at least one ticket and can leave out whole
            stages. Nobody is reminded of a stage left out, and an order that needs it waits until a later plan

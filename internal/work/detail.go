@@ -21,6 +21,7 @@ type TicketDetail struct {
 	Effort                                          string     `json:",omitempty"`
 	// Instead of plans, for a ticket without a design.
 	Title, Reason, Acceptance string `json:",omitempty"`
+	ExpectedLines             *uint  `json:",omitempty"`
 }
 
 type OrderStage struct {
@@ -176,7 +177,7 @@ func (s *Store) TakeBack(actor project.Session, e Ended) error {
 
 func (s *Store) buildOrder(d TicketDetail) (Order, []PlanningRequest, error) {
 	o := Order{Effort: d.Effort, Ticket: d.Ticket, Goal: d.Goal, Boundaries: d.Boundaries, Sources: d.Sources, Verification: d.Verification, Planned: &OrderBasis{}}
-	if len(d.Plans) == 0 || d.Title+d.Reason+d.Acceptance != "" {
+	if len(d.Plans) == 0 || d.Title+d.Reason+d.Acceptance != "" || d.ExpectedLines != nil {
 		return s.directOrder(o, d)
 	}
 	var inputs []PlanningRequest
@@ -203,7 +204,7 @@ func (s *Store) buildOrder(d TicketDetail) (Order, []PlanningRequest, error) {
 				if o.Stage != "" {
 					return Order{}, nil, ErrChanged
 				}
-				o.Stage, o.Revision, o.Title, o.Size, o.Requires = t.Stage, plan.Output, t.Title, t.Size, t.Requires
+				o.Stage, o.Revision, o.Title, o.Size, o.ExpectedLines, o.Requires = t.Stage, plan.Output, t.Title, t.Size, t.ExpectedLines, t.Requires
 				o.Planned.Description = t.Description
 				names = append([]string{t.Stage}, t.Also...)
 			}
