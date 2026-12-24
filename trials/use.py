@@ -1,6 +1,7 @@
 """What use.sh and keeper.sh do, with stand-ins for gui2, in a home of its own: python3 trials/use.py. Needs macOS, cc and Go."""
 import hashlib
 import os
+import plistlib
 import shutil
 import subprocess
 import tempfile
@@ -9,10 +10,11 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
 folder = Path(tempfile.mkdtemp(prefix="gui2-use-")).resolve()
-share = folder / "home/.local/share/gui2"               # never the real one: both scripts work on $HOME
+home = folder / "a home & more"                         # never the real one: both scripts work on $HOME
+share = home / ".local/share/gui2"
 app, projects = share / "app", [folder / "one", folder / "two"]
 note = share / "keeper.txt"
-env = {"HOME": str(folder / "home"), "PATH": "/usr/bin:/bin:/usr/sbin:/sbin"}
+env = {"HOME": str(home), "PATH": "/usr/bin:/bin:/usr/sbin:/sbin"}
 keeper, helper = folder / "keeper.sh", folder / "gui2-helper"
 started = []
 
@@ -81,7 +83,7 @@ def scenario():
     assert subprocess.run([helper, folder / "seven"], capture_output=True).returncode == 7
     going_on()
     installed()
-    shutil.rmtree(folder / "home")
+    shutil.rmtree(home)
     shutil.rmtree(folder / "builds")
     for p in projects:
         p.rmdir()
@@ -143,13 +145,14 @@ def going_on():
 
 
 def installed():
-    agents = folder / "home/Library/LaunchAgents"
+    agents = home / "Library/LaunchAgents"
     plist, program, shim, loaded = agents / "local.gui2.keeper.plist", share / "gui2-helper", folder / "launchctl-shim", folder / "loaded"
     shutil.copy(helper, app / "current/gui2-helper")
     shim.mkdir()
     (shim / "launchctl").write_text(f"""#!/bin/sh
 case $1 in
-bootstrap) cp {folder}/said {folder}/said-before-macos; test ! -e {loaded} && cp "$3" {loaded} && {program} {share}/keeper.sh > /dev/null 2>&1 & ;;
+bootstrap) cp {folder}/said {folder}/said-before-macos; test ! -e {loaded} && cp "$3" {loaded} &&
+	"$(plutil -extract ProgramArguments.0 raw "$3")" "$(plutil -extract ProgramArguments.1 raw "$3")" > /dev/null 2>&1 & ;;
 bootout) rm {loaded};;
 print) test -e {loaded};;
 esac
@@ -159,7 +162,7 @@ esac
     out, before_macos = folder / "said", folder / "said-before-macos"
 
     def files():
-        return {f: f.read_bytes() for f in (folder / "home").rglob("*") if f.is_file()}
+        return {f: f.read_bytes() for f in home.rglob("*") if f.is_file()}
 
     def run(what, script=REPO / "keeper.sh"):
         with out.open("w") as said:
@@ -175,7 +178,9 @@ esac
     assert asks.startswith("macOS may now ask whether gui2-helper may use files in your Documents folder. "), asks
     assert said == asks + (f"GUI 2's helper runs. It cannot read {projects[0]}, so that project goes on only when you open it "
                            f"with gui2 resume {projects[0]}.\n"), said
-    assert loaded.read_bytes() == plist.read_bytes() == (REPO / plist.name).read_bytes()
+    job = plistlib.loads(plist.read_bytes())
+    assert loaded.read_bytes() == plist.read_bytes() and job["ProgramArguments"] == [str(program), str(share / "keeper.sh")], job
+    assert job["StandardOutPath"] == job["StandardErrorPath"] == str(share / "keeper.log"), job
     assert (share / "keeper.sh").read_bytes() == (REPO / "keeper.sh").read_bytes()
     first = program.stat()
     (app / "current/gui2-helper").write_text("of a later build")

@@ -2,10 +2,12 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
 <key>Label</key><string>local.gui2.copy</string>
-
+<key>ProgramArguments</key><array>
+<string>$HOME/.local/share/gui2/gui2-helper</string>
+<string>$HOME/.local/share/gui2/copy.sh</string></array>
 <key>StartInterval</key><integer>600</integer>
 <key>RunAtLoad</key><true/>
 <key>ProcessType</key><string>Background</string>
-
-
+<key>StandardOutPath</key><string>$HOME/.local/share/gui2/copy.log</string>
+<key>StandardErrorPath</key><string>$HOME/.local/share/gui2/copy.log</string>
 </dict></plist>

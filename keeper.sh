@@ -69,7 +69,8 @@ case ${1-} in
 go-on) shift; go_on "$@";;
 install)
 	set -e
-	cd "$(dirname "$0")"; mkdir -p "$(dirname "$PLIST")"; cp "$JOB.plist" "$PLIST"
+	cd "$(dirname "$0")"; mkdir -p "$(dirname "$PLIST")"
+	perl -pe 'BEGIN { ($h = $ENV{HOME}) =~ s/&/&amp;/g; $h =~ s/</&lt;/g } s/\$HOME/$h/' "$JOB.plist" > "$PLIST" # it is XML
 	test -e "$G/gui2-helper" || cp "$A/current/gui2-helper" "$G/" # another one would have to be allowed anew
 	stop; cp keeper.sh "$G/"
 	echo "macOS may now ask whether gui2-helper may use files in your Documents folder. If you allow it, projects there go on by themselves after a restart, and the agents started then can use that folder. If not, those projects go on only when you open them. Everything else works either way."
