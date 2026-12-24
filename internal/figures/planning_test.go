@@ -35,7 +35,7 @@ func TestPlanning(t *testing.T) {
 	add := func(name, main string, expected *uint, attempts ...work.AttemptHistory) *work.TicketHistory {
 		f.Tickets = append(f.Tickets, work.TicketHistory{Ticket: name, Title: name, Merged: main != "", ExpectedLines: expected, Attempts: attempts})
 		if main != "" {
-			f.Merges = append(f.Merges, work.MergeHistory{Ticket: name, MergeAnswer: work.MergeAnswer{Outcome: work.NotMerged}},
+			f.Merges = append(f.Merges, work.MergeHistory{Ticket: name, MergeAnswer: work.MergeAnswer{Outcome: work.NotMerged, Main: "lost"}},
 				work.MergeHistory{Ticket: name, MergeAnswer: work.MergeAnswer{Outcome: work.Merged, Main: main}})
 		}
 		return &f.Tickets[len(f.Tickets)-1]

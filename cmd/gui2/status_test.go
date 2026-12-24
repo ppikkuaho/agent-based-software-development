@@ -226,6 +226,13 @@ func TestFirstLineIsRightWhileWorkingAfterACrashAndAtTheEnd(t *testing.T) {
 	must(err)
 	page("Production is running. Implementer places taken", "An implementer is working on it since", "Title U Submitted by its implementer at")
 	must(lock.Close())
+	// The agent of T outlives its runner. That continues nothing.
+	state := filepath.Join(home, "sessions", "worker-T", ".state")
+	must(os.MkdirAll(state, 0700))
+	process, err := project.Lock(filepath.Join(state, "session.lock"))
+	must(err)
+	page(stopped, "Title T An implementer is working on it since")
+	must(process.Close())
 
 	worktest.Land(t, s, one, "main-T")
 	must(s.EndTry(*change, work.MergeAnswer{Outcome: work.NotMerged, Commit: "commit"}))
@@ -268,7 +275,7 @@ func TestFirstLineIsRightWhileWorkingAfterACrashAndAtTheEnd(t *testing.T) {
 	conclude("coordinator", 2, "investigate")
 	page(`"one" The manager is having it investigated.`, `"two" The coordinator is having it investigated.`)
 	conclude("coordinator", 1, "dismiss")
-	conclude("manager", 2, "dismiss")
+	conclude("manager", 2, "defer") // It is decided, so it is not open.
 	page(finished + " Not everybody has been told of it yet. To tell them: gui2 continue")
 	tell()
 	page(finished + " Nobody is working and nothing waits.")

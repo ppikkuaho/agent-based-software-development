@@ -76,7 +76,6 @@ var notices = []string{
 	"The last ten merges took",
 	"No second copy of the code and the records",
 	"Main at … does not pass",
-	"This is unfinished and nobody is working on it",
 	"… more orders are wanted",
 	"… reported … findings",
 	"… could not be started",

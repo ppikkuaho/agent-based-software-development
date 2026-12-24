@@ -48,7 +48,7 @@ type view struct {
 	untaken   []work.Untaken
 	working   map[string]bool // by ticket and by job
 	continued bool
-	untold    bool             // nobody works, and gui2 continue would tell or assign somebody something
+	untold    bool             // nothing continues production, and gui2 continue would tell or assign somebody something
 	unread    map[string]error // the parts that could not be read
 }
 
@@ -109,8 +109,8 @@ func look(p project.Project) (*view, error) {
 	for _, a := range v.agents {
 		v.ask(a.Job, func() (bool, error) { return here.Role(a) })
 	}
-	read(v, "presence", &v.continued, here.Continued)
-	if v.unread["presence"] == nil && !v.orders.Paused && !v.continued && !v.anybody() {
+	read(v, "presence", &v.continued, func() (bool, error) { return here.Continued(v.tickets, v.agents) })
+	if v.unread["presence"] == nil && !v.orders.Paused && !v.continued {
 		read(v, "notices", &v.untold, func() (bool, error) { return execution.Untold(p, s) }) // It changes the snapshot.
 	}
 	return v, nil
@@ -144,7 +144,7 @@ func (v *view) ask(what string, atWork func() (bool, error)) {
 	v.working[what] = v.working[what] || busy
 }
 
-// anybody says whether an agent works. The end of its turn continues production.
+// anybody says whether an agent is at work. It does not say that production goes on.
 func (v *view) anybody() bool {
 	for _, busy := range v.working {
 		if busy {
@@ -168,7 +168,7 @@ func (v *view) alone() []string {
 			all = append(all, d.Job+" "+d.Decision)
 		}
 	}
-	if v.entered && !v.orders.Paused && !v.continued && !v.anybody() {
+	if v.entered && !v.orders.Paused && !v.continued {
 		all = append(all, "production")
 	}
 	return all
@@ -219,6 +219,10 @@ func (v *view) headline(w *writer) {
 		}
 	}
 	o := v.orders
+	idle := "Nobody is working. "
+	if v.anybody() {
+		idle = "" // An agent outlived its runner.
+	}
 	switch {
 	case o.Paused:
 		busy := 0
@@ -245,7 +249,7 @@ func (v *view) headline(w *writer) {
 			w.text(0, "Not everybody has been told of it yet. To tell them: "+v.command("continue"))
 		}
 		return
-	case v.continued || v.anybody() || v.unread["presence"] != nil:
+	case v.continued || v.unread["presence"] != nil:
 		text := "Production is running."
 		if v.unread["presence"] != nil {
 			text = "Production has begun."
@@ -255,10 +259,10 @@ func (v *view) headline(w *writer) {
 		}
 		w.text(0, text)
 	case !v.complete():
-		w.text(0, "Nobody is working. Some records could not be read, so this page cannot say whether everything is finished.")
+		w.text(0, idle+"Some records could not be read, so this page cannot say whether everything is finished.")
 		w.text(0, "To look for work that can go on: "+v.command("continue"))
 	case !v.moves() && !v.untold && len(v.decisions) > 0:
-		w.text(0, "Nobody is working. Production goes on once somebody has decided what is listed next.")
+		w.text(0, idle+"Production goes on once somebody has decided what is listed next.")
 	default:
 		w.text(0, "Production has stopped with unfinished work, and nothing is continuing it.")
 		w.text(0, "To continue: "+v.command("continue"))
@@ -442,7 +446,7 @@ func (v *view) underWay(w *writer) {
 		text := "Is about to start"
 		if v.orders.Paused {
 			text = "Starts after the pause"
-		} else if !v.continued && !v.anybody() {
+		} else if !v.continued {
 			text = "Starts when production continues"
 		}
 		if p.About != "" {
@@ -486,7 +490,7 @@ func (v *view) ordered(w *writer) {
 		switch o.Needs {
 		case "":
 			text = "Nothing is in its way. It is about to start."
-			if !v.continued && !v.anybody() {
+			if !v.continued {
 				text = "Nothing is in its way. It starts when production continues."
 			}
 		case work.NeedsTicket:

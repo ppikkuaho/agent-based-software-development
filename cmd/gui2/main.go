@@ -24,7 +24,8 @@ func main() {
 
 func run(args []string) error {
 	const usage = `usage: gui2 start                      explore in a new Freehand terminal
-       gui2 resume [--] WORKSPACE      return to the project's manager; closing the window leaves it running
+       gui2 resume [--] WORKSPACE      return to the project's manager and let production go on, unless it is
+                                       paused; closing the window leaves the manager running
        gui2 stop [--] WORKSPACE        stop that manager until you resume it; production is unaffected
        gui2 establish [--] WORKSPACE   bind this Freehand conversation and prepare drafts
        gui2 open [--] WORKSPACE        show the association and record paths without starting a session
@@ -187,9 +188,7 @@ func run(args []string) error {
 	case "open", "resume", "stop":
 		p, err = project.Open(workspace)
 		if err == nil && args[0] == "resume" {
-			if err = execution.Unattended(p); err != nil {
-				fmt.Fprintln(os.Stderr, "gui2: could not check for open assignments:", err)
-			}
+			execution.Continue(p) // A Mac without the helper has nothing else that does it after a crash.
 			set, err := execution.ReadSettings(p)
 			if err != nil && !errors.Is(err, os.ErrNotExist) {
 				return err

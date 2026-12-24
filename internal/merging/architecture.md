@@ -17,7 +17,7 @@ Main has one way in: `dev submit`, for a ticket, and `gui2 submit WORKSPACE REVI
 | 5. Ask Work again, then move main, only from where it was read | Step 1 finds it in main |
 | 6. Record the submission, the landing and the completed ticket in one transaction | Step 1 finds it in main |
 
-- *Refused* is a conflict, a failed check that main passes, a wrong `pipeline.json`, or a ticket that was taken away. The attempt stays open, and the implementer submits again. Nobody else has to act.
+- *Refused* is a conflict, a failed check that main passes, a wrong `pipeline.json`, or a ticket that was taken away. The attempt stays open, and the implementer submits again. Nobody else has to act. After a conflict or a failed check, `Main` in the answer is the commit of main it was tried with. It is in the repository of the project's folder by then, so `git merge` can take it in the worktree also if the folder stays behind.
 - *Waiting* is a pause, a hold or return of the design, a main that does not pass the check either, or a merge that could not be done for a reason outside the change. A pause does not hold back a commit without a ticket. The watcher's regular look has everything in line looked at again, and so does each merge. An implementer whose change is in line is not reminded, and keeps its place.
 - *The same commit again* goes on with its row, or is a new try after a refusal. Another commit takes the place of one that waits, but not of one that is being merged.
 - *Main does not pass.* The test engineer, or the coordinator as long as there is none, is told once for each commit on main and each check that it fails, with the place of the output.

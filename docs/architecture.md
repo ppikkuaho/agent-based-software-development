@@ -78,6 +78,7 @@ Work answers such questions from a snapshot: a private copy of the project's dat
 | Orders | Each order that waits for an implementer, of a ticket that a current plan has, of a correction or of a ticket that was reassigned, and the reason its claim was refused, planned tickets without an order, the pause and the implementer places |
 | Decisions | What the manager and the coordinator have to decide now |
 | OpenFindings | Findings that no decision has ended |
+| Open | Everything that is open, each with a short name, from the answers of the others. While it names something, nothing is finished. The page and the look for a standstill (R) both ask it |
 | Duties, Due, Agents | What each role still owes and whom it asked, the roles about to start, and every role that was started, with names |
 | Untaken | Messages that were not taken although somebody tried, and the reason |
 

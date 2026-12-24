@@ -198,10 +198,6 @@ func standsStill(open []work.Matter, workspace string, again bool) string {
 // everythingFinished has the owner's words (2026-12-24).
 const everythingFinished = "Everything planned is finished: all of it is on main, every review is in, and every finding is decided. Tell the user what was made, what the reviews found and what was deferred."
 
-func unattended(open []string, workspace string) string {
-	return fmt.Sprintf("This is unfinished and nobody is working on it: %s. Production has not been restarted. gui2 prepared resume %s continues it.", strings.Join(open, ", "), workspace)
-}
-
 func transcript(session project.Session) string {
 	return "Its session is " + filepath.Join(session.Home, "sessions", session.ID) + "."
 }
