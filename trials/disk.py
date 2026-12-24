@@ -44,11 +44,11 @@ quiet = {"check": True, "stdout": subprocess.DEVNULL}
 subprocess.run(["hdiutil", "create", "-size", "200m", "-fs", "APFS", "-volname", place.name, image], **quiet)
 try:
     subprocess.run(["hdiutil", "attach", "-nobrowse", "-mountpoint", disk, image], **quiet)
-    tempfile.tempdir = str(disk)
-    with trial(sys.argv[1], planning([{"Stage": "one", "Criteria": "c"}], TICKETS) | {"implementer": implementer}) as t:
+    with trial(sys.argv[1], planning([{"Stage": "one", "Criteria": "c"}], TICKETS) | {"implementer": implementer}, disk) as t:
         ballast = disk / "ballast"
         (t.project / "check.sh").write_text(f"test -e '{t.folder}/once' || {{ touch '{t.folder}/once'; until test -e '{ballast}'; do sleep 0.1; done; sleep 2; }}\n")
         t.git("commit", "-qam", "a check that waits once")
+        assert t.folder.stat().st_dev == disk.stat().st_dev != place.stat().st_dev, "the trial does not lie on its own disk"
         t.begin(implementers=1)
         t.plan()
         for ticket, moment, doing in (("ticket-0", "once", "checked for main"), ("ticket-1", "committed", "handed in")):
