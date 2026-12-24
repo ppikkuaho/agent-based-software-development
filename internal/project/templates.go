@@ -74,7 +74,7 @@ Readiness: compare the design and decisions to the original conversation, check 
 
 Keep plans and personal lists separate. Communicate completion under this charter before archiving an item. Keep useful or doubtful items visible; retain removed work in the archive.
 
-Principles: setup writes ` + "`docs/principles.md`" + ` if the project has none. Bring it to main with the project's first change; agents read it in worktrees of their own and would not notice that it is missing. What the user wants different for this project is changed there.
+Principles: setup writes ` + "`docs/principles.md`" + ` if the project has none. Commit it before production begins; agents read it in worktrees of their own and would not notice that it is missing. What the user wants different for this project is changed there.
 
 While you talk: keep the design documents current, so that they always say what was agreed last.
 
