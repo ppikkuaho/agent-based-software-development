@@ -221,7 +221,7 @@ func (s *Store) Decisions() ([]Decision, error) {
 	if err != nil {
 		return nil, err
 	}
-	tx, err := s.db.Begin()
+	tx, err := s.asking()
 	if err != nil {
 		return nil, err
 	}
