@@ -223,7 +223,7 @@ func TestRefusedStartIsTriedAgainInAQuietProject(t *testing.T) {
 		name, script string
 		starts       int // of the architect and the coordinator
 	}{
-		{"refused, then failed", `grep -q "$3" "$HOME/calls"; again=$?; echo "$3" >> "$HOME/calls"; test $again != 0`, 4},
+		{"refused, then failed", `grep -q "$3" "$HOME/calls"; again=$?; echo "$3" >> "$HOME/calls"; test $again != 0`, 6}, // the failed ones again at the second look
 		{"failed", `echo "$3" >> "$HOME/calls"; exit 1`, 2},
 	} {
 		must(os.WriteFile(command, []byte("#!/bin/sh\n"+c.script+"\n"), 0700))
