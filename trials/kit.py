@@ -218,7 +218,7 @@ class Trial:
     def __init__(self, build, roles, folder, real=(), maker=None):
         self.roles, self.folder, self.error = roles, folder, None
         self.real, self.silent, self.stopped = real, None, {}   # the models that are asked, why they answer nobody now, and whom
-        self.maker, self.login, self.service = maker, None, f"The service of {maker}" if maker else "Claude"
+        self.maker, self.login, self.service = maker, None, f"the service of {maker}" if maker else "Claude"
         self.refuse, self.refused = None, []                # what the model says instead of an answer, and when it did
         self.agents, self.ran, self.heard = {}, [], {}      # by first text; (role, command, what it said); conversations
         self.bin, self.home, self.project = folder / "bin", folder / "home", folder / "home/project"
