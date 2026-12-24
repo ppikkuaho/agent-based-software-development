@@ -19,8 +19,10 @@ func (f facts) placeLeft(t work.TicketHistory, a work.AttemptHistory) time.Time 
 	return end
 }
 
+func init() { add(3, throughput) }
+
 func throughput(f facts) Figure {
-	r := Figure{Number: 3, Name: "Throughput",
+	r := Figure{Name: "Throughput",
 		Definition: "Merged tickets for each hour in which production was not paused and work was open; and for each hour that an implementer had a ticket."}
 	since := f.changes[0].When          // Work writes the first with the table.
 	var open, held, clock time.Duration // clock without the pauses, while anybody had a ticket

@@ -8,8 +8,10 @@ import (
 	"gui2/internal/work"
 )
 
+func init() { add(12, planning) }
+
 func planning(f facts) Figure {
-	r := Figure{Number: 12, Name: "Planning",
+	r := Figure{Name: "Planning",
 		Definition: "Hours of free places: allowed implementers less tickets at work, while production was not paused; and how many of them while planned work was open. " +
 			"Expected against real size: lines that come plus lines that go in the merge, without tests."}
 	since := f.changes[0].When // Work writes the first with the table.

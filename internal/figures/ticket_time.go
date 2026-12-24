@@ -15,8 +15,10 @@ const (
 	forUnknown  = "waited, reason not known"
 )
 
+func init() { add(2, ticketTime) }
+
 func ticketTime(f facts) Figure {
-	r := Figure{Number: 2, Name: "Time", divides: true,
+	r := Figure{Name: "Time", divides: true,
 		Definition: "From the order to main, in three parts that add up: order to start, start to the first submission, submission to main. The middle and the slowest tenth."}
 	names := []string{"order to main", "order to start", "start to the first submission", "submission to main", forPlace, forTicket, duringPause, forUnknown}
 	rows := map[string][]row{}
