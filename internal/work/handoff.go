@@ -48,6 +48,7 @@ type Release struct{ Stage, Revision, Review, Previous string }
 // fix does not rewrite it. Landing alone does not close the finding.
 type Correction struct {
 	Finding, Reviewer, ClosingCondition string
+	Also                                []int `json:",omitempty"` // numbers of further findings of the same report, closed when it was ordered
 }
 
 // Order is the ticket, not the role instruction. Sources and

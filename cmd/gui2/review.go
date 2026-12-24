@@ -32,6 +32,12 @@ const reviewUsage = `gui2 review ACTION WORKSPACE [REVISION]
           settings.json lists as {"Model": NAME}; a second implementer gets the usual one) and Files (array of
           paths from the root of the repository: the implementer has these files in full from its first call, as they are when it starts).
           Uses the original finding and closing condition.
+          Also (optional): array of the numbers of further findings of the same report that this order corrects too.
+          The order gets their text, and each is closed at once with a reason that names this one. There is one
+          recheck, against the closing condition of the decision: write it so that it covers them too.
+          The first stays open until then. If the correction is withdrawn, replaced or does not meet the
+          condition, only the first comes back; Also in its order names the others.
+          Refused if a correction of one of them is already under way.
   checkout  original reviewer: Decision. Return the order and separate published fix checkout.
   recheck   original reviewer: Decision, IntegratedVersion, Result (met or unresolved),
             ConditionEvidence, AffectedBehavior. Check the returned checkout, not the original.
