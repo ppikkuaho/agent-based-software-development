@@ -109,7 +109,6 @@ with trial(sys.argv[1], planning(STAGES, TICKETS) | {"implementer": implementer,
     nightly = srv1 / "backups/gui2/nightly"
     for d in (tools, srv1, share / "setup", share / "claude"):
         d.mkdir()
-    (share / "freehand").symlink_to(t.freehand)
     (share / "setup/look.py").write_text("print('look')\n")
     (share / "claude/login").write_text("a-secret-login")
     stand_in("ssh", f"""test ! -e '{t.folder}/away' || {{ echo 'ssh: connect to host srv1 port 22: Operation timed out' >&2; exit 255; }}
@@ -121,7 +120,6 @@ test "$1" = srv1 && shift && cd '{srv1}' && HOME='{srv1}' exec sh -c "$*" """)
 echo Filesystem 1024-blocks Used Available Capacity Mounted; echo "/dev/x 1 1 $((free * 1024 * 1024)) 1% /" """)
     (t.project / "check.sh").write_text(f"while test -e '{t.folder}/hold'; do sleep 0.1; done\n")
     t.git("commit", "-qam", "a check that can wait")
-    t.git("push", "-q", "origin", "main")
     t.begin(implementers=2)
     design = t.plan()
     t.until("stage one is accepted", lambda: t.sql("SELECT 1 FROM acceptances WHERE stage=?", f"design:{design}:one"))
@@ -183,8 +181,9 @@ echo Filesystem 1024-blocks Used Available Capacity Mounted; echo "/dev/x 1 1 $(
     refused = copy("2026-01-10 12:00", "restore", "2026-01-09")
     assert refused.returncode and "is there already" in refused.stderr and not differ(before, state()), refused
     kill(t.folder)
-    for gone in (share / "projects", share / "setup", t.freehand / "sessions", t.project, t.authority):
-        shutil.rmtree(gone)
+    authority = t.authority
+    for gone in (share / "projects", share / "setup", t.freehand / "sessions", t.project, authority):
+        shutil.rmtree(gone, ignore_errors=gone == authority)   # it can be in one of the others
     done = copy("2026-01-10 12:00", "restore", "2026-01-09")
     assert done.returncode == 0, done
     after = state()

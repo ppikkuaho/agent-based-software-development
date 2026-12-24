@@ -87,22 +87,22 @@ restore() { # DATE
 	rsync -rlpt --ignore-existing "$NEW/freehand/sessions/" "$G/freehand/sessions/"
 	test ! -d "$NEW/setup" || rsync -rlpt --ignore-existing "$NEW/setup/" "$G/setup/"
 	for f in "$NEW"/projects/.*.json; do
-		w=$(value Workspace "$f"); r=$(sum "$w"); from=$NEW/projects/$r
-		if test -e "$from/authority.bundle"; then
-			a=$(value Authority "$from/settings.json")
+		w=$(value Workspace "$f"); r=$G/projects/$(sum "$w")
+		mv "$NEW/projects/${r##*/}" "$r" # first: the private repository can have its place in it
+		if test -e "$r/authority.bundle"; then
+			a=$(value Authority "$r/settings.json")
 			git init -q --bare -b main "$a"
-			git --git-dir="$a" fetch -q "$from/authority.bundle" '+refs/*:refs/*' '^refs/gui2/*'
+			git --git-dir="$a" fetch -q "$r/authority.bundle" '+refs/*:refs/*' '^refs/gui2/*'
 			test -e "$w" || git clone -q "$a" "$w"
-			git -C "$w" fetch -q "$from/authority.bundle" '+refs/gui2/*:refs/gui2/*'
-			rm "$from/authority.bundle"
+			git -C "$w" fetch -q "$r/authority.bundle" '+refs/gui2/*:refs/gui2/*'
+			rm "$r/authority.bundle"
 		fi
-		if test -d "$from/.gui2"; then
+		if test -d "$r/.gui2"; then
 			mkdir -p "$w"
-			test -e "$w/.gui2" || cp -Rp "$from/.gui2" "$w/"
-			rm -rf "$from/.gui2"
+			test -e "$w/.gui2" || cp -Rp "$r/.gui2" "$w/"
+			rm -rf "$r/.gui2"
 		fi
-		mv "$from" "$G/projects/"
-		for s in "$G/projects/$r"/session-*.json; do test ! -e "$s" || : >> "$(value Lock "$s")"; done # it has to be there to be free
+		for s in "$r"/session-*.json; do test ! -e "$s" || : >> "$(value Lock "$s")"; done # it has to be there to be free
 		mv "$f" "$G/projects/" # the last step: from here on keeper.sh finds the project
 	done
 	rm -rf "$NEW"
