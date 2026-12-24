@@ -298,9 +298,11 @@ func (s Sandbox) End() error {
 
 // inside says whether the process is in the sandbox with this mark. One
 // without rules, or with others, may also ask for a name that nobody has.
+// That name comes first: a process can enter another sandbox between the two
+// questions. Rules never go away, so one that is refused it has its final ones.
 func inside(pid int, mark string) bool {
 	own, other := C.CString(mark), C.CString(mark+".other")
 	defer C.free(unsafe.Pointer(own))
 	defer C.free(unsafe.Pointer(other))
-	return C.may_ask(C.pid_t(pid), own) != 0 && C.may_ask(C.pid_t(pid), other) == 0
+	return C.may_ask(C.pid_t(pid), other) == 0 && C.may_ask(C.pid_t(pid), own) != 0
 }

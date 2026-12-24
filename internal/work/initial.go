@@ -114,7 +114,7 @@ func (s *Store) NotStarted(r Reservation, reason string) error {
 		} else if n != 1 {
 			return ErrAttempt
 		}
-		// A planner that never started has only this assignment.
+		// A planner that never started has only this design.
 		if _, err = tx.Exec(`DELETE FROM planner_assignments WHERE planner=?`, r.Job); err != nil {
 			return err
 		}
