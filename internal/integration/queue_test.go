@@ -12,16 +12,18 @@ import (
 	"gui2/internal/integration"
 	"gui2/internal/project"
 	"gui2/internal/work"
+	"gui2/internal/work/worktest"
 )
 
 // queueFixture is a project whose policy is on main, with a stand-in for the
-// queue's client and a manager who has released one stage.
+// queue's client and production under way.
 type queueFixture struct {
 	*testing.T
 	root    string
 	q       integration.Queue
 	s       *work.Store
 	manager project.Session
+	order   func(ticket string) (revision string)
 }
 
 func (f queueFixture) must(err error) {
@@ -62,8 +64,7 @@ func (f queueFixture) offers() int {
 
 func (f queueFixture) submit(ticket, revision string) work.Attempt {
 	f.Helper()
-	f.must(f.s.Prepare(f.manager, work.Order{Stage: "s", Revision: "v", Ticket: ticket, Title: "change", Goal: "fix", Size: "small", Boundaries: "scope", Sources: "source", Acceptance: "criteria", Verification: "verify"}))
-	a, err := f.s.Take(ticket, "v")
+	a, err := f.s.Take(ticket, f.order(ticket))
 	f.must(err)
 	f.must(f.s.Attach(work.Target{Attempt: a.Attempt, Session: project.Session{Home: f.root, ID: "worker-" + ticket}, Root: f.root, Base: "base"}))
 	_, err = f.s.Record(work.Submission{Attempt: a.Attempt, Revision: revision, Run: "run"}, "change")
@@ -96,8 +97,7 @@ func newQueue(t *testing.T) queueFixture {
 	f.s, err = work.Open(p)
 	f.must(err)
 	t.Cleanup(func() { f.s.Close() })
-	f.must(f.s.AuthorizePrepared(f.manager, "fixture", 4))
-	f.must(f.s.Release(f.manager, work.Release{Stage: "s", Revision: "v", Review: "fixture"}))
+	f.order = worktest.Production(t, p, f.s, 4)
 	return f
 }
 

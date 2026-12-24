@@ -1,0 +1,70 @@
+// Package worktest puts a project into production for tests of any package.
+package worktest
+
+import (
+	"testing"
+
+	"gui2/internal/project"
+	"gui2/internal/work"
+)
+
+// Offered is a first functional design that the manager has not reviewed yet.
+type Offered struct {
+	Architect, Designer project.Session
+	Draft               work.ArchitectureDraft
+	Architecture        work.ArchitectureOffer
+	Design              work.FunctionalDesign
+	Output              work.DesignReceipt
+}
+
+func must(t testing.TB, err error) {
+	t.Helper()
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+// Offer begins production and goes as far as the first functional design.
+func Offer(t testing.TB, p project.Project, s *work.Store, stages ...work.FunctionalStage) Offered {
+	t.Helper()
+	o := Offered{Architect: project.Session{Home: p.Manager.Home, ID: "architect"}, Designer: project.Session{Home: p.Manager.Home, ID: "designer"}}
+	brief, err := p.Retain("Preserve every line, including a final line without a newline. Example: a\nb")
+	must(t, err)
+	entry, err := s.Begin(p.Manager, work.Production{AssignmentRevision: brief, VerificationRef: "comparison", AuthorizationRef: "normal"})
+	must(t, err)
+	r, err := s.ReserveInitial(entry, entry.ArchitectureJob, t.TempDir())
+	must(t, err)
+	must(t, s.AttachInitial(r, o.Architect))
+	o.Draft = work.ArchitectureDraft{Job: entry.ArchitectureJob, Architecture: "read notes", Trace: "map", Rationale: "why", Assignments: []work.DesignAssignment{{ID: "reader", Basis: "reader input"}}}
+	o.Architecture, err = s.OfferDraft(o.Architect, o.Draft)
+	must(t, err)
+	review, err := s.ReviewComparison(p.Manager, work.Comparison{Revision: o.Architecture.Revision, Assignment: "reader", Decision: "release", Reason: "matches", Evidence: "checked reader"})
+	must(t, err)
+	_, r, err = s.TakeDesign(o.Architecture.Revision, "reader", review.Ref, t.TempDir())
+	must(t, err)
+	must(t, s.AttachInitial(r, o.Designer))
+	o.Design = work.FunctionalDesign{Review: review.Ref, Design: "reader design", Trace: "map", Planning: "plan reading", Stages: stages}
+	o.Output, err = s.OfferFunctional(o.Designer, o.Design)
+	must(t, err)
+	return o
+}
+
+// Production begins production with that many implementers and a planner. What
+// it returns orders a ticket without a design, the simplest work there is.
+func Production(t testing.TB, p project.Project, s *work.Store, slots int) func(ticket string) (revision string) {
+	t.Helper()
+	o := Offer(t, p, s, work.FunctionalStage{Stage: "read", Criteria: "preserve lines"})
+	r, err := s.ReviewPlanning(p.Manager, work.Comparison{Revision: o.Output.Output, Assignment: o.Output.PlanningJob, Decision: "release", Reason: "matches", Evidence: "private comparison"})
+	must(t, err)
+	launch, err := s.TakeFirstPlanning(work.PlanningRequest{Job: o.Output.PlanningJob, Output: o.Output.Output, Release: r.Ref}, t.TempDir())
+	must(t, err)
+	planner := project.Session{Home: p.Manager.Home, ID: "planner"}
+	must(t, s.AttachInitial(launch, planner))
+	must(t, s.SetAllowance(p.Manager, "fixture", slots))
+	return func(ticket string) string {
+		t.Helper()
+		d, err := s.Detail(planner, work.TicketDetail{Ticket: ticket, Title: "change " + ticket, Reason: "fault", Goal: "fix", Boundaries: "scope", Sources: "source", Acceptance: "criteria", Verification: "verify"})
+		must(t, err)
+		return d.Revision
+	}
+}

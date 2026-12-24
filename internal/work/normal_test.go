@@ -46,9 +46,8 @@ func TestPlannedOrderAdmission(t *testing.T) {
 	shared, err = s.RecordPlan(planner, editor)
 	must(err)
 	inspect := func() work.Inventory { v, err := work.Inspect(p); must(err); return v }
-	must(s.AuthorizePrepared(p.Manager, "trial only", 1))
 	if _, err = s.Take("T", r.Revision); !errors.Is(err, work.ErrAuthority) {
-		t.Fatal("borrowed trial allowance", err)
+		t.Fatal("started without an allowance", err)
 	}
 	// Without a number of implementers nothing can start, and only the manager
 	// can set one. In a real run it believed that it had, and nobody was told.
@@ -63,10 +62,10 @@ func TestPlannedOrderAdmission(t *testing.T) {
 	if err = s.SetAllowance(planner, "normal allowance", 1); !errors.Is(err, work.ErrAuthority) {
 		t.Fatal(err)
 	}
-	// A manager reads here whether production has its implementers. The trial's
-	// grant of one said "not authorized" beside a number that was right.
+	// A manager reads here whether production has its implementers. A number
+	// that is not in force would mislead it.
 	if v := inspect(); v.Slots != nil {
-		t.Fatal("the trial's number shown as production's", *v.Slots)
+		t.Fatal("a number that nobody set", *v.Slots)
 	}
 	must(s.SetAllowance(p.Manager, "try two", 2)) // The later number counts.
 	if v := inspect(); v.Slots == nil || *v.Slots != 2 {
@@ -165,10 +164,6 @@ func TestPlannedOrderAdmission(t *testing.T) {
 	_, err = s.Detail(planner, independent)
 	must(err)
 	d.Plans = []string{updated.Revision, shared.Revision}
-	if err = s.Release(p.Manager, work.Release{Stage: "edit", Revision: edit.Output, Review: "trial"}); err == nil {
-		t.Fatal("prepared release hid a normal stage")
-	}
-	must(s.Release(p.Manager, work.Release{Stage: "edit", Revision: "other", Review: "trial"}))
 	d.Previous = r.Revision
 	d.Goal = "change started work"
 	if _, err = s.Detail(planner, d); !errors.Is(err, work.ErrOwned) {
@@ -179,8 +174,8 @@ func TestPlannedOrderAdmission(t *testing.T) {
 	if err = s.MayRun(win.a.Attempt); !errors.Is(err, work.ErrStale) {
 		t.Fatal("held assignment runnable", err)
 	}
-	if len(inspect().Attempts) != 1 {
-		t.Fatal("lost claim")
+	if view, err := work.Stage(p, "edit", edit.Output); err != nil || view.Current || len(inspect().Attempts) != 1 {
+		t.Fatal("held design still current, or lost claim", view, err)
 	}
 	_, err = s.ReviewPlanning(p.Manager, work.Comparison{Revision: edit.Output, Assignment: edit.Job, Previous: held.Ref, Decision: "release", Reason: "resolved", Evidence: "checked"})
 	must(err)

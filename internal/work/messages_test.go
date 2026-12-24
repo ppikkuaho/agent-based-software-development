@@ -8,6 +8,7 @@ import (
 
 	"gui2/internal/project"
 	"gui2/internal/work"
+	"gui2/internal/work/worktest"
 )
 
 // An implementer that waits is not reminded, and nobody else would wake it. So
@@ -28,12 +29,9 @@ func TestNewsFromAnAgentEndsAWait(t *testing.T) {
 	s, err := work.Open(p)
 	must(err)
 	defer s.Close()
-	must(s.AuthorizePrepared(manager, "fixture", 1))
-	must(s.Release(manager, work.Release{Stage: "s", Revision: "v", Review: "fixture"}))
-	for _, id := range []string{"T", "U"} {
-		must(s.Prepare(manager, work.Order{Stage: "s", Revision: "v", Ticket: id, Title: "change", Goal: "fix", Size: "small", Boundaries: "scope", Sources: "source", Acceptance: "criteria", Verification: "verify"}))
-	}
-	a, err := s.Take("T", "v")
+	order := worktest.Production(t, p, s, 1)
+	one, u := order("T"), order("U")
+	a, err := s.Take("T", one)
 	must(err)
 	worker := work.Target{Attempt: a.Attempt, Session: project.Session{Home: root, ID: "implementer"}, Root: root, Base: "base"}
 	must(s.Attach(worker))
@@ -82,7 +80,7 @@ func TestNewsFromAnAgentEndsAWait(t *testing.T) {
 		must(s.MayRun(a.Attempt)) // It can check and submit all the same.
 	}
 	waits(question.ID) // Sending is not receiving.
-	if _, err = s.Take("U", "v"); !errors.Is(err, work.ErrCapacity) {
+	if _, err = s.Take("U", u); !errors.Is(err, work.ErrCapacity) {
 		t.Fatal("lost charge while waiting", err)
 	}
 	_, err = s.Tell(worker.Session, "checked run", "your check has finished")

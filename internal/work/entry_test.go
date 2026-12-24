@@ -8,6 +8,7 @@ import (
 
 	"gui2/internal/project"
 	"gui2/internal/work"
+	"gui2/internal/work/worktest"
 )
 
 func TestProductionEntry(t *testing.T) {
@@ -34,10 +35,6 @@ func TestProductionEntry(t *testing.T) {
 		t.Fatal("setup started production")
 	}
 	s := open(p)
-	must(s.AuthorizePrepared(manager, "trial", 1))
-	if inspect(p).Entry != nil {
-		t.Fatal("trial started normal production")
-	}
 	brief, err := p.Retain("project assignment")
 	must(err)
 	req := work.Production{AssignmentRevision: brief, VerificationRef: "comparison", AuthorizationRef: "normal"}
@@ -54,14 +51,12 @@ func TestProductionEntry(t *testing.T) {
 	if _, err = s.Begin(manager, bad); err == nil {
 		t.Fatal("began without a go-ahead")
 	}
-	must(s.Pause(manager, true))
-	if _, err = s.Begin(manager, req); !errors.Is(err, work.ErrPaused) {
-		t.Fatal("began while paused", err)
+	if err = s.Pause(manager, true); !errors.Is(err, work.ErrAuthority) {
+		t.Fatal("paused what has not begun", err)
 	}
 	if inspect(p).Entry != nil {
 		t.Fatal("refusal left jobs")
 	}
-	must(s.Pause(manager, false))
 	type result struct {
 		entry work.Entry
 		err   error
@@ -106,20 +101,12 @@ func TestProductionEntry(t *testing.T) {
 	if v := inspect(normal); v.Entry == nil || v.Slots != nil {
 		t.Fatal("invented an allowance", v)
 	}
-	if err = independent.AuthorizePrepared(normal.Manager, req.AuthorizationRef, 1); !errors.Is(err, work.ErrAuthority) {
-		t.Fatal("normal decision reused for prepared approval", err)
-	}
 	if _, err = independent.Take("T", "r1"); !errors.Is(err, work.ErrAuthority) {
-		t.Fatal("prepared start leaked through normal entry", err)
+		t.Fatal("started without an allowance", err)
 	}
 	must(independent.Pause(normal.Manager, true))
 	if v := inspect(normal); !v.Paused || v.Slots != nil {
 		t.Fatal("normal-only pause needs no implementation allowance", v)
-	}
-	reopened := open(normal)
-	must(reopened.AuthorizePrepared(normal.Manager, "separate trial", 1))
-	if _, err = reopened.Take("T", "r1"); !errors.Is(err, work.ErrPaused) {
-		t.Fatal("trial changed project pause", err)
 	}
 	must(independent.Pause(normal.Manager, false))
 	if v := inspect(normal); v.Paused || v.Entry == nil {
@@ -128,9 +115,10 @@ func TestProductionEntry(t *testing.T) {
 
 }
 
-// Older stores kept pause on the prepared trial grant. The first writable
-// open must preserve a hold, but a later open must not restore a spent one.
-func TestPreparedPauseUpgrade(t *testing.T) {
+// Existing projects have the grant of the assisted trial, in a table that this
+// build does not know. Opening one must neither fail, nor resume its production,
+// nor let another manager in.
+func TestProjectWithATrialGrantOpensAsItWas(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
 	manager := project.Session{Home: home, ID: "manager"}
@@ -142,28 +130,33 @@ func TestPreparedPauseUpgrade(t *testing.T) {
 	}
 	p, err := project.Establish(manager, "test", filepath.Join(home, "old"))
 	must(err)
+	s, err := work.Open(p)
+	must(err)
+	a, err := s.Take("T", worktest.Production(t, p, s, 1)("T"))
+	must(err)
+	must(s.Pause(manager, true))
+	must(s.Close())
 	dir, err := p.Operations()
 	must(err)
 	db, err := sql.Open("sqlite3", filepath.Join(dir, "work.sqlite"))
 	must(err)
-	_, err = db.Exec(`CREATE TABLE authority(singleton INTEGER PRIMARY KEY,manager_home TEXT,manager_id TEXT,decision TEXT,slots INTEGER,paused INTEGER)`)
+	defer db.Close()
+	_, err = db.Exec(`CREATE TABLE IF NOT EXISTS authority(singleton INTEGER PRIMARY KEY,manager_home TEXT NOT NULL,manager_id TEXT NOT NULL,decision TEXT NOT NULL,slots INTEGER NOT NULL,paused INTEGER NOT NULL DEFAULT 0);
+ INSERT INTO authority VALUES(1,?,?,'trial',1,0); PRAGMA user_version=1`, manager.Home, manager.ID)
 	must(err)
-	_, err = db.Exec(`INSERT INTO authority VALUES(1,?,?,'trial',1,1)`, manager.Home, manager.ID)
-	must(err)
-	must(db.Close())
-	s, err := work.Open(p)
-	must(err)
-	if _, err = s.Take("T", "v"); !errors.Is(err, work.ErrPaused) {
-		t.Fatalf("upgrade lost pause: %v", err)
+
+	other := p
+	other.Manager.ID = "other"
+	if s, err = work.Open(other); err == nil {
+		s.Close()
+		t.Fatal("opened for another manager")
 	}
-	must(s.Pause(manager, false))
-	must(s.Close())
 	s, err = work.Open(p)
 	must(err)
-	must(s.Close())
-	v, err := work.Inspect(p)
-	must(err)
-	if v.Paused || v.Entry != nil {
-		t.Fatal(v)
+	defer s.Close()
+	if err = s.MayRun(a.Attempt); !errors.Is(err, work.ErrPaused) {
+		t.Fatal("lost the pause", err)
 	}
+	must(s.Pause(manager, false))
+	must(s.MayRun(a.Attempt))
 }
