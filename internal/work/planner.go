@@ -50,7 +50,21 @@ type PlannerAssignment struct {
 // The release is permission to plan the specific handoff, not authority to
 // implement it. Never send the manager's private comparison to the planner.
 func (s *Store) PlannerInput(request PlanningRequest) (PlannerInput, error) {
-	input, _, err := s.preparePlanning(request)
+	r, err := planningRelease(s.db, request)
+	if err != nil {
+		return PlannerInput{}, err
+	}
+	start, err := planningSource(s.db, r)
+	if err != nil {
+		return PlannerInput{}, err
+	}
+	input, err := s.planningMaterial(r, start)
+	if err == nil {
+		err = s.db.QueryRow(`SELECT revision FROM current_plans WHERE job=?`, request.Job).Scan(&input.PreviousPlan)
+		if errors.Is(err, sql.ErrNoRows) {
+			err = nil
+		}
+	}
 	return input, err
 }
 
@@ -79,45 +93,17 @@ func checkCurrentPlanning(tx *sql.Tx, request PlanningRequest) error {
 	return checkDesignRelease(tx, start)
 }
 
-func (s *Store) preparePlanning(request PlanningRequest) (PlannerInput, DesignStart, error) {
-	var input PlannerInput
-	r, err := planningRelease(s.db, request)
-	if err != nil {
-		return input, DesignStart{}, err
-	}
-	start, err := planningSource(s.db, r)
-	if err != nil {
-		return input, DesignStart{}, err
-	}
-	input, err = s.planningMaterial(r, start)
-	if err == nil {
-		err = s.db.QueryRow(`SELECT revision FROM current_plans WHERE job=?`, request.Job).Scan(&input.PreviousPlan)
-		if errors.Is(err, sql.ErrNoRows) {
-			err = nil
-		}
-	}
-	return input, start, err
-}
-
 // TakeFirstPlanning reserves the single planner and the first assignment
 // together. Only a definite non-start may reset this choice.
 func (s *Store) TakeFirstPlanning(request PlanningRequest, evidence string) (Reservation, error) {
-	_, start, err := s.preparePlanning(request)
-	if err != nil {
-		return Reservation{}, err
-	}
 	return s.reserveLaunch(Planner, evidence, func(tx *sql.Tx) error {
-		return s.assignPlanning(tx, request, start)
+		return s.assignPlanning(tx, request)
 	})
 }
 
 // AssignPlanning gives the next released design to the planner that is already
 // there and keeps its session. It has one design at a time.
 func (s *Store) AssignPlanning(request PlanningRequest) error {
-	_, start, err := s.preparePlanning(request)
-	if err != nil {
-		return err
-	}
 	return s.change(func(tx *sql.Tx) error {
 		var paused, free bool
 		if err := tx.QueryRow(`SELECT paused,EXISTS(SELECT 1 FROM initial_launches WHERE job=? AND not_started IS NULL) AND NOT EXISTS(SELECT 1 FROM open_planning) FROM project_control`, Planner).Scan(&paused, &free); err != nil {
@@ -129,11 +115,11 @@ func (s *Store) AssignPlanning(request PlanningRequest) error {
 		if !free {
 			return ErrReserved
 		}
-		return s.assignPlanning(tx, request, start)
+		return s.assignPlanning(tx, request)
 	})
 }
 
-func (s *Store) assignPlanning(tx *sql.Tx, request PlanningRequest, start DesignStart) error {
+func (s *Store) assignPlanning(tx *sql.Tx, request PlanningRequest) error {
 	e, err := entry(tx, s.project.Manager)
 	if err != nil {
 		return err
@@ -141,11 +127,7 @@ func (s *Store) assignPlanning(tx *sql.Tx, request PlanningRequest, start Design
 	if e == nil {
 		return ErrAuthority
 	}
-	r, err := planningRelease(tx, request)
-	if err != nil {
-		return err
-	}
-	if err = checkPlanningSource(tx, r, start); err != nil {
+	if err = checkCurrentPlanning(tx, request); err != nil {
 		return err
 	}
 	var assigned bool

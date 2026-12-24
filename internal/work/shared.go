@@ -80,12 +80,7 @@ func (s *Store) sharedSources(p ImplementationPlan) (map[string]PlanningRequest,
 		if owner.Job == p.Job || !slices.ContainsFunc(owner.Tickets, func(t PlannedTicket) bool { return t.Ticket == link.Ticket }) {
 			return nil, ErrStale
 		}
-		if _, ok := sources[link.Plan]; !ok {
-			if _, err = s.PlannerInput(owner.PlanningRequest); err != nil {
-				return nil, err
-			}
-			sources[link.Plan] = owner.PlanningRequest
-		}
+		sources[link.Plan] = owner.PlanningRequest
 	}
 	return sources, nil
 }
