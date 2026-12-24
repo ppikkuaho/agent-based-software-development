@@ -1,0 +1,53 @@
+package sessions
+
+import (
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+)
+
+// A name that is missing here goes to another maker, and nothing shows it. Our
+// agents start with USER=local, which must not pass for the account.
+func TestNamesHasEveryAuthorAndTheAccount(t *testing.T) {
+	t.Setenv("USER", "local")
+	t.Setenv("LOGNAME", "local")
+	id, err := exec.Command("id", "-un").Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func(old string) { ordinary = old }(ordinary)
+	ordinary = filepath.Join(t.TempDir(), "words")
+	if err = os.WriteFile(ordinary, []byte("Mark\nwill\nliisa\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	git := func(args ...string) {
+		t.Helper()
+		if out, err := exec.Command("git", append([]string{"-C", dir}, args...)...).CombinedOutput(); err != nil {
+			t.Fatalf("%v: %s", err, out)
+		}
+	}
+	git("init", "-q")
+	for _, author := range []string{"GUI 2 <gui2@localhost>", "Mark J. Will <will@example.org>", "Anna-Liisa Mäki <12+alm@users.noreply.github.com>"} {
+		git("-c", "user.name=GUI 2", "-c", "user.email=gui2@localhost", "commit", "-q", "--allow-empty", "-m", "x", "--author", author)
+	}
+	names, err := Names(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	account := strings.TrimSpace(string(id))
+	for _, want := range []string{account, "/Users/" + account, "Mark J. Will", "will@example.org",
+		"Anna-Liisa Mäki", "Anna", "Mäki", "12+alm@users.noreply.github.com", "12+alm", "alm"} {
+		if !slices.Contains(names, want) {
+			t.Errorf("%q is missing in %q", want, names)
+		}
+	}
+	for _, not := range []string{"Mark", "Will", "will", "Liisa", "J", "12", "2", "GUI", "GUI 2", "gui2", "local", "/Users/local"} {
+		if slices.Contains(names, not) {
+			t.Errorf("%q is in %q", not, names)
+		}
+	}
+}

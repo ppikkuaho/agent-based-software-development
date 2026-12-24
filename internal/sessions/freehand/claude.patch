@@ -184,15 +184,6 @@
          except BaseException as exc:
              self._outcome(False, latency_s=round(now() - t1, 3), error_type=type(exc).__name__,
                            status=getattr(exc, "status", None), code=getattr(exc, "code", None),
-@@ -1526,7 +1526,7 @@
-                 # A split summary can have spent the budget on its first part.
-                 if stop := self._budget_stop():
-                     raise ValueError(stop)
--                content = _compaction.prompt(messages, self.provider, previous, split)
-+                content = _compaction.prompt(self.names.out(messages), self.provider, previous, split)
-                 request.items = [self.provider.user([{"type": "input_text", "text": content}])]
-                 cap = int(original_cfg.get("max_output_tokens") or 16384)
-                 window = original_cfg.get("context_window")
 @@ -1612,7 +1612,7 @@
  
      def tool_bash(self, args: dict[str, Any], k: int) -> str:
