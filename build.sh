@@ -1,15 +1,17 @@
 #!/bin/sh
 # build.sh FOLDER: everything GUI 2 runs from, built from the commit checked out here. The folder must be new: a build in
 # use is never changed. FREEHAND names the archive of stock Freehand 5415e45, PYTHON an interpreter that has what
-# Freehand needs.
+# Freehand needs. Without Git, as in the folder of a check, the build is for tests only: it is not signed and does not
+# say what it was made from.
 set -eu
 cd "$(dirname "$0")"
-test -z "$(git status --porcelain)" || { echo 'commit first: a build has to name what it was made from' >&2; exit 1; }
+git=; test ! -e .git || git=yes
+test -z "$git" || test -z "$(git status --porcelain)" || { echo 'commit first: a build has to name what it was made from' >&2; exit 1; }
 echo "1deaab8ab0200e5acf88327961375b0e7d84f972fd8e952bdc064ce41dde0be0  $FREEHAND" | shasum -a 256 -c - >/dev/null
 mkdir "$1"; out=$(cd "$1" && pwd)
 for b in gui2 dev gui2-gate; do
 	go build -o "$out/$b" ./cmd/$b
-	test "$(uname)" != Darwin || codesign -f -s 'Developer ID Application' --timestamp=none -i local.gui2.$b "$out/$b" 2>/dev/null
+	test -z "$git" || test "$(uname)" != Darwin || codesign -f -s 'Developer ID Application' --timestamp=none -i local.gui2.$b "$out/$b" 2>/dev/null
 done
 "$PYTHON" -I -m zipfile -e "$FREEHAND" "$out/unpacked"
 mv "$out"/unpacked/FreeHand-* "$out/freehand"; rmdir "$out/unpacked"
@@ -23,4 +25,4 @@ from freehand import cli
 sys.exit(cli.main())
 PY
 chmod +x "$out/gui2-freehand"
-git rev-parse HEAD > "$out/commit"
+test -z "$git" || git rev-parse HEAD > "$out/commit"

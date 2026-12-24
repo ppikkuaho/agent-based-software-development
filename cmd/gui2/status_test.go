@@ -38,11 +38,20 @@ func contents(t *testing.T, root string) string {
 	return fmt.Sprintf("%x", h.Sum(nil))
 }
 
+// quick takes away the pause between two looks. Nothing changes a project here
+// while a page is made, so a second look sees the same.
+func quick(t *testing.T) {
+	was := pause
+	pause = 0
+	t.Cleanup(func() { pause = was })
+}
+
 // People look at a project while another build runs it, and believe what they
 // read. So looking leaves everything as it is: the records of an older build,
 // the queue, and a project that has no records yet. And a part that cannot be
 // read says so, instead of looking like nothing.
 func TestStatusOnlyReadsAndNamesWhatItCannotRead(t *testing.T) {
+	quick(t)
 	must := func(err error) {
 		t.Helper()
 		if err != nil {
@@ -110,6 +119,7 @@ func TestStatusOnlyReadsAndNamesWhatItCannotRead(t *testing.T) {
 // unfinished. What is under way is read from locks and from another tool's
 // files; if either changes, a wrong answer looks like an ordinary one.
 func TestFirstLineIsRightWhileWorkingAfterACrashAndAtTheEnd(t *testing.T) {
+	quick(t)
 	home, err := filepath.EvalSymlinks(t.TempDir())
 	must := func(err error) {
 		t.Helper()
