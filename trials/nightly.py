@@ -1,6 +1,6 @@
 """nightly.py BUILD: copy.sh copies a project with an accepted stage, a ticket and a review at work and a merge under way. Everything is
 deleted and restored: code and records are the same, and production goes on to its end. ssh is a stand-in that works on
-a folder in place of srv1; df and date say what the scenario wants. Nothing is installed."""
+a folder in place of srv1; df and date say what the scenario wants. Nothing is installed. It needs BUILD and macOS, and a minute."""
 import hashlib
 import json
 import plistlib

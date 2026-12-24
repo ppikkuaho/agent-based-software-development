@@ -11,13 +11,18 @@ implementer, and more if it wants:
 If its implementers are to work in the sandbox, it begins with places=0, puts Models into settings.json of t.records(), and
 then gives the places with gui2 production allowance: whoever starts before Models is there works outside.
 
+It needs BUILD, macOS, Go and GUI 2's inputs, and two to four minutes for three tickets with the script. Ten at once with a real
+model take longer than ten minutes, so start that detached and end it with kill PID:
+
+    python3 trials/practice.py BUILD trials/practice.json 10 --places 10 --model M --effort E --real --copy FOLDER
+
 LIST is {"Base": COMMIT, "Tickets": [{"Ticket", "Order", "Merged", "Kind", "Lines", "Sensitive", "Meets"}]}. Our repository and
 our records are only read. What an order points to outside the repository lies in the folder SOURCES of the practice one. Base's
 own checks run before each merge, also while the project's list names a model in the sandbox; CHECKS says what is left out there.
 
 With --model and --effort the project's list has that model with Sandbox, and every order names it. With --real too the installed
-Claude builds, on the owner's plan, and all other roles stay scripted. Then it ends when everything is merged or nobody goes on,
-or with kill PID, and FOLDER has what it left. Ten at once: --places 10.
+Claude builds, on the owner's plan, and all other roles stay scripted, also the reviews. Then it ends when everything is
+merged or nobody goes on. FOLDER gets what compare.py reads, also after a failure or a kill.
 
 With --maker NAME the model is one of another maker, and the implementers ask it through the login of that name: with --real that
 of GUI 2's own Freehand home, which has to have a key and be no sign-in, without it a scripted one of this trial."""

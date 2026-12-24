@@ -1,4 +1,5 @@
-"""A kit for trials of a complete build. A scenario is a program that gets the folder of a build (build.sh makes one):
+"""A kit for trials of a complete build, with scripted agents. A scenario is a program of a few lines, started with
+python3 trials/SCENARIO.py BUILD, the folder of a build (build.sh makes one). Its head says what it shows, needs and takes:
 
     import sys
     from kit import trial
@@ -13,12 +14,17 @@
 
 It runs in a home and a project of its own, all in one new folder, with the build's real Freehand and
 the scripted Claude of its tests. No model, pool or project in use is touched. It ends with 0 for a pass, 75 if it could
-not judge, anything else for a failure. After the build, `--keep` ends the processes but leaves the folder to look at.
+not judge, anything else for a failure. It needs BUILD and Git. After the build,
+`--keep` ends the processes but leaves the folder to look at.
 
 With real={"claude-haiku-5-5"} every call for one of these models goes to the installed Claude, with GUI 2's own login and on
 the owner's plan. All others stay scripted. maker=NAME is for a list whose entry has this Maker: with real the login of that name in
 GUI 2's own Freehand home is used and no Claude, without it a made-up one that leads to this process. copy=FOLDER keeps the
-conversations, the records and the private repository there."""
+conversations, the records and the private repository there.
+
+If agents of the trial build GUI 2 itself, call t.compiled() after t.begin(): otherwise each trial compiles sqlite and
+everything else anew. If the trial starts GUI 2's own sandbox, say SANDBOX = True before the import of kit: macOS takes no second
+rules behind the kit's own, so sandbox-exec is then let out of them."""
 import contextlib
 import ctypes
 import fcntl
