@@ -2,6 +2,7 @@
 deleted and restored: code and records are the same, and production goes on to its end. ssh is a stand-in that works on
 a folder in place of srv1; df and date say what the scenario wants. Nothing is installed."""
 import hashlib
+import json
 import plistlib
 import re
 import shutil
@@ -203,7 +204,19 @@ echo Filesystem 1024-blocks Used Available Capacity Mounted; echo "/dev/x 1 1 $(
 
     t.until("nothing changes any more", quiet)
     (t.folder / "full").unlink()
+    old = t.home / "old"                                # a resting project, first in turn, with records from before the table merges
+    shutil.copytree(t.project / ".gui2", old / ".gui2")
+    t.git("init", "-q", "-b", "main", cwd=old)
+    older = share / "projects" / hashlib.sha256(str(old).encode()).hexdigest()
+    shutil.copytree(t.records() / "revisions", older / "revisions")
+    shutil.copy(t.records() / "settings.json", older)
+    t.sql("VACUUM INTO ?", str(older / "work.sqlite"))
+    with sqlite3.connect(older / "work.sqlite") as db:
+        db.execute("DROP TABLE merges")
+    (share / "projects/.gui2-0.json").write_text(json.dumps({"Name": "old", "Workspace": str(old)}))
     good("2026-01-11")
+    assert {p.name for p in (nightly / "2026-01-11/projects" / older.name).iterdir()} == {
+        "settings.json", "revisions", "work.sqlite", "authority.bundle", ".gui2"}
     refs = dict(line.split()[::-1] for line in t.git("for-each-ref", "--format=%(objectname) %(refname)", "refs/gui2").splitlines())
     trees = re.findall(r"^worktree (.*)\nHEAD (\w+)", t.git("worktree", "list", "--porcelain"), re.M)[1:]
     now = {f"refs/gui2/worktrees/{hashlib.sha256(path.encode()).hexdigest()}": commit for path, commit in trees}
@@ -215,4 +228,4 @@ echo Filesystem 1024-blocks Used Available Capacity Mounted; echo "/dev/x 1 1 $(
     done = copy("2026-01-12 03:10")
     assert done.returncode and says() == ["last good copy: 2026-01-11", "failed 2026-01-12 03:10: and the repository exists."], (done, says())
     (t.project / "git").rename(t.project / ".git")
-    print("a copy after the restore has every ref and worktree, and one that cannot fetch them fails")
+    print("a copy after the restore has every ref and worktree, one that cannot fetch them fails, and older records stop none")
