@@ -189,3 +189,37 @@ func TestKilledMergeIsFinishedByTheNext(t *testing.T) {
 		}
 	}
 }
+
+// A lost place never refuses a change: whatever ends without the status of a
+// check says nothing about it, and the next place does it.
+func TestLostPlaceNeverRefuses(t *testing.T) {
+	f := newFixture(t)
+	t.Setenv("WORKERS", "any")
+	p, err := project.Open(f.workspace)
+	f.must(err)
+	dir, err := p.Operations()
+	f.must(err)
+	f.must(os.MkdirAll(filepath.Join(dir, "merging"), 0700))
+	f.must(os.WriteFile(filepath.Join(dir, "merging", "worker-0.log"), []byte("worker: machine /job /kept\n"), 0600))
+	for name, lost := range map[string]string{
+		"never-there":   "exit 255",
+		"unwilling":     "exit 1",
+		"in-the-middle": `echo; cat >/dev/null; echo; echo partial; exit 1`,
+		"cut-off":       `echo; cat >/dev/null; echo; kill -9 $$`,
+		"no-status":     `echo; cat >/dev/null; echo done`,
+	} {
+		asked := filepath.Join(f.root, "asked-"+name)
+		f.must(os.WriteFile(filepath.Join(f.root, "bin", "ssh"), []byte("#!/bin/sh\ntouch "+asked+"\n"+lost+"\n"), 0700))
+		f.must(os.RemoveAll(filepath.Join(dir, "merging", "passes")))
+		m := f.submit(name, f.commit(name))
+		f.merge("")
+		m, err := f.s.Merge(m.ID)
+		f.must(err)
+		if m.Answer == nil || m.Answer.Outcome != work.Merged {
+			t.Errorf("%s: %+v", name, m.Answer)
+		}
+		if _, err = os.Stat(asked); err != nil {
+			t.Error("the worker was not asked:", err)
+		}
+	}
+}

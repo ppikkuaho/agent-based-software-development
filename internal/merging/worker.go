@@ -72,26 +72,18 @@ func (m Merger) here(j job, log *os.File) (int, error) {
 	if _, err := run(exec.Command("tar", "-xzf", m.Modules, "-C", modules)); err != nil {
 		return 0, err
 	}
-	// Short, because the path of a socket in it can have only 104 characters.
-	tmp, err := os.MkdirTemp("/tmp", "gui2-check-")
-	if err != nil {
-		return 0, err
-	}
-	defer os.RemoveAll(tmp)
-	if err = errors.Join(os.Mkdir(filepath.Join(tmp, "home"), 0700), os.Mkdir(filepath.Join(tmp, "tmp"), 0700)); err != nil {
-		return 0, err
-	}
 	ctx, cancel := context.WithTimeout(context.Background(), j.limit)
 	defer cancel()
+	// TMPDIR is not set, because the path of a socket can have only 104 characters.
 	cmd := exec.CommandContext(ctx, "bash", "-c", script, "worker.sh", "check", j.files, j.inputs,
-		m.Dir, filepath.Join(modules, "modules"), tmp, m.Path, j.Run)
+		m.Dir, filepath.Join(modules, "modules"), j.home, m.Path, j.Run)
 	cmd.Stdout, cmd.Stderr, cmd.Env = log, log, []string{"PATH=" + m.Path}
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
-	if err = cmd.Start(); err != nil {
+	if err := cmd.Start(); err != nil {
 		return 0, err
 	}
-	err = cmd.Wait()
+	err := cmd.Wait()
 	_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) // what it left running
 	var exit *exec.ExitError
 	switch {

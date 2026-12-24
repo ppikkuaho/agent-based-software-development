@@ -3,9 +3,10 @@
 # one after the other in its folder there, and "ask" brings it one from the Mac and waits for the outcome. Whatever
 # ends without the status of a check, ends without an outcome: then the next place does it.
 case $1 in
-check) # FILES INPUTS CACHE MODULES TMP PATH COMMAND
-	cd "$2" || exit
-	exec env -i HOME="$6/home" TMPDIR="$6/tmp" PATH="$7" TZ=Europe/Helsinki OFFLOAD_INPUTS="$3" \
+check) # FILES INPUTS CACHE MODULES HOME PATH COMMAND
+	chmod -R u+rwx "$6" 2>/dev/null
+	rm -rf "$6" && mkdir "$6" && cd "$2" || exit
+	exec env -i HOME="$6" PATH="$7" TZ=Europe/Helsinki OFFLOAD_INPUTS="$3" \
 		GOCACHE="$4/gocache" GOMODCACHE="$4/gomodules" GOPROXY="file://$5" GOSUMDB=off GOTOOLCHAIN=local \
 		${OFFLOAD_NCPUS:+GOMAXPROCS="$OFFLOAD_NCPUS"} sh -c "$8" </dev/null
 	;;
@@ -21,20 +22,20 @@ work)
 		p=$PWD/$r limit=$(cat "$r/limit")
 		path=$BASE/$(cat "$r/go")/go/bin:/usr/local/bin:/usr/bin:/bin
 		setsid bash "$r/worker.sh" check "$p/files" "$p/inputs" "$BASE" "$BASE/$(cat "$r/modules")/modules" \
-			"$p" "$path" "$(cat "$r/run")" >"$r/output" 2>&1 &
+			"$p/home" "$path" "$(cat "$r/run")" >"$r/output" 2>&1 &
 		pid=$! began=$SECONDS late=
 		while kill -0 $pid 2>/dev/null; do
 			touch alive "$BASE/.last-sync"
 			sleep 0.1
 			[ $((SECONDS - began)) -lt "$limit" ] || late=43
-			# The lock is free when nobody waits for this one any more.
-			if [ -n "$late" ] || [ "$(cat request)" != "$r" ] || flock -n lock true; then break; fi
+			# The next one comes only when nobody waits for this one any more.
+			if [ -n "$late" ] || [ "$(cat request)" != "$r" ]; then break; fi
 		done
 		kill -9 -- -$pid 2>/dev/null # also what it left running
 		wait $pid && status=41 || status=42
 		# If it failed because this job is being ended, there is no job a second later.
 		[ $status = 41 ] || sleep 1
-		echo ${late:-$status} >"$r/new" && mv "$r/new" "$r/status"
+		echo ${late:-$status} >"$r/code" && mv "$r/code" "$r/status" || exit
 		last=$r idle=$SECONDS
 	done
 	;;
@@ -47,7 +48,7 @@ ask) # KEPT GO MODULES INPUT...: the last three by their digests
 	for sum; do [ -e "$kept/inputs/$sum" ] || echo "$sum"; done
 	echo
 	rm -rf r.*
-	r=$(mktemp -d r.XXXXXX) && mkdir "$r/files" "$r/inputs" "$r/home" "$r/tmp" "$r/new" && tar -xf - -C "$r" || exit 1
+	r=$(mktemp -d r.XXXXXX) && mkdir "$r/files" "$r/inputs" "$r/new" && tar -xf - -C "$r" || exit 1
 	for f in "$r"/new/*; do [ ! -e "$f" ] || mv "$f" "$kept/inputs/" || exit 1; done
 	for sum in "$go" "$modules"; do
 		[ -d "$kept/$sum" ] && continue

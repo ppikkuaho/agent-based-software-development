@@ -189,19 +189,19 @@ func (m Merger) pass(key string) string { return filepath.Join(m.Dir, "passes", 
 // and nothing else, so that a file somebody forgot to name is missing at once.
 func (m Merger) place(name string) string { return filepath.Join(m.Dir, "checks", name) }
 
-// job is a check that is ready to run: its files, the folder of its inputs with
-// their digests, and the name of a pass.
+// job is a check that is ready to run: its files, its home, the folder of its
+// inputs with their digests, and the name of a pass.
 type job struct {
 	definition
-	files, inputs, key string
-	sums               []string
-	limit              time.Duration
+	files, home, inputs, key string
+	sums                     []string
+	limit                    time.Duration
 }
 
 // prepare makes the folder, and the name of a pass from the files, the command
 // and the inputs.
 func (m Merger) prepare(place, commit string, d definition, limit time.Duration) (job, error) {
-	j := job{definition: d, files: filepath.Join(place, "sent", "files"), inputs: filepath.Join(place, "inputs"), limit: limit}
+	j := job{definition: d, files: filepath.Join(place, "sent", "files"), home: filepath.Join(place, "home"), inputs: filepath.Join(place, "inputs"), limit: limit}
 	if err := errors.Join(os.MkdirAll(j.files, 0700), os.RemoveAll(j.inputs)); err != nil {
 		return j, err
 	}
