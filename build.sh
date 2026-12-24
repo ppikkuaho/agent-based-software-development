@@ -18,7 +18,7 @@ done
 "$PYTHON" -I -m zipfile -e "$FREEHAND" "$out/unpacked"
 mv "$out"/unpacked/FreeHand-* "$out/freehand"; rmdir "$out/unpacked"
 for p in terminal claude; do patch -s -d "$out/freehand" -p1 < internal/sessions/freehand/$p.patch; done # in this order
-cp internal/sessions/freehand/gui2.py internal/sessions/freehand/claude.py "$out/freehand/src/freehand/runtime/"
+cp internal/sessions/freehand/gui2.py internal/sessions/freehand/claude.py internal/sessions/freehand/names.py "$out/freehand/src/freehand/runtime/"
 cat > "$out/gui2-freehand" <<PY
 #!$PYTHON -I
 import os, sys
