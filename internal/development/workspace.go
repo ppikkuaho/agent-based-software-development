@@ -19,13 +19,9 @@ type Workspace struct{ Root, Base string }
 func git(dir string, args ...string) (string, error) {
 	cmd := exec.Command("git", args...)
 	cmd.Dir = dir
-	return output(cmd)
-}
-
-func output(cmd *exec.Cmd) (string, error) {
 	out, err := cmd.Output()
 	if exit, ok := err.(*exec.ExitError); ok {
-		return "", fmt.Errorf("git %s: %s", cmd.Args[1], strings.TrimSpace(string(exit.Stderr)))
+		return "", fmt.Errorf("git %s: %s", args[0], strings.TrimSpace(string(exit.Stderr)))
 	}
 	return strings.TrimSuffix(string(out), "\n"), err
 }
