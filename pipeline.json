@@ -23,5 +23,7 @@
            "crash": {"run": "python3 trials/crash.py \"$GUI2_BUILD\"", "every": "24h"},
            "uncached": {"run": "sh trials/uncached.sh", "every": "24h"},
            "uncached-linux": {"run": "sh trials/uncached-linux.sh", "every": "24h"},
-           "into-use": {"run": "python3 trials/into_use.py \"$GUI2_BUILD\"", "every": "24h"}}
+           "into-use": {"run": "python3 trials/into_use.py \"$GUI2_BUILD\"", "every": "24h"},
+           "limit": {"run": "python3 trials/limit.py \"$GUI2_BUILD\"", "every": "168h"},
+           "disk": {"run": "python3 trials/disk.py \"$GUI2_BUILD\"", "every": "168h"}}
 }

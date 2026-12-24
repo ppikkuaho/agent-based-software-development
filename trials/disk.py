@@ -1,0 +1,76 @@
+"""disk.py BUILD: the disk is full while a change is being merged, and then while an implementer hands one in. The trial
+lies on a small disk image of its own, which shows nowhere on the screen. After space is freed nobody helps: main has to have
+each change exactly once, the records have to be whole, and what was refused has to have said why. It prints what was said."""
+import contextlib
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+from pathlib import Path
+
+from kit import planning, trial
+
+TICKETS = [{"Ticket": f"ticket-{n}", "Stage": "one", "Title": f"Ticket {n}", "Description": "d", "Size": "small"} for n in range(3)]
+SUBMIT = "printf '{\"Changes\":\"c\",\"Verification\":\"v\"}' | dev submit 2>&1; echo \"exit $?\";"
+
+
+def implementer(order):
+    ticket = order["Ticket"]
+    yield f"echo fine > {ticket}.txt; git add .; git commit -qm '{ticket} is made'"
+    if ticket == "ticket-1":                            # in one command: Freehand cannot write either
+        yield f"touch '{t.folder}/committed'; until test -e '{ballast}'; do sleep 0.1; done; sleep 2; {{ {SUBMIT}\n}} > '{place}/said'"
+    while "merged" not in (yield SUBMIT):
+        pass
+
+
+def fill():
+    """Until not one byte more can be written."""
+    with contextlib.suppress(OSError), open(ballast, "wb", buffering=0) as f:
+        for size in (1 << 20, 1 << 12, 1):
+            with contextlib.suppress(OSError):
+                while True:
+                    f.write(b"x" * size)
+
+
+def on_main(ticket):
+    subjects = t.git("log", "--format=%s", "main", cwd=t.authority).splitlines()
+    return subjects.count(f"{ticket} is made"), subjects.count(f"Merge {ticket}")
+
+
+place = Path(tempfile.mkdtemp(prefix="gui2-disk-")).resolve()
+image, disk = place / "disk.dmg", place / "disk"
+quiet = {"check": True, "stdout": subprocess.DEVNULL}
+subprocess.run(["hdiutil", "create", "-size", "200m", "-fs", "APFS", "-volname", place.name, image], **quiet)
+try:
+    subprocess.run(["hdiutil", "attach", "-nobrowse", "-mountpoint", disk, image], **quiet)
+    tempfile.tempdir = str(disk)
+    with trial(sys.argv[1], planning([{"Stage": "one", "Criteria": "c"}], TICKETS) | {"implementer": implementer}) as t:
+        ballast = disk / "ballast"
+        (t.project / "check.sh").write_text(f"test -e '{t.folder}/once' || {{ touch '{t.folder}/once'; until test -e '{ballast}'; do sleep 0.1; done; sleep 2; }}\n")
+        t.git("commit", "-qam", "a check that waits once")
+        t.git("push", "-q", "origin", "main")
+        t.begin(implementers=1)
+        t.plan()
+        for ticket, moment, doing in (("ticket-0", "once", "checked for main"), ("ticket-1", "committed", "handed in")):
+            t.until(f"{ticket} is at the moment", lambda: (t.folder / moment).exists())
+            fill()
+            full = time.monotonic()
+            print(f"the disk is full while {ticket} is {doing}", flush=True)
+            while time.monotonic() < full + 75:             # longer than the watcher's regular look
+                time.sleep(0.5)
+            assert on_main(ticket) == (0, 0), "a change got to main on a full disk"
+            ballast.unlink()
+            freed = time.monotonic()
+            t.until(f"{ticket} is complete", lambda: t.complete(ticket))
+            print(f"{ticket} complete {time.monotonic() - freed:.0f} s after space was freed", flush=True)
+        t.until("the next ticket is complete", lambda: t.complete("ticket-2"))
+        for ticket in (x["Ticket"] for x in TICKETS):
+            assert on_main(ticket) == (1, 1), (ticket, on_main(ticket))
+        assert t.sql("PRAGMA integrity_check") == [("ok",)], t.sql("PRAGMA integrity_check")
+        print("dev submit said on the full disk:", (place / "said").read_text())
+        for to, body in t.sql("SELECT recipient, body FROM messages WHERE sender='' AND recipient<>'manager' ORDER BY id"):
+            print(f"GUI 2 to {to}: {body}")
+finally:
+    subprocess.run(["hdiutil", "detach", "-force", disk], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    shutil.rmtree(place)
