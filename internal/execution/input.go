@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 
+	"gui2/internal/development"
 	"gui2/internal/project"
 	"gui2/internal/sessions"
 	"gui2/internal/work"
@@ -114,6 +115,9 @@ func receive(p project.Project, s *work.Store, ref project.Session) error {
 		return err
 	}
 	defer log.Close()
+	if err = development.Restore(p, c.Directory); err != nil {
+		return err
+	}
 	for {
 		out, err := inputTurn(s, c.Headless, log)
 		if err != nil {
