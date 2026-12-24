@@ -1,9 +1,10 @@
-"""closed.py BUILD: implementers in the sandbox. A Go project whose list gets a model with Sandbox while one implementer is at
-work: that one goes on outside, and all others work inside, each through its own door. The first, of the listed model, tries to get out, in two
-turns, and is merged all the same. What its killed dev run leaves goes with its first turn. A second implementer reads the
-folder of the first. When the list is empty again, an agent inside stays there with its dev run, and so do the next
-one of its ticket and the check of that one's change. A ticket that starts only then is built outside. Before that, a small production without rules that hold: nobody starts. It needs two to three minutes. It needs GUI 2's inputs,
-for a module that takes long to compile."""
+"""closed.py BUILD: implementers in the sandbox. A Go project whose list gets a model with Sandbox while one implementer is
+at work: that one goes on outside, and all others work inside, each through its own door. The first, of the listed model,
+tries to get out, in two turns, and is merged all the same. What its killed dev run leaves goes with its first turn. A
+second implementer reads the folder of the first. When the list is empty again, an agent inside stays there with its dev
+run, and so do the next one of its ticket and the check of that one's change. A ticket that starts only then is built
+outside. Before that, a small production without rules that hold: nobody starts. It needs two to three minutes. It needs GUI
+2's inputs, for a module that takes long to compile."""
 import json
 import os
 import re
