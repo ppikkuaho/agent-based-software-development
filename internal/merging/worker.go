@@ -14,6 +14,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -44,6 +45,16 @@ func (m Merger) runCheck(j job, output string, avoid int) (status, place int, er
 	}
 	defer log.Close()
 	return m.offer(j, log, avoid)
+}
+
+var lateAtEnd = regexp.MustCompile(`\nThe check did not end within \d+ seconds\.\n+Ran on .*$`)
+
+// Unjudged says that a commit was refused only because checks did not end in
+// time in either place, so without a verdict on it. It reads what ended wrote.
+func Unjudged(a work.MergeAnswer) bool {
+	return a.Outcome == work.NotMerged && len(a.Failed) > 0 && !slices.ContainsFunc(a.Failed, func(f work.FailedCheck) bool {
+		return !lateAtEnd.MatchString("\n" + f.Last)
+	})
 }
 
 // ended says at the end of the output what the check itself cannot know.
