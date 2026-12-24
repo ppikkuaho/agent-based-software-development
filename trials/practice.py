@@ -9,7 +9,8 @@ implementer, and more if it wants:
             t.until("the first is merged", lambda: t.complete(tickets[0]["Ticket"]), 3600)
 
 LIST is {"Base": COMMIT, "Tickets": [{"Ticket", "Order", "Merged", "Kind", "Lines", "Sensitive", "Meets"}]}. Our repository and
-our records are only read. What an order points to outside the repository lies in the folder SOURCES of the practice one."""
+our records are only read. What an order points to outside the repository lies in the folder SOURCES of the practice one. Base's
+own checks run before each merge, also while the project's list names a model in the sandbox; CHECKS says what is left out there."""
 import argparse
 import contextlib
 import fcntl
@@ -31,7 +32,15 @@ SHARE = Path.home() / ".local/share"
 OPEN = [Path.home() / "Documents/artifacts", Path.home() / ".claude/skills", SHARE / "gui2-foundation", SHARE / "gui2-reference",
         SHARE / "gui2/setup", SHARE / "gui2/freehand/sessions", Path("/private/tmp")]
 NOTE = (" Here the records and journals of GUI 2's own project, other machines and the pool are not there. Where this order asks for one of them, "
-        "leave that part out and say so in the report.")
+        "leave that part out and say so in the report. The same holds for a complete build with build.sh, the tests of Freehand and the programs in "
+        "trials/: they cannot be shown here. The check freehand of dev submit makes the build and runs those tests.")
+# The checks of Base as they can run here. GUI 2 has renamed the folder of the inputs since then. And its sandbox runs no program with
+# special rights, so what needs ps is left out there, and only there.
+PS, STOP = "/bin/ps > /dev/null 2>&1", "test_stop_ends_the_program_at_once"
+FREEHAND, USE = "sh internal/sessions/freehand/tests/check.sh", "python3 trials/use.py"
+CHECKS = {FREEHAND: f"{PS} || {{ echo 'left out, no ps in the sandbox: {STOP}'; perl -pi -e 's/def {STOP}/def left_out/' "
+                    f"internal/sessions/freehand/tests/test_claude.py; }}; OFFLOAD_INPUTS=$GUI2_INPUTS {FREEHAND}",
+          USE: f"if {PS}; then {USE}; else echo 'left out, no ps in the sandbox'; fi"}
 LARGE = 1_000_000                                       # bytes of one file or folder
 
 
@@ -183,10 +192,15 @@ def begin(t, file, which, places):
     # No long tests of main: they are for this Mac as a whole, and one asks the real Claude. Under another name nobody runs them, and
     # a ticket that changes them still can.
     pipeline = t.project / "pipeline.json"
-    pipeline.write_text(re.sub(r'^  "(long|use)":', r'  "\1, not in practice":', pipeline.read_text(), flags=re.M))
+    text = re.sub(r'^  "(long|use)":', r'  "\1, not in practice":', pipeline.read_text(), flags=re.M)
+    for run, here in CHECKS.items():
+        assert text.count(json.dumps(run)) == 1, f"pipeline.json has no check {run}"
+        text = text.replace(json.dumps(run), json.dumps(here))
+    pipeline.write_text(text)
+    print(f"In the sandbox the check use and, of the check freehand, {STOP} are left out: they need ps, which cannot run there", flush=True)
     assert not {"long", "use"} & json.loads(pipeline.read_text()).keys(), "pipeline.json has long tests in another form"
     t.git("add", "-f", "pipeline.json", *[SOURCES] * (t.project / SOURCES).exists())
-    t.git("commit", "-qm", "Practice: what the orders point to, and no long tests")
+    t.git("commit", "-qm", "Practice: what the orders point to, checks that can run here, and no long tests")
 
     def architect(order):
         answer((yield command(f"gui2 architecture offer {HERE}", Job=order["Job"], Architecture="See docs/architecture.md.", Trace="t", Rationale="r",

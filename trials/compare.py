@@ -24,7 +24,9 @@ PATH = "/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin"
 INPUTS = Path.home() / ".local/share/gui2/inputs"
 FREEHAND = "internal/sessions/freehand/"
 UNFIT = "does not fit"
+OURS_UNFIT = "ours does not fit"
 NO_VERDICT = "no verdict on the result: our tests use names or forms that it does not have, so somebody has to read it"
+NOT_ITS_FAULT = "nothing about the result: our change does not fit on the practice main just before it, not even with our own code"
 SIZES = "up to 50 lines", "up to 200 lines", "more than 200 lines"
 # As internal/figures/size.go has them.
 TESTS = re.compile(r"(^|/)((tests?|trials|testdata|__tests__)/|test[_.][^/]*$)|[._](test|spec)\.\w+$")
@@ -108,18 +110,24 @@ class Comparison:
     def tests(self, ours, result, tests, box):
         if not tests:
             return {"Outcome": "none"}
-        # Base with our change. It ends with 1 if there are conflicts, of which only those in tests matter here.
-        done = subprocess.run(["git", "-C", self.repository, "merge-tree", "--write-tree", "--name-only", "--no-messages", "-z",
-                               f"--merge-base={ours}^1", self.base, ours], capture_output=True, text=True)
-        tree, *conflicts = done.stdout.split("\0")
-        if done.returncode > 1 or set(conflicts) & set(tests):
-            raise RuntimeError(f"our change of the tests does not fit on Base: {done.stderr or sorted(set(conflicts) & set(tests))}")
+        # Our change on what the result was merged into, with the tests as earlier tickets left them, or else on Base.
+        trees = []
+        for state in f"{result}^1", self.base:              # it ends with 1 if there are conflicts, of which only those in tests matter here
+            done = subprocess.run(["git", "-C", self.repository, "merge-tree", "--write-tree", "--name-only", "--no-messages", "-z",
+                                   f"--merge-base={ours}^1", state, ours], capture_output=True, text=True)
+            tree, *conflicts = done.stdout.split("\0")
+            trees.append(tree)
+            if done.returncode < 2 and not set(conflicts) & set(tests):
+                break
+        else:
+            raise RuntimeError(f"our change of the tests does not fit on the practice main or on Base: {done.stderr or sorted(set(conflicts) & set(tests))}")
         passed, failed, unfit, left = self.once(result, tests, tree, box)
+        blameless = unfit and self.once(trees[0], tests, tree, box)[2]        # the same files with our own code there
         if failed:                                          # what also fails on our own change cannot run in the sandbox
             wrong = self.once(ours, tests, ours, box)[1]
             left, failed = left + sorted(failed & wrong), failed - wrong
-        told = {"Outcome": "fail" if failed else UNFIT if unfit else "pass" if passed else "none"}
-        for name, some in (("Failed", sorted(failed)), ("Unfit", unfit[:5]), ("Note", unfit and NO_VERDICT), ("NotRun", left)):
+        told = {"Outcome": "fail" if failed else OURS_UNFIT if blameless else UNFIT if unfit else "pass" if passed else "none"}
+        for name, some in (("Failed", sorted(failed)), ("Unfit", unfit[:5]), ("Note", unfit and (NOT_ITS_FAULT if blameless else NO_VERDICT)), ("NotRun", left)):
             if some:
                 told[name] = some
         return told
@@ -153,7 +161,8 @@ class Comparison:
     def inside(self, box, *command):
         """What a command says in the sandbox, where it can write only in its box."""
         env = {"HOME": box / "home", "TMPDIR": box / "tmp", "GOCACHE": box / "cache", "GOMODCACHE": self.modules, "GOPROXY": "off", "GOFLAGS": "-trimpath",
-               "GOTOOLCHAIN": "local", "TZ": "Europe/Helsinki", "LANG": "en_US.UTF-8", "USER": os.environ.get("USER", ""), "GUI2_INPUTS": INPUTS, "PATH": PATH}
+               "GOTOOLCHAIN": "local", "TZ": "Europe/Helsinki", "LANG": "en_US.UTF-8", "USER": os.environ.get("USER", ""), "PATH": PATH,
+               "GUI2_INPUTS": INPUTS, "OFFLOAD_INPUTS": INPUTS}      # the second is its name before ec13e3d
         rules = json.dumps({"Read": [self.modules, *([str(INPUTS.resolve())] if INPUTS.exists() else [])], "Write": [str(box)], "Env": [f"{k}={v}" for k, v in env.items()]})
         words = json.loads(run(self.sandbox, input=rules))
         self.active.add(rules)
@@ -217,11 +226,17 @@ def recorded(records, ticket, merged):
             return (db.execute(query, (ticket,)).fetchone() or [None])[0]
         line = {"Refused": last("SELECT count(*) FROM merges WHERE ticket=? AND outcome='refused'"), "Model": None, "Effort": None}
         if agent := db.execute("SELECT home,session FROM targets WHERE ticket=? ORDER BY attempt DESC", (ticket,)).fetchone():
-            try:
-                used = json.loads((Path(agent[0]) / "sessions" / agent[1] / "config.json").read_text())
-                line |= {"Model": used.get("model"), "Effort": used.get("reasoning_effort")}
-            except (OSError, ValueError) as why:
-                line["ModelMissing"] = str(why)
+            for file in Path(records).resolve().parent.glob("execution-*/result.json"):       # written when its first turn has ended
+                used = json.loads(file.read_text())["Outcome"]
+                if (used.get("Session") or {}).get("ID") == agent[1]:
+                    line |= {"Model": used["Model"], "Effort": used["Effort"]}
+                    break
+            else:
+                try:
+                    used = json.loads((Path(agent[0]) / "sessions" / agent[1] / "config.json").read_text())
+                    line |= {"Model": used.get("model"), "Effort": used.get("reasoning_effort")}
+                except (OSError, ValueError) as why:
+                    line["ModelMissing"] = str(why)
         if merged:
             return line
         refused = json.loads(last("SELECT result FROM merges WHERE ticket=? AND outcome='refused' ORDER BY id DESC") or "{}")
@@ -247,7 +262,7 @@ def table(entries, lines):
     print("|".join(["", " kind ", *(f" {s} " for s in sizes), ""]), "|---" * (len(sizes) + 1) + "|", sep="\n")
     for kind, row in sorted(cells.items()):
         print("|".join(["", f" {kind} ", *(f" {row[s].total()}: " + ", ".join(f"{n} {o}" for o, n in row[s].most_common()) + " " if s in row else " 0 " for s in sizes), ""]))
-    print(f'\nThe number of tickets, and what our tests say. "none": our ticket brought no test that runs here. "{UNFIT}": {NO_VERDICT}.')
+    print(f'\nThe number of tickets, and what our tests say. "none": our ticket brought no test that runs here. "{UNFIT}": {NO_VERDICT}. "{OURS_UNFIT}": {NOT_ITS_FAULT}.')
 
 
 def main():
