@@ -11,8 +11,8 @@ import (
 
 const investigateUsage = `gui2 investigate WORKSPACE
 Read Ticket, Number and Cause as JSON. Record the investigation of an observed
-integration failure without starting a correction. Use the bound manager during
-assisted delivery or the attached coordinator for a normal production ticket.`
+integration failure without starting a correction. From the coordinator or the
+manager.`
 
 func investigate(args []string) error {
 	if len(args) == 1 && args[0] == "--help" {

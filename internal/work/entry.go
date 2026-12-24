@@ -77,13 +77,6 @@ func (s *Store) Begin(manager project.Session, p Production) (Entry, error) {
 			result = *old
 			return nil
 		}
-		var paused bool
-		if err = tx.QueryRow(`SELECT paused FROM project_control`).Scan(&paused); err != nil {
-			return err
-		}
-		if paused {
-			return ErrPaused
-		}
 		if assignmentErr != nil {
 			return fmt.Errorf("production assignment: %w", assignmentErr)
 		}

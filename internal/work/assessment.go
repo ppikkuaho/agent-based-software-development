@@ -101,7 +101,7 @@ func (s *Store) Assess(actor project.Session, a StageAssessment, covered Coverag
 		if criteria != expected {
 			return ErrChanged
 		}
-		if err = checkPublications(tx, a.StageRef, covered.Publications, true); err != nil {
+		if err = checkPublications(tx, a.StageRef, covered.Publications); err != nil {
 			return err
 		}
 		result = Acceptance{Assessment: Assessment{StageRef: a.StageRef, IntegratedVersion: a.IntegratedVersion, Criteria: criteria, Evidence: a.Evidence, Assessor: actor.ID}, Relay: actor, Accepted: now()}

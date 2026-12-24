@@ -252,26 +252,8 @@ func (s *Store) RecordPlan(actor project.Session, p ImplementationPlan) (PlanRec
 	return receipt, nil
 }
 
-func planDependencies(tx *sql.Tx) error { return checkDependencies(tx, "") }
-
-// A plan must resolve its prerequisites. A newly prepared order may refer
-// forward, but cannot close a cycle, even before the first plan exists.
-func checkDependencies(tx *sql.Tx, prepared string) error {
-	// Prepared orders may refer forward to work not yet entered. Once
-	// an ID belongs to a plan, however, only a plan may supply it, unless it
-	// is on main already: a later design need not mention what is done.
-	var missing string
-	err := tx.QueryRow(`SELECT dep.value FROM tickets t, json_each(t.details,'$.Requires') dep
- WHERE t.ticket NOT IN (SELECT ticket FROM withdrawn)
- AND dep.value NOT IN (SELECT ticket FROM tickets WHERE completed IS NOT NULL)
- AND EXISTS(SELECT 1 FROM plan_tickets WHERE ticket=dep.value)
- AND NOT EXISTS(SELECT 1 FROM plan_tickets JOIN effective_plans USING(revision) WHERE ticket=dep.value)`).Scan(&missing)
-	if err == nil {
-		return fmt.Errorf("prepared order requires removed planned ticket: %s", missing)
-	}
-	if !errors.Is(err, sql.ErrNoRows) {
-		return err
-	}
+// A plan must resolve its prerequisites and cannot close a cycle.
+func planDependencies(tx *sql.Tx) error {
 	rows, err := tx.Query(`SELECT ticket,requires FROM plan_tickets JOIN effective_plans USING(revision)`)
 	if err != nil {
 		return err
@@ -299,25 +281,15 @@ func checkDependencies(tx *sql.Tx, prepared string) error {
 	if err = addStageWaits(tx, graph); err != nil {
 		return err
 	}
-	// Check all planned roots strictly first. Only the changed prepared
-	// order can introduce a new prepared-only cycle; an unrelated historical
-	// cycle should not block an independent order or its repair.
-	roots := make([]waitNode, 0, len(graph))
-	for node := range graph {
-		roots = append(roots, node)
-	}
-	if err = addPreparedWaits(tx, graph); err != nil {
-		return err
-	}
 	visiting, done := map[waitNode]bool{}, map[waitNode]bool{}
-	var check func(waitNode, bool) error
-	check = func(id waitNode, forward bool) error {
+	var check func(waitNode) error
+	check = func(id waitNode) error {
 		if done[id] {
 			return nil
 		}
 		deps, ok := graph[id]
 		if !ok {
-			if forward || id.stage.Stage != "" {
+			if id.stage.Stage != "" {
 				return nil
 			}
 			return fmt.Errorf("unknown planned prerequisite: %s", id.ticket)
@@ -330,20 +302,17 @@ func checkDependencies(tx *sql.Tx, prepared string) error {
 		}
 		visiting[id] = true
 		for _, dep := range deps {
-			if err := check(dep, forward); err != nil {
+			if err := check(dep); err != nil {
 				return err
 			}
 		}
 		done[id] = true
 		return nil
 	}
-	for _, id := range roots {
-		if err := check(id, false); err != nil {
+	for id := range graph {
+		if err := check(id); err != nil {
 			return err
 		}
-	}
-	if prepared != "" {
-		return check(waitNode{ticket: prepared}, true)
 	}
 	return nil
 }

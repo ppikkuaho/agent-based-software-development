@@ -167,15 +167,7 @@ func (s *Store) Inspect() (Inventory, error) {
 			}
 		}
 	}
-	if tables["project_control"] {
-		err = tx.QueryRow(`SELECT paused FROM project_control`).Scan(&inv.Paused)
-	} else {
-		err = tx.QueryRow(`SELECT paused FROM authority`).Scan(&inv.Paused)
-	}
-	if errors.Is(err, sql.ErrNoRows) {
-		return inv, nil
-	}
-	if err != nil {
+	if err = tx.QueryRow(`SELECT paused FROM project_control`).Scan(&inv.Paused); err != nil {
 		return inv, err
 	}
 	inv.Attempts, err = unfinished(tx, tables, "")

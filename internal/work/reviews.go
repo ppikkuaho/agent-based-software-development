@@ -274,7 +274,7 @@ func (s *Store) PrepareReview(job ReviewJob, mainline []string) (ReviewCall, err
 		if err != nil {
 			return ReviewCall{}, err
 		}
-		if ref != job.Revision { // else the merge asked, and the order says it all
+		if !mergeAsked(ref, job) { // else the order says it all
 			if in.Request, err = s.project.Revision(ref); err != nil {
 				return ReviewCall{}, err
 			}
@@ -286,7 +286,7 @@ func (s *Store) PrepareReview(job ReviewJob, mainline []string) (ReviewCall, err
 		in.Criteria = v.Acceptance.Criteria
 	}
 	var architecture, basis string
-	direct := v.Release.Review == job.Revision
+	direct := v.Release.undesigned()
 	if direct { // It was made for no architecture, so the newest counts.
 		err = s.db.QueryRow(`SELECT revision,'' FROM `+currentOffer).Scan(&architecture, &basis)
 	} else {

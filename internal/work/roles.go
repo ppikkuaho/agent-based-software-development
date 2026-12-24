@@ -298,7 +298,7 @@ func assessable(tx *sql.Tx) (result []Judgment, err error) {
 		}
 		var unfinished int
 		err = tx.QueryRow(`SELECT count(*)-count(completed),coalesce((SELECT json_extract(l.observation,'$.Combined') FROM completions d JOIN landings l USING(ticket,attempt)
-  JOIN tickets t USING(ticket) WHERE `+stageTickets(true, true)+` ORDER BY julianday(l.observed) DESC LIMIT 1),'') FROM tickets t WHERE `+stageTickets(true, true),
+  JOIN tickets t USING(ticket) WHERE `+stageTickets(true)+` ORDER BY julianday(l.observed) DESC LIMIT 1),'') FROM tickets t WHERE `+stageTickets(true),
 			ref.Stage, ref.Revision, ref.Stage, ref.Revision).Scan(&unfinished, &j.Version)
 		if err != nil {
 			return nil, err

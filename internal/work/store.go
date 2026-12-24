@@ -23,17 +23,9 @@ type Store struct {
 }
 
 const schema = `
-CREATE TABLE IF NOT EXISTS authority (
- singleton INTEGER PRIMARY KEY CHECK(singleton=1), manager_home TEXT NOT NULL, manager_id TEXT NOT NULL,
- decision TEXT NOT NULL, slots INTEGER NOT NULL CHECK(slots>=0), paused INTEGER NOT NULL DEFAULT 0
-);
--- One pause per project, even without any prepared ticket allowance.
--- The old authority.paused column is an upgrade input only. Never replace
--- the current control when an existing store is reopened.
 CREATE TABLE IF NOT EXISTS project_control (
  singleton INTEGER PRIMARY KEY CHECK(singleton=1), paused INTEGER NOT NULL DEFAULT 0
 );
-INSERT OR IGNORE INTO project_control(singleton,paused) SELECT singleton,paused FROM authority;
 INSERT OR IGNORE INTO project_control(singleton) VALUES(1);
 CREATE TABLE IF NOT EXISTS releases (
  stage TEXT NOT NULL, revision TEXT NOT NULL, review TEXT NOT NULL, previous TEXT NOT NULL,
@@ -96,7 +88,7 @@ func ownStore(p project.Project, db *sql.DB, current bool) (*Store, error) {
 		}
 	}
 	var home, id string
-	err := db.QueryRow(`SELECT manager_home,manager_id FROM authority`).Scan(&home, &id)
+	err := db.QueryRow(`SELECT manager_home,manager_id FROM production_entry`).Scan(&home, &id)
 	if err == nil && (p.Manager.Home != home || p.Manager.ID != id) {
 		err = errors.New("production belongs to another manager")
 	}

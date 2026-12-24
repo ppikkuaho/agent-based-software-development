@@ -1,9 +1,12 @@
 package work_test
 
 import (
+	"bytes"
 	"database/sql"
 	"errors"
+	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"gui2/internal/project"
@@ -145,12 +148,18 @@ func TestProjectWithATrialGrantOpensAsItWas(t *testing.T) {
  INSERT INTO authority VALUES(1,?,?,'trial',1,0); PRAGMA user_version=1`, manager.Home, manager.ID)
 	must(err)
 
-	other := p
-	other.Manager.ID = "other"
-	if s, err = work.Open(other); err == nil {
-		s.Close()
-		t.Fatal("opened for another manager")
+	// The records themselves name the manager, whatever the project's binding says.
+	bindings, err := filepath.Glob(filepath.Join(home, ".local/share/gui2/projects/*.json"))
+	must(err)
+	text, err := os.ReadFile(bindings[0])
+	must(err)
+	must(os.WriteFile(bindings[0], bytes.Replace(text, []byte(`"manager"`), []byte(`"other"`), 1), 0600))
+	other, err := project.Open(p.Workspace)
+	must(err)
+	if s, err = work.Open(other); err == nil || !strings.Contains(err.Error(), "another manager") {
+		t.Fatal("opened for ", other.Manager.ID, err)
 	}
+	must(os.WriteFile(bindings[0], text, 0600))
 	s, err = work.Open(p)
 	must(err)
 	defer s.Close()

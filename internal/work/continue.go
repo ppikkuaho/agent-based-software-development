@@ -8,11 +8,7 @@ import (
 	"gui2/internal/project"
 )
 
-// ordinary tickets come from the planner or from a coordinator's fix order.
-// Prepared trial tickets are delivered by hand and never continue by themselves.
-const ordinary = `(SELECT ticket FROM normal_claims UNION ALL SELECT ticket FROM finding_fixes)`
-
-// Unfinished returns the latest attempt of each ordinary ticket still under
+// Unfinished returns the latest attempt of each ticket still under
 // way: assigned, being landed, or refused and not yet returned.
 func (s *Store) Unfinished() ([]Outstanding, error) {
 	tx, err := s.db.Begin()
@@ -24,7 +20,7 @@ func (s *Store) Unfinished() ([]Outstanding, error) {
 }
 
 func underWay(tx *sql.Tx) ([]Outstanding, error) {
-	return unfinished(tx, map[string]bool{"landings": true, "waits": true, "taken": true}, `AND ticket IN `+ordinary+` AND ticket NOT IN (SELECT ticket FROM withdrawn)`)
+	return unfinished(tx, map[string]bool{"landings": true, "waits": true, "taken": true}, `AND ticket NOT IN (SELECT ticket FROM withdrawn)`)
 }
 
 // Refused says that a claim was considered and is not allowed now.

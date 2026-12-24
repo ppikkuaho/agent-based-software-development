@@ -70,50 +70,33 @@ func (s *Store) Stage(stage, revision string) (StageEvidence, error) {
 		return view, err
 	}
 	view.Release = Release{Stage: stage, Revision: revision}
-	key := stage
-	normal := false
-	if tables["normal_coverage"] {
-		err = tx.QueryRow(`SELECT release_key FROM normal_coverage WHERE stage=? AND revision=?`, stage, revision).Scan(&key)
-		if err == nil {
-			normal = true
-		} else if !errors.Is(err, sql.ErrNoRows) {
-			return view, err
-		}
-		if !normal {
-			if err = preparedStage(tx, stage, revision); err != nil {
-				return view, err
-			}
-		}
-	}
-	err = tx.QueryRow(`SELECT review,previous FROM releases WHERE stage=? AND revision=?`, key, revision).Scan(&view.Release.Review, &view.Release.Previous)
+	var key string
+	err = tx.QueryRow(`SELECT release_key,review,previous FROM normal_coverage c JOIN releases r ON r.stage=release_key AND r.revision=c.revision
+ WHERE c.stage=? AND c.revision=?`, stage, revision).Scan(&key, &view.Release.Review, &view.Release.Previous)
 	if errors.Is(err, sql.ErrNoRows) {
 		return view, ErrStale
 	}
 	if err != nil {
 		return view, err
 	}
-	if normal {
-		missing, e := tx.Query(`SELECT w.ticket FROM plan_waits w JOIN effective_plans p ON p.revision=w.plan
+	missing, e := tx.Query(`SELECT w.ticket FROM plan_waits w JOIN effective_plans p ON p.revision=w.plan
  WHERE w.stage=? AND w.output=? AND NOT EXISTS(SELECT 1 FROM normal_coverage c WHERE c.ticket=w.ticket AND c.stage=w.stage AND c.revision=w.output) ORDER BY w.ticket`, stage, revision)
-		if e != nil {
+	if e != nil {
+		return view, e
+	}
+	defer missing.Close()
+	for missing.Next() {
+		var ticket string
+		if e = missing.Scan(&ticket); e != nil {
 			return view, e
 		}
-		defer missing.Close()
-		for missing.Next() {
-			var ticket string
-			if e = missing.Scan(&ticket); e != nil {
-				return view, e
-			}
-			view.Unassigned = append(view.Unassigned, ticket)
-		}
-		if e = missing.Err(); e != nil {
-			return view, e
-		}
-		if view.Release.Review != revision { // else its order, and that stands
-			err = released(tx, revision)
-		}
-	} else {
-		err = current(tx, stage, revision)
+		view.Unassigned = append(view.Unassigned, ticket)
+	}
+	if e = missing.Err(); e != nil {
+		return view, e
+	}
+	if !view.Release.undesigned() { // else it is the order's own, and stands
+		err = released(tx, revision)
 	}
 	if err != nil && !errors.Is(err, ErrStale) {
 		return view, err
@@ -150,7 +133,7 @@ func (s *Store) Stage(stage, revision string) (StageEvidence, error) {
 	rows, err := tx.Query(`SELECT t.ticket,t.details,t.completed,a.attempt,a.started,x.session,`+fields+`
 	 FROM tickets t LEFT JOIN attempts a USING(ticket)
 	 LEFT JOIN targets x USING(ticket,attempt) `+join+`
-	 WHERE `+stageTickets(normal, tables["finding_fixes"])+` ORDER BY t.ticket,a.attempt`, stage, revision)
+	 WHERE `+stageTickets(tables["finding_fixes"])+` ORDER BY t.ticket,a.attempt`, stage, revision)
 	if err != nil {
 		return view, err
 	}
@@ -168,7 +151,7 @@ func (s *Store) Stage(stage, revision string) (StageEvidence, error) {
 			if err = json.Unmarshal([]byte(details), &evidence.Order); err != nil {
 				return view, err
 			}
-			if normal && evidence.Order.Planned != nil {
+			if evidence.Order.Planned != nil {
 				_, deps, e := stageObligations(evidence.Order, StageRef{stage, revision})
 				if e != nil {
 					return view, e

@@ -4,7 +4,6 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
-	"fmt"
 )
 
 var (
@@ -41,22 +40,6 @@ type Earlier struct {
 	Reason   string
 }
 
-func active(tx *sql.Tx) (int, error) {
-	var slots int
-	var paused bool
-	err := tx.QueryRow(`SELECT slots,project_control.paused FROM authority JOIN project_control USING(singleton)`).Scan(&slots, &paused)
-	if errors.Is(err, sql.ErrNoRows) {
-		return 0, ErrAuthority
-	}
-	if err != nil {
-		return 0, err
-	}
-	if paused {
-		return 0, ErrPaused
-	}
-	return slots, nil
-}
-
 // Take is called while Execution holds the ticket lock. An outstanding
 // assignment is itself the charge, including during waits and after crashes.
 func (s *Store) Take(ticket, revision string) (Assignment, error) {
@@ -88,17 +71,20 @@ func take(tx *sql.Tx, normal *normalOrder, ticket, revision string) (Assignment,
 			return a, err
 		}
 		a.Order = normal.Order
+		if err = prerequisites(tx, normal.Order); err != nil {
+			return a, err
+		}
 	} else {
 		slots, err = activeTicket(tx, ticket)
 		if err != nil {
 			return a, err
 		}
-		var stage, details string
+		var details string
 		var taken bool
 		var before int
-		err = tx.QueryRow(`SELECT stage,details,EXISTS(SELECT 1 FROM attempts a WHERE ticket=?1 AND attempt=(SELECT max(attempt) FROM attempts WHERE ticket=?1) AND `+notTaken+`),(SELECT count(*) FROM attempts WHERE ticket=?1) FROM tickets WHERE ticket=?1`, ticket).Scan(&stage, &details, &taken, &before)
+		err = tx.QueryRow(`SELECT details,EXISTS(SELECT 1 FROM attempts a WHERE ticket=?1 AND attempt=(SELECT max(attempt) FROM attempts WHERE ticket=?1) AND `+notTaken+`),(SELECT count(*) FROM attempts WHERE ticket=?1) FROM tickets WHERE ticket=?1`, ticket).Scan(&details, &taken, &before)
 		if errors.Is(err, sql.ErrNoRows) {
-			return a, errors.New("no prepared order")
+			return a, ErrAuthority // Nobody ordered it.
 		}
 		if err != nil {
 			return a, err
@@ -115,15 +101,8 @@ func take(tx *sql.Tx, normal *normalOrder, ticket, revision string) (Assignment,
 				`SELECT coalesce(root,''),reason FROM taken LEFT JOIN targets USING(ticket,attempt) WHERE ticket=? ORDER BY attempt`, ticket)
 		} else if revision != a.Order.Revision {
 			err = ErrStale
-		} else {
-			err = current(tx, stage, revision)
 		}
 		if err != nil {
-			return a, err
-		}
-	}
-	if a.Number == 0 {
-		if err = prerequisites(tx, a.Order, normal != nil); err != nil {
 			return a, err
 		}
 	}
@@ -141,7 +120,7 @@ func take(tx *sql.Tx, normal *normalOrder, ticket, revision string) (Assignment,
 	return a, err
 }
 
-func prerequisites(tx *sql.Tx, o Order, normal bool) error {
+func prerequisites(tx *sql.Tx, o Order) error {
 	for _, dep := range o.Requires {
 		var ready bool
 		if err := tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM tickets WHERE ticket=? AND completed IS NOT NULL)`, dep).Scan(&ready); err != nil {
@@ -152,21 +131,8 @@ func prerequisites(tx *sql.Tx, o Order, normal bool) error {
 		}
 	}
 	for _, ref := range o.RequiresStages {
-		if normal {
-			if _, err := acceptedPrerequisite(tx, ref); err != nil {
-				return err
-			}
-			continue
-		}
-		if err := current(tx, ref.Stage, ref.Revision); err != nil {
+		if _, err := acceptedPrerequisite(tx, ref); err != nil {
 			return err
-		}
-		accepted, err := acceptance(tx, ref)
-		if err != nil {
-			return err
-		}
-		if accepted == nil {
-			return fmt.Errorf("%w: stage %s at %s not accepted", ErrDependency, ref.Stage, ref.Revision)
 		}
 	}
 	return nil

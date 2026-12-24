@@ -35,14 +35,14 @@ func (s *Store) End(actor project.Session, e Ended, again bool) error {
 		return errors.New("the ticket and the reason required")
 	}
 	return s.change(func(tx *sql.Tx) error {
-		if err := s.deliveryActor(tx, actor, e.Ticket); err != nil {
+		if err := s.deliveryActor(tx, actor); err != nil {
 			return err
 		}
 		var attempt int
 		var submitted, waits bool
 		err := tx.QueryRow(`SELECT attempt,submission IS NOT NULL AND coalesce(json_extract(observation,'$.Failure'),'')='',NOT `+notTaken+`
  FROM attempts a JOIN tickets USING(ticket) LEFT JOIN landings USING(ticket,attempt)
- WHERE ticket=? AND completed IS NULL AND ticket IN `+ordinary+` AND ticket NOT IN (SELECT ticket FROM withdrawn) ORDER BY attempt DESC LIMIT 1`, e.Ticket).Scan(&attempt, &submitted, &waits)
+ WHERE ticket=? AND completed IS NULL AND ticket NOT IN (SELECT ticket FROM withdrawn) ORDER BY attempt DESC LIMIT 1`, e.Ticket).Scan(&attempt, &submitted, &waits)
 		switch {
 		case errors.Is(err, sql.ErrNoRows):
 			return fmt.Errorf("ticket %s has not started, or it is merged or withdrawn", e.Ticket)
