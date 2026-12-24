@@ -30,8 +30,9 @@ func run(args []string) error {
        gui2 open [--] WORKSPACE        show the association and record paths without starting a session
        gui2 status WORKSPACE           how the project stands: progress, what is under way, what waits and why, open findings
                                        and whose decision is needed; works in any terminal and changes nothing
-       gui2 summary WORKSPACE          what was accepted and when, times, rework, waiting, what each check found, tokens;
-                                       reads the records and changes nothing
+       gui2 summary WORKSPACE          the figures of the work so far as one JSON object, to write a summary from: the history,
+                                       the tokens of each conversation and the runs of checks; nothing is added up, what is
+                                       not known is left out or has the reason, and nothing is changed
        gui2 prepared --help             pause, resume and inspect production
        gui2 production --help           bound manager assignment and authorized entry
        gui2 continue WORKSPACE          look again for work to start or land; every recorded change does this too
