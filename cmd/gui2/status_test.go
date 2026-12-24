@@ -275,7 +275,7 @@ func TestFirstLineIsRightWhileWorkingAfterACrashAndAtTheEnd(t *testing.T) {
 	conclude("coordinator", 2, "investigate")
 	page(`"one" The manager is having it investigated.`, `"two" The coordinator is having it investigated.`)
 	conclude("coordinator", 1, "dismiss")
-	conclude("manager", 2, "dismiss")
+	conclude("manager", 2, "defer") // It is decided, so it is not open.
 	page(finished + " Not everybody has been told of it yet. To tell them: gui2 continue")
 	tell()
 	page(finished + " Nobody is working and nothing waits.")

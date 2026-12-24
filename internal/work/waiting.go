@@ -203,6 +203,9 @@ func (s *Store) tickets(tx *sql.Tx) ([]TicketProgress, error) {
 	return result, nil
 }
 
+// Unstaffed is a Decision's kind: orders are ready and no implementer may start.
+const Unstaffed = "slots"
+
 // Decision is something that To has to decide now. Kind is one of
 //   - for the manager: Undecided or Held (an assignment of the architecture),
 //     Designed or DesignHeld (a design) and Unstaffed;
