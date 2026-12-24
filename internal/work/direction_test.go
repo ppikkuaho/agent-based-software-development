@@ -74,13 +74,6 @@ func TestReviewGetsTheAssignmentInForce(t *testing.T) {
 		}
 		return call
 	}
-	refused := func(call work.ReviewCall) {
-		t.Helper()
-		// Only a refusal is tried again without a word to the coordinator.
-		if _, err := s.TakeReview(call, t.TempDir()); !work.Refused(err) {
-			t.Fatal("started with a replaced assignment", err)
-		}
-	}
 	review := func(previous, decision string) string {
 		t.Helper()
 		r, err := s.ReviewPlanning(p.Manager, work.Comparison{Revision: read.Output, Assignment: read.Job, Previous: previous, Decision: decision, Reason: "after " + previous, Evidence: "checked"})
@@ -93,17 +86,14 @@ func TestReviewGetsTheAssignmentInForce(t *testing.T) {
 	t.Cleanup(func() { time.Local = zone })
 	time.Local = time.FixedZone("summer", 3*3600)
 
-	old := prepare(first)
+	prepare(first)
 	one := change(first, "count reviews", "decision 1")
-	refused(old)
-	old = prepare(one.AssignmentRevision, one)
+	prepare(one.AssignmentRevision, one)
 	two := change(one.AssignmentRevision, "count nothing", "decision 2")
-	refused(old)
-	old = prepare(two.AssignmentRevision, one, two)
+	prepare(two.AssignmentRevision, one, two)
 
 	time.Local = time.FixedZone("winter", 2*3600)
 	again := review(read.Release, "release")
-	refused(old)
 	prepare(two.AssignmentRevision)
 
 	// Back to the first text. A revision then occurs twice, and a request that
@@ -126,24 +116,27 @@ func TestReviewGetsTheAssignmentInForce(t *testing.T) {
 	}
 	prepare(first, back)
 	held := review(again, "hold") // It has not found that the design still fits.
-	current := prepare(first, back)
+	prepare(first, back)
 	review(held, "release")
-	refused(current)
-	_, err = s.TakeReview(prepare(first), t.TempDir())
-	must(err)
+	prepared := prepare(first)
 
 	inv, err = work.Inspect(p)
 	must(err)
 	if inv.Entry.AssignmentRevision != first || inv.AssignmentInForce != first || len(inv.AssignmentChanges) != 3 || inv.AssignmentChanges[2] != back {
 		t.Fatal(inv.Entry, inv.AssignmentChanges)
 	}
-	// The coordinator has not started. Its first turn has the same rule.
+	// A change while a start is prepared does not refuse it: the reviewer and
+	// the coordinator start with the earlier assignment, the next has the later.
 	due := starting(t, s, work.Coordinator)
-	change(first, "count reviews", "decision 4")
-	if _, err = s.ReserveInitial(due[0].Entry, due[0].Job, t.TempDir()); !work.Refused(err) {
-		t.Fatal("started with a replaced assignment", err)
-	}
-	due = starting(t, s, work.Coordinator)
-	_, err = s.ReserveInitial(due[0].Entry, due[0].Job, t.TempDir())
+	four := change(first, "count reviews", "decision 4")
+	_, err = s.TakeReview(prepared, t.TempDir())
 	must(err)
+	_, err = s.ReserveInitial(due[0].Job, t.TempDir())
+	must(err)
+	if due[0].Entry.AssignmentRevision != first {
+		t.Fatal("the coordinator was not prepared with the earlier assignment")
+	}
+	job, err = s.RequestCode(p.Manager, work.CodeRequest{StageVersion: job.StageVersion, Key: "two", Assignment: "look"}, []string{"tip"})
+	must(err)
+	prepare(four.AssignmentRevision, four)
 }

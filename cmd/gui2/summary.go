@@ -10,12 +10,13 @@ import (
 	"gui2/internal/work"
 )
 
-// figures are what the records and journals hold about the work
+// figures are what the records, journals and long tests hold about the work
 // so far. An agent writes a summary from them. A time or number that is not
 // known is left out or has the reason beside it. It is never 0.
 type figures struct {
 	work.History
-	Conversations []spent // those of History, with their tokens
+	Conversations []spent      // those of History, with their tokens
+	Trials        []work.Trial // the runs of long tests
 }
 
 type spent struct {
@@ -37,6 +38,9 @@ func summary(workspace string) error {
 	defer s.Close()
 	var f figures
 	if f.History, err = s.History(); err != nil {
+		return err
+	}
+	if f.Trials, err = s.Trials(); err != nil {
 		return err
 	}
 	f.Conversations = []spent{measured(work.Conversation{Party: work.Party{Role: work.Manager}, Session: &p.Manager})}

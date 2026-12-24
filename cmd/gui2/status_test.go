@@ -143,7 +143,7 @@ func TestFirstLineIsRightWhileWorkingAfterACrashAndAtTheEnd(t *testing.T) {
 	entry, err := s.Begin(manager, work.Production{AssignmentRevision: brief, VerificationRef: "x", AuthorizationRef: "y"})
 	must(err)
 	for id, job := range map[string]string{"architect": entry.ArchitectureJob, "coordinator": entry.CoordinatorJob} {
-		r, err := s.ReserveInitial(entry, job, t.TempDir())
+		r, err := s.ReserveInitial(job, t.TempDir())
 		must(err)
 		must(s.AttachInitial(r, agent(id)))
 	}
@@ -227,15 +227,36 @@ func TestFirstLineIsRightWhileWorkingAfterACrashAndAtTheEnd(t *testing.T) {
 	must(err)
 	inv, err := work.Inspect(p)
 	must(err)
+	var found work.FindingRef
 	for _, r := range inv.Reviews {
 		call, err := s.PrepareReview(r.ReviewJob, []string{"main-U"})
 		must(err)
 		launch, err = s.TakeReview(call, t.TempDir())
 		must(err)
 		must(s.AttachInitial(launch, agent(r.Kind)))
-		_, err = s.RecordReview(agent(r.Kind), work.ReviewReport{ReviewJob: r.ReviewJob, Evidence: "looked"})
+		report := work.ReviewReport{ReviewJob: r.ReviewJob, Evidence: "looked"}
+		if r.Kind == work.CodeReview {
+			report.Findings = []work.Finding{{Condition: "one", Evidence: "e", Consequence: "c"}, {Condition: "two", Evidence: "e", Consequence: "c"}}
+		}
+		receipt, err := s.RecordReview(agent(r.Kind), report)
 		must(err)
+		found.Report = receipt.Revision // the code review comes last
 	}
+	latest := map[int]string{}
+	conclude := func(who string, number int, disposition string) {
+		t.Helper()
+		found.Number = number
+		d, err := s.DecideFinding(agent(who), work.FindingDecision{FindingRef: found, Previous: latest[number], Disposition: disposition, Reason: "r"})
+		must(err)
+		latest[number] = d.Revision
+	}
+	// The page names who decided, not whose the finding was before.
+	conclude("manager", 1, "investigate")
+	conclude("coordinator", 2, "refer")
+	conclude("coordinator", 2, "investigate")
+	page(`"one" The manager is having it investigated.`, `"two" The coordinator is having it investigated.`)
+	conclude("coordinator", 1, "dismiss")
+	conclude("manager", 2, "dismiss")
 	page(finished + " Not everybody has been told of it yet. To tell them: gui2 continue")
 	tell()
 	page(finished + " Nobody is working and nothing waits.")

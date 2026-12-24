@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"reflect"
 	"slices"
 
 	"gui2/internal/project"
@@ -79,11 +78,10 @@ func (s *Store) RequestCode(manager project.Session, request CodeRequest, mainli
 		if _, err := normalReview(tx, job.StageRef); err != nil {
 			return err
 		}
-		publication, err := reviewPublication(tx, job.StageVersion, mainline)
-		if err != nil {
-			return err
+		if len(mainline) == 0 || mainline[0] != job.IntegratedVersion {
+			return ErrStale
 		}
-		_, err = tx.Exec(`INSERT INTO code_requests(job,stage,revision,integrated,publication,assignment,requested) VALUES(?,?,?,?,?,?,?) ON CONFLICT(job) DO NOTHING`, job.Job, job.Stage, job.Revision, job.IntegratedVersion, publication, ref, now())
+		_, err := tx.Exec(`INSERT INTO code_requests(job,stage,revision,integrated,publication,assignment,requested) VALUES(?,?,?,?,?,?,?) ON CONFLICT(job) DO NOTHING`, job.Job, job.Stage, job.Revision, job.IntegratedVersion, job.IntegratedVersion, ref, now())
 		if err != nil {
 			return err
 		}
@@ -97,33 +95,6 @@ func (s *Store) RequestCode(manager project.Session, request CodeRequest, mainli
 		return ReviewJob{}, err
 	}
 	return job, nil
-}
-
-// Unlike acceptance, a requested review needs only some published work
-// of this stage on the verified mainline at the version under review.
-func reviewPublication(tx *sql.Tx, v StageVersion, mainline []string) (string, error) {
-	if len(mainline) == 0 || mainline[0] != v.IntegratedVersion {
-		return "", ErrStale
-	}
-	rows, err := tx.Query(`SELECT json_extract(l.observation,'$.Combined') FROM normal_coverage c JOIN landings l USING(ticket)
- WHERE c.stage=? AND c.revision=? AND json_extract(l.observation,'$.Failure')='' ORDER BY l.rowid`, v.Stage, v.Revision)
-	if err != nil {
-		return "", err
-	}
-	defer rows.Close()
-	for rows.Next() {
-		var version string
-		if err = rows.Scan(&version); err != nil {
-			return "", err
-		}
-		if slices.Contains(mainline, version) {
-			return version, nil
-		}
-	}
-	if err = rows.Err(); err != nil {
-		return "", err
-	}
-	return "", fmt.Errorf("%w: no publication of this stage in requested version", ErrDependency)
 }
 
 func reviewRequest(q queryer, job ReviewJob) (string, error) {
@@ -216,10 +187,7 @@ type DesignedUnder struct{ AssignmentRevision, Assignment string }
 
 // Like a proposal call, the runner receives the verified input and the
 // reservation uses the same job, not a reconstruction of its materials.
-type ReviewCall struct {
-	input ReviewInput
-	direction
-}
+type ReviewCall struct{ input ReviewInput }
 
 func (c ReviewCall) Input() ReviewInput { return c.input }
 
@@ -344,23 +312,13 @@ func (s *Store) PrepareReview(job ReviewJob, mainline []string) (ReviewCall, err
 		}
 		in.Architecture = draft.Architecture
 	}
-	return ReviewCall{in, current}, nil
+	return ReviewCall{in}, nil
 }
 
-// TakeReview refuses an input made before the direction changed. The next look
-// makes a new one.
+// TakeReview starts the review with the assignment its input was made from.
 func (s *Store) TakeReview(call ReviewCall, evidence string) (Reservation, error) {
 	job := call.input.ReviewJob
-	return s.reserveLaunch(job.Job, evidence, func(tx *sql.Tx) error {
-		if err := checkReviewJob(tx, job); err != nil {
-			return err
-		}
-		current, err := s.direction(tx, job.Revision)
-		if err == nil && !reflect.DeepEqual(current, call.direction) {
-			err = fmt.Errorf("%w: the project's assignment has changed", ErrStale)
-		}
-		return err
-	})
+	return s.reserveLaunch(job.Job, evidence, func(tx *sql.Tx) error { return checkReviewJob(tx, job) })
 }
 
 func reviewReceipt(q queryer, job string) (*ReviewReceipt, error) {

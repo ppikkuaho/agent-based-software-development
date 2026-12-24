@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"os"
 	"path/filepath"
 
@@ -24,6 +23,14 @@ type recall struct {
 
 func recallPath(dir, session string) string {
 	return filepath.Join(dir, "session-"+session+".json")
+}
+
+func recalled(path string) (c recall, err error) {
+	data, err := os.ReadFile(path)
+	if err == nil {
+		err = json.Unmarshal(data, &c)
+	}
+	return c, err
 }
 
 func remember(dir, lock string, h sessions.Headless, ref project.Session) error {
@@ -91,12 +98,8 @@ func receive(p project.Project, s *work.Store, ref project.Session) error {
 	if err != nil {
 		return err
 	}
-	data, err := os.ReadFile(recallPath(dir, ref.ID))
+	c, err := recalled(recallPath(dir, ref.ID))
 	if err != nil {
-		return err
-	}
-	var c recall
-	if err = json.Unmarshal(data, &c); err != nil {
 		return err
 	}
 	if c.Resume == nil || *c.Resume != ref {
@@ -121,6 +124,10 @@ func receive(p project.Project, s *work.Store, ref project.Session) error {
 	for {
 		out, err := inputTurn(s, c.Headless, log)
 		if err != nil {
+			if cut, _ := sessions.WasCutOff(ref); cut && out != nil {
+				lock.Close()
+				Continue(p) // Nobody may be looking.
+			}
 			return err
 		}
 		if out == nil {
@@ -136,7 +143,7 @@ func receive(p project.Project, s *work.Store, ref project.Session) error {
 // inputTurn resumes the session with its oldest pending message as the prompt,
 // as if it had been typed. The session takes any others itself at its next
 // model request. The outcome is nil when there was nothing to deliver.
-func inputTurn(s *work.Store, h sessions.Headless, log io.Writer) (*sessions.Outcome, error) {
+func inputTurn(s *work.Store, h sessions.Headless, log *os.File) (*sessions.Outcome, error) {
 	held, err := s.Pending(*h.Resume)
 	if err != nil || len(held) == 0 {
 		return nil, err
@@ -145,18 +152,11 @@ func inputTurn(s *work.Store, h sessions.Headless, log io.Writer) (*sessions.Out
 	if err == nil && activity.Busy {
 		err = errors.New("the session is still running")
 	}
-	// A free lock does not prove that a killed turn's command has stopped. What
-	// to do about it is the agent's to judge, but it has to know.
-	for _, file := range activity.CutOff {
-		if err == nil {
-			_, err = s.Tell(*h.Resume, "cut off "+file, cutOff(file))
-		}
-	}
 	if err != nil {
 		return nil, err
 	}
 	m := held[0]
-	out, err := h.Start(sessions.Attributed(m.From, m.ID, m.ReplyTo, m.Text), log, func() error {
+	out, err := start(h, sessions.Attributed(m.From, m.ID, m.ReplyTo, m.Text), log, func() error {
 		// Pause may have arrived while the command was prepared.
 		held, err := s.Pending(*h.Resume)
 		if err == nil && len(held) == 0 {

@@ -57,7 +57,7 @@ func inspectInitial(dir, root string, l work.Launch) InitialRecovery {
 // instruction and the input stands the command that ends the work.
 func (r Runner) firstTurn(f work.FirstStart, main Mainline) (sessions.Outcome, error) {
 	entry := func(s *work.Store, evidence string) (work.Reservation, error) {
-		return s.ReserveInitial(f.Entry, f.Job, evidence)
+		return s.ReserveInitial(f.Job, evidence)
 	}
 	role := func(name string) sessions.Role {
 		set := r.role(name, guidance[name])
@@ -244,7 +244,7 @@ func (r Runner) runRole(job string, role sessions.Role, prepare func(*work.Store
 	defer log.Close()
 	var reservation work.Reservation
 	h := r.headless(role, role.Effort, directory)
-	out, err = h.Start(task, log, func() error {
+	out, err = start(h, task, log, func() error {
 		var e error
 		reservation, e = reserve(s, evidence)
 		return e

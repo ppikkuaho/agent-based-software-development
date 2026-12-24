@@ -71,9 +71,6 @@ func run(args []string) error {
 	}
 	a := t.Attempt
 	w := development.Workspace{Root: t.Root, Base: t.Base}
-	if err = w.VerifyShell(); err != nil {
-		return err
-	}
 	out := json.NewEncoder(os.Stdout)
 	switch {
 	case args[0] == "wait" && len(args) == 1:
@@ -83,9 +80,6 @@ func run(args []string) error {
 		}
 		return out.Encode(struct{ Waiting bool }{open})
 	case args[0] == "run" && len(args) > 2 && args[1] == "--":
-		if err = store.MayRun(a); err != nil {
-			return err
-		}
 		set, err := execution.ReadSettings(p)
 		if err != nil {
 			return err

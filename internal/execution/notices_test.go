@@ -69,7 +69,7 @@ func TestOnlyDutiesWithACommandSayHowTheyEnd(t *testing.T) {
 			t.Fatal(f.Kind, "started", err)
 		}
 	}
-	launch, err := s.ReserveInitial(entry, entry.ArchitectureJob, t.TempDir())
+	launch, err := s.ReserveInitial(entry.ArchitectureJob, t.TempDir())
 	must(err)
 	must(s.AttachInitial(launch, architect))
 	pair, err := s.PrepareProposals(architect, entry.ArchitectureJob, "key", work.ProposalInputs{Brief: "b", Inputs: "i"})

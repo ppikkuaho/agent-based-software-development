@@ -29,23 +29,18 @@ func TestIndependentLaunches(t *testing.T) {
 		return s
 	}
 	s := open()
-	if _, err = s.ReserveInitial(work.Entry{}, "other", home); !errors.Is(err, work.ErrAuthority) {
+	if _, err = s.ReserveInitial("other", home); !errors.Is(err, work.ErrAuthority) {
 		t.Fatal(err)
 	}
 	brief, err := p.Retain("project assignment")
 	must(err)
 	e, err := s.Begin(manager, work.Production{AssignmentRevision: brief, VerificationRef: "comparison", AuthorizationRef: "normal"})
 	must(err)
-	stale := e
-	stale.AssignmentRevision = "other"
-	if _, err = s.ReserveInitial(stale, e.ArchitectureJob, home); !errors.Is(err, work.ErrStale) {
-		t.Fatal(err)
-	}
-	if _, err = s.ReserveInitial(e, "other", home); !errors.Is(err, work.ErrAttempt) {
+	if _, err = s.ReserveInitial("other", home); !errors.Is(err, work.ErrAttempt) {
 		t.Fatal(err)
 	}
 	must(s.Pause(manager, true))
-	if _, err = s.ReserveInitial(e, e.CoordinatorJob, home); !errors.Is(err, work.ErrPaused) {
+	if _, err = s.ReserveInitial(e.CoordinatorJob, home); !errors.Is(err, work.ErrPaused) {
 		t.Fatal(err)
 	}
 	must(s.Pause(manager, false))
@@ -57,7 +52,7 @@ func TestIndependentLaunches(t *testing.T) {
 	results := make(chan result, 2)
 	for _, handle := range []*work.Store{s, open()} {
 		path := t.TempDir()
-		go func() { <-start; r, err := handle.ReserveInitial(e, e.CoordinatorJob, path); results <- result{r, err} }()
+		go func() { <-start; r, err := handle.ReserveInitial(e.CoordinatorJob, path); results <- result{r, err} }()
 	}
 	close(start)
 	win, lose := <-results, <-results
@@ -71,13 +66,13 @@ func TestIndependentLaunches(t *testing.T) {
 	// The winner has not reported a session. Reopening does not make the
 	// coordinator eligible again, nor does it block the architecture job.
 	restart := open()
-	if _, err = restart.ReserveInitial(e, e.CoordinatorJob, t.TempDir()); !errors.Is(err, work.ErrReserved) {
+	if _, err = restart.ReserveInitial(e.CoordinatorJob, t.TempDir()); !errors.Is(err, work.ErrReserved) {
 		t.Fatal(err)
 	}
-	first, err := restart.ReserveInitial(e, e.ArchitectureJob, t.TempDir())
+	first, err := restart.ReserveInitial(e.ArchitectureJob, t.TempDir())
 	must(err)
 	must(restart.NotStarted(first, "exec failed"))
-	second, err := restart.ReserveInitial(e, e.ArchitectureJob, t.TempDir())
+	second, err := restart.ReserveInitial(e.ArchitectureJob, t.TempDir())
 	must(err)
 	architect := project.Session{Home: home, ID: "architect"}
 	if restart.AttachInitial(first, architect) == nil || restart.NotStarted(first, "late") == nil || restart.AttachInitial(second, manager) == nil {

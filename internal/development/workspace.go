@@ -141,22 +141,6 @@ func (w Workspace) Changes(expected string) (string, error) {
 	return diff, nil
 }
 
-// Resolve the shell physically; macOS can have two spellings of a temp dir.
-func (w Workspace) VerifyShell() error {
-	cwd, err := os.Getwd()
-	if err != nil {
-		return err
-	}
-	actual, err := filepath.EvalSymlinks(cwd)
-	if err != nil {
-		return err
-	}
-	if actual != w.Root {
-		return fmt.Errorf("expected ticket shell in %s, got %s", w.Root, actual)
-	}
-	return nil
-}
-
 // DiscardUnused is only for a newly created checkout whose worker never
 // started. A changed head or even ignored local files require inspection.
 func (w Workspace) DiscardUnused() error {
