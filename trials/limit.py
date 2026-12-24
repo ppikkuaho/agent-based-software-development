@@ -74,4 +74,4 @@ for case, LENGTH in (("the plan is used up", 90), ("the login is gone", 90), ("t
         assert not reported, reported
         reasons = {p for p, in t.sql("SELECT DISTINCT problem FROM messages WHERE problem<>''")}
         # Without a connection the turn itself waits, so there may be no reason at all.
-        assert (any(p.startswith("Claude cannot answer now: ") for p in reasons) or case == "there is no connection") and not any("exit status" in p for p in reasons), reasons
+        assert (any(p.startswith("Its model cannot answer now: ") for p in reasons) or case == "there is no connection") and not any("exit status" in p for p in reasons), reasons

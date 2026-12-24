@@ -155,11 +155,10 @@ func saveJSON(dir, name string, result any) error {
 	return os.WriteFile(filepath.Join(dir, name), data, 0600)
 }
 
-// headless is a conversation in root with the programs of this build. An
-// implementer is known by its lock, also in a later turn.
+// headless is a conversation in root with the programs of this build.
 func (r Runner) headless(role sessions.Role, root, lock string) sessions.Headless {
 	dir := filepath.Dir(lock) // that of the project's records
-	h := sessions.Headless{
+	return sessions.Headless{
 		Binary: filepath.Join(r.Bin, "gui2-freehand"), Home: r.Home, Directory: root,
 		Model: role.Model, Effort: role.Effort,
 		Env: append(append(merging.GoEnv(dir), role.Env()...),
@@ -170,28 +169,37 @@ func (r Runner) headless(role sessions.Role, root, lock string) sessions.Headles
 			"GUI2_INSTRUCTION="+role.Instruction, // for Freehand, which puts it before the summary of a compaction
 		),
 	}
-	if lock == lockPath(dir, root) {
-		// Only the dev of an earlier build reads the first two, if one is used again.
-		h.Env = append(h.Env, "GUI2_GO_SDK="+r.SDK, "GUI2_GO_MODULES="+r.Modules)
-	}
-	return h
 }
 
 func (r Runner) launch(s *work.Store, run *Run) (err error) {
 	a, w := run.Assignment, run.Workspace
 	role := r.Implementer()
-	role.Effort = cmp.Or(a.Order.Effort, role.Effort)
+	inside, err := development.OpenClosed(r.Project, w.Root) // The list can have changed since the folder was made.
+	if err != nil {
+		return err
+	}
+	var entry work.Listed
+	var not work.NotAllowed
 	listed := false
 	if len(a.Earlier) == 0 && a.Order.Model != "" { // A second implementer gets the role's own model.
-		inside, err := development.OpenClosed(r.Project, w.Root) // The list can have changed since the folder was made.
-		if err != nil {
-			return err
-		}
-		var not work.NotAllowed // Then the role's own can build it too, and nobody has to act.
-		if err := s.CheckModel(a.Order.Model, inside == nil); err == nil {
+		if entry, err = s.CheckModel(a.Order.Model, a.Order.Effort, inside == nil); err == nil {
 			role.Model, listed = a.Order.Model, true
 		} else if !errors.As(err, &not) {
 			return err
+		} // Otherwise the role's own can build it too, and nobody has to act.
+	}
+	if !listed { // That one needs no entry, but if it has one, that counts.
+		if entry, err = s.CheckModel(role.Model, "", inside == nil); err != nil && !(errors.As(err, &not) && not.Absent) {
+			return err
+		}
+	}
+	role.Effort = cmp.Or(a.Order.Effort, entry.Effort, role.Effort)
+	if entry.Maker != "" {
+		listed = true
+		if papers, err := (development.Workspace{Root: r.Project.Workspace, Base: w.Base}).Has(".gui2"); err != nil {
+			return err
+		} else if papers {
+			return sessions.Refusal(papersOnMain(entry.Maker))
 		}
 	}
 	log, err := os.Create(filepath.Join(run.Evidence, "stderr.log"))
@@ -202,6 +210,7 @@ func (r Runner) launch(s *work.Store, run *Run) (err error) {
 	dir := filepath.Dir(run.Evidence)
 	lock := lockPath(dir, w.Root)
 	h := r.headless(role, w.Root, lock)
+	h.Connection = entry.Maker
 	order, err := json.MarshalIndent(struct {
 		work.Order
 		Earlier []work.Earlier `json:",omitempty"`

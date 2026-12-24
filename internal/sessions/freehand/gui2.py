@@ -5,6 +5,7 @@ import json
 import os
 import re
 import subprocess
+import sys
 import threading
 from contextlib import contextmanager
 from pathlib import Path
@@ -266,13 +267,37 @@ def connection(settings: dict[str, Any], name: str) -> dict[str, Any]:
     saved = settings.get("connections")
     found = [i for i, c in saved.items() if isinstance(c, dict) and c.get("name") == name] if isinstance(saved, dict) else []
     if len(found) != 1 or not name:
-        raise ValueError(f"There are {len(found)} logins with the name {name!r}." if found else f"There is no login {name!r}.")
+        raise ValueError(f"There are {len(found)} logins with the name {name!r}." if found else
+                         f"GUI 2 has no login with the name {name}.")
     settings = connections.materialize(settings)
     connections.activate(settings, found[0])
     # A gateway always takes its key, whatever is said beside it.
     if settings.get("auth") not in (("api_key",) if settings.get("gateway") else ("chatgpt", "google", "api_key", "none")):
         raise ValueError(f"The login {name} does not say whether it is a sign-in or a key.")
     return settings
+
+
+def login_problem(cfg: dict[str, Any]) -> str | None:
+    """Why this conversation's named login cannot sign a call. Unsigned, the text would reach the maker all the same."""
+    from . import providers
+    from .agent import plan_signs
+
+    name, mode = cfg.get("connection"), cfg.get("auth")
+    if not name or mode == "none":
+        return None
+    if mode == "api_key":
+        there = providers.api_key(providers.key_env(cfg, providers.get(cfg.get("provider"))))
+        return None if there else f"The login {name} has no saved key."
+    there = auth.google_problem() is None if mode == "google" else plan_signs(cfg) and auth.Store().has_login()
+    return None if there else f"The login {name} is not signed in."
+
+
+def refused(problem: object, as_json: bool) -> int:
+    """No conversation has begun, and nothing was sent. GUI 2 reads the reason where the first event would be."""
+    print(problem, file=sys.stderr)
+    if as_json:
+        print(json.dumps({"type": "result", "status": "error", "summary": str(problem)}), flush=True)
+    return 2
 
 
 EMPTY = {"insufficient_quota", "quota_exceeded", "usage_limit_reached", "billing_hard_limit_reached"}

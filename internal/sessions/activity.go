@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"syscall"
 	"time"
 
@@ -27,10 +28,15 @@ type Activity struct {
 // Gone begins the reason why nothing reaches a session that was deleted.
 const Gone = "this session no longer exists on this machine"
 
-// Unanswered begins the reason why a turn ended without its work while Claude
-// answers nobody: the plan is used up, the login is gone, there is no
+// Unanswered begins the reason why a turn ended without its work while its
+// model answers nobody: the plan is used up, the login is gone, there is no
 // connection or the service fails. It says nothing about the agent.
-const Unanswered = "Claude cannot answer now"
+const Unanswered = "Its model cannot answer now"
+
+// IsUnanswered recognises such a reason, also in the words of earlier builds.
+func IsUnanswered(reason string) bool {
+	return strings.HasPrefix(reason, Unanswered) || strings.HasPrefix(reason, "Claude cannot answer now")
+}
 
 // HasProcess says that a process has the session. Without a lock file none has.
 func HasProcess(ref project.Session) (bool, error) {

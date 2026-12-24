@@ -143,15 +143,23 @@ func unreachable(what, reason string) string {
 }
 
 // noLongerAllowed ends without a point, as unreachable sets one.
-func noLongerAllowed(model string, why work.NotAllowed) string {
+func noLongerAllowed(model, maker string, why work.NotAllowed) string {
 	if strings.HasPrefix(why.Reason, work.UnknownField) || strings.HasPrefix(why.Reason, work.OffTheList) {
 		return why.Reason + " Give the ticket to another implementer with gui2 plan reassign"
+	}
+	if maker != "" {
+		model += " of " + maker
 	}
 	return fmt.Sprintf(work.OffTheList+"%s. Give the ticket to another implementer with gui2 plan reassign, or allow the model again", model)
 }
 
 func notStarted(what string, err error) string {
-	return fmt.Sprintf("%s could not be started: %v. Nothing is running for it. It is tried again every minute.", what, err)
+	return fmt.Sprintf("%s could not be started: %s. Nothing is running for it. It is tried again every minute.", what, strings.TrimSuffix(err.Error(), "."))
+}
+
+// papersOnMain has the manager's words (message 2032).
+func papersOnMain(maker string) string {
+	return fmt.Sprintf("The project's own papers (.gui2) are committed on main and would go to %s. Take them out of main first, but copy the folder .gui2 to another place before: Git deletes it where main is checked out. Put it back afterwards and do not commit it.", maker)
 }
 
 // longFailed has the owner's words (2026-12-24). lastPass is empty if there is none.

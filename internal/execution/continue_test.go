@@ -931,7 +931,9 @@ func TestStandstillIsToldToTheCoordinatorThenTheManager(t *testing.T) {
 	_, err = s.Tell(a.Target.Session, "a notice", "text")
 	must(err)
 	must(s.Undelivered(a.Target.Session, sessions.Unanswered))
-	look("Claude answers nobody", false, nil)
+	look("its model answers nobody", false, nil)
+	must(s.Undelivered(a.Target.Session, "Claude cannot answer now: Usage limit reached")) // by an earlier build
+	look("the same in the old words", false, nil)
 	must(s.Undelivered(a.Target.Session, sessions.Gone))
 	look("the coordinator", true, first)
 	look("the manager", true, map[project.Session]string{p.Manager: standsStill(open, p.Workspace, true)})
