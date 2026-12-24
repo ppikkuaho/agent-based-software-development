@@ -265,10 +265,13 @@ func planDependencies(tx *sql.Tx) error { return checkDependencies(tx, "") }
 // forward, but cannot close a cycle, even before the first plan exists.
 func checkDependencies(tx *sql.Tx, prepared string) error {
 	// Prepared orders may refer forward to work not yet entered. Once
-	// an ID belongs to a plan, however, only a plan may supply it.
+	// an ID belongs to a plan, however, only a plan may supply it, unless it
+	// is on main already: a later design need not mention what is done.
 	var missing string
 	err := tx.QueryRow(`SELECT dep.value FROM tickets t, json_each(t.details,'$.Requires') dep
- WHERE EXISTS(SELECT 1 FROM plan_tickets WHERE ticket=dep.value)
+ WHERE t.ticket NOT IN (SELECT ticket FROM withdrawn)
+ AND dep.value NOT IN (SELECT ticket FROM tickets WHERE completed IS NOT NULL)
+ AND EXISTS(SELECT 1 FROM plan_tickets WHERE ticket=dep.value)
  AND NOT EXISTS(SELECT 1 FROM plan_tickets JOIN effective_plans USING(revision) WHERE ticket=dep.value)`).Scan(&missing)
 	if err == nil {
 		return fmt.Errorf("prepared order requires removed planned ticket: %s", missing)
