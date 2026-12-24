@@ -63,9 +63,14 @@ func (s Sandbox) Command() ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	if _, port, _ := net.SplitHostPort(service.Addr().String()); !slices.Contains(ports, port) {
+	own := ownServices()
+	_, port, _ := net.SplitHostPort(service.Addr().String())
+	if !slices.Contains(ports, port) || !slices.Contains(own, port) { // Each by itself: one would hide that the other shows nothing.
 		return nil, errors.New("cannot see which services listen on this Mac")
 	}
+	ports = append(ports, own...)
+	slices.Sort(ports)
+	ports = slices.Compact(ports)
 	rules, err := s.rules(ports)
 	if err != nil {
 		return nil, err
@@ -157,6 +162,20 @@ func services(nettop string) (ports []string, err error) {
 	}
 	slices.Sort(ports)
 	return slices.Compact(ports), nil
+}
+
+// ownServices are the ports on which the person's own processes listen, from a
+// second source: what every look of nettop lacks is still closed if it is one
+// of these. Many of them ask for no login.
+func ownServices() (ports []string) {
+	// It also fails if it could not read one process. Command looks for a port that it knows.
+	out, _ := exec.Command("/usr/sbin/lsof", "-nP", "-iTCP", "-sTCP:LISTEN", "-Fn").Output()
+	for _, line := range strings.Split(string(out), "\n") {
+		if name, ok := strings.CutPrefix(line, "n"); ok {
+			ports = append(ports, name[strings.LastIndex(name, ":")+1:])
+		}
+	}
+	return ports
 }
 
 // environment has the real folders of the compiler and of make before
