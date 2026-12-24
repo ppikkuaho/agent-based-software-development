@@ -86,8 +86,9 @@ func (h Headless) identify(e event) (project.Session, error) {
 // asks the model or runs a command, so no conversation has begun.
 var ErrNoSession = errors.New("no session event")
 
-// StartFailure means cmd.Start itself failed, not that a running process
-// returned an error or failed to identify its session.
+// StartFailure means that no process began: Refused, or cmd.Start itself
+// failed. It is not for a running process that returned an error or failed to
+// identify its session.
 type StartFailure struct{ cause error }
 
 func (e *StartFailure) Error() string { return e.cause.Error() }
