@@ -48,7 +48,7 @@ func (s *Store) ReserveInitial(job, evidence string) (Reservation, error) {
 		if e == nil {
 			return ErrAuthority
 		}
-		if job != e.CoordinatorJob && job != e.ArchitectureJob {
+		if job != e.CoordinatorJob && job != e.ArchitectureJob && job != TestEngineer {
 			return ErrAttempt
 		}
 		return nil

@@ -40,16 +40,20 @@ func strs(q interface {
 // started. Kind says which one, and what else is set.
 type FirstStart struct {
 	Job, Kind                     string
-	Entry                         Entry           // Coordinator and Architecture, with the assignment in force
+	Entry                         Entry           // Coordinator, Architecture and TestEngineer, with the assignment in force
 	Revision, Assignment, Release string          // Design, in the current architecture
 	Planning                      PlanningRequest // Planning
 	Review                        ReviewJob       // FunctionalQA and CodeReview
 }
 
 // FirstStarts lists them: the two roles that production begins with, a designer
-// for each release, the planner, and the reviews that an acceptance or the
-// manager asked for.
+// for each release, the planner, the reviews that an acceptance or the manager
+// asked for, and the test engineer once a long test has ended.
 func (s *Store) FirstStarts() (due []FirstStart, problem error) {
+	tried, err := s.Tried()
+	if err != nil {
+		return nil, err
+	}
 	tx, err := s.db.Begin()
 	if err != nil {
 		return nil, err
@@ -73,6 +77,9 @@ func (s *Store) FirstStarts() (due []FirstStart, problem error) {
 	}
 	add(FirstStart{Job: e.CoordinatorJob, Kind: Coordinator, Entry: *e})
 	add(FirstStart{Job: e.ArchitectureJob, Kind: Architecture, Entry: *e})
+	if tried {
+		add(FirstStart{Job: TestEngineer, Kind: TestEngineer, Entry: *e})
+	}
 	designs, err := designsDue(tx)
 	problem = errors.Join(problem, err)
 	for _, d := range designs {
@@ -174,6 +181,7 @@ const (
 	Design       = "design"
 	Planning     = "plan"
 	Review       = "review"
+	TestEngineer = "test-engineer" // also its job; it owes nothing, so it is never reminded
 )
 
 func (s *Store) Owed() ([]Owed, error) {
@@ -269,7 +277,7 @@ func (s *Store) Judgments() ([]Judgment, error) {
  UNION ALL SELECT 'referred','manager',d.revision,r.job,'','',d.report,d.number FROM finding_decisions d JOIN review_reports r ON r.revision=d.report
   WHERE d.disposition='refer' AND NOT EXISTS(SELECT 1 FROM finding_decisions n WHERE n.previous=d.revision)
  UNION ALL SELECT 'correct','coordinator',d.revision,r.job,'','',d.revision,d.number FROM finding_decisions d JOIN review_reports r ON r.revision=d.report
-  WHERE d.disposition='correct' AND `+managersFinding+` AND d.revision NOT IN (SELECT decision FROM finding_fixes)
+  WHERE d.disposition='correct' AND d.decided_by=(SELECT manager_id FROM production_entry) AND d.revision NOT IN (SELECT decision FROM finding_fixes)
   AND NOT EXISTS(SELECT 1 FROM finding_decisions n WHERE n.previous=d.revision)
  UNION ALL SELECT 'unresolved',CASE WHEN `+managersFinding+` THEN 'manager' ELSE 'coordinator' END,k.decision,r.job,'','',k.revision,d.number FROM finding_rechecks k JOIN finding_decisions d ON d.revision=k.decision
   JOIN review_reports r ON r.revision=d.report WHERE k.result='unresolved'

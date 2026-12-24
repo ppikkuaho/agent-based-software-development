@@ -418,7 +418,7 @@ func (s *Store) reviewed(tx *sql.Tx) ([]ReviewStatus, []FindingProgress, error) 
 		}
 		for n := range count {
 			f := FindingProgress{FindingRef: FindingRef{r.Report.Revision, n + 1}, Stage: r.StageRef, Review: r.Kind, Since: r.Report.Recorded}
-			if err = findingState(tx, &f); err != nil {
+			if err = s.findingState(tx, &f); err != nil {
 				return nil, nil, err
 			}
 			if f.State == "" {
@@ -441,7 +441,7 @@ func (s *Store) reviewed(tx *sql.Tx) ([]ReviewStatus, []FindingProgress, error) 
 }
 
 // findingState leaves the state empty if the latest decision ends the finding.
-func findingState(tx *sql.Tx, f *FindingProgress) error {
+func (s *Store) findingState(tx *sql.Tx, f *FindingProgress) error {
 	d, err := scanDecision(tx.QueryRow(decisionsQuery+` WHERE report=? AND number=? ORDER BY rowid DESC LIMIT 1`, f.Report, f.Number))
 	if errors.Is(err, sql.ErrNoRows) {
 		f.State, f.Decider = FindingUndecided, Coordinator
@@ -455,8 +455,9 @@ func findingState(tx *sql.Tx, f *FindingProgress) error {
 	if !known {
 		return fmt.Errorf("%w: %q", errOutcome, d.Disposition)
 	}
-	// Once referred, a finding is the manager's. An unmet recheck that came
-	// after the decision is news, whatever that decision was.
+	// Once referred, a finding waits for the manager, but an investigation is
+	// finished by the one who wanted it. An unmet recheck that came after the
+	// decision is news, whatever that decision was.
 	var referred bool
 	var late string
 	if err = tx.QueryRow(`SELECT `+managersFinding+`,
@@ -464,6 +465,9 @@ func findingState(tx *sql.Tx, f *FindingProgress) error {
  FROM (SELECT ?1 AS report,?2 AS number) d`,
 		f.Report, f.Number, d.Previous, d.Recorded).Scan(&referred, &late); err != nil {
 		return err
+	}
+	if late == "" && o.state == FindingInvestigated {
+		referred = d.DecidedBy == s.project.Manager.ID
 	}
 	if referred {
 		f.Decider = Manager
@@ -571,7 +575,7 @@ func list[T any](tx *sql.Tx, scan func(*sql.Rows, *T) error, query string, args 
 // designer, the stage of a reviewer or the title of an implementer's ticket.
 type Party struct{ Role, About string }
 
-// The other roles are Coordinator, Planner, FunctionalQA and CodeReview.
+// The other roles are Coordinator, Planner, FunctionalQA, CodeReview and the test engineer.
 const (
 	Manager     = "manager"
 	Architect   = "architect"
@@ -598,7 +602,7 @@ func (s *Store) party(q queryer, session project.Session) (Party, error) {
 }
 
 func partyOf(q queryer, job string) (p Party, err error) {
-	err = q.QueryRow(`SELECT CASE WHEN ?1=e.coordinator THEN 'coordinator' WHEN ?1=e.architecture THEN 'architect' WHEN ?1='planner' THEN 'planner'
+	err = q.QueryRow(`SELECT CASE WHEN ?1=e.coordinator THEN 'coordinator' WHEN ?1=e.architecture THEN 'architect' WHEN ?1='planner' THEN 'planner' WHEN ?1='test-engineer' THEN 'test engineer'
   WHEN ?1 LIKE 'design-%' THEN 'designer' WHEN ?1 LIKE 'functional-qa:%' THEN 'functional-qa' WHEN ?1 LIKE 'code-review:%' THEN 'code-review' ELSE 'interface designer' END,
  coalesce((SELECT assignment FROM design_reviews WHERE 'design-'||ref=?1),(SELECT stage FROM code_requests WHERE job=?1),
   (SELECT stage FROM normal_coverage WHERE release_key=substr(?1,instr(?1,':')+1)),'') FROM production_entry e`, job).Scan(&p.Role, &p.About)

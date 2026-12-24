@@ -78,8 +78,12 @@ func (r Runner) firstTurn(f work.FirstStart, main Mainline) (sessions.Outcome, e
 				Records                             project.Records
 			}{f.Job, f.Entry.AssignmentRevision, pair, r.Project.Records}, r.Project.Workspace, err
 		}, entry)
-	case work.Architecture:
-		return r.runRole(f.Job, role("architect"), func(*work.Store, string) (any, string, error) {
+	case work.Architecture, work.TestEngineer:
+		name := "architect"
+		if f.Kind == work.TestEngineer {
+			name = f.Kind
+		}
+		return r.runRole(f.Job, role(name), func(*work.Store, string) (any, string, error) {
 			text, err := r.Project.Revision(f.Entry.AssignmentRevision)
 			return struct {
 				Job, AssignmentRevision, Assignment string
