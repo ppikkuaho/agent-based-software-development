@@ -49,11 +49,17 @@ type Call struct {
 	Tokens     *Tokens // nil if the service did not report them
 }
 
-// Tokens of one call. Input includes Cached and Written. The journal does not
-// say for how long the cache keeps what was written.
+// Tokens of one call. Input includes Cached and Written.
 type Tokens struct {
 	Input, Cached, Output int64
-	Written               *int64 // nil if not known
+	Written               *int64  // nil if not known
+	Apart                 *Writes // nil if not known
+}
+
+// Writes are the parts of Written, by how long the cache keeps them. They have
+// different prices.
+type Writes struct {
+	FiveMinutes, Hour int64
 }
 
 // ErrNoAnswer means that the conversation has begun and no turn of it has ended
@@ -135,6 +141,8 @@ func (r *reader) add(line []byte) {
 		Input       int64  `json:"input_tokens"`
 		Cached      int64  `json:"cached_tokens"`
 		Written     *int64 `json:"cache_write_tokens"`
+		FiveMinutes *int64 `json:"cache_write_5m_tokens"`
+		Hour        *int64 `json:"cache_write_1h_tokens"`
 		Output      int64  `json:"output_tokens"`
 	}
 	if json.Unmarshal(line, &e) != nil {
@@ -167,6 +175,9 @@ func (r *reader) add(line []byte) {
 		c := &Call{Sent: sent, Model: e.Model, Compaction: e.Purpose == "compaction"}
 		if e.Input != 0 { // 0 is Freehand's word for a missing report: every request has input
 			c.Tokens = &Tokens{Input: e.Input, Cached: e.Cached, Written: e.Written, Output: e.Output}
+			if e.FiveMinutes != nil && e.Hour != nil {
+				c.Tokens.Apart = &Writes{FiveMinutes: *e.FiveMinutes, Hour: *e.Hour}
+			}
 		}
 		if e.Kind == "cache_keepalive" {
 			r.event(Event{Kind: Refreshed, At: at, Call: c})
