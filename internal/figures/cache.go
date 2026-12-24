@@ -29,13 +29,18 @@ type carried struct {
 // long the cache keeps what they wrote.
 func (f facts) carriedBy() (roles []carried, missing []string, unknownLife int) {
 	unreported := 0
-	for _, h := range f.heard {
+	for n, h := range f.heard {
 		i := slices.IndexFunc(roles, func(c carried) bool { return c.role == h.role })
 		if i < 0 {
 			i, roles = len(roles), append(roles, carried{role: h.role})
 		}
 		c := &roles[i]
-		c.losses = append(c.losses, lossesIn(h.events)...)
+		// The call before a loss can lie before the span.
+		for _, l := range lossesIn(f.all().heard[n].events) {
+			if f.in(l.at) {
+				c.losses = append(c.losses, l)
+			}
+		}
 		for _, e := range h.events {
 			if e.Kind != sessions.Called {
 				continue
@@ -106,7 +111,7 @@ func lossesIn(events []sessions.Event) (losses []row) {
 			continue
 		}
 		if sent-t.Cached >= lostFrom {
-			losses = append(losses, row{value: float64(between)})
+			losses = append(losses, row{value: float64(between), at: e.At})
 		}
 		sent, between = t.Input, len(causes)-1
 		if w := t.Apart; w == nil || w.Hour > w.FiveMinutes {

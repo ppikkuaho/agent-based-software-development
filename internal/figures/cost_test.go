@@ -67,8 +67,8 @@ func TestCost(t *testing.T) {
 	if got := r.Values([]string{"kind"}); !slices.Equal(got, []string{"US dollars for each merged ticket, its implementers only, part: 7.05 (cases: 1)"}) {
 		t.Errorf("by kind: %q", got)
 	}
-	if f.models["a"] != sonnet {
-		t.Errorf("the merged attempt used %s", f.models["a"])
+	if f.models["a"] != opus {
+		t.Errorf("the first implementer used %s", f.models["a"])
 	}
 	for _, m := range []string{
 		"the calls of 1 conversations: its start was never confirmed",

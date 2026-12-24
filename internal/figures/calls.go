@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"time"
 
 	"gui2/internal/project"
 	"gui2/internal/sessions"
@@ -15,6 +16,7 @@ import (
 // call is a row for each time that a model used tokens, also for a refresh of
 // the cache.
 type call struct {
+	at           time.Time
 	role, ticket string           // the ticket of an implementer, else empty
 	model        string           // empty if not known
 	tokens       *sessions.Tokens // nil if the service did not report them
@@ -92,7 +94,7 @@ func (f *facts) readCalls(manager project.Session) {
 			if e.Kind == sessions.Called { // A refresh is for the model of the call before it.
 				model = e.Call.Model
 			}
-			row := call{role: c.Role, ticket: c.Ticket, model: model, tokens: e.Call.Tokens}
+			row := call{at: e.At, role: c.Role, ticket: c.Ticket, model: model, tokens: e.Call.Tokens}
 			if row.tokens != nil {
 				row.price = price(model, *row.tokens)
 			}
@@ -104,7 +106,9 @@ func (f *facts) readCalls(manager project.Session) {
 		if j.Unreadable > 0 {
 			f.partly[c.Ticket] = true
 		}
-		f.models[c.Ticket] = model // The last one is that of the merged attempt.
+		if _, later := f.models[c.Ticket]; !later { // What a second implementer did counts for the model of the first.
+			f.models[c.Ticket] = model
+		}
 	}
 	for why, n := range lost {
 		f.lost = append(f.lost, fmt.Sprintf("the calls of %d conversations: %s", n, why))

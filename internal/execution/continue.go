@@ -161,7 +161,7 @@ func detach(p project.Project, args ...string) (*exec.Cmd, error) {
 	}
 	cmd := exec.Command(filepath.Join(folder, "gui2"), args...)
 	cmd.Dir, cmd.Stderr = p.Workspace, log
-	cmd.Env = []string{"HOME=" + os.Getenv("HOME"), "PATH=" + path, "TZ=Europe/Helsinki"}
+	cmd.Env = []string{"HOME=" + os.Getenv("HOME"), "PATH=" + path}
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 	return cmd, cmd.Start()
 }

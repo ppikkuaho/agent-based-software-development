@@ -1,8 +1,10 @@
 package work_test
 
 import (
+	"database/sql"
 	"encoding/json"
 	"errors"
+	"path/filepath"
 	"reflect"
 	"slices"
 	"strings"
@@ -204,7 +206,7 @@ func TestExpectedLinesAndKind(t *testing.T) {
 
 // The implementer gets exactly the files that the planner names, whichever kind
 // of order it is, and a path that leads out of the repository is told to the
-// planner, who can still correct it. No other test has files in an order.
+// planner, who can still correct it. No other test has files in an order of the planner.
 func TestFilesReachTheOrder(t *testing.T) {
 	f := producing(t)
 	plan := f.plan(f.read, "read", "", "T")
@@ -232,5 +234,36 @@ func TestFilesReachTheOrder(t *testing.T) {
 				t.Fatal(raw)
 			}
 		}
+	}
+}
+
+// An order that waits was often stored by an earlier build. Every other test
+// starts what the same build stored, so none would notice that a build with one
+// more field refuses all orders in line.
+func TestAnOrderStartsAsItWasStored(t *testing.T) {
+	f := producing(t)
+	f.must(f.s.SetAllowance(f.p.Manager, "fixture", 1))
+	revision := f.order(f.plan(f.read, "read", "", "T"), "T")
+	text, err := f.p.Revision(revision)
+	f.must(err)
+	earlier := strings.Replace(text, `"Size":"small",`, "", 1)
+	if earlier == text {
+		t.Fatal("no size in", text)
+	}
+	stored, err := f.p.Retain(earlier)
+	f.must(err)
+	dir, err := f.p.Operations()
+	f.must(err)
+	db, err := sql.Open("sqlite3", filepath.Join(dir, "work.sqlite"))
+	f.must(err)
+	defer db.Close()
+	for _, table := range []string{"ticket_details", "detail_waits"} {
+		_, err = db.Exec(`UPDATE `+table+` SET revision=? WHERE revision=?`, stored, revision)
+		f.must(err)
+	}
+	a, err := f.s.Take("T", stored)
+	f.must(err)
+	if a.Order.Goal != "test" || a.Order.Size != "" {
+		t.Fatalf("not the stored order: %+v", a.Order)
 	}
 }

@@ -36,7 +36,7 @@ func TestSafeguards(t *testing.T) {
 		{Ticket: "old", Attempts: []work.AttemptHistory{{Number: 1, Submitted: at(0)}, {Number: 2, Submitted: at(0)}, {Number: 3}}},
 		{Ticket: "new", Attempts: []work.AttemptHistory{{Number: 1, Submitted: at(0)}}},
 	}
-	f.trials = []trial{{"story", work.Pass, 6 * time.Minute}, {"story", work.Fail, 12 * time.Minute}, {"disk", work.Unknown, time.Minute}}
+	f.trials = []trial{{"story", work.Pass, 6 * time.Minute, at(0)}, {"story", work.Fail, 12 * time.Minute, at(0)}, {"disk", work.Unknown, time.Minute, at(0)}}
 
 	review := func(kind string, findings int) {
 		v := work.ReviewHistory{Kind: kind, Started: at(0)}
