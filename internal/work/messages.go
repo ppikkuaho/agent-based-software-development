@@ -187,6 +187,12 @@ func (s *Store) Tell(to project.Session, about, text string) (told bool, err err
 	return told && err == nil, err
 }
 
+// Told says whether this conversation was told of the fact.
+func (s *Store) Told(to project.Session, about string) (told bool, err error) {
+	err = s.db.QueryRow(`SELECT EXISTS(SELECT 1 FROM messages WHERE recipient_home=? AND recipient=? AND about=?)`, to.Home, to.ID, about).Scan(&told)
+	return told, err
+}
+
 // Heard is the last message from an agent or the user's manager that this
 // conversation took. Notices do not count, so they never set off another.
 func (s *Store) Heard(session project.Session) (id int64, err error) {

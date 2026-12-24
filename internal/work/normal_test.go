@@ -52,12 +52,12 @@ func TestPlannedOrderAdmission(t *testing.T) {
 	// Without a number of implementers nothing can start, and only the manager
 	// can set one. In a real run it believed that it had, and nobody was told.
 	unstaffed := func() bool {
-		all, err := s.Judgments()
+		open, err := s.Open()
 		must(err)
-		return slices.ContainsFunc(all, func(j work.Judgment) bool { return j.Kind == work.Unstaffed && j.To == "manager" })
+		return slices.ContainsFunc(open, func(m work.Matter) bool { return m.Name == "the number of implementers" })
 	}
 	if !unstaffed() {
-		t.Fatal("the manager is not told that nobody may start")
+		t.Fatal("it is not open that nobody may start")
 	}
 	if err = s.SetAllowance(planner, "normal allowance", 1); !errors.Is(err, work.ErrAuthority) {
 		t.Fatal(err)
@@ -73,7 +73,7 @@ func TestPlannedOrderAdmission(t *testing.T) {
 	}
 	must(s.SetAllowance(p.Manager, "normal allowance", 1))
 	if unstaffed() {
-		t.Fatal("told although one may start")
+		t.Fatal("open although one may start")
 	}
 	if d, err := s.Demand(work.Supply{}); err != nil || d != nil {
 		t.Fatal("asked for orders again after an edit of the prose", d, err)

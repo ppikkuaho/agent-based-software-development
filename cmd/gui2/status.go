@@ -36,6 +36,7 @@ func status(workspace string) error {
 type view struct {
 	p         project.Project
 	entered   bool // into production
+	open      []work.Matter
 	progress  []work.AssignmentProgress
 	tickets   []work.TicketProgress
 	orders    work.Orders
@@ -86,6 +87,7 @@ func look(p project.Project) (*view, error) {
 	if !v.entered {
 		return v, nil
 	}
+	read(v, "open", &v.open, s.Open)
 	read(v, "progress", &v.progress, s.Progress)
 	read(v, "tickets", &v.tickets, s.Tickets)
 	read(v, "orders", &v.orders, s.Orders)
@@ -207,11 +209,8 @@ func (v *view) headline(w *writer) {
 	if err := v.unread["presence"]; err != nil {
 		w.unread("Who is working", err)
 	}
-	closed, stages, unplanned := 0, 0, 0
+	closed, stages := 0, 0
 	for _, a := range v.progress {
-		if a.State != work.Planned && a.State != work.Replaced {
-			unplanned++
-		}
 		for _, s := range a.Stages {
 			stages++
 			if s.State == work.Closed {
@@ -219,7 +218,6 @@ func (v *view) headline(w *writer) {
 			}
 		}
 	}
-	nothing := v.complete() && !v.moves() && len(v.tickets)+len(v.decisions)+len(v.findings)+len(v.orders.Orders)+len(v.orders.Unordered) == 0
 	o := v.orders
 	switch {
 	case o.Paused:
@@ -237,7 +235,7 @@ func (v *view) headline(w *writer) {
 		}
 		w.text(0, "To talk to the manager: "+v.command("resume"))
 		return
-	case nothing && stages > 0 && closed == stages && unplanned == 0:
+	case v.complete() && len(v.open) == 0 && stages > 0:
 		text := fmt.Sprintf("Everything planned is finished: %d of %d stages are closed.", closed, stages)
 		if v.unread["presence"] == nil && !v.anybody() && len(v.untaken) == 0 && !v.untold {
 			text += " Nobody is working and nothing waits."

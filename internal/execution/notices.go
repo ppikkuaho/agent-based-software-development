@@ -79,8 +79,6 @@ func judgment(j work.Judgment, workspace string) string {
 		return fmt.Sprintf("Everything planned for stage %s of design %s is on main, the last of it at %s. The stage is not accepted yet. gui2 prepared stage %s shows its criteria and evidence, gui2 assess %s records your judgment.", j.Subject, j.Design, j.Version, workspace, workspace)
 	case work.Accepted:
 		return fmt.Sprintf("The coordinator accepted stage %s of design %s at %s. QA and code review of that version start now.", j.Subject, j.Design, j.Version)
-	case work.Unstaffed:
-		return fmt.Sprintf("Orders are ready, but no implementer may start: the number of implementers is %s. gui2 production allowance %s sets it.", j.Subject, workspace)
 	case work.Findings:
 		return fmt.Sprintf("%s reported %d findings. Read them with gui2 review read %s %s. gui2 review decide %s records what is to be done about each.", j.Subject, j.Number, workspace, j.Revision, workspace)
 	case work.Referred:
@@ -175,6 +173,30 @@ func noCopy(made, said string) string {
 func mainFails(commit, check, output string) string {
 	return fmt.Sprintf("Main at %s does not pass %s. Nothing is merged until a change makes it pass. The output: %s.", commit, check, output)
 }
+
+// reassign and standsStill have proposed words.
+func reassign(workspace string) string {
+	return fmt.Sprintf(" gui2 plan reassign %s gives the ticket to another implementer.", workspace)
+}
+
+func standsStill(open []work.Matter, workspace string, again bool) string {
+	var names []string
+	for _, m := range open[:min(10, len(open))] {
+		names = append(names, m.Name)
+	}
+	list := strings.Join(names, ", ")
+	if more := len(open) - len(names); more > 0 {
+		list += fmt.Sprintf(" and %d more", more)
+	}
+	told, settle := "", "Settle what is yours, and write to whoever has to settle the rest."
+	if again {
+		told, settle = " The coordinator has been told.", "Settle it, or ask the user if it waits for them."
+	}
+	return fmt.Sprintf("Nobody is working and nothing can start by itself, but this is open: %s.%s gui2 status %s shows what each waits for. %s", list, told, workspace, settle)
+}
+
+// everythingFinished has the owner's words (2026-12-24).
+const everythingFinished = "Everything planned is finished: all of it is on main, every review is in, and every finding is decided. Tell the user what was made, what the reviews found and what was deferred."
 
 func unattended(open []string, workspace string) string {
 	return fmt.Sprintf("This is unfinished and nobody is working on it: %s. Production has not been restarted. gui2 prepared resume %s continues it.", strings.Join(open, ", "), workspace)
