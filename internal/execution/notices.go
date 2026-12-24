@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"gui2/internal/development"
+	"gui2/internal/merging"
 	"gui2/internal/project"
 	"gui2/internal/work"
 )
@@ -150,6 +151,15 @@ func notStarted(what string, err error, workspace string) string {
 
 func notMerged(a work.Attempt, failure, evidence string) string {
 	return fmt.Sprintf("Ticket %s, attempt %d, was not merged: %s. Nothing was published. %s gui2 coordinate --help says how to return it to its implementer.", a.Ticket, a.Number, failure, evidence)
+}
+
+// longFailed has the owner's words (2026-12-24). lastPass is empty if there is none.
+func longFailed(t work.Trial, lastPass string, merges []string) string {
+	before := "It has not passed before."
+	if lastPass != "" {
+		before = fmt.Sprintf("It last passed on %s; these merges lie between: %s.", lastPass, strings.Join(merges, ", "))
+	}
+	return fmt.Sprintf("The long test %s failed on %s. %s Its output: %s.", t.Test, t.Version, before, merging.Output(t))
 }
 
 func notOffered(a work.Attempt, err error) string {

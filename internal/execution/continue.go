@@ -133,7 +133,8 @@ func detach(p project.Project, args ...string) (*exec.Cmd, error) {
 var errLooking = errors.New("another process is looking")
 
 // Watch is the one process that looks at a project. It stays while an
-// assignment is open, a landing is under way or a message is not taken yet.
+// assignment is open, a landing is under way, a message is not taken yet or
+// main has a version that a long test still has to judge.
 // Each ticket runs in a process of its own, so nothing here ends a worker.
 func (r Runner) Watch(land func(*work.Store, work.Attempt) error) error {
 	dir, err := r.Project.Operations()
@@ -215,11 +216,12 @@ func (w *watcher) run(commits func() (int64, error)) (seen int64, err error) {
 		open, landing, problem := w.look()
 		held, unread := w.s.PendingRecipients()
 		inLine, unasked := w.s.MergeDue()
-		err = errors.Join(err, problem, unread, unasked)
+		untested, unknown := w.long()
+		err = errors.Join(err, problem, unread, unasked, unknown)
 		if err != nil {
 			fmt.Fprintln(os.Stderr, time.Now().Format(time.RFC3339), err)
 		}
-		if !open && !landing && !inLine && !w.again && len(w.running) == 0 && len(held) == 0 {
+		if !open && !landing && !inLine && !untested && !w.again && len(w.running) == 0 && len(held) == 0 {
 			return seen, nil
 		}
 		for n := seen; n == seen; {
@@ -348,7 +350,7 @@ func (w *watcher) look() (open, landing bool, problem error) {
 	// An agent that is already there gets its next assignment as a message, when
 	// the next look finds that it owes it.
 	starts, err := w.s.Assign()
-	problem = errors.Join(problem, err)
+	problem = errors.Join(problem, err, w.tellFailures())
 	for _, f := range starts {
 		problem = errors.Join(problem, w.start("job", f.Job, "job "+f.Job))
 	}
@@ -372,7 +374,11 @@ func (w *watcher) start(kind, id, key string) error {
 	if w.running[key] || w.tried[key] {
 		return nil
 	}
-	cmd, err := detach(w.Project, kind, w.Project.Workspace, id)
+	args := []string{kind, w.Project.Workspace}
+	if id != "" {
+		args = append(args, id)
+	}
+	cmd, err := detach(w.Project, args...)
 	if err != nil {
 		return err
 	}
@@ -468,6 +474,9 @@ func Untold(p project.Project, s *work.Store) (bool, error) {
 		if told, err := s.Tell(n.to, n.about, ""); told || err != nil {
 			return told, err
 		}
+	}
+	if failed, err := s.UntoldFailures(); len(failed) > 0 || err != nil {
+		return len(failed) > 0, err
 	}
 	starts, problem := s.Assign()
 	owed, err := s.Owed()

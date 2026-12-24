@@ -4,6 +4,7 @@ import (
 	"os"
 	"os/exec"
 	"strings"
+	"syscall"
 
 	"gui2/internal/execution"
 	"gui2/internal/merging"
@@ -32,7 +33,17 @@ func submit(workspace, revision string) error {
 	return execution.Submit(p, s, work.Merge{Who: "outside", Revision: strings.TrimSpace(string(full))}, os.Stdout)
 }
 
-func merge(workspace string) error {
+func merge(workspace string) error { return onMain(workspace, merging.Merger.Run) }
+
+// long takes second place to whatever else runs here, and so does what it starts.
+func long(workspace string) error {
+	if err := syscall.Setpriority(syscall.PRIO_PROCESS, 0, 10); err != nil {
+		return err
+	}
+	return onMain(workspace, merging.Merger.Long)
+}
+
+func onMain(workspace string, do func(merging.Merger, *work.Store) error) error {
 	p, err := project.Open(workspace)
 	if err != nil {
 		return err
@@ -50,7 +61,7 @@ func merge(workspace string) error {
 		return err
 	}
 	defer s.Close()
-	err = m.Run(s)
-	execution.Continue(p) // What needed the merged tickets can start.
+	err = do(m, s)
+	execution.Continue(p) // What needed the merged tickets can start, or a failure is to be told.
 	return err
 }

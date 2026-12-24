@@ -30,42 +30,60 @@ type definition struct {
 
 var errNoChecks = errors.New(`name the project's checks in pipeline.json: {"fast": {"NAME": {"run": "COMMAND", "uses": ["PATH"]}}}`)
 
-// checks reads what the commit itself names. A wrong is what is wrong with it.
-func (m Merger) checks(commit string) (found map[string]definition, wrong, err error) {
+// pipeline is what pipeline.json says.
+type pipeline struct {
+	Fast  map[string]definition
+	Build string
+	Long  map[string]longTest
+}
+
+// pipeline reads what the commit itself names. A wrong is what is wrong with it.
+func (m Merger) pipeline(commit string) (p pipeline, wrong, err error) {
 	names, err := m.git("ls-tree", "--name-only", commit, "--", "pipeline.json", "go.mod")
 	if err != nil {
-		return nil, nil, err
+		return p, nil, err
 	}
 	files := strings.Fields(names)
 	if !slices.Contains(files, "pipeline.json") {
 		if !slices.Contains(files, "go.mod") {
-			return nil, errNoChecks, nil
+			return p, errNoChecks, nil
 		}
-		return map[string]definition{"go": {Run: "go vet ./... && go test -count=1 ./..."}}, nil, nil
+		p.Fast = map[string]definition{"go": {Run: "go vet ./... && go test -count=1 ./..."}}
+		return p, nil, nil
 	}
 	text, err := m.git("show", commit+":pipeline.json")
 	if err != nil {
-		return nil, nil, err
+		return p, nil, err
 	}
-	var p struct{ Fast map[string]definition }
 	if wrong = json.Unmarshal([]byte(text), &p); wrong != nil {
-		return nil, fmt.Errorf("pipeline.json: %w", wrong), nil
+		return p, fmt.Errorf("pipeline.json: %w", wrong), nil
 	}
 	if len(p.Fast) == 0 {
-		return nil, errNoChecks, nil
+		return p, errNoChecks, nil
 	}
 	for name, d := range p.Fast {
-		if d.Run == "" || name != filepath.Base(name) || strings.HasPrefix(name, ".") {
-			return nil, fmt.Errorf("pipeline.json: check %q needs a name without / and a command in run", name), nil
+		if d.Run == "" || !plain(name) {
+			return p, fmt.Errorf("pipeline.json: check %q needs a name without / and a command in run", name), nil
 		}
 		for _, input := range d.Inputs {
-			if input != filepath.Base(input) || strings.HasPrefix(input, ".") {
-				return nil, fmt.Errorf("pipeline.json: %q is not the name of an input", input), nil
+			if !plain(input) {
+				return p, fmt.Errorf("pipeline.json: %q is not the name of an input", input), nil
 			}
 		}
 	}
-	return p.Fast, nil, nil
+	for name, l := range p.Long {
+		if l.Run == "" || !plain(name) || name == build {
+			return p, fmt.Errorf("pipeline.json: long test %q needs a name without / that is not %s, and a command in run", name, build), nil
+		}
+		if _, err := l.every(); err != nil {
+			return p, fmt.Errorf(`pipeline.json: every of long test %q is "merge" or a time like "24h"`, name), nil
+		}
+	}
+	return p, nil, nil
 }
+
+// plain says that a name can be that of a file in a folder of ours.
+func plain(name string) bool { return name == filepath.Base(name) && !strings.HasPrefix(name, ".") }
 
 type outcome struct {
 	name, output string
@@ -80,17 +98,18 @@ type outcome struct {
 // the output of what this process has seen fail on main alone.
 func (m Merger) check(joined, main, output string, seconds map[string]float64, broken map[string]string) (work.MergeAnswer, error) {
 	var none work.MergeAnswer
-	checks, wrong, err := m.checks(joined)
+	of, wrong, err := m.pipeline(joined)
 	if err != nil {
 		return none, err
 	}
 	if wrong != nil {
 		return refused(wrong.Error()), nil
 	}
-	onMain, _, err := m.checks(main)
+	onMain, _, err := m.pipeline(main)
 	if err != nil {
 		return none, err
 	}
+	checks := of.Fast
 	names := slices.Sorted(maps.Keys(checks))
 	results := make([]outcome, len(names))
 	var known sync.Mutex // guards broken
@@ -118,7 +137,7 @@ func (m Merger) check(joined, main, output string, seconds map[string]float64, b
 			began := time.Now()
 			r.passed, r.err = m.runCheck(name, key, checks[name], r.output)
 			r.seconds = time.Since(began).Seconds()
-			d, has := onMain[name]
+			d, has := onMain.Fast[name]
 			if r.err != nil || r.passed || !has {
 				return
 			}
@@ -250,37 +269,44 @@ func (m Merger) runCheck(name, key string, d definition, output string) (bool, e
 		return false, err
 	}
 	defer os.RemoveAll(home)
+	env := []string{"HOME=" + home, "PATH=" + m.Path, "TZ=" + os.Getenv("TZ"), "OFFLOAD_INPUTS=" + filepath.Join(m.place(name), "inputs"),
+		"GOCACHE=" + GoCache(filepath.Dir(m.Dir)), "GOMODCACHE=" + filepath.Join(m.Dir, "gomodules"),
+		"GOPROXY=file://" + filepath.Join(modules, "modules"), "GOSUMDB=off", "GOTOOLCHAIN=local"}
+	status, err := execute(d.Run, filepath.Join(m.place(name), "files"), env, output, limit)
+	if err != nil || status != 0 {
+		return false, err
+	}
+	return true, os.WriteFile(m.pass(key), nil, 0600)
+}
+
+// execute runs a command in dir to its end, and ends what it leaves running.
+// The status is -1 if it was killed, also for taking longer than the limit.
+func execute(command, dir string, env []string, output string, limit time.Duration) (status int, err error) {
 	log, err := os.Create(output)
 	if err != nil {
-		return false, err
+		return 0, err
 	}
 	defer log.Close()
 	ctx, cancel := context.WithTimeout(context.Background(), limit)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, "sh", "-c", d.Run)
-	cmd.Dir, cmd.Stdout, cmd.Stderr = filepath.Join(m.place(name), "files"), log, log
-	cmd.Env = []string{"HOME=" + home, "PATH=" + m.Path, "TZ=" + os.Getenv("TZ"), "OFFLOAD_INPUTS=" + filepath.Join(m.place(name), "inputs"),
-		"GOCACHE=" + GoCache(filepath.Dir(m.Dir)), "GOMODCACHE=" + filepath.Join(m.Dir, "gomodules"),
-		"GOPROXY=file://" + filepath.Join(modules, "modules"), "GOSUMDB=off", "GOTOOLCHAIN=local"}
+	cmd := exec.CommandContext(ctx, "sh", "-c", command)
+	cmd.Dir, cmd.Env, cmd.Stdout, cmd.Stderr = dir, env, log, log
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
 	if err = cmd.Start(); err != nil {
-		return false, err
+		return 0, err
 	}
 	err = cmd.Wait()
 	_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) // what it left running
 	if ctx.Err() != nil {
-		_, err = fmt.Fprintf(log, "\nThe check did not end within %.0f minutes.\n", limit.Minutes())
-		return false, err
+		_, err = fmt.Fprintf(log, "\nIt did not end within %.0f minutes.\n", limit.Minutes())
+		return -1, err
 	}
 	var exit *exec.ExitError
 	if errors.As(err, &exit) {
-		return false, nil
+		return exit.ExitCode(), nil
 	}
-	if err != nil {
-		return false, err
-	}
-	return true, os.WriteFile(m.pass(key), nil, 0600)
+	return 0, err
 }
 
 // tail is the end of an output. What cannot be read is still named by its path.
