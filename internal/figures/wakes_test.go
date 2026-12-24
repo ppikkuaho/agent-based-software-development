@@ -5,6 +5,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"gui2/internal/sessions"
 )
@@ -16,33 +17,42 @@ func TestWakes(t *testing.T) {
 		plan   = "A plan was recorded: 1a, the first for its design. Read it."
 		orders = "3 more orders are wanted. 0 are ready, for 3 slots."
 	)
+	now := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	tick := func() time.Time { now = now.Add(time.Minute); return now }
+	records := map[string][]time.Time{}
+	// "record: x" is a command x during which the manager records something.
 	turn := func(from, text string, commands ...string) []sessions.Event {
-		list := []sessions.Event{{Kind: sessions.TurnBegan, Text: "[" + from + ", not from an agent or the user · message 1]\n" + text}}
+		list := []sessions.Event{{Kind: sessions.TurnBegan, At: tick(), Text: "[" + from + ", not from an agent or the user · message 1]\n" + text}}
 		for _, c := range commands {
+			c, recorded := strings.CutPrefix(c, "record: ")
+			if recorded {
+				records["m"] = append(records["m"], tick())
+			}
 			c, failed := strings.CutPrefix(c, "failed: ")
-			list = append(list, sessions.Event{Kind: sessions.Ran, Text: c, Failed: failed})
+			list = append(list, sessions.Event{Kind: sessions.Ran, At: tick(), Text: c, Failed: failed})
 		}
-		return append(list, sessions.Event{Kind: sessions.TurnEnded})
+		return append(list, sessions.Event{Kind: sessions.TurnEnded, At: tick()})
 	}
 	const gui2 = "Message from GUI 2"
-	f := facts{lost: []string{"the calls of 1 conversations: its journal is gone"}, heard: []heard{
-		{role: "manager", events: slices.Concat(
+	f := facts{records: records, lost: []string{"the calls of 1 conversations: its journal is gone"}, heard: []heard{
+		{role: "manager", session: "m", events: slices.Concat(
 			turn(gui2, plan, "gui2 plan read . 1a | head"),
-			turn(gui2, plan, "gui2 message send planner <<'E'\nGood.\nE"),
+			turn(gui2, plan, "record: python3 decide.py"),
 			turn(gui2, plan, "save_steering"),
 			turn(gui2, plan),
 			turn("Agent message from planner", plan), // no message of GUI 2 itself
-			turn(gui2, "Something new.", "failed: gui2 assess ."),
+			turn(gui2, "Something new.", "failed: git commit -m x"),
 			[]sessions.Event{{Kind: sessions.TurnBegan}, {Kind: sessions.TurnEnded}}, // no message at all
 			turn(gui2, plan)[:1],                                                     // its process was killed, as another turn follows
 			turn(gui2, plan)[:1])},
-		{role: "planner", events: slices.Concat(
+		{role: "planner", session: "p", events: slices.Concat(
 			turn(gui2, orders, "cd /a && git -C b commit -qm x"),
-			turn(gui2, orders, "cat > a <<E\ngui2 plan detail .\nE\ngui2 plan detail --help"))},
+			turn(gui2, orders, "gui2 plan exhausted . <<'E'\nAll wait.\nE"),
+			turn(gui2, orders, "git -c user.name='A B' commit -qm y"))},
 	}}
 	r := wakes(f)
-	want := []string{"all: 62% (cases: 8)", "manager: 67% (cases: 6)", "planner: (cases: 2)",
-		"A plan was recorded: 60% (cases: 5)", "… more orders are wanted: (cases: 2)", "other: (cases: 1)"}
+	want := []string{"all: 56% (cases: 9)", "manager: 67% (cases: 6)", "planner: (cases: 3)",
+		"A plan was recorded: 60% (cases: 5)", "… more orders are wanted: (cases: 3)", "other: (cases: 1)"}
 	if got := r.Values(nil); !slices.Equal(got, want) {
 		t.Errorf("%q", got)
 	}
@@ -54,17 +64,14 @@ func TestWakes(t *testing.T) {
 	}
 
 	for command, want := range map[string]bool{
-		"x=1; dev submit < report.json":                   true,
-		"python3 r.py | gui2 review record /a; echo $?":   true,
-		"(gui2 plan \\\n exhausted . < a)":                true,
-		"echo 'then; gui2 message send manager'":          false,
-		"python3 - <<'E'\nrun('''\ngit commit''')\nE\nls": false,
-		"$T/build/gui2 plan record .":                     false,
-		"HOME=/tmp/a gui2 plan record .":                  false,
-		"gui2 review show .; git log; dev run -- ls":      false,
-		"grep -n gui2 submit":                             false,
+		"save_steering":                      true,
+		"cd a; git add . && git commit -m x": true,
+		"if x; then git commit; fi":          true,
+		"echo save_steering":                 false,
+		"git log; git show commit":           false,
+		"gui2 message send planner":          false, // Work knows whether it was sent.
 	} {
-		if writes(command) != want {
+		if unrecorded.MatchString(command) != want {
 			t.Errorf("%q: %t", command, !want)
 		}
 	}

@@ -23,8 +23,9 @@ type call struct {
 
 // heard is what happened in one conversation, in order.
 type heard struct {
-	role   string
-	events []sessions.Event
+	role    string
+	session string // empty if its start was never confirmed
+	events  []sessions.Event
 }
 
 // prices are Anthropic's list prices in US dollars for a million tokens, read
@@ -74,13 +75,15 @@ func (f *facts) readCalls(manager project.Session) {
 			f.partly[c.Ticket] = true
 		}
 		unreadable += j.Unreadable
-		if c.Session != nil {
-			f.addTurns(*c.Session, j)
-		}
 		if c.Role == work.Manager {
 			f.typed = j.Typed
 		}
-		f.heard = append(f.heard, heard{c.Role, j.Events})
+		h := heard{role: c.Role, events: j.Events}
+		if c.Session != nil {
+			f.addTurns(*c.Session, j)
+			h.session = c.Session.ID
+		}
+		f.heard = append(f.heard, h)
 		model := ""
 		for _, e := range j.Events {
 			if e.Call == nil {

@@ -36,6 +36,7 @@ type facts struct {
 	now     time.Time
 	calls   []call
 	heard   []heard
+	records map[string][]time.Time                             // by session, when it recorded something or sent a message
 	models  map[string]string                                  // of each ticket, what the implementer of its latest attempt used
 	lost    []string                                           // what the journals do not say
 	partly  map[string]bool                                    // the tickets of which not every call has a price
@@ -93,6 +94,9 @@ func Read(p project.Project, m merging.Merger) ([]Figure, error) {
 		return nil, err
 	}
 	if f.open, err = s.OpenWork(); err != nil {
+		return nil, err
+	}
+	if f.records, err = s.Recorded(); err != nil {
 		return nil, err
 	}
 	if f.trials, err = readTrials(s); err != nil {
