@@ -26,11 +26,13 @@ Imports go one way: work → project; sessions → project; development → proj
 ## Build and test
 
 - `go build ./... && go vet ./... && go test ./...`. The check on Linux runs the same.
-- `dev check` runs every check that `checks.json` names at the commit, or the Go check if there is no such file, as in this project today. `dev submit` and the merge queue require all of them. `dev check -- COMMAND` runs anything else at a commit. `dev --help` has the details.
+- `dev check` runs every check that `checks.json` names at the commit: here `go`, the line above, and `freehand`, the tests of our changes to Freehand, both on Linux. `dev submit` and the merge queue require all of them. `dev check -- COMMAND` runs anything else at a commit. `dev --help` has the details.
 - `./build.sh FOLDER` makes a complete build, with Freehand and its patches, in a new folder. It needs `FREEHAND` and `PYTHON`; see its head.
-- `internal/sessions/freehand/test.sh FOLDER` runs the tests of our changes to Freehand against such a build. No check of this project does that yet. Run them after every change in that folder.
+- `internal/sessions/freehand/test.sh FOLDER` runs the tests of our changes to Freehand against such a build. The check `freehand` does both, through `check.sh` there, so these tests run with `dev check` and before every merge. It does not show what only macOS does differently, such as the login in the Keychain; a real start on the Mac does.
 - The build that runs this project is not the one in the worktree. A change takes effect only when a new build is put into use.
-- Never run a build from a worktree on this project, or on any other that is in use. Opening a project converts its records to that build, under the one that is working with them. Try changes on a throwaway project with a `HOME` of its own, as the tests do.
+- Never run a build from a worktree on this project, or on any other that is in use. Opening a project converts its records to that build, under the one that is working with them. Try changes on a throwaway project with a `HOME` and a queue of its own, as the tests do.
+- In such a trial, end only processes that you started, by their number or by the path of your trial folder. Never by name alone (`pkill -x dev`, `killall`): that ends the work of others.
+- Disk space is short. A stand-in for the pool has to remove each job's folder once its result has been collected, as the pool does.
 
 ## Documents
 
