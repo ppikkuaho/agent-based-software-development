@@ -376,10 +376,11 @@ type Demand struct {
 const leastReady = 4
 
 // supply is what the planner's word that it can prepare no more depends on:
-// what has ended of the tickets it waits for, the orders and the plans.
+// what has ended of the tickets it waits for, the orders with Plans and the plans.
+// One without a design makes no planned ticket ready.
 func supply(awaited string) string {
 	return `(SELECT count(*) FROM json_each(` + awaited + `) WHERE value IN (SELECT ticket FROM tickets WHERE completed IS NOT NULL UNION SELECT ticket FROM withdrawn))
- ||' '||(SELECT count(*) FROM ticket_details)||' '||(SELECT count(*) FROM orders_taken_back)||' '||coalesce((SELECT group_concat(revision,' ') FROM (SELECT revision FROM effective_plans ORDER BY revision)),'')`
+ ||' '||(SELECT count(*) FROM ticket_details WHERE revision NOT IN ` + orderedUndesigned + `)||' '||(SELECT count(*) FROM orders_taken_back WHERE revision NOT IN ` + orderedUndesigned + `)||' '||coalesce((SELECT group_concat(revision,' ') FROM (SELECT revision FROM effective_plans ORDER BY revision)),'')`
 }
 
 // Demand returns nil if enough is prepared, nothing can be prepared now, the
