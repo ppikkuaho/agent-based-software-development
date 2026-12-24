@@ -30,7 +30,8 @@ def implementer(order):
     if ticket == "ticket-0":
         yield f"touch '{t.folder}/working'; until test -e '{t.folder}/turned'; do sleep 0.1; done"
         turns["during"] = builds((yield WHO))
-        answer((yield "dev wait"))
+        answer((yield "echo 'Go on?' | gui2 message send manager"))
+        assert answer((yield "dev wait"))["Waiting"]
         # The model is giving its last answer now.
         session = t.sql("SELECT session FROM targets WHERE ticket=?", ticket)[0][0]
         t.manager("gui2", "message", "send", session, text="Go on.")
@@ -103,5 +104,6 @@ with trial(sys.argv[1], roles | {"architect": alone}) as t:
     assert sorted(started) == [x["Ticket"] for x in TICKETS], started
     assert t.sql("SELECT ticket, count(*) FROM attempts GROUP BY ticket HAVING count(*)>1") == []
     results = [json.loads(f.read_text()) for f in t.records().glob("execution-*/result.json")]
-    assert not [r["Issue"] for r in results if r.get("Issue")], results
+    issues = [r["Issue"] for r in results if r.get("Issue")]
+    assert not issues, issues
     print("each ticket had one implementer, and every first turn ended normally")
