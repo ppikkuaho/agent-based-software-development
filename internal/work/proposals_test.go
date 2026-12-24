@@ -30,7 +30,7 @@ func TestProposalPairUsesOneArchitectureJob(t *testing.T) {
 	entry, err := s.Begin(manager, work.Production{AssignmentRevision: brief, VerificationRef: "comparison", AuthorizationRef: "normal"})
 	must(err)
 	parent := entry.ArchitectureJob
-	r, err := s.ReserveInitial(entry, parent, t.TempDir())
+	r, err := s.ReserveInitial(parent, t.TempDir())
 	must(err)
 	must(s.AttachInitial(r, actor))
 	common := work.ProposalInputs{Brief: "compare interfaces", Inputs: "reader and editor responsibilities"}

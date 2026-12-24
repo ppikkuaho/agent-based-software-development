@@ -32,7 +32,7 @@ func TestDesignRequiresAvailableMaterial(t *testing.T) {
 	must(err)
 	entry, err := s.Begin(manager, work.Production{AssignmentRevision: brief, VerificationRef: "comparison", AuthorizationRef: "normal"})
 	must(err)
-	r, err := s.ReserveInitial(entry, entry.ArchitectureJob, t.TempDir())
+	r, err := s.ReserveInitial(entry.ArchitectureJob, t.TempDir())
 	must(err)
 	must(s.AttachInitial(r, actor))
 	draft := work.ArchitectureDraft{Job: entry.ArchitectureJob, Architecture: "separate reader and editor", Trace: "map", Rationale: "independent", Assignments: []work.DesignAssignment{{ID: "reader", Basis: "reader input"}, {ID: "editor", Basis: "editor input"}}}

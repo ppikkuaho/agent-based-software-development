@@ -3,7 +3,6 @@ package work
 import (
 	"database/sql"
 	"errors"
-	"fmt"
 	"path/filepath"
 	"strings"
 
@@ -38,9 +37,9 @@ type Reservation struct {
 	design        *DesignStart
 }
 
-// The candidate has the assignment that the first turn was made from. If it is
-// no longer in force, the start is refused and tried again with the new one.
-func (s *Store) ReserveInitial(candidate Entry, job, evidence string) (Reservation, error) {
+// ReserveInitial does not ask for the assignment in force: the agent starts with
+// the one its input was made from.
+func (s *Store) ReserveInitial(job, evidence string) (Reservation, error) {
 	return s.reserveLaunch(job, evidence, func(tx *sql.Tx) error {
 		e, err := entry(tx, s.project.Manager)
 		if err != nil {
@@ -49,16 +48,10 @@ func (s *Store) ReserveInitial(candidate Entry, job, evidence string) (Reservati
 		if e == nil {
 			return ErrAuthority
 		}
-		made := candidate.AssignmentRevision
-		candidate.AssignmentRevision = e.AssignmentRevision
-		if *e != candidate || (job != e.CoordinatorJob && job != e.ArchitectureJob && job != TestEngineer) {
+		if job != e.CoordinatorJob && job != e.ArchitectureJob && job != TestEngineer {
 			return ErrAttempt
 		}
-		current, err := assignmentInForce(tx, *e)
-		if err == nil && made != current {
-			err = fmt.Errorf("%w: the project's assignment has changed", ErrStale)
-		}
-		return err
+		return nil
 	})
 }
 

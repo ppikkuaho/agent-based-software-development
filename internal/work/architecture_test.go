@@ -38,7 +38,7 @@ func TestArchitectureReview(t *testing.T) {
 	v1ref, v2ref := pin("v1"), pin("v2")
 	o := ArchitectureOffer{Job: e.ArchitectureJob, Revision: v1ref, Trace: pin("trace1"), Rationale: pin("why1"), Assignments: []DesignAssignment{{ID: "edit", Basis: pin("edit-1")}, {ID: "read", Basis: pin("read-1")}}}
 	want(s.offerArchitecture(architect, o), ErrAuthority)
-	r, err := s.ReserveInitial(e, o.Job, t.TempDir())
+	r, err := s.ReserveInitial(o.Job, t.TempDir())
 	must(err)
 	must(s.AttachInitial(r, architect))
 	want(s.offerArchitecture(manager, o), ErrAuthority)

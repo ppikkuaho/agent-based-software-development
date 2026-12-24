@@ -15,8 +15,8 @@ import (
 const reviewUsage = `gui2 review ACTION WORKSPACE [REVISION]
   show    independent jobs, reservations and report receipts
   request bound manager only: Key, Stage, Revision (design output), IntegratedVersion
-          (published mainline containing stage work), Assignment. Additional code review of a normal stage;
-          not an acceptance. The review starts by itself.
+          (any commit of main, also one with nothing of the stage), Assignment. Additional code review of
+          a stage of which a ticket has started; not an acceptance. The review starts by itself.
   read    retrieve a retained report or decision by revision
   decisions  list finding decisions and their original report references
   decide  attached coordinator; for referred matters, the bound interactive manager:

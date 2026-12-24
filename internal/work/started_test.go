@@ -67,7 +67,7 @@ func TestSharedTicketCountsForEachDesignAlone(t *testing.T) {
 	inv, err := work.Inspect(p)
 	must(err)
 	must(s.SetAllowance(p.Manager, "fixture allowance", 1))
-	role, err := s.ReserveInitial(*inv.Entry, inv.Entry.CoordinatorJob, t.TempDir())
+	role, err := s.ReserveInitial(inv.Entry.CoordinatorJob, t.TempDir())
 	must(err)
 	must(s.AttachInitial(role, coordinator))
 	one, err := s.RecordPlan(planner, work.ImplementationPlan{PlanningRequest: read, Sequence: "read", Verification: "show", Tickets: []work.PlannedTicket{{Ticket: "T", Stage: "read", Title: "Both", Description: "Read and edit", Size: "small"}}})

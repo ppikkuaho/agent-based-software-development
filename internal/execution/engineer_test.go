@@ -37,7 +37,7 @@ func TestTestEngineerStartsOnceAndOwesNothing(t *testing.T) {
 	must(err)
 	start := func(job string) project.Session {
 		t.Helper()
-		r, err := s.ReserveInitial(entry, job, t.TempDir())
+		r, err := s.ReserveInitial(job, t.TempDir())
 		must(err)
 		session := project.Session{Home: root, ID: "session of " + job}
 		must(s.AttachInitial(r, session))
