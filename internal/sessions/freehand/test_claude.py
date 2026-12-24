@@ -508,8 +508,9 @@ class ClaudeProgram(unittest.TestCase):
         # Protects the size that a role's context is kept at, and what the role was told to do, which is otherwise gone
         # with the first message. A second compaction has to find the summary behind the instruction and carry it on.
         def turn(agent: Agent, text: str, *answers: str, **role: str) -> Agent:
+            counted = [lambda body, a=a: say(a, usage={"input_tokens": len(self.heard(body)) // 4}) for a in answers]
             with patch.dict(os.environ, role):
-                again, self.asked, self.answers = self.restart(agent), [], [say(a) for a in answers]
+                again, self.asked, self.answers = self.restart(agent), [], counted
                 self.assertEqual(again.submit(text, interactive=False)[1], answers[-1])
             self.assertEqual((len(self.asked), self.answers), (len(answers), []))
             return again

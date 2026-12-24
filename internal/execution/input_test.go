@@ -58,7 +58,11 @@ echo '{"type":"result","session":"'"$d"'","model":"m","status":"done"}'
 	}
 	// The model and the effort are not those of the settings: a conversation
 	// keeps its own, or the turn is refused.
-	for id, role := range map[string]string{"planner": "", "designer": "designer", "worker": "", "implementer": "implementer"} {
+	noted := func(id, role string) {
+		h := sessions.Headless{Home: root, Directory: root, Model: "m", Effort: "e"}
+		must(remember(dir, filepath.Join(dir, id+".lock"), role, h, project.Session{Home: root, ID: id}))
+	}
+	for id, role := range map[string]string{"planner": "", "designer": "designer", "worker": ""} {
 		session := filepath.Join(root, "sessions", id)
 		must(os.MkdirAll(filepath.Join(session, ".state"), 0700))
 		must(os.Mkdir(filepath.Join(session, "log"), 0700))
@@ -72,14 +76,14 @@ echo '{"type":"result","session":"'"$d"'","model":"m","status":"done"}'
 		} {
 			must(os.WriteFile(filepath.Join(session, name), []byte(text), 0600))
 		}
-		h := sessions.Headless{Home: root, Directory: root, Model: "m", Effort: "e"}
-		must(remember(dir, filepath.Join(dir, id+".lock"), role, h, project.Session{Home: root, ID: id}))
+		noted(id, role)
 	}
 	designer := guidance["designer"] + " " + messaging
 	turn("planner", "1h", "", guidance["planner"]+" "+messaging) // from before roles were noted, and known by name
 	turn("worker", "", "", messaging)                            // the same, and not known by name
 	turn("designer", "5m", "", designer)
-	turn("implementer", "1h", "", Settings{}.Implementer().Instruction)
+	noted("worker", "implementer")
+	turn("worker", "1h", "", Settings{}.Implementer().Instruction)
 	name, err := settingsPath(p)
 	must(err)
 	data, err := os.ReadFile(name)
