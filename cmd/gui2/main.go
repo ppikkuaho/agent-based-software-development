@@ -128,7 +128,7 @@ func run(args []string) error {
 		return err
 	}
 	// Private handoff from the selected Freehand request builder. Derive
-	// identity from the same locked session as establish, never an argument.
+	// identity from the same session as establish, never an argument.
 	if (args[0] == "manager-context" || args[0] == "manager-save" || args[0] == "manager-notice") && flags.NArg() == 0 {
 		current, err := sessions.Current()
 		if err != nil {

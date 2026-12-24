@@ -21,9 +21,22 @@ CREATE TABLE IF NOT EXISTS detail_waits (
 );`
 
 func indexPlanWaits(tx *sql.Tx, ref string, p ImplementationPlan, d FunctionalDesign) error {
+	planned := map[string]bool{}
+	for _, ticket := range p.Tickets {
+		for _, stage := range append([]string{ticket.Stage}, ticket.Also...) {
+			planned[stage] = true
+		}
+	}
+	for _, link := range p.Shared {
+		planned[link.Stage] = true
+	}
 	deps := map[string][]string{}
 	for _, stage := range d.Stages {
-		deps[stage.Stage] = stage.Requires
+		// A stage of this same design that the plan leaves out has nothing to
+		// wait for yet. It cannot be rebound to a namesake in another design.
+		deps[stage.Stage] = slices.DeleteFunc(slices.Clone(stage.Requires), func(name string) bool {
+			return !planned[name] && slices.ContainsFunc(d.Stages, func(s FunctionalStage) bool { return s.Stage == name })
+		})
 	}
 	add := func(id, name string) error {
 		requires, ok := deps[name]

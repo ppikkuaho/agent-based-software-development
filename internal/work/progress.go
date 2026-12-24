@@ -74,7 +74,7 @@ func (s *Store) Stage(stage, revision string) (StageEvidence, error) {
 	err = tx.QueryRow(`SELECT release_key,review,previous FROM normal_coverage c JOIN releases r ON r.stage=release_key AND r.revision=c.revision
  WHERE c.stage=? AND c.revision=?`, stage, revision).Scan(&key, &view.Release.Review, &view.Release.Previous)
 	if errors.Is(err, sql.ErrNoRows) {
-		return view, ErrStale
+		return view, nothingOnMain(StageRef{stage, revision})
 	}
 	if err != nil {
 		return view, err
