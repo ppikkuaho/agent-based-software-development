@@ -51,7 +51,12 @@ CREATE TEMP VIEW IF NOT EXISTS taken_back AS SELECT ticket FROM ticket_details d
 
 func detailReceipt(q queryer, request string) (DetailReceipt, error) {
 	var r DetailReceipt
-	err := q.QueryRow(`SELECT ticket,revision,previous,recorded FROM ticket_details WHERE request=?`, request).Scan(&r.Ticket, &r.Revision, &r.Previous, &r.Recorded)
+	var back bool
+	err := q.QueryRow(`SELECT ticket,revision,previous,recorded,ticket IN (SELECT ticket FROM taken_back)
+ AND rowid=(SELECT max(rowid) FROM ticket_details WHERE ticket=d.ticket) FROM ticket_details d WHERE request=?`, request).Scan(&r.Ticket, &r.Revision, &r.Previous, &r.Recorded, &back)
+	if err == nil && back {
+		return DetailReceipt{}, fmt.Errorf("this order of ticket %s was taken back; to put it in line again, record it with Previous %s", r.Ticket, r.Revision)
+	}
 	return r, err
 }
 

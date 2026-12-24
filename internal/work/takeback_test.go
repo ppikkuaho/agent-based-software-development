@@ -40,9 +40,13 @@ func TestAnOrderIsTakenBackBeforeItStarts(t *testing.T) {
 	back(f.p.Manager, "has no order")
 	revision := ""
 	for _, actor := range []project.Session{f.p.Manager, f.coordinator, f.planner} {
-		order, err := f.s.Detail(f.planner, work.TicketDetail{Ticket: "T", Previous: revision, Plans: []string{plan}, Goal: "test", Boundaries: "fixture", Sources: "notes", Verification: "verify"})
+		detail := work.TicketDetail{Ticket: "T", Previous: revision, Plans: []string{plan}, Goal: "test", Boundaries: "fixture", Sources: "notes", Verification: "verify"}
+		order, err := f.s.Detail(f.planner, detail)
 		f.must(err)
 		revision = order.Revision
+		if again, err := f.s.Detail(f.planner, detail); err != nil || again != order {
+			t.Fatal("a repeat got", again, err)
+		}
 		if supply := line("T"); len(supply.Ready) != 1 {
 			t.Fatal("a new version is not in line", supply)
 		}
@@ -52,6 +56,10 @@ func TestAnOrderIsTakenBackBeforeItStarts(t *testing.T) {
 		supply := line()
 		if d, err := f.s.Demand(supply, 4); err != nil || d == nil || !slices.Equal(d.Unordered, []string{"U"}) {
 			t.Fatal("the planner is asked for", d, err)
+		}
+		// The same text again has no effect, so it gets no receipt.
+		if _, err = f.s.Detail(f.planner, detail); err == nil || !strings.Contains(err.Error(), "taken back") || !strings.Contains(err.Error(), revision) {
+			t.Fatal("recorded again without effect", err)
 		}
 		// Whoever read the line before gets no claim either.
 		if _, err = f.s.Take("T", revision); !errors.Is(err, work.ErrStale) || !strings.Contains(err.Error(), "taken back") {
