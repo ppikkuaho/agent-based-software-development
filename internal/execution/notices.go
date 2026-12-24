@@ -174,7 +174,7 @@ func mainFails(commit, check, output string) string {
 	return fmt.Sprintf("Main at %s does not pass %s. Nothing is merged until a change makes it pass. The output: %s.", commit, check, output)
 }
 
-// reassign and standsStill have proposed words.
+// reassign and standsStill have the owner's words (2026-12-24).
 func reassign(workspace string) string {
 	return fmt.Sprintf(" gui2 plan reassign %s gives the ticket to another implementer.", workspace)
 }
