@@ -16,8 +16,7 @@ import (
 )
 
 // recall says where a headless session is and how it is set, so that it can have
-// another turn. The program and the environment in it are those of its first
-// turn. Only an earlier build reads them, if one is used again. Lock names the
+// another turn. Each turn has its own program and environment. Lock names the
 // job or ticket lock its runner holds. It is no additional lock. Role is the
 // name in the settings; a conversation from before it was noted has none. Listed
 // says that its model is the one that its order names, not the role's own. Read
