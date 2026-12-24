@@ -67,7 +67,7 @@ func TestReviewGetsTheAssignmentInForce(t *testing.T) {
 				t.Fatal(in.ChangesSinceDesigned)
 			}
 		}
-		if len(since) != 0 && in.AssignmentWhenDesigned != since[0].Previous {
+		if len(since) != 0 && in.AssignmentWhenDesigned != "gui2 architecture read "+p.Workspace+" "+since[0].Previous+" prints it." {
 			t.Fatal(in.AssignmentWhenDesigned)
 		}
 		return call

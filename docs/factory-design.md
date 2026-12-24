@@ -14,7 +14,7 @@ The user and manager work on the same two short Markdown files. The charter desc
 
 Give the manager both documents in full at startup, on resume, on waking with fresh context and after compaction. Support ordinary Markdown editors and guard against the manager overwriting an unseen edit.
 
-Before the manager’s next model call, Freehand tells it which file somebody else changed. Suggested response: read the latest file before acting on it. Do not inject the full text during active work, replay intermediate saves, wait for a user message, rewrite earlier context or repeat the manager’s own edits. Use no periodic reminder, automatic continuation or separate monitor. Keep this independent of review and cache timing.
+Before the manager’s next model call, Freehand tells it which file somebody else changed. Suggested response: read the latest file before acting on it. Do not inject the full text during active work, replay intermediate saves, wait for a user message, rewrite earlier context or repeat the manager’s own edits. Use no periodic reminder, automatic continuation or separate monitor.
 
 The manager can archive completed tasks after communicating their completion and once they no longer help the current discussion. Keep archived work available. When in doubt, keep the item visible. Keep upkeep instructions outside the charter.
 
@@ -72,13 +72,11 @@ Use written defaults that each project can override in its charter:
 - A separate factory function will identify improvement opportunities later. The manager evaluates proposals and presents and discusses worthwhile improvements above the quality floor with the user.
 - Obtain user approval before changing agent instructions, prompts, harness behavior, agreed architecture, functional requirements, project scope or objectives, or increasing the project’s resource allowance.
 
-The coordinator handles routine events and scheduled reviews of production health and efficiency. The manager handles selected events and need not review project direction frequently. Suspend autonomous activity when a project pauses or stops. Review intervals and resumption rules remain open.
+The coordinator handles routine events. The manager handles selected events and need not review project direction frequently. Suspend autonomous activity when a project pauses or stops.
 
 Keep objectives, requirements, authority, priorities, significant decisions and current management concerns in context. Let the manager query progress, active work, dependencies, resource use, metrics and open issues. For investigation, provide access to code, agent conversations, detailed designs, execution logs and historical evidence.
 
-Configure cache refreshes separately for each role and independently of reviews. The default refresh interval is 55 minutes. Which roles start with refreshes enabled remains open. Combine calls when both are due and avoid an extra refresh if normal activity refreshed the cache. Later, replace fixed timing with a cache tracker that accounts for the model and harness.
-
-The coordinator judges whether to investigate a production stall or suspend routine reviews during inactivity. The manager assesses project-level inactivity. Keep the sessions when the caches expire.
+The coordinator judges whether to investigate a production stall. The manager assesses project-level inactivity. Keep the sessions when the caches expire.
 
 ## Software and agent responsibilities
 
@@ -120,7 +118,7 @@ Favor a shared runner. Check eligibility when relevant state changes, a worker e
 
 The runner looks for pending jobs. Check that any dependencies are complete and that the role has capacity if a limit applies. For many jobs, pending status alone may suffice. The runner claims the job so another runner cannot start it, loads the predefined role and instructions, starts the agent with its inputs and records the outcome.
 
-A process-held lock indicates local ownership. Execution status shows whether the worker is working or waiting. Either way, it keeps the claim. Check assigned work periodically and wake an agent to investigate apparent inactivity. The user suggested about once a minute as the check interval. Inactivity alone does not call for stopping the worker.
+A process-held lock indicates local ownership. Execution status shows whether the worker is working or waiting. Either way, it keeps the claim. About once a minute, as the user suggested, the software looks whether assigned work goes on. It never stops a worker because it is quiet.
 
 Recover without losing work or starting the job twice. A local lock prevents concurrent owners. It cannot tell whether a submission succeeded just before a crash. That case needs investigation before a retry.
 
@@ -138,7 +136,7 @@ Any agent on a project can message any other. The software does not restrict it;
 
 ## Architecture handoff
 
-In the manual simulation, a factory builds GUI 2, including its interface and factory. Assume production is authorized only for this exercise. Start with one pending architecture job and no downstream jobs. Intake is separate. The examples below describe information exchanged, not required files or an approved product breakdown.
+In this walkthrough by hand, a factory builds GUI 2, including its interface and factory. Assume production is authorized only for this exercise. Start with one pending architecture job and no downstream jobs. Intake is separate. The examples below describe information exchanged, not required files or an approved product breakdown.
 
 When comparing module structures, ask: If several actors implemented different features at the same time, where would they repeatedly need to change the same code or documents?
 
@@ -228,7 +226,7 @@ The designer identifies dependencies between capabilities. The planner determine
 
 Proposed verification handoff: the planner identifies where and when to verify each part and the combined result. The implementer chooses technical checks for the current ticket. Independent QA can exercise the original acceptance scenario.
 
-The planner checks the plan against the functional design and architecture. The manager reviews the overall plan when first established or materially revised. Routine tickets need no separate approval. The coordinator handles non-blocking ticket sampling. The user suggested adjusting the frequency based on the observed error rate.
+The planner checks the plan against the functional design and architecture. The manager reviews the overall plan when first established or materially revised. Routine tickets need no separate approval.
 
 Keep the work order short. State the objective and scope. Link to the relevant requirements, functional design, architecture, interfaces and acceptance criteria. Include only context from earlier work that helps the implementer. Which dependencies to show remains open.
 
@@ -353,17 +351,17 @@ The user closes a session, edits the checklist and resumes the project. The firs
 - **QA:** After merge, open a second session in the same folder and verify that resuming the project still restores the intended conversation and current files.
 - **Code review:** Check whether startup and resume duplicate knowledge about the documents.
 
-## Measurement and simulation
+## Measurement
 
-Start collecting detailed operational data early, assuming low cost. Reconsider difficult or costly collection. The user suggested iCloud if local storage becomes significant. Track key performance indicators and retain enough detail to investigate changes beyond the initial metrics. The simulation can follow later to vary parameters, compare throughput and test hypotheses.
+Start collecting detailed operational data early, assuming low cost. Reconsider difficult or costly collection. The user suggested iCloud if local storage becomes significant. Track key performance indicators and retain enough detail to investigate changes beyond the initial metrics.
 
 Measure what each check finds, including checks before implementation. Drop checks that do not find significant issues.
 
 ## Handoff review
 
-This trace summarizes the preceding rules. Questions in the last column are unresolved. The review does not select a technical mechanism.
+This trace summarizes the preceding rules. The review does not select a technical mechanism.
 
-| Handoff | What starts the work and who acts | Success, failure or remaining question |
+| Handoff | What starts the work and who acts | Success or failure |
 |---|---|---|
 | Discussion to production | The manager checks the design, reviews independent evidence and prepares the assignment. The user authorizes production in conversation. | The manager submits the first assignment. The system starts the coordinator and architect. Without authorization, the assignment stays unsubmitted. |
 | Pending job to worker | The runner checks eligibility on state changes, worker exit and startup. It claims the job, starts or resumes the appropriate session and records the outcome. | Investigate apparent inactivity and uncertain submission before retry. Conversations are kept, so a worker can be recalled at any time. |
@@ -374,5 +372,3 @@ This trace summarizes the preceding rules. Questions in the last column are unre
 | Submission to landing | `dev submit` joins the change with main, checks it and merges it, or reports conflicts and failures. | A refused change stays with its implementer, who corrects it. The slot is free at the merge. If main itself does not pass, changes wait and the coordinator is told. |
 | Landing to capability | Record landing and release eligible work. The coordinator compares implementation and integration results with the stage’s functional acceptance criteria. | Request any missing evidence. Confirm stage completion when the integrated capability meets the criteria. Independent QA and code review follow. |
 | Stage to feedback | Stage completion starts QA and code review in parallel. The coordinator handles routine issues, the manager significant departures. | Continue dependent work unless the manager pauses it. A post-merge fix gets a linked ticket. The original reviewer rechecks the agreed condition. |
-
-Operational settings such as ticket sampling, review intervals and batch size are separate from these handoffs. See current work for deferred choices.

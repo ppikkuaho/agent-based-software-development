@@ -180,7 +180,7 @@ type ReviewInput struct {
 	Architecture                                string `json:",omitempty"`
 	Request                                     string `json:",omitempty"`
 	// Only if the assignment changed after the stage's design was released:
-	// the revision of the one it was released under.
+	// how to print the one it was released under. The owner approved the words.
 	AssignmentWhenDesigned string             `json:",omitempty"`
 	ChangesSinceDesigned   []AssignmentChange `json:",omitempty"`
 }
@@ -290,7 +290,8 @@ func (s *Store) PrepareReview(job ReviewJob, mainline []string) (ReviewCall, err
 		return ReviewCall{}, fmt.Errorf("review project assignment: %w", err)
 	}
 	if len(current.since) != 0 {
-		in.AssignmentWhenDesigned, in.ChangesSinceDesigned = current.since[0].Previous, current.since
+		in.AssignmentWhenDesigned = fmt.Sprintf("gui2 architecture read %s %s prints it.", s.project.Workspace, current.since[0].Previous)
+		in.ChangesSinceDesigned = current.since
 	}
 	if !direct {
 		if in.DesignBasis, err = s.project.Revision(basis); err != nil {
