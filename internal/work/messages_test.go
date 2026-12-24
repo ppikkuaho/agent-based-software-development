@@ -153,16 +153,15 @@ func TestNewsFromAnAgentEndsAWait(t *testing.T) {
 	}
 	must(s.GiveBack(manager, []int64{reply.ID})) // It is not the manager's to accept or give back.
 	accept(worker.Session, reply.ID)
-	_, err = s.Record(work.Submission{Attempt: a.Attempt, Revision: "commit", Run: "result"}, "change")
-	must(err)
-	// Advice after submission is conversation. It changes no work.
+	worktest.Land(t, s, a.Attempt, "main")
+	// Advice after the merge is conversation. It changes no work.
 	late := send(manager, "implementer", 0, "why this bound?")
 	accept(worker.Session, late.ID)
 	send(worker.Session, "", late.ID, "the order names it")
 	if _, err = s.Wait(worker); !errors.Is(err, work.ErrAttempt) {
-		t.Fatal("late wait held submitted work", err)
+		t.Fatal("late wait held merged work", err)
 	}
-	if inv, err = work.Inspect(p); err != nil || len(inv.Attempts) != 1 || inv.Attempts[0].Receipt == nil || inv.Attempts[0].Number != 1 {
+	if inv, err = work.Inspect(p); err != nil || len(inv.Attempts) != 0 {
 		t.Fatal(inv.Attempts, err)
 	}
 }

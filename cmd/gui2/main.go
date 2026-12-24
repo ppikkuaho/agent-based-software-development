@@ -31,19 +31,17 @@ func run(args []string) error {
        gui2 status WORKSPACE           how the project stands: progress, what is under way, what waits and why, open findings
                                        and whose decision is needed; works in any terminal and changes nothing
        gui2 summary WORKSPACE          the figures of the work so far as one JSON object, to write a summary from: the history,
-                                       the tokens of each conversation and the runs of checks; nothing is added up, what is
+                                       the tokens of each conversation and each change handed in for main; nothing is added up, what is
                                        not known is left out or has the reason, and nothing is changed
        gui2 prepared --help             pause, resume and inspect production
        gui2 production --help           bound manager assignment and authorized entry
-       gui2 continue WORKSPACE          look again for work to start or land; every recorded change does this too
+       gui2 continue WORKSPACE          look again for work to start or merge; every recorded change does this too
        gui2 submit WORKSPACE REVISION  put a commit without a ticket on main, the same way as dev submit, also during a pause
        gui2 merge WORKSPACE            merge what was submitted; this starts by itself
        gui2 architecture --help         private architecture offer, review and retrieval
        gui2 design --help               private functional design handoff
        gui2 plan --help                 private implementation planning
        gui2 message --help              write to another conversation of the project
-       gui2 investigate --help          record an integration failure cause
-       gui2 coordinate --help           private coordinator correction
        gui2 assess --help               private coordinator assessment
        gui2 review --help               private independent review jobs and reports`
 	if len(args) > 1 && slices.Contains(args, "--help") {
@@ -69,8 +67,8 @@ func run(args []string) error {
 		}
 		return execution.Receive(p, args[2])
 	}
-	// watch, job, ticket and follow are the processes that continue starts.
-	if (args[0] == "continue" || args[0] == "watch") && len(args) == 2 || (args[0] == "job" || args[0] == "ticket" || args[0] == "follow") && len(args) == 3 {
+	// watch, job and ticket are the processes that continue starts.
+	if (args[0] == "continue" || args[0] == "watch") && len(args) == 2 || (args[0] == "job" || args[0] == "ticket") && len(args) == 3 {
 		p, err := project.Open(args[1])
 		if err != nil {
 			return err
@@ -79,20 +77,17 @@ func run(args []string) error {
 			execution.Continue(p)
 			return nil
 		}
-		r, q, err := clients(p)
+		r, main, err := clients(p)
 		if err != nil {
 			return err
 		}
 		if args[0] == "job" {
-			return r.Job(args[2], q)
+			return r.Job(args[2], main)
 		}
 		if args[0] == "ticket" {
-			return r.Ticket(args[2], q.Base)
+			return r.Ticket(args[2], main.Base)
 		}
-		if args[0] == "follow" {
-			return r.Follow(args[2], q.Checks)
-		}
-		return r.Watch(q.Land)
+		return r.Watch()
 	}
 	if args[0] == "submit" && len(args) == 3 {
 		return submit(args[1], args[2])
@@ -106,9 +101,6 @@ func run(args []string) error {
 	if args[0] == "review" {
 		return review(args[1:])
 	}
-	if args[0] == "investigate" {
-		return investigate(args[1:])
-	}
 	if args[0] == "assess" {
 		return assess(args[1:])
 	}
@@ -121,8 +113,8 @@ func run(args []string) error {
 	if args[0] == "architecture" {
 		return architecture(args[1:])
 	}
-	if args[0] == "prepared" || args[0] == "coordinate" {
-		return delivery(args[0], args[1:])
+	if args[0] == "prepared" {
+		return prepared(args[1:])
 	}
 	flags := flag.NewFlagSet(args[0], flag.ContinueOnError)
 	flags.Usage = func() { fmt.Fprintln(flags.Output(), usage) }

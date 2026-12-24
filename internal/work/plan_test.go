@@ -94,7 +94,7 @@ func TestPlanNeedNotRepeatWhatIsOnMain(t *testing.T) {
 	f.must(f.s.SetAllowance(f.p.Manager, "fixture allowance", 2))
 	old := f.plan(f.read, "read", "", "T", "done T", "kept T")
 	for _, ticket := range []string{"T", "done"} {
-		f.land(f.start(ticket, f.order(old, ticket)).Attempt, "")
+		f.land(f.start(ticket, f.order(old, ticket)).Attempt)
 	}
 	kept := f.start("kept", f.order(old, "kept"))
 

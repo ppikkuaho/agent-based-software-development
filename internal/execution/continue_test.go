@@ -3,9 +3,7 @@
 package execution
 
 import (
-	"encoding/json"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -13,7 +11,6 @@ import (
 	"testing/synctest"
 	"time"
 
-	"gui2/internal/development"
 	"gui2/internal/project"
 	"gui2/internal/work"
 	"gui2/internal/work/worktest"
@@ -43,8 +40,7 @@ func working(t *testing.T, root string) (project.Project, *work.Store, work.Outs
 	return p, s, work.Outstanding{Attempt: a.Attempt, Target: &target}
 }
 
-// A look can take seconds, for example while it hands a change to the queue.
-// A worker that submits and ends its turn meanwhile has not stopped early, and
+// A worker that submits and ends its turn during a look has not stopped early, and
 // must not be told so because the look had read its ticket before.
 func TestFinishedWorkerIsNotIdle(t *testing.T) {
 	must := func(err error) {
@@ -70,20 +66,18 @@ func TestFinishedWorkerIsNotIdle(t *testing.T) {
 	must(lock.Close())
 	check(true)
 	// Nor is it reminded while its change waits for main.
-	_, err = s.Submit(work.Merge{Attempt: read.Attempt, Who: "worker", Revision: "commit"})
+	change, err := s.Submit(work.Merge{Attempt: read.Attempt, Who: "worker", Revision: "commit"})
 	must(err)
 	check(false)
-	_, err = s.Record(work.Submission{Attempt: read.Attempt, Revision: "commit", Run: "run"}, "change")
-	must(err)
+	must(s.NoteJoined(*change, "main"))
+	must(s.RecordMerge(*change, work.MergeAnswer{Outcome: work.Merged, Commit: "commit", Main: "main"}, "base", "evidence"))
 	check(false)
 }
 
-// An implementer that stopped relies on being told of its background check,
-// once, and one that has submitted must not be woken. The tests of reminders
-// know no checks, and those of checks tell nobody. A check that cannot be
-// collected, and a stop after a check was told, must not leave the ticket in
-// silence either, nor may a short failure cause a reminder.
-func TestEndOfABackgroundCheckIsToldOnce(t *testing.T) {
+// An agent that stops too early leaves its work undone, and nobody else sees it.
+// It is reminded once, then the coordinator decides. Reminding it again without
+// news would go on for ever. No other test has an agent that stops twice.
+func TestStoppedAgentIsRemindedOnceForEachMessage(t *testing.T) {
 	must := func(err error) {
 		t.Helper()
 		if err != nil {
@@ -93,41 +87,17 @@ func TestEndOfABackgroundCheckIsToldOnce(t *testing.T) {
 	root, err := filepath.EvalSymlinks(t.TempDir())
 	must(err)
 	p, s, a := working(t, root)
-	for _, name := range []string{"a", "b"} {
-		must(os.WriteFile(filepath.Join(root, name), nil, 0600))
-	}
-	for _, args := range []string{"init -q", "add a b", "-c user.name=t -c user.email=t commit -qm first"} {
-		cmd := exec.Command("git", strings.Fields(args)...)
-		cmd.Dir = root
-		must(cmd.Run())
-	}
-	must(os.WriteFile(filepath.Join(root, ".git", "info", "exclude"), []byte("*\n"), 0600))
-	base, err := exec.Command("git", "-C", root, "rev-parse", "HEAD").Output()
-	must(err)
 	dir, err := p.Operations()
 	must(err)
-	// Neither the follower nor the implementer's next turn does anything here.
+	// Its next turn does nothing here.
 	self, err := os.Executable()
 	must(err)
 	command := filepath.Join(filepath.Dir(self), "gui2")
 	t.Cleanup(func() { os.Remove(command) })
 	must(os.WriteFile(command, []byte("#!/bin/sh\n"), 0700))
-
-	checks := development.GoCheck{SDK: filepath.Join(root, "a"), Modules: filepath.Join(root, "b"), Runs: filepath.Join(dir, "runs")}
-	begin := func() string {
-		t.Helper()
-		r, err := checks.Begin(development.Workspace{Root: root, Base: strings.TrimSpace(string(base))}, development.What{}, a.Number)
-		must(err)
-		return r.Run
-	}
-	end := func(run string) {
-		t.Helper()
-		data, err := json.Marshal(development.Result{Run: run, Outcome: "unavailable"})
-		must(err)
-		must(os.WriteFile(filepath.Join(dir, "runs", run, "result.json"), data, 0600))
-	}
+	must(os.WriteFile(lockPath(dir, root), nil, 0600))
 	w := &watcher{Runner: Runner{Project: p}, dir: dir, s: s, running: map[string]bool{}, tried: map[string]bool{}, ended: make(chan ended, 9)}
-	said := func(want ...string) {
+	stops := func(told []string, coordinator int) { // There is none, so the manager hears it.
 		t.Helper()
 		for range 3 {
 			must(w.attendTicket(a))
@@ -137,110 +107,27 @@ func TestEndOfABackgroundCheckIsToldOnce(t *testing.T) {
 		var got []string
 		for _, m := range held {
 			got = append(got, m.Text)
+			must(s.Accept(a.Target.Session, []int64{m.ID}))
 		}
-		if !slices.Equal(got, want) {
-			t.Fatalf("told %q, want %q", got, want)
+		up, err := s.Pending(p.Manager)
+		must(err)
+		if !slices.Equal(got, told) || len(up) != coordinator {
+			t.Fatalf("told %q, want %q; the coordinator %v, want %d", got, told, up, coordinator)
 		}
 	}
-	must(os.WriteFile(lockPath(dir, root), nil, 0600)) // The implementer has stopped.
-	first := begin()
-	said()
-	if !w.running["follow "+first] {
-		t.Fatal("nobody follows the check")
-	}
-	end(first)
-	must(s.Pause(p.Manager, true))
-	said()
-	must(s.Pause(p.Manager, false))
-	said("Your check of " + strings.TrimSpace(string(base)) + " has finished: unavailable. dev result " + first + " shows it.")
+	stops([]string{reminder(a.Attempt)}, 0)
+	stops(nil, 1)
+	_, err = s.Tell(a.Target.Session, "a notice", "text")
+	must(err)
+	stops([]string{"text"}, 1)
+	stops(nil, 1)
+	_, err = s.Send(p.Manager, a.Target.Session.ID, 0, "go on")
+	must(err)
 	held, err := s.Pending(a.Target.Session)
 	must(err)
 	must(s.Accept(a.Target.Session, []int64{held[0].ID}))
-	said(reminder(a.Attempt)) // It stopped again.
-	accept := func() {
-		t.Helper()
-		held, err := s.Pending(a.Target.Session)
-		must(err)
-		for _, m := range held {
-			must(s.Accept(a.Target.Session, []int64{m.ID}))
-		}
-	}
-	coordinator := func(want int) { // There is none, so the manager hears it.
-		t.Helper()
-		held, err := s.Pending(p.Manager)
-		must(err)
-		if len(held) != want {
-			t.Fatalf("the coordinator was told %v, want %d", held, want)
-		}
-	}
-	coordinator(0)
-	accept()
-	said()
-	coordinator(1)
-
-	// The pool answers nothing, so nobody knows whether it has the job.
-	must(os.Mkdir(filepath.Join(root, "bin"), 0700))
-	must(os.WriteFile(filepath.Join(root, "bin", "offload"), []byte("#!/bin/sh\necho no route >&2\nexit 1\n"), 0700))
-	t.Setenv("PATH", filepath.Join(root, "bin")+":"+os.Getenv("PATH"))
-	lost := begin()
-	fail := func() {
-		t.Helper()
-		if _, err := checks.Follow(root, lost); err == nil {
-			t.Fatal("collected")
-		}
-		r, err := checks.Result(lost)
-		must(err)
-		if r.Outcome != "unfinished" || !strings.Contains(r.State, "the pool's list cannot be read") {
-			t.Fatal("dev result hides the error", r)
-		}
-	}
-	_, err = s.Tell(a.Target.Session, "another notice", "text")
-	must(err)
-	accept()
-	fail()
-	fail()
-	said()
-	coordinator(1)
-	file := filepath.Join(dir, "runs", lost, "failing.json")
-	data, err := os.ReadFile(file)
-	must(err)
-	var kept map[string]any
-	must(json.Unmarshal(data, &kept))
-	kept["Since"] = time.Now().Add(-10 * time.Minute)
-	data, err = json.Marshal(kept)
-	must(err)
-	must(os.WriteFile(file, data, 0600))
-	fail()
-	said() // Reminded before, and no news since: straight to the coordinator, who knows.
-	coordinator(1)
-	_, err = s.Send(p.Manager, a.Target.Session.ID, 0, "go on")
-	must(err)
-	accept()
-	said(reminder(a.Attempt))
-	accept()
-	said()
-	coordinator(2)
-	end(lost)
-	said("Your check of " + strings.TrimSpace(string(base)) + " has finished: unavailable. dev result " + lost + " shows it.")
-	accept()
-	said(reminder(a.Attempt)) // Once more, for this check.
-	accept()
-	said()
-	coordinator(3)
-	_, err = s.Tell(a.Target.Session, "yet another notice", "text")
-	must(err)
-	accept()
-	said()
-	coordinator(3)
-
-	second := begin()
-	end(second)
-	_, err = s.Record(work.Submission{Attempt: a.Attempt, Revision: "commit", Run: "run"}, "change")
-	must(err)
-	said()
-	if left, err := checks.Background(root, a.Number+1); err != nil || len(left) != 0 {
-		t.Fatal("told when the ticket comes back", left, err)
-	}
+	stops([]string{reminder(a.Attempt)}, 1)
+	stops(nil, 2)
 }
 
 // In a quiet project nothing else brings the watcher back to a refused start,

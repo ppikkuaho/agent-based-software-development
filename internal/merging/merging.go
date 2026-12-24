@@ -20,6 +20,10 @@ import (
 // from outside, Modules an archive of Go modules in it.
 type Merger struct {
 	Workspace, Dir, Authority, Inputs, Modules, Path string
+
+	// MainFails, if set, hears of each check that main itself does not pass, at
+	// every try of a change that waits for that.
+	MainFails func(commit, check, output string) error
 }
 
 func New(p project.Project, authority, modules, path string) (Merger, error) {
@@ -27,7 +31,7 @@ func New(p project.Project, authority, modules, path string) (Merger, error) {
 	if err != nil {
 		return Merger{}, err
 	}
-	m := Merger{p.Workspace, filepath.Join(dir, "merging"), authority, filepath.Dir(modules), modules, path}
+	m := Merger{Workspace: p.Workspace, Dir: filepath.Join(dir, "merging"), Authority: authority, Inputs: filepath.Dir(modules), Modules: modules, Path: path}
 	return m, os.MkdirAll(m.Dir, 0700)
 }
 
@@ -153,7 +157,7 @@ func (m Merger) try(s *work.Store, c work.Merge, broken map[string]string) (work
 	if _, err := m.git("fetch", "-q", "--no-tags", "--no-write-fetch-head", m.Workspace, c.Revision); err != nil {
 		return none, err
 	}
-	output := filepath.Join(m.Dir, "output", fmt.Sprint(c.ID))
+	output := m.output(c.ID)
 	if err := os.MkdirAll(output, 0700); err != nil {
 		return none, err
 	}
@@ -216,6 +220,9 @@ func (m Merger) try(s *work.Store, c work.Merge, broken map[string]string) (work
 		c.Joined = joined
 	}
 }
+
+// output is the folder with the output of the checks of a try.
+func (m Merger) output(id int64) string { return filepath.Join(m.Dir, "output", fmt.Sprint(id)) }
 
 // record finds the version of main that brought the commit.
 func (m Merger) record(s *work.Store, c work.Merge, main, output string, seconds map[string]float64) (work.MergeAnswer, error) {

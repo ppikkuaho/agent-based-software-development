@@ -14,11 +14,8 @@ import (
 type Outstanding struct {
 	WaitingFor int64 `json:",omitempty"` // the message whose answer it needs
 	Attempt
-	Started     string
-	Target      *Target      `json:",omitempty"`
-	Receipt     *Receipt     `json:",omitempty"`
-	Stream      string       `json:",omitempty"`
-	Observation *Observation `json:",omitempty"`
+	Started string
+	Target  *Target `json:",omitempty"`
 }
 
 // ProjectState is shared by durable inspection and live recovery. Only
@@ -176,7 +173,7 @@ func (s *Store) Inspect() (Inventory, error) {
 
 // unfinished reads the latest attempt of each ticket that is not complete.
 // Inspection may precede the first writable open after an upgrade. Do not
-// migrate an old database just to find its outstanding submission.
+// migrate an old database just to find its outstanding work.
 func unfinished(tx *sql.Tx, tables map[string]bool, only string) ([]Outstanding, error) {
 	if tables["taken"] {
 		only += ` AND ` + notTaken
@@ -197,17 +194,6 @@ func unfinished(tx *sql.Tx, tables map[string]bool, only string) ([]Outstanding,
 		}
 		if root.Valid {
 			item.Target = &Target{Attempt: item.Attempt, Root: root.String, Base: base.String, Session: project.Session{Home: home.String, ID: id.String}}
-		}
-		item.Receipt, err = receipt(tx, item.Attempt)
-		if err != nil {
-			return nil, err
-		}
-		if item.Receipt != nil && tables["landings"] {
-			l, e := landing(tx, item.Attempt)
-			if e != nil && !errors.Is(e, sql.ErrNoRows) {
-				return nil, e
-			}
-			item.Stream, item.Observation = l.Stream, l.Observation
 		}
 		if tables["waits"] {
 			if item.WaitingFor, err = waiting(tx, item.Attempt); err != nil {
