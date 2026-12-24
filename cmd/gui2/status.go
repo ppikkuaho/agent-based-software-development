@@ -5,188 +5,45 @@ import (
 	"fmt"
 	"io/fs"
 	"regexp"
-	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
 
-	"gui2/internal/execution"
 	"gui2/internal/project"
 	"gui2/internal/sessions"
+	"gui2/internal/standing"
 	"gui2/internal/work"
 )
 
-// status prints one page for a person: how the project stands. Each owner
-// answers for its own facts and this joins them. It decides and changes
+// status prints one page for a person: how the project stands. It only
+// words and lays out what standing finds. It decides and changes
 // nothing. It has names and titles, and no ID of a commit, design or session.
 func status(workspace string) error {
 	p, err := project.Open(workspace)
 	if err != nil {
 		return err
 	}
-	v, err := settled(p)
+	v, err := standing.Of(p)
 	if err != nil {
 		return err
 	}
-	_, err = fmt.Print(v.page(time.Now()))
+	_, err = fmt.Print(view{v}.page(time.Now()))
 	return err
 }
 
-// view is what the owners said at about the same moment.
-type view struct {
-	p         project.Project
-	entered   bool // into production
-	open      []work.Matter
-	progress  []work.AssignmentProgress
-	tickets   []work.TicketProgress
-	orders    work.Orders
-	decisions []work.Decision
-	findings  []work.FindingProgress
-	duties    []work.Duty
-	agents    []work.Agent
-	due       []work.Party
-	untaken   []work.Untaken
-	working   map[string]bool // by ticket and by job
-	continued bool
-	unread    map[string]error // the parts that could not be read
-}
+// view words and lays out how the project stands.
+type view struct{ *standing.View }
 
-// pause is the time between two looks.
-var pause = 300 * time.Millisecond
-
-// settled looks again while work seems to be left alone. The records and the
-// locks cannot be read in one moment, and between two turns nobody holds a
-// lock. So what is left alone in two looks running is left alone.
-func settled(p project.Project) (*view, error) {
-	v, err := look(p)
-	for range 4 {
-		if err != nil || len(v.alone()) == 0 {
-			break
-		}
-		before := v.alone()
-		time.Sleep(pause)
-		if v, err = look(p); err == nil && !slices.ContainsFunc(v.alone(), func(what string) bool { return !slices.Contains(before, what) }) {
-			break
-		}
-	}
-	return v, err
-}
-
-func look(p project.Project) (*view, error) {
-	s, err := work.Snapshot(p)
-	if err != nil {
-		return nil, err
-	}
-	defer s.Close()
-	inv, err := s.Inspect()
-	if err != nil {
-		return nil, err
-	}
-	v := &view{p: p, entered: inv.Entry != nil, working: map[string]bool{}, unread: map[string]error{}}
-	if !v.entered {
-		return v, nil
-	}
-	read(v, "open", &v.open, s.Open)
-	read(v, "progress", &v.progress, s.Progress)
-	read(v, "tickets", &v.tickets, s.Tickets)
-	read(v, "orders", &v.orders, s.Orders)
-	read(v, "decisions", &v.decisions, s.Decisions)
-	read(v, "findings", &v.findings, s.OpenFindings)
-	read(v, "roles", &v.duties, s.Duties)
-	read(v, "roles", &v.agents, s.Agents)
-	read(v, "roles", &v.due, s.Due)
-	read(v, "messages", &v.untaken, s.Untaken)
-	v.orders.Paused = inv.Paused // also if the orders cannot be read
-	here, err := execution.Present(p)
-	if err != nil {
-		v.unread["presence"] = err
-		return v, nil
-	}
-	for _, t := range v.tickets {
-		v.ask(t.Ticket, func() (bool, error) { return here.Ticket(t) })
-	}
-	for _, a := range v.agents {
-		v.ask(a.Job, func() (bool, error) { return here.Role(a) })
-	}
-	read(v, "presence", &v.continued, func() (bool, error) { return here.Continued(v.tickets, v.agents) })
-	return v, nil
-}
-
-// complete says that all of Work's own records could be read. Only then can the
-// page say whether something is unfinished.
-func (v *view) complete() bool {
-	for part := range v.unread {
-		if part != "presence" {
-			return false
-		}
-	}
-	return true
-}
-
-func read[T any](v *view, part string, into *T, question func() (T, error)) {
-	answer, err := question()
-	if err != nil {
-		v.unread[part] = err
-		return
-	}
-	*into = answer
-}
-
-func (v *view) ask(what string, atWork func() (bool, error)) {
-	busy, err := atWork()
-	if err != nil {
-		v.unread["presence"] = err
-	}
-	v.working[what] = v.working[what] || busy
-}
-
-// anybody says whether an agent is at work. It does not say that production goes on.
-func (v *view) anybody() bool {
-	for _, busy := range v.working {
-		if busy {
-			return true
-		}
-	}
-	return false
-}
-
-// alone names the open assignments that nobody works on, and production itself
-// if nothing continues it. During a pause that is as it should be.
-func (v *view) alone() []string {
-	var all []string
-	for _, t := range v.tickets {
-		if t.State == work.Assigned && !v.working[t.Ticket] {
-			all = append(all, fmt.Sprint("ticket ", t.Attempt))
-		}
-	}
-	for _, d := range v.duties {
-		if d.WaitsFor == nil && !v.working[d.Job] {
-			all = append(all, d.Job+" "+d.Decision)
-		}
-	}
-	if v.entered && !v.orders.Paused && !v.continued {
-		all = append(all, "production")
-	}
-	return all
-}
-
-// moves says whether something is left that goes on without a decision.
-func (v *view) moves() bool {
-	return len(v.duties)+len(v.due) > 0 ||
-		slices.ContainsFunc(v.tickets, func(t work.TicketProgress) bool { return t.State != work.Halted }) ||
-		slices.ContainsFunc(v.orders.Orders, func(o work.OrderProgress) bool { return o.Needs == "" })
-}
-
-func (v *view) page(now time.Time) string {
+func (v view) page(now time.Time) string {
 	w := &writer{now: now}
 	date := now.Format("Monday 2 January 2006, 15:04")
-	name := "Project " + v.p.Name
+	name := "Project " + v.Project.Name
 	w.line(name + strings.Repeat(" ", max(2, wide-utf8.RuneCountInString(name+date))) + date)
-	w.line(v.p.Workspace)
+	w.line(v.Project.Workspace)
 	w.line("")
 	v.headline(w)
 	v.waiting(w)
-	if !v.entered {
+	if !v.Entered {
 		return w.String()
 	}
 	v.stages(w)
@@ -196,65 +53,52 @@ func (v *view) page(now time.Time) string {
 	return w.String()
 }
 
-func (v *view) headline(w *writer) {
-	if !v.entered {
+func (v view) headline(w *writer) {
+	if !v.Entered {
 		w.text(0, "Production has not begun. The manager and you are still agreeing on the work.")
 		w.text(0, "To talk to the manager: "+v.command("resume"))
 		return
 	}
-	if err := v.unread["presence"]; err != nil {
+	if err := v.Unread["presence"]; err != nil {
 		w.unread("Who is working", err)
 	}
-	closed, stages := 0, 0
-	for _, a := range v.progress {
-		for _, s := range a.Stages {
-			stages++
-			if s.State == work.Closed {
-				closed++
-			}
-		}
-	}
-	o := v.orders
+	o := v.Orders
 	idle := "Nobody is working. "
-	if v.anybody() {
+	if v.Busy() > 0 {
 		idle = "" // An agent outlived its runner.
 	}
+	conclusion := v.Conclusion()
 	switch {
-	case o.Paused:
-		busy := 0
-		for _, held := range v.working {
-			if held {
-				busy++
-			}
-		}
+	case conclusion == standing.Paused:
 		w.text(0, "Production is paused. Nothing new starts, is merged or is told until the manager resumes it.")
-		if busy > 0 {
+		if busy := v.Busy(); busy > 0 {
 			w.text(0, "Running agents finish their turn and still take messages. Still working: "+count(busy, "agent")+".")
 		} else {
 			w.text(0, "Nobody is working.")
 		}
 		w.text(0, "To talk to the manager: "+v.command("resume"))
 		return
-	case v.complete() && len(v.open) == 0 && stages > 0:
+	case conclusion == standing.Finished:
+		closed, stages := v.Stages()
 		text := fmt.Sprintf("Everything planned is finished: %d of %d stages are closed.", closed, stages)
-		if v.unread["presence"] == nil && !v.anybody() && len(v.untaken) == 0 {
+		if v.Quiet() {
 			text += " Nobody is working and nothing waits."
 		}
 		w.text(0, text)
 		return
-	case v.continued || v.unread["presence"] != nil:
+	case conclusion == standing.Running:
 		text := "Production is running."
-		if v.unread["presence"] != nil {
+		if v.Unread["presence"] != nil {
 			text = "Production has begun."
 		}
 		if o.Slots != nil {
 			text += fmt.Sprintf(" Implementer places taken: %d of %d.", o.Taken, *o.Slots)
 		}
 		w.text(0, text)
-	case !v.complete():
+	case !v.Complete():
 		w.text(0, idle+"Some records could not be read, so this page cannot say whether everything is finished.")
 		w.text(0, "To look for work that can go on: "+v.command("continue"))
-	case !v.moves() && len(v.decisions) > 0:
+	case !v.Moves() && len(v.Decisions) > 0:
 		w.text(0, idle+"Production goes on once somebody has decided what is listed next.")
 		w.text(0, "To look for work that can go on: "+v.command("continue")) // Whoever has to decide may not know yet.
 	default:
@@ -263,8 +107,8 @@ func (v *view) headline(w *writer) {
 	}
 }
 
-func (v *view) command(action string) string {
-	path := v.p.Workspace
+func (v view) command(action string) string {
+	path := v.Project.Workspace
 	if strings.ContainsFunc(path, func(r rune) bool { return !strings.ContainsRune("/._-+,:@%", r) && !alphanumeric(r) }) {
 		path = "'" + strings.ReplaceAll(path, "'", `'\''`) + "'"
 	}
@@ -275,15 +119,15 @@ func alphanumeric(r rune) bool {
 	return r >= '0' && r <= '9' || r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z'
 }
 
-func (v *view) waiting(w *writer) {
+func (v view) waiting(w *writer) {
 	w.section("WAITS FOR A DECISION")
-	w.failed("What waits for a decision", v.unread["decisions"])
+	w.failed("What waits for a decision", v.Unread["decisions"])
 	names := map[string]string{work.Manager: "Manager", work.Coordinator: "Coordinator"}
-	for _, d := range v.decisions {
+	for _, d := range v.Decisions {
 		w.row(2, 13, names[d.To], v.decision(w, d))
 	}
-	w.failed("Which messages are not delivered", v.unread["messages"])
-	for _, m := range v.untaken {
+	w.failed("Which messages are not delivered", v.Unread["messages"])
+	for _, m := range v.Untaken {
 		messages := count(m.Count, "message")
 		if m.To.Role == work.Manager {
 			w.text(2, "The manager is not running and has not read "+messages+". To continue: "+v.command("resume"))
@@ -291,7 +135,7 @@ func (v *view) waiting(w *writer) {
 			w.text(2, fmt.Sprintf("%s for %s cannot be delivered%s", messages, who(m.To), v.undelivered(m)))
 		}
 	}
-	questions := "If the manager has questions for you, they are in " + v.p.Records.CurrentWork
+	questions := "If the manager has questions for you, they are in " + v.Project.Records.CurrentWork
 	if w.heading == "" {
 		w.text(2, questions)
 		return
@@ -301,7 +145,7 @@ func (v *view) waiting(w *writer) {
 }
 
 // undelivered says why, and who has to act.
-func (v *view) undelivered(m work.Untaken) string {
+func (v view) undelivered(m work.Untaken) string {
 	if strings.HasPrefix(m.Problem, sessions.Gone) {
 		decider := "The coordinator"
 		if m.To.Role == work.Coordinator {
@@ -312,7 +156,7 @@ func (v *view) undelivered(m work.Untaken) string {
 	return fmt.Sprintf(". The reason that was recorded: %q", plain(m.Problem))
 }
 
-func (v *view) decision(w *writer, d work.Decision) string {
+func (v view) decision(w *writer, d work.Decision) string {
 	at, since := w.at(d.Since), w.since(d.Since)
 	switch d.Kind {
 	case work.Undecided:
@@ -342,9 +186,9 @@ func (v *view) decision(w *writer, d work.Decision) string {
 	return fmt.Sprintf(what+", open %s: %q", d.Name, since, line(d.Detail))
 }
 
-func (v *view) stages(w *writer) {
+func (v view) stages(w *writer) {
 	w.section("PROGRESS")
-	w.failed("The progress", v.unread["progress"])
+	w.failed("The progress", v.Unread["progress"])
 	said := map[string]string{
 		work.Undecided: "waits for the manager's decision", work.Held: "on hold, waits for the manager", work.Returned: "returned to the architect",
 		work.WaitsDesigner: "waits for a designer", work.BeingDesigned: "being designed", work.Designed: "designed, waits for the manager",
@@ -352,15 +196,15 @@ func (v *view) stages(w *writer) {
 		work.BeingPlanned: "designed, being planned", work.Replaced: "no longer in the current architecture", work.Planned: "",
 	}
 	first := 20
-	for _, a := range v.progress {
+	for _, a := range v.Progress {
 		for _, s := range a.Stages {
 			first = max(first, min(34, utf8.RuneCountInString(s.Stage)+2))
 		}
 	}
-	if len(v.progress) == 0 && v.unread["progress"] == nil {
+	if len(v.Progress) == 0 && v.Unread["progress"] == nil {
 		w.text(2, "The architecture is not handed in yet, so nothing is planned.")
 	}
-	for _, a := range v.progress {
+	for _, a := range v.Progress {
 		w.row(2, first+2, a.Name, said[a.State])
 		for _, s := range a.Stages {
 			state := s.State
@@ -372,7 +216,7 @@ func (v *view) stages(w *writer) {
 	}
 }
 
-func (v *view) stage(s work.StageProgress) string {
+func (v view) stage(s work.StageProgress) string {
 	var parts []string
 	replaced := ""
 	if s.Replaced {
@@ -406,19 +250,19 @@ func (v *view) stage(s work.StageProgress) string {
 	return strings.TrimPrefix(strings.Join(parts, ", ")+replaced, ", ")
 }
 
-func (v *view) underWay(w *writer) {
+func (v view) underWay(w *writer) {
 	w.section("UNDER WAY")
-	w.failed("The tickets", v.unread["tickets"])
-	for _, t := range v.tickets {
+	w.failed("The tickets", v.Unread["tickets"])
+	for _, t := range v.Tickets {
 		w.row(2, 21, t.Title, v.ticket(w, t))
 	}
-	w.failed("The other roles", v.unread["roles"])
+	w.failed("The other roles", v.Unread["roles"])
 	owing := map[string]bool{}
-	for _, d := range v.duties {
+	for _, d := range v.Duties {
 		owing[d.Job] = true
 		text := duty(d) + " " + w.since(d.Since) + "."
 		switch {
-		case v.working[d.Job]:
+		case v.Working[d.Job]:
 		case d.WaitsFor != nil:
 			text += " It waits for an answer from " + who(*d.WaitsFor) + "."
 		default:
@@ -426,8 +270,8 @@ func (v *view) underWay(w *writer) {
 		}
 		w.row(2, 21, title(d.Party), text)
 	}
-	for _, a := range v.agents {
-		if v.working[a.Job] && !owing[a.Job] {
+	for _, a := range v.Agents {
+		if v.Working[a.Job] && !owing[a.Job] {
 			text := "Is working."
 			if a.About != "" {
 				text = fmt.Sprintf("Is working on %q.", a.About)
@@ -435,11 +279,11 @@ func (v *view) underWay(w *writer) {
 			w.row(2, 21, title(a.Party), text)
 		}
 	}
-	for _, p := range v.due {
+	for _, p := range v.Due {
 		text := "Is about to start"
-		if v.orders.Paused {
+		if v.Orders.Paused {
 			text = "Starts after the pause"
-		} else if !v.continued {
+		} else if !v.Continued {
 			text = "Starts when production continues"
 		}
 		if p.About != "" {
@@ -449,21 +293,21 @@ func (v *view) underWay(w *writer) {
 	}
 }
 
-func (v *view) nobody() string {
-	if v.unread["presence"] != nil {
+func (v view) nobody() string {
+	if v.Unread["presence"] != nil {
 		return ""
 	}
 	return " Nobody is working on it at the moment."
 }
 
-func (v *view) ticket(w *writer, t work.TicketProgress) string {
+func (v view) ticket(w *writer, t work.TicketProgress) string {
 	attempt := ""
 	if t.Number > 1 {
 		attempt = fmt.Sprintf(" This is attempt %d.", t.Number)
 	}
 	switch t.State {
 	case work.Assigned:
-		if v.working[t.Ticket] {
+		if v.Working[t.Ticket] {
 			return "An implementer is working on it " + w.since(t.Since) + "."
 		}
 		return "Given to an implementer " + w.at(t.Since) + " and not finished." + v.nobody()
@@ -475,15 +319,15 @@ func (v *view) ticket(w *writer, t work.TicketProgress) string {
 	return "Submitted by its implementer " + w.at(t.Since) + "." + attempt
 }
 
-func (v *view) ordered(w *writer) {
+func (v view) ordered(w *writer) {
 	w.section("ORDERS THAT WAIT")
-	w.failed("The orders", v.unread["orders"])
-	for _, o := range v.orders.Orders {
+	w.failed("The orders", v.Unread["orders"])
+	for _, o := range v.Orders.Orders {
 		var text string
 		switch o.Needs {
 		case "":
 			text = "Nothing is in its way. It is about to start."
-			if !v.continued {
+			if !v.Continued {
 				text = "Nothing is in its way. It starts when production continues."
 			}
 		case work.NeedsTicket:
@@ -492,7 +336,7 @@ func (v *view) ordered(w *writer) {
 			text = fmt.Sprintf("Until the manager releases the design of the stage %q.", o.Name)
 		case work.NeedsImplementer:
 			text = "Until an implementer is free."
-			if v.orders.Slots != nil && v.orders.Taken < *v.orders.Slots {
+			if v.Orders.Slots != nil && v.Orders.Taken < *v.Orders.Slots {
 				text += " Orders before it take the free places."
 			}
 		case work.NeedsNumber:
@@ -509,15 +353,15 @@ func (v *view) ordered(w *writer) {
 		}
 		w.row(2, 21, o.Title, text)
 	}
-	if n := len(v.orders.Unordered); n > 0 {
+	if n := len(v.Orders.Unordered); n > 0 {
 		w.text(2, fmt.Sprintf("Planned tickets without an order yet: %d. The planner writes one when it is due.", n))
 	}
 }
 
-func (v *view) found(w *writer) {
+func (v view) found(w *writer) {
 	w.section("OPEN FINDINGS")
-	w.failed("The findings", v.unread["findings"])
-	for _, f := range v.findings {
+	w.failed("The findings", v.Unread["findings"])
+	for _, f := range v.Findings {
 		decider := "The coordinator"
 		if f.Decider == work.Manager {
 			decider = "The manager"
