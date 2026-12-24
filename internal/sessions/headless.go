@@ -16,11 +16,13 @@ import (
 // Headless uses stock Freehand's JSON events. No screen scraping, session
 // discovery by recency, synthetic trust or changes to shared settings.
 type Headless struct {
-	Binary, Home, Directory, Model, Effort string
+	Home, Directory, Model, Effort string
+	// These are of one turn, and nothing keeps them. Each turn gets its own.
+	Binary string   `json:"-"`
+	Env    []string `json:"-"`
 	// Connection is the name of the login in Freehand's home that a new
 	// conversation asks and keeps. Empty means Claude, see Refused.
 	Connection string `json:",omitempty"`
-	Env        []string
 	Resume     *project.Session
 	// Freehand has it too, so it is free only when both have ended. The commands
 	// of the agent do not get it.

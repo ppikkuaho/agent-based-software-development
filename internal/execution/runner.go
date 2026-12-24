@@ -155,11 +155,10 @@ func saveJSON(dir, name string, result any) error {
 	return os.WriteFile(filepath.Join(dir, name), data, 0600)
 }
 
-// headless is a conversation in root with the programs of this build. An
-// implementer is known by its lock, also in a later turn.
+// headless is a conversation in root with the programs of this build.
 func (r Runner) headless(role sessions.Role, root, lock string) sessions.Headless {
 	dir := filepath.Dir(lock) // that of the project's records
-	h := sessions.Headless{
+	return sessions.Headless{
 		Binary: filepath.Join(r.Bin, "gui2-freehand"), Home: r.Home, Directory: root,
 		Model: role.Model, Effort: role.Effort,
 		Env: append(append(merging.GoEnv(dir), role.Env()...),
@@ -170,11 +169,6 @@ func (r Runner) headless(role sessions.Role, root, lock string) sessions.Headles
 			"GUI2_INSTRUCTION="+role.Instruction, // for Freehand, which puts it before the summary of a compaction
 		),
 	}
-	if lock == lockPath(dir, root) {
-		// Only the dev of an earlier build reads the first two, if one is used again.
-		h.Env = append(h.Env, "GUI2_GO_SDK="+r.SDK, "GUI2_GO_MODULES="+r.Modules)
-	}
-	return h
 }
 
 func (r Runner) launch(s *work.Store, run *Run) (err error) {
