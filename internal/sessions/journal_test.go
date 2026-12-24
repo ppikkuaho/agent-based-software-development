@@ -12,7 +12,8 @@ import (
 
 // The figures take the cause of a lost cache, and where a turn begins and ends,
 // from the order of these events. Freehand marks only some ends, so an event
-// that is missing, invented or misplaced would show as another cause.
+// that is missing, invented or misplaced would show as another cause. A message
+// of an agent that counts as typed would look like help from outside.
 func TestJournalGivesCallsAndWhatStandsBetweenThem(t *testing.T) {
 	ref := project.Session{Home: t.TempDir(), ID: "one"}
 	log := filepath.Join(ref.Home, "sessions", ref.ID, "log")
@@ -27,7 +28,9 @@ func TestJournalGivesCallsAndWhatStandsBetweenThem(t *testing.T) {
 {"ts":7,"kind":"cache_keepalive","ok":false,"status":500}
 {"ts":8,"kind":"transcript_edit","when":"mid-turn","tokens_before":100,"tokens_after_est":60}
 {"ts":8,"kind":"transcript_edit","when":"mid-turn","tokens_before":60,"tokens_after_est":90}
-{"ts":8,"kind":"user","queued":true}
+{"ts":8,"kind":"user","queued":true,"images":0,"text":"typed"}
+{"ts":8,"kind":"user","queued":true,"steered":true,"text":"typed"}
+{"ts":8,"kind":"user","queued":true,"text":"This is the whole file as it is now"}
 {"ts":9,"kind":"model_call","purpose":"compaction","input_tokens":70,"cached_tokens":0,"cache_write_tokens":50,"output_tokens":7}
 {"ts":10,"kind":"compaction","tokens_before":70}
 {"ts":11,"kind":"model_call","status":"incomplete","input_tokens":0,"cached_tokens":0,"output_tokens":0}
@@ -40,11 +43,11 @@ func TestJournalGivesCallsAndWhatStandsBetweenThem(t *testing.T) {
 {"ts":16,"kind":"user","images":0}
 not a record
 {"ts":17,"kind":"turn_end","status":"error"}
-{"ts":18,"kind":"user","images":0}
+{"ts":18,"kind":"user","images":0,"text":"[Agent message from planner · message 3]\nyes"}
 {"ts":19,"kind":"interrupt"}
-{"ts":20,"kind":"user","images":0}
+{"ts":20,"kind":"user","images":0,"text":"<context>\n[a]\n</context>\n\n[Message from GUI 2, not from an agent or the user · message 4]\ngo"}
 {"ts":21,"kind":"assistant"}
-{"ts":22,"kind":"user","images":0}
+{"ts":22,"kind":"user","images":0,"text":"<context>\n[a]\n</context>\n\ntyped"}
 {"ts":23,"kind":"assistant"}
 `
 	if err := os.WriteFile(filepath.Join(log, "journal.jsonl"), []byte(text), 0600); err != nil {
@@ -52,7 +55,7 @@ not a record
 	}
 	at := func(s float64) time.Time { return time.UnixMilli(int64(s * 1000)) }
 	written := int64(50)
-	want := Journal{Unreadable: 1, Events: []Event{
+	want := Journal{Unreadable: 1, Typed: 4, Events: []Event{
 		{Kind: TurnBegan, At: at(1)},
 		{Kind: Called, At: at(5.5), Call: &Call{Sent: at(2), Model: "m", Tokens: &Tokens{Input: 100, Cached: 40, Written: &written, Apart: &Writes{Hour: 50}, Output: 5}}},
 		{Kind: Refreshed, At: at(7), Call: &Call{Tokens: &Tokens{Input: 100, Cached: 100}}},
@@ -72,7 +75,7 @@ not a record
 		{Kind: TurnEnded, At: at(23)},
 	}}
 	got, err := ReadJournal(ref)
-	if err != nil || got.Unreadable != want.Unreadable || len(got.Events) != len(want.Events) {
+	if err != nil || got.Unreadable != want.Unreadable || got.Typed != want.Typed || len(got.Events) != len(want.Events) {
 		t.Fatalf("got %+v %v", got, err)
 	}
 	for i := range want.Events {

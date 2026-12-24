@@ -68,6 +68,12 @@ func (f *facts) readCalls(manager project.Session) {
 			f.partly[c.Ticket] = true
 		}
 		unreadable += j.Unreadable
+		if c.Session != nil {
+			f.addTurns(*c.Session, j)
+		}
+		if c.Role == work.Manager {
+			f.typed = j.Typed
+		}
 		model := ""
 		for _, e := range j.Events {
 			if e.Call == nil {

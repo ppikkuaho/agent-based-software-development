@@ -18,6 +18,9 @@ import (
 type Journal struct {
 	Events     []Event
 	Unreadable int // lines that may have been any event
+	// Typed is how many texts came neither from an agent nor from GUI 2 as a
+	// message. For an agent that GUI 2 starts, its order is one.
+	Typed int
 }
 
 type EventKind string
@@ -128,9 +131,12 @@ func (r *reader) add(line []byte) {
 	var e struct {
 		TS          float64
 		Kind        string
-		Status      any     // a word, or the number of an HTTP answer
-		Queued      bool    // taken during a turn, or at the start of one without a terminal
-		ContextOnly bool    `json:"context_only"` // shared without asking for a turn
+		Status      any  // a word, or the number of an HTTP answer
+		Queued      bool // taken during a turn, or at the start of one without a terminal
+		ContextOnly bool `json:"context_only"` // shared without asking for a turn
+		Text        string
+		Images      *int    // missing in what GUI 2 itself adds
+		Steered     bool    // typed, and taken during an answer
 		When        string  // an edit was loaded
 		Before      *int64  `json:"tokens_before"`
 		After       *int64  `json:"tokens_after_est"`
@@ -165,6 +171,9 @@ func (r *reader) add(line []byte) {
 	}
 	switch e.Kind {
 	case "user":
+		if !e.ContextOnly && (e.Images != nil || e.Steered) && !isMessage(e.Text) {
+			r.Typed++
+		}
 		if !e.ContextOnly && (!e.Queued || !r.inTurn) {
 			r.event(Event{Kind: TurnBegan, At: at})
 		}
