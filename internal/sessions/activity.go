@@ -26,6 +26,11 @@ type Activity struct {
 // Gone begins the reason why nothing reaches a session that was deleted.
 const Gone = "this session no longer exists on this machine"
 
+// Unanswered begins the reason why a turn ended without its work while Claude
+// answers nobody: the plan is used up or the login is gone. It says nothing
+// about the agent.
+const Unanswered = "Claude cannot answer now"
+
 // HasProcess says that a process has the session. Without a lock file none has.
 func HasProcess(ref project.Session) (bool, error) {
 	busy, err := project.Held(filepath.Join(ref.Home, "sessions", ref.ID, ".state", "session.lock"))

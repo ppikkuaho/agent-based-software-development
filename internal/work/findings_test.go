@@ -140,6 +140,14 @@ func checkFindingDecisions(t *testing.T, p project.Project, s *work.Store, recei
 		if found != want {
 			t.Fatal("recheck owed", found, "want", want)
 		}
+		// Whoever looks for a name sees the reviewer while it owes something.
+		for _, all := range []bool{false, true} {
+			peers, err := s.Peers(p.Manager, all)
+			must(err)
+			if slices.ContainsFunc(peers, func(p work.Peer) bool { return p.Session == reviewer.ID }) != (want || all) {
+				t.Fatal("peers", peers, "all", all, "owed", want)
+			}
+		}
 	}
 	owes(true)
 	check := work.Recheck{Decision: correction.Revision, IntegratedVersion: "tip", Result: "met", ConditionEvidence: "last line reachable", AffectedBehavior: "empty and terminated lines intact"}

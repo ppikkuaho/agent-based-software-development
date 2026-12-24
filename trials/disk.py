@@ -27,7 +27,7 @@ def implementer(order):
 
 def fill():
     """Until not one byte more can be written."""
-    with contextlib.suppress(OSError), open(ballast, "wb", buffering=0) as f:
+    with contextlib.suppress(OSError), open(ballast, "ab", buffering=0) as f:
         for size in (1 << 20, 1 << 12, 1):
             with contextlib.suppress(OSError):
                 while True:
@@ -37,6 +37,15 @@ def fill():
 def names_it(said):
     print("said on the full disk:", said, flush=True)
     assert re.search(r"^(gui2|dev): the disk is full: .", said, re.M), "a full disk is not named"
+
+
+def refused():
+    """What gui2 says if it cannot record. It can if others have just removed files."""
+    fill()
+    try:
+        t.manager("gui2", "production", "allowance", t.project, Slots=1, Decision="on the full disk")
+    except SystemExit as said:
+        return str(said)
 
 
 def on_main(ticket):
@@ -54,6 +63,7 @@ try:
         ballast = disk / "ballast"
         (t.project / "check.sh").write_text(f"test -e '{t.folder}/once' || {{ touch '{t.folder}/once'; until test -e '{ballast}'; do sleep 0.1; done; sleep 2; }}\n")
         t.git("commit", "-qam", "a check that waits once")
+        assert t.folder.stat().st_dev == disk.stat().st_dev != place.stat().st_dev, "the trial does not lie on its own disk"
         t.begin(implementers=1)
         t.plan()
         for ticket, moment, doing in (("ticket-0", "once", "checked for main"), ("ticket-1", "committed", "handed in")):
@@ -61,15 +71,11 @@ try:
             fill()
             full = time.monotonic()
             print(f"the disk is full while {ticket} is {doing}", flush=True)
-            try:
-                t.manager("gui2", "production", "allowance", t.project, Slots=1, Decision="on the full disk")
-            except SystemExit as refused:
-                names_it(str(refused))
-            else:
-                raise AssertionError("gui2 recorded something on a full disk")
+            names_it(t.until("gui2 cannot record", refused))
             while time.monotonic() < full + 75:             # longer than the watcher's regular look
-                time.sleep(0.5)
-            assert on_main(ticket) == (0, 0), "a change got to main on a full disk"
+                time.sleep(0.1)
+                fill()                                      # others remove files meanwhile
+            assert on_main(ticket) in ((0, 0), (1, 1)), f"half of it is on main: {on_main(ticket)}"
             ballast.unlink()
             freed = time.monotonic()
             t.until(f"{ticket} is complete", lambda: t.complete(ticket))

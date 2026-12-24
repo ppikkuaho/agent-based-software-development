@@ -34,10 +34,9 @@ const (
 // Settings are the project's production paths and what can be tuned while it
 // runs. They are recorded once when production begins, so that any agent's
 // command can set off the next step, in the same environment and not in that
-// agent's own. The file can be edited; the next start reads it. QueueState is
-// the merge queue's. Only an earlier build reads it, if one is used again.
+// agent's own. The file can be edited; the next start reads it.
 type Settings struct {
-	Home, SDK, Modules, Authority, QueueState, Path string
+	Home, SDK, Modules, Authority, Path string
 
 	Roles       map[string]RoleSetting `json:",omitempty"`
 	OrdersAhead int                    `json:",omitempty"`
@@ -399,7 +398,7 @@ func (w *watcher) replenish(ready work.Supply) error {
 	if d == nil || err != nil {
 		return err
 	}
-	_, err = tell(w.Project, w.s, d.Planner, aboutOrders(d), wanted(*d, ahead, w.Project.Workspace))
+	_, err = tell(w.Project, w.s, d.Planner, d.Fact, wanted(*d, ahead, w.Project.Workspace))
 	return err
 }
 
@@ -478,7 +477,6 @@ func (w *watcher) tellDue() error {
 func aboutStop(name string, heard int64) string {
 	return fmt.Sprintf("stopped %s after %d", name, heard)
 }
-func aboutOrders(d *work.Demand) string { return "orders " + d.Fact }
 
 // Untold says whether a look would tell somebody something new, bring a waiting
 // message or give a role its next assignment. It asks a snapshot, and last: it
@@ -518,7 +516,7 @@ func Untold(p project.Project, s *work.Store) (bool, error) {
 	if d == nil || err != nil {
 		return false, nil // The page names settings that cannot be read.
 	}
-	return s.Tell(d.Planner, aboutOrders(d), "")
+	return s.Tell(d.Planner, d.Fact, "")
 }
 
 func name(a work.Attempt) string { return fmt.Sprintf("%s/%d", a.Ticket, a.Number) }
@@ -575,7 +573,7 @@ func (w *watcher) attendRole(o work.Owed) error {
 }
 
 // attend reminds an agent that stopped once. If it stops again, or cannot be
-// reached, the coordinator decides. New help from an agent earns one new
+// reached, the coordinator decides, but not while Claude answers nobody. New help from an agent earns one new
 // reminder, and so does a hold of the ticket's design. A notice never does. A
 // turn that was cut off is treated the same, with another text.
 func (w *watcher) attend(name, what string, agent *project.Session, text, ticket string, cut bool) error {
@@ -616,8 +614,8 @@ func (w *watcher) attend(name, what string, agent *project.Session, text, ticket
 	}
 	words := stoppedAgain(what, *agent)
 	if len(held) != 0 {
-		if held[0].Problem == "" {
-			return nil // It is about to take this.
+		if held[0].Problem == "" || strings.HasPrefix(held[0].Problem, sessions.Unanswered) {
+			return nil // It is about to take this, or does so when Claude answers again.
 		}
 		about, words = fmt.Sprintf("unreachable %s after %d", name, heard), unreachable(what, held[0].Problem)+" "+transcript(*agent)
 	}

@@ -333,7 +333,7 @@ def trial(build, roles, place="/tmp"):
     for number in (signal.SIGTERM, signal.SIGHUP):
         signal.signal(number, interrupted)
     began, load = time.monotonic(), os.getloadavg()[0]
-    folder = Path(tempfile.mkdtemp(prefix="gui2-trial-", dir=place)).resolve()      # short: the path of a socket has a limit
+    folder = Path(tempfile.mkdtemp(prefix="gui2-trial-", dir=place)).resolve()       # short: the path of a socket has a limit
     print(f"build {(build / 'commit').read_text()[:12]} in {folder}", flush=True)
     try:
         t = Trial(build, roles, folder)
