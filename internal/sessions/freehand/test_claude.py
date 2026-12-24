@@ -443,14 +443,16 @@ class ClaudeProgram(unittest.TestCase):
         self.assertEqual([self.heard(self.asked[-1]).count(t) for t in ("stop me", "go on")], [1, 1])
 
     def test_freehand_killed_in_a_run(self) -> None:
-        # Protects the work of a worker that dies while its tool runs or while Claude answers.
+        # Protects the work of a worker that dies while its tool runs or while Claude answers: it goes on at once, in the
+        # same session. A call that the session still waits for has to be answered, and the worker has to see it. In a
+        # real run the program asked Claude about it by itself, before it read that the worker had been stopped.
         script = ("import sys, os\nsys.path[:0] = %r\nfrom freehand.runtime.agent import Agent\nfrom pathlib import Path\n"
                   "a = Agent(Path(sys.argv[1])); a.start(); a.submit('begin', interactive=False)\n" % [p for p in sys.path if p])
         for where in ("tool", "answer"):
             with self.subTest(where):
                 self.asked, agent, reached = [], self.agent(), threading.Event()
                 hang = lambda body: (reached.set(), time.sleep(20), say("late"))[-1]    # noqa: E731
-                self.answers = [call("echo one"), call(f"touch {self.dir}/tool; sleep 60") if where == "tool" else hang]
+                self.answers = [call("echo one"), call(f"touch {self.dir}/tool; sleep 60", "echo two") if where == "tool" else hang]
                 victim = subprocess.Popen([sys.executable, "-c", script, str(agent.h)], stderr=subprocess.DEVNULL)
                 end = time.monotonic() + 60
                 while not (reached.is_set() or (self.dir / "tool").exists()):
@@ -471,7 +473,11 @@ class ClaudeProgram(unittest.TestCase):
                 self.assertEqual(again.submit("resume", interactive=False)[1], "done")
                 self.assertEqual([self.heard(self.asked[-1]).count(t) for t in ("begin", "resume", '"one', "late")],
                                  [1, 1, 1, 0])
-                self.assertEqual(self.flags(), ["--resume", "--resume-session-at"])
+                self.assertEqual(len(self.asked), 3)
+                stopped = [self.heard(self.asked[-1]).count(t) for t in
+                           (f"touch {self.dir}/tool", "this tool call has no result", "2 tool call(s) had no result", "were run")]
+                self.assertEqual(stopped, [1, 1, 1, 0] if where == "tool" else [0, 0, 0, 0])
+                self.assertEqual(self.flags(), ["--resume"] if where == "tool" else ["--resume", "--resume-session-at"])
 
     def test_compaction_leaves_no_session(self) -> None:
         # Protects the summary, which must not see tools or the project's prompt, and the window it is decided by.

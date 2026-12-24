@@ -58,6 +58,7 @@ class Claude:
             f.write(json.dumps({"argv": sys.argv[1:], "env": dict(os.environ), "cwd": os.getcwd(), "pid": os.getpid()}) + "\n")
         self.session = o.resume or o.session_id or str(uuid.uuid4())
         self.entries: list[dict[str, Any]] = []
+        self.left = False                       # a call that waits in the session, behind the point to resume at
         self.file = self.config / "projects" / re.sub(r"[^a-zA-Z0-9]", "-", os.getcwd()) / f"{self.session}.jsonl"
         if o.resume:
             found = next(self.config.glob(f"projects/*/{o.resume}.jsonl"), None)
@@ -69,10 +70,12 @@ class Claude:
             for e in [e for e in self.entries if "cut" in e]:                   # an earlier run went on from there
                 self.entries = self.entries[:e["cut"]] + self.entries[self.entries.index(e) + 1:]
             if o.resume_session_at:
-                # Recorded for an assistant message and for a deferral, ASSUMED for any other entry.
+                # Recorded for an assistant message, for a deferral and for the last entry about a result.
                 ids = [e["uuid"] for e in self.entries]
                 if o.resume_session_at not in ids:
                     sys.exit(f"No message found with message.uuid of: {o.resume_session_at}")
+                rest = self.entries[ids.index(o.resume_session_at) + 1:]
+                self.left = any("waiting" in e for e in rest)
                 self.entries = self.entries[:ids.index(o.resume_session_at) + 1]
                 self.save({"uuid": "", "cut": len(self.entries)})
         self.servers: dict[str, subprocess.Popen[str]] = {}
@@ -276,6 +279,12 @@ class Claude:
                   mcp_servers=[{"name": n, "status": "connected"} for n in self.servers])
         if not (self.config / ".credentials.json").is_file():
             self.failed("no login")
+        later: list[Any] = []
+        if self.left:
+            # Recorded on 2026-12-24 in three sessions: it means to go on with the call that waits, does not find it in
+            # what it resumed, and asks Claude by itself. What it was given comes only after that answer.
+            self.say("user", CONTINUE)
+            later, prompts = [self.leaks(p) for p in prompts], []
         for p in prompts:
             content, new = self.leaks(p), not self.entries
             if self.entries and not self.o.resume_session_at and next(
@@ -294,6 +303,12 @@ class Claude:
             if a["stop_reason"] == "max_tokens":                                # recorded: it asks for the rest itself
                 more = [{"type": "text", "text": "Output token limit hit. Resume directly."}]
                 self.say("user", more, self.emit("user", message={"role": "user", "content": more}))
+                continue
+            if later and a["stop_reason"] != "refusal":
+                if waiting:
+                    self.say("user", [{"type": "tool_result", "tool_use_id": waiting["id"], "is_error": True, "content":
+                                       "A PreToolUse hook deferred this call, so Claude Code did not run it then."}])
+                self.say("user", later.pop(0))
                 continue
             usage = {"modelUsage": {self.o.model: {"contextWindow": a.get("window", 1000000)}}}
             if waiting:

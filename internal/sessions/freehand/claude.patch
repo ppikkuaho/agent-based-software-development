@@ -27,6 +27,16 @@
                  if exc.code == USAGE_LIMIT_CODE:
                      return "stopped_usage_limit", ("Usage limit reached on your ChatGPT plan (or on Freehand's share "
                                                     f"of it). Manage usage: {_auth.USAGE_URL}")
+@@ -2057,6 +2061,9 @@
+                 self.journal("assistant", text=reply)
+             if resp.get("input_transformations"):        # Anthropic: thinking blocks the API dropped (e.g. after edits)
+                 self.journal("input_transformations", entries=resp["input_transformations"])
++            if calls:                                   # a crash in a command must leave the call to repair_tool_pairs()
++                self.save_transcript(good=False)
++                self.save_meta()
+             for k, call in enumerate(calls, 1):
+                 self._check_cancel()
+                 name = call.get("name")
 --- a/src/freehand/runtime/providers.py
 +++ b/src/freehand/runtime/providers.py
 @@ -49,6 +49,7 @@
