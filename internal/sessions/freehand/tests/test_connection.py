@@ -4,6 +4,7 @@ from __future__ import annotations
 import http.server
 import json
 import os
+import secrets
 import subprocess
 import tempfile
 import threading
@@ -13,7 +14,7 @@ from typing import Any
 
 from freehand.runtime import auth
 
-KEY, OTHER = "sk-the-key-of-this-login", "sk-another-key"
+KEY, OTHER = f"sk-{secrets.token_hex(16)}", "sk-another-key"
 
 
 class Connection(unittest.TestCase):
@@ -87,7 +88,7 @@ class Connection(unittest.TestCase):
         sid = json.loads(said[0].stdout.splitlines()[0])["id"]
         said += [self.freehand("go on", "--resume", sid), self.freehand("and on", "--resume", sid, GUI2_COMPACT_AT="1")]
         for one in said:
-            self.assertEqual(json.loads(one.stdout.splitlines()[-1])["status"] in ("done", "replied"), True, one.stdout[-2000:] + one.stderr)
+            self.assertIn(json.loads(one.stdout.splitlines()[-1])["status"], ("done", "replied"), one.stdout[-2000:] + one.stderr)
         self.assertEqual([(path, key) for path, key, _ in self.asked], [("/this/chat/completions", f"Bearer {KEY}")] * 5)
         self.assertEqual({(body["model"], body.get("of")) for _, _, body in self.asked}, {("m", None)})
         self.assertIn("the summary", json.dumps(self.asked[-1][2]["messages"]))         # so the fourth was asked for it

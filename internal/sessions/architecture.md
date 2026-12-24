@@ -18,6 +18,10 @@ The scripted Claude of the tests and trials (`fake_claude.py`) refuses a call wi
 
 **The home.** Without `FREEHAND_HOME`, `gui2 start` uses `~/.local/share/gui2/freehand`, where GUI 2's login and provider are set, and not the `~/.freehand` of a Freehand of the person's own.
 
+**The login of a conversation.** `gui2-freehand --connection NAME` starts a conversation with the saved connection that has this name in the `config.json` of Freehand's home; `sessions.Headless` has it as `Connection`. Freehand copies the connection into the conversation's `config.json`, with its name, and every later turn and summary goes there. The key stays in `auth.json` and is read at each call. A name that no connection has, or two have, and a connection whose `auth` does not say whether it is a sign-in or a key, are refused before a conversation is made. A turn whose `Connection` is another than the conversation's is refused too. No project can name a login yet.
+
+Everybody else, the manager too, goes to Freehand's active connection. `Headless.Refused` looks before each start and each later turn whether that is still Claude's. If not, nothing starts, and the reason counts as a time in which [Claude answers nobody](../execution/architecture.md): once the connection is Claude's again, the work goes on by itself. A manager's terminal that runs already is not ended.
+
 **Return on another build.** `gui2 resume` compares `GUI2_BRIDGE` of the manager's tmux session with the build folder that something is started from now (`StartFolder`). If they differ, it asks that Freehand through its input pipe to end, waits up to two seconds and starts the same conversation from that folder. Freehand ends only between turns, with nothing typed and the manager's conversation open: only it knows all three. Otherwise the person gets the running terminal as it is, still of its earlier build, and the next `gui2 resume` asks again. The signals in the pipe are shared by two builds, so they only gain; a Freehand that does not know one looks for messages and stays.
 
 ## M. Delegation and messages
