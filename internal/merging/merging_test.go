@@ -146,6 +146,10 @@ func TestNothingReachesMainUnchecked(t *testing.T) {
 			t.Fatalf("%s: %+v", file, a)
 		}
 		f.must(f.s.MayRun(m.Attempt)) // It is still its implementer's.
+		// Nor can a stage be accepted or reviewed at that version.
+		if _, err = (merging.Merger{Authority: f.authority}).MainlineAt(m.Revision); err == nil || !strings.Contains(err.Error(), "published mainline commit") {
+			t.Fatal(file, err)
+		}
 	}
 	push := exec.Command("git", "push", "-q", f.authority, f.commit("c")+":refs/heads/main")
 	push.Dir = f.workspace
