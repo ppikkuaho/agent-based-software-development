@@ -376,18 +376,18 @@ class ClaudeProgram(unittest.TestCase):
                    "ending": {"api_error_status": None}}, say("fine")], "replied", "fine", 2),
                 ([{"failed": "429", "words": limit}], "stopped_usage_limit", limit, 1),
                 ([{"failed": "429", "limits": [{"status": "rejected"}]}], "stopped_usage_limit", "scripted", 1),
-                ([{"failed": "529"}] * 5, "stopped_unanswered", "HTTP 529", 5),
+                ([{"failed": "529"}] * 2, "stopped_unanswered", "HTTP 529", 2),
                 ([{"failed": "429", "words": "Server is temporarily limiting requests"}] * 6, "stopped_unanswered", "HTTP 429", 6),
                 ([{"failed": "529", "ending": {"api_error_status": None}}] * 6, "stopped_unanswered", "No answer", 6),
-                ([{**offline, "words": "API Error: Can't reach the API server — check your internet or DNS (ENOTFOUND)"}] * 30,
-                 "stopped_unanswered", "No answer", 30),
+                ([{**offline, "words": "API Error: Can't reach the API server — check your internet or DNS (ENOTFOUND)"}] * 12,
+                 "stopped_unanswered", "No answer", 12),
                 ([{"failed": "529", "words": "Prompt is too long", "ending": {"api_error_status": 400}}], "context_full", "no longer fits", 1),
                 ([{**offline, "words": "something new"}], "error", "Freehand does not know", 1),
                 ([say("paid", limits=[{"status": "allowed", "isUsingOverage": True}])], "error",
                  "paid credits", 1)):
             with self.subTest(answers=answers):
                 self.asked, self.answers = [], list(answers)
-                agent = self.agent(unbounded_connection_retries=False)     # else it waits for the network for good
+                agent = self.agent(request_max_retries=1, unbounded_connection_retries=False)    # else it waits for good
                 with patch.object(Agent, "_sleep"):
                     got = agent.submit("go")
                 self.assertEqual((got[0], len(self.asked)), (status, asked))

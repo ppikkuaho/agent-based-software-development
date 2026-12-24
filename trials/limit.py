@@ -1,7 +1,7 @@
-"""limit.py BUILD: in the middle of a production Claude answers nobody any more: because the plan is used up, because the login
-is gone, and because there is no connection. One implementer has committed, another has just asked the planner something.
-After 90 seconds, or two minutes without a connection, it is over, and nobody helps: every ticket has to get to main and every stage to its reviews. It prints how often Claude
-was asked meanwhile, and word for word what each was told. Nobody may hear that an agent is out of reach."""
+"""limit.py BUILD: in the middle of a production Claude answers nobody any more: because the plan is used up,
+because the login is gone, and because there is no connection. One implementer has committed, another has just asked the
+planner something. After 90 seconds, or two minutes without a connection, it is over, and nobody helps: every ticket has to get to main and
+every stage to its reviews. It prints how often Claude was asked meanwhile, and word for word what each was told. Nobody may hear that an agent is out of reach."""
 import re
 import sys
 import time
@@ -51,7 +51,7 @@ for case, LENGTH in (("the plan is used up", 90), ("the login is gone", 90), ("t
                         "limits": [{"status": "rejected", "resetsAt": int(began + LENGTH)}]}
         elif case == "the login is gone":
             login.unlink()
-        else:                                               # recorded without a network, from 2.1.357
+        else:                                               # the words of 2.1.357 for a host that no DNS knows
             t.refuse = {"failed": "529", "words": "API Error: Can't reach the API server — check your internet or DNS (ENOTFOUND)",
                         "more": {"error": "unknown"}, "ending": {"api_error_status": None}}
         (t.folder / "go").touch()
