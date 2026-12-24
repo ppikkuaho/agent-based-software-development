@@ -508,6 +508,8 @@ class Run:
             raise auth.NeedLogin(
                 f"Claude is not signed in ({text}). Sign in with the claude program itself: "
                 f"CLAUDE_CONFIG_DIR={shlex.quote(given['config_dir'])} {shlex.quote(given['program'])} auth login")
+        if self.error == "oauth_org_not_allowed":       # the plan has ended or is not paid; its words say what to do
+            raise auth.NeedLogin(text)
         if self.error == "billing_error" or status == 429 and (self.limited or re.search(LIMIT, text)):
             raise limit(text)
         if r.get("terminal_reason") == "prompt_too_long" or text.startswith("Prompt is too long"):
@@ -516,8 +518,8 @@ class Run:
             raise error(status, "rate_limit_error" if status == 429 else self.error, text)
         if re.search(CONNECTION, text):
             raise ConnectionError(text)
-        if self.error == "server_error":
-            raise providers.StreamInterrupted(text)
+        if self.error == "server_error" or re.search(SERVICE, text):
+            raise providers.StreamFailure("server_error", json.dumps({"error": {"type": "server_error", "message": text}}))
         raise Unknown(f"it failed ({self.error or r.get('subtype')}): {text}")
 
 
@@ -526,6 +528,8 @@ LIMIT = r"hit your .*limit|[Ss]pend limit|[Uu]sage credits|[Cc]redit balance"
 CONNECTION = (r"Unable to connect to API|Connection (refused|dropped|lost)|Can't reach the API|No internet route|"
               r"Couldn't connect through your proxy|Request timed out|No response from API|"
               r"computer (went to sleep|was asleep)")
+# Recorded from 2.1.357: a server error inside a stream that began with HTTP 200, and an empty or HTML answer with 200.
+SERVICE = r"^API Error: (Internal server error|Stream ended without receiving any events)"
 
 
 def error(status: int, kind: str, text: str) -> providers.HTTPStatusError:

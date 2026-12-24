@@ -378,7 +378,17 @@ class ClaudeProgram(unittest.TestCase):
                 ([{"failed": "429", "limits": [{"status": "rejected"}]}], "stopped_usage_limit", "scripted", 1),
                 ([{"failed": "529"}] * 2, "stopped_unanswered", "HTTP 529", 2),
                 ([{"failed": "429", "words": "Server is temporarily limiting requests"}] * 6, "stopped_unanswered", "HTTP 429", 6),
-                ([{"failed": "529", "ending": {"api_error_status": None}}] * 6, "stopped_unanswered", "No answer", 6),
+                ([{"failed": "529", "ending": {"api_error_status": None}}] * 6, "stopped_unanswered", "could not be read", 6),
+                # Recorded: a server error in a stream that began with HTTP 200, an empty or HTML answer with 200, a 408,
+                # and a plan that has ended.
+                ([{**offline, "words": "API Error: Internal server error"}] * 6, "stopped_unanswered", "Internal server error", 6),
+                ([{**offline, "words": "API Error: Stream ended without receiving any events"}] * 6,
+                 "stopped_unanswered", "without receiving any events", 6),
+                ([{"failed": "529", "words": "API Error: 408 Request timeout", "more": {"error": "unknown"},
+                   "ending": {"api_error_status": 408}}] * 6, "stopped_unanswered", "408 Request timeout", 6),
+                ([{"failed": "529", "words": "Claude Code can't use your Claude subscription", "more": {
+                    "error": "oauth_org_not_allowed"}, "ending": {"api_error_status": 403}}],
+                 "stopped_unanswered", "can't use your Claude subscription", 1),
                 ([{**offline, "words": "API Error: Can't reach the API server — check your internet or DNS (ENOTFOUND)"}] * 12,
                  "stopped_unanswered", "No answer", 12),
                 ([{"failed": "529", "words": "Prompt is too long", "ending": {"api_error_status": 400}}], "context_full", "no longer fits", 1),
@@ -400,6 +410,27 @@ class ClaudeProgram(unittest.TestCase):
         self.assertEqual(status, "stopped_unanswered")
         self.assertIn("Claude is not signed in (Not logged in", words)
         self.assertIn('needs "claude"', str(session.credentials_problem({"provider": "claude"})))
+
+    def test_message_comes_again_after_a_server_error_in_the_stream(self) -> None:
+        # Protects a question to an agent: were it taken by a turn that nobody answered, the asker would wait for good.
+        # The words of the program decide it here, which the test with Freehand's own errors in test_context.py leaves out.
+        text, pending, returned = HEADER + "What does it say?", [7], []
+
+        def bridge(_: str, agent: Agent, operation: str, data: bytes) -> list[dict[str, Any]]:
+            ids = json.loads(data)
+            if operation == "session-return":
+                returned.extend(ids)
+            pending[:] = [*pending, *ids] if operation == "session-return" else [i for i in pending if i not in ids]
+            return [{"ID": i, "Text": text} for i in pending]
+        failed = {"failed": "529", "words": "API Error: Internal server error", "more": {"error": "unknown"},
+                  "ending": {"api_error_status": None}}
+        self.answers = [call("true"), *[failed] * 6, say("It says fine")]
+        agent = self.agent()
+        with patch.object(gui2, "call", bridge), patch.dict(os.environ, {"GUI2_BRIDGE": "fixture"}), patch.object(Agent, "_sleep"):
+            self.assertEqual(agent.submit(text)[0], "stopped_unanswered")
+            self.assertEqual((pending, returned), ([7], [7]))
+            self.assertEqual(agent.submit(text), ("replied", "It says fine"))
+        self.assertEqual((pending, self.heard(self.asked[-1]).count("What does it say?")), ([], 1))
 
     def test_no_answer_is_paid_for_twice(self) -> None:
         # Protects the owner's money: messages wait and are offered every minute, to every agent, while the plan is
