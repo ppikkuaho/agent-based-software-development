@@ -76,7 +76,7 @@ func TestEditedSettingsApply(t *testing.T) {
 	if got := [2]int{set.role("planner", "").CompactAt, set.role("designer", "").CompactAt}; err != nil || got != [2]int{400000, 0} {
 		t.Fatal(got, err)
 	}
-	if _, err = edit(`"planner": {`, `"planner": {"CompactAt": 16000,`); err == nil || !strings.Contains(err.Error(), "CompactAt of planner is 16000; it has to be at least 50000") {
+	if _, err = edit(`"planner": {`, `"planner": {"CompactAt": 16000,`); err == nil || !strings.Contains(err.Error(), "CompactAt of planner is 16000; it has to be at least 100000, because a compaction can leave more than half of that") {
 		t.Fatal(err)
 	}
 	set, err = edit(`"designer": {`, `"tester": {"Model": "x", "Patience": 1},

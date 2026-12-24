@@ -507,8 +507,10 @@ class ClaudeProgram(unittest.TestCase):
     def test_role_says_when_it_is_compacted(self) -> None:
         # Protects the size that a role's context is kept at, and what the role was told to do, which is otherwise gone
         # with the first message. A second compaction has to find the summary behind the instruction and carry it on.
+        # Claude reports 1.8 times Freehand's own count, as in real conversations. The first turn with a number has to
+        # go by what was reported before there was one: by Freehand's count this conversation is below the number.
         def turn(agent: Agent, text: str, *answers: str, **role: str) -> Agent:
-            counted = [lambda body, a=a: say(a, usage={"input_tokens": len(self.heard(body)) // 4}) for a in answers]
+            counted = [lambda body, a=a: say(a, usage={"input_tokens": len(self.heard(body)) * 9 // 20}) for a in answers]
             with patch.dict(os.environ, role):
                 again, self.asked, self.answers = self.restart(agent), [], counted
                 self.assertEqual(again.submit(text, interactive=False)[1], answers[-1])
@@ -523,19 +525,18 @@ class ClaudeProgram(unittest.TestCase):
 
         agent = self.agent()
         config = (agent.h / "config.json").read_bytes()
-        turn(agent, "Old words.\n\nThe assignment. " + "early " * 40000, "done")    # about 60,000 tokens
-        turn(agent, "late " * 20000, "done")                                        # about 25,000, which are kept
+        turn(agent, "Old words.\n\nThe assignment. " + "early " * 40000, "done")    # 60,000 tokens by Freehand's count
+        turn(agent, "late " * 20000, "done")                                        # 25,000, which are kept
         turn(agent, "no number", "done", GUI2_INSTRUCTION="Never seen.")
-        turn(agent, "below", "done", GUI2_COMPACT_AT="100000", GUI2_INSTRUCTION="Never seen.")
         self.assertTrue(first().startswith("Old words."))
         self.assertNotIn("Never seen.", self.heard(self.asked[-1]))
-        role = {"GUI2_COMPACT_AT": "50000", "GUI2_INSTRUCTION": "Today's words.\nAll of them."}
+        role = {"GUI2_COMPACT_AT": "100000", "GUI2_INSTRUCTION": "Today's words.\nAll of them."}
         turn(agent, "above", "the assignment, summed up", "goes on", **role)
         start = role["GUI2_INSTRUCTION"] + "\n\n" + compaction.PREFIX
         self.assertTrue(first().startswith(start + "the assignment, summed up" + compaction.SUFFIX))
         self.assertIn("above", self.heard(self.asked[-1]))
         turn(agent, "once is enough", "done", **role)
-        turn(agent, "more " * 30000, "summed up again", "goes on", **role)
+        turn(agent, "more " * 50000, "summed up again", "goes on", **role)
         self.assertIn("<previous-summary>\nthe assignment, summed up\n</previous-summary>", self.asked[0]["messages"][0]["content"][0]["text"])
         self.assertTrue(first().startswith(start + "summed up again" + compaction.SUFFIX))
         self.assertEqual(self.heard(self.asked[-1]).count("Today's words."), 1)
