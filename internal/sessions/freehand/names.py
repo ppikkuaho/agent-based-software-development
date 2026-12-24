@@ -33,7 +33,8 @@ class Names:
             raise ValueError("names cannot be kept from a service whose own program makes the calls")
         while GIVEN and "names" not in agent.meta:      # kept with the conversation: its words hold in every later turn
             chance = uuid.uuid4().hex
-            look = subprocess.run(["git", "grep", "--no-index", "-qF", *(f"-e{w}" for w in spelled(chance)), "."],
+            look = subprocess.run(["git", "-c", "core.hooksPath=/dev/null", "grep", "--no-index", "-qF",
+                                   *(f"-e{w}" for w in spelled(chance)), "."],
                                   cwd=agent.cfg["workdir"], stderr=subprocess.PIPE)
             if look.returncode > 1:
                 raise ValueError(f"cannot look for the words in the project: {look.stderr.decode()}")

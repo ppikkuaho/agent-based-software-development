@@ -2,12 +2,13 @@ package sessions
 
 import (
 	"os"
-	"os/exec"
 	"os/user"
 	"slices"
 	"strings"
 	"unicode"
 	"unicode/utf8"
+
+	"gui2/internal/project"
 )
 
 var ordinary = "/usr/share/dict/words"
@@ -28,7 +29,7 @@ func Names(repository string) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	cmd := exec.Command("git", "log", "--all", "--format=%an%x00%ae")
+	cmd := project.Git("log", "--all", "--format=%an%x00%ae")
 	cmd.Dir = repository
 	authors, err := cmd.Output()
 	if err != nil {
