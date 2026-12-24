@@ -165,12 +165,16 @@ func TestMachineIsReadyAfterItsFirstRun(t *testing.T) {
 	must(exec.Command("tar", "-czf", m.Modules, "-C", dir, "modules").Run())
 	must(exec.Command("tar", "-czf", m.SDK, "-C", dir, "bin").Run())
 	stand := map[string]string{"ssh": `while [ "$1" = -o ]; do shift 2; done; shift; exec "$@"`}
-	// Free are as many GB as the file says, and 2 more when the old compiled code of closed checks is gone.
+	// Free are as many GB as the file says, on the disk of the kept folder and on the worker's own, and 2 more when the old compiled code of closed checks is gone.
 	old, young := filepath.Join(kept, "closed-checks", "gocache", "old-a"), filepath.Join(kept, "closed-checks", "gocache", "young-a")
 	free := func(gb string) { must(os.WriteFile(filepath.Join(dir, "free"), []byte(gb), 0600)) }
-	free("11")
-	stand["df"] = `free=$(cat '` + dir + `/free'); [ -e '` + old + `' ] || free=$((free + 2))
-echo Filesystem 1024-blocks Used Available Capacity Mounted; echo "/dev/x 1 1 $((free * 1024 * 1024)) 1% /"`
+	free("11 11")
+	stand["df"] = `read kept own <'` + dir + `/free'; more=2; [ ! -e '` + old + `' ] || more=0; shift
+echo Filesystem 1024-blocks Used Available Capacity Mounted
+for path; do
+	[ "$path" = '` + kept + `' ] && free=$kept || free=$own
+	echo "/dev/x 1 1 $(((free + more) * 1024 * 1024)) 1% /"
+done`
 	// The Mac does not have these two.
 	for name, text := range map[string]string{"flock": "exit 0", "setsid": `exec perl -e 'setpgrp; exec @ARGV' "$@"`} {
 		if _, err := exec.LookPath(name); err != nil {
@@ -233,7 +237,7 @@ echo Filesystem 1024-blocks Used Available Capacity Mounted; echo "/dev/x 1 1 $(
 	check("without Go, on this Mac", "mac", without, passed, mac)
 	check("without Go, first", "linux", without, passed, machine)
 	check("without Go, ready", "", without, passed, machine)
-	// Protects: a machine keeps 10 GB free. With less it loses only old compiled code, and takes a job only if that makes room.
+	// Protects: a machine keeps 10 GB free, also on the disk of the worker's own folder if that is another. With less it loses only old compiled code, and takes a job only if that makes room.
 	must(os.MkdirAll(filepath.Dir(old), 0700))
 	files := func() string {
 		out, err := exec.Command("find", filepath.Join(dir, "two"), kept, "-type", "f", "!", "-name", "old-a").Output()
@@ -244,7 +248,7 @@ echo Filesystem 1024-blocks Used Available Capacity Mounted; echo "/dev/x 1 1 $(
 		free          string
 		place         int
 		cleared, stay bool // the old file, and all others as they were
-	}{{"7", mac, true, true}, {"9", machine, true, false}, {"11", machine, false, false}} {
+	}{{"7 7", mac, true, true}, {"11 7", mac, true, true}, {"9 9", machine, true, false}, {"11 11", machine, false, false}} {
 		then := time.Now().Add(-110 * time.Minute)
 		must(os.WriteFile(old, nil, 0600))
 		must(os.Chtimes(old, then, then))
