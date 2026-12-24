@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"reflect"
 	"slices"
 
 	"gui2/internal/project"
@@ -216,10 +215,7 @@ type DesignedUnder struct{ AssignmentRevision, Assignment string }
 
 // Like a proposal call, the runner receives the verified input and the
 // reservation uses the same job, not a reconstruction of its materials.
-type ReviewCall struct {
-	input ReviewInput
-	direction
-}
+type ReviewCall struct{ input ReviewInput }
 
 func (c ReviewCall) Input() ReviewInput { return c.input }
 
@@ -344,23 +340,13 @@ func (s *Store) PrepareReview(job ReviewJob, mainline []string) (ReviewCall, err
 		}
 		in.Architecture = draft.Architecture
 	}
-	return ReviewCall{in, current}, nil
+	return ReviewCall{in}, nil
 }
 
-// TakeReview refuses an input made before the direction changed. The next look
-// makes a new one.
+// TakeReview starts the review with the assignment its input was made from.
 func (s *Store) TakeReview(call ReviewCall, evidence string) (Reservation, error) {
 	job := call.input.ReviewJob
-	return s.reserveLaunch(job.Job, evidence, func(tx *sql.Tx) error {
-		if err := checkReviewJob(tx, job); err != nil {
-			return err
-		}
-		current, err := s.direction(tx, job.Revision)
-		if err == nil && !reflect.DeepEqual(current, call.direction) {
-			err = fmt.Errorf("%w: the project's assignment has changed", ErrStale)
-		}
-		return err
-	})
+	return s.reserveLaunch(job.Job, evidence, func(tx *sql.Tx) error { return checkReviewJob(tx, job) })
 }
 
 func reviewReceipt(q queryer, job string) (*ReviewReceipt, error) {

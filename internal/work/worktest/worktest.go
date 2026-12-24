@@ -32,7 +32,7 @@ func Offer(t testing.TB, p project.Project, s *work.Store, stages ...work.Functi
 	must(t, err)
 	entry, err := s.Begin(p.Manager, work.Production{AssignmentRevision: brief, VerificationRef: "comparison", AuthorizationRef: "normal"})
 	must(t, err)
-	r, err := s.ReserveInitial(entry, entry.ArchitectureJob, t.TempDir())
+	r, err := s.ReserveInitial(entry.ArchitectureJob, t.TempDir())
 	must(t, err)
 	must(t, s.AttachInitial(r, o.Architect))
 	o.Draft = work.ArchitectureDraft{Job: entry.ArchitectureJob, Architecture: "read notes", Trace: "map", Rationale: "why", Assignments: []work.DesignAssignment{{ID: "reader", Basis: "reader input"}}}

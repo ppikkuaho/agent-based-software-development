@@ -56,8 +56,8 @@ func session(home, id, directory string, config map[string]any) (string, *os.Fil
 	return path, lock, err
 }
 
-// freehand is one turn. An implementer commits a file and hands it in, any
-// other role does nothing.
+// freehand is one turn. An implementer commits a file and hands it in from
+// another folder, any other role does nothing.
 func freehand() error {
 	option := func(name string) string {
 		i := slices.Index(os.Args, name)
@@ -91,7 +91,7 @@ func freehand() error {
 		_ = json.NewDecoder(strings.NewReader("{" + input)).Decode(&order)
 	}
 	if order.Goal != "" {
-		cmd := exec.Command("sh", "-ec", `echo fine > "$0.txt"; git add .; git commit -qm "$0 is made"; echo '{"Changes":"a file"}' | dev submit`, order.Ticket)
+		cmd := exec.Command("sh", "-ec", `echo fine > "$0.txt"; git add .; git commit -qm "$0 is made"; cd /; echo '{"Changes":"a file"}' | dev submit`, order.Ticket)
 		cmd.Env = append(os.Environ(), "FREEHAND_SESSION="+path)
 		if text, err := cmd.CombinedOutput(); err != nil {
 			return fmt.Errorf("%w: %s", err, text)
@@ -171,14 +171,15 @@ func TestOrderGetsToMainAndTheNextOneStarts(t *testing.T) {
 	})
 
 	// The planner orders both. There is one place, so the second has to wait.
+	// Its turn has ended, and it is in another folder.
 	path, lock, err := session(root, "planner", workspace, map[string]any{})
 	must(err)
-	defer lock.Close()
+	lock.Close()
 	t.Setenv("FREEHAND_SESSION", path)
 	for _, ticket := range []string{"first", "second"} {
 		order, err := json.Marshal(work.TicketDetail{Ticket: ticket, Title: ticket, Reason: "r", Goal: "g", Boundaries: "b", Sources: "s", Acceptance: "a", Verification: "v"})
 		must(err)
-		run(workspace, string(order), filepath.Join(bin, "gui2"), "plan", "detail", workspace)
+		run("/", string(order), filepath.Join(bin, "gui2"), "plan", "detail", workspace)
 	}
 	for _, ticket := range []string{"first", "second"} {
 		until(ticket+" is on main", func() bool {
