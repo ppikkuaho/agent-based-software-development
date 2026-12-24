@@ -68,6 +68,7 @@ func designer(q queryer, actor project.Session, review string) (DesignReceipt, e
 }
 
 // OfferFunctional preserves in-flight work during pause or supersession.
+// Until the manager decides about a design, its designer can replace it.
 // An old replay must not affect a newer designer or create another planning job.
 func (s *Store) OfferFunctional(actor project.Session, d FunctionalDesign) (DesignReceipt, error) {
 	if err := d.validate(); err != nil {
@@ -103,10 +104,12 @@ func (s *Store) OfferFunctional(actor project.Session, d FunctionalDesign) (Desi
 		if err != nil || receipt.Output != "" {
 			return err
 		}
-		if prior.Output != "" {
-			return ErrChanged
+		if decided, err := latestPlanning(tx, prior.Output); err != nil {
+			return err
+		} else if decided != nil {
+			return errors.New("The manager has decided about this design. A changed one can be handed in after a return.")
 		}
-		if err = finishReturn(tx, d, output); err != nil {
+		if err = finishReturn(tx, d, prior.Output, output); err != nil {
 			return err
 		}
 		receipt = DesignReceipt{Output: output, PlanningJob: "planning-" + output, Offered: now()}
@@ -114,14 +117,7 @@ func (s *Store) OfferFunctional(actor project.Session, d FunctionalDesign) (Desi
 		if err != nil {
 			return err
 		}
-		res, err := tx.Exec(`UPDATE design_starts SET finished=? WHERE review=? AND finished IS NULL`, string(encoded), d.Review)
-		if err != nil {
-			return err
-		}
-		n, err := res.RowsAffected()
-		if err == nil && n != 1 {
-			return ErrAttempt
-		}
+		_, err = tx.Exec(`UPDATE design_starts SET finished=? WHERE review=?`, string(encoded), d.Review)
 		return err
 	})
 	if err != nil {

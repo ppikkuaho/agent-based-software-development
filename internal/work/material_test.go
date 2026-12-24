@@ -135,9 +135,8 @@ func TestDesignerGetsTheReleasedMaterial(t *testing.T) {
 		t.Fatal("replay changed receipt")
 	}
 	d.Trace = "changed trace"
-	if _, err = restarted.OfferFunctional(designer, d); !errors.Is(err, work.ErrChanged) {
-		t.Fatal(err)
-	}
+	held.DesignReceipt, err = restarted.OfferFunctional(designer, d)
+	must(err)
 	inv, err = work.Inspect(p)
 	must(err)
 	if len(inv.Architecture.Active) != 1 || inv.Architecture.Active[0].DesignStart != other || len(inv.HeldPlanning) != 1 || inv.HeldPlanning[0] != held {
