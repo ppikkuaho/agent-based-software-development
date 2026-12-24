@@ -125,8 +125,7 @@ func (s *Store) orders(q queryer, actor project.Session, ticket string, direct b
 // Detail commits no start and grants no allowance. Reconcile a lost reply
 // even after a later plan or release has replaced its original inputs.
 func (s *Store) Detail(actor project.Session, d TicketDetail) (DetailReceipt, error) {
-	findPlans := len(d.Plans) == 0 && d.Title+d.Reason+d.Acceptance == ""
-	if err := s.orders(s.db, actor, d.Ticket, len(d.Plans) == 0 && !findPlans); err != nil {
+	if err := s.orders(s.db, actor, d.Ticket, len(d.Plans) == 0); err != nil {
 		return DetailReceipt{}, err
 	}
 	if !completeRefs(d.Ticket, d.Goal, d.Boundaries, d.Sources, d.Verification) {
@@ -135,7 +134,7 @@ func (s *Store) Detail(actor project.Session, d TicketDetail) (DetailReceipt, er
 	if err := errors.Join(checkEffort(d.Effort), s.CheckModel(d.Model), checkKind(d.Kind), checkFiles(d.Files)); err != nil {
 		return DetailReceipt{}, err
 	}
-	if findPlans {
+	if len(d.Plans) == 0 && d.Title+d.Reason+d.Acceptance == "" {
 		// A repeat has the plans of the first time, also after a later plan.
 		old, err := s.requested(`ticket=? AND previous=?`, d.Ticket, d.Previous)
 		if d.Plans = old.Plans; errors.Is(err, ErrStale) {
