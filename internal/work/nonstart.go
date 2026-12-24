@@ -1,6 +1,9 @@
 package work
 
-import "database/sql"
+import (
+	"database/sql"
+	"errors"
+)
 
 type launchClaim struct {
 	Attempt
@@ -16,6 +19,11 @@ func (s *Store) WorkerNotStarted(a Assignment) error {
 		return ErrAttempt
 	}
 	return s.change(func(tx *sql.Tx) error {
+		if err := stillIts(tx, a.Attempt); errors.Is(err, ErrAttempt) {
+			return nil // Taken before its agent started. Its place is free.
+		} else if err != nil {
+			return err
+		}
 		res, err := tx.Exec(`DELETE FROM attempts WHERE ticket=? AND attempt=? AND started=? AND submission IS NULL`, a.Ticket, a.Number, a.Started)
 		if err != nil {
 			return err
@@ -26,6 +34,9 @@ func (s *Store) WorkerNotStarted(a Assignment) error {
 		}
 		if n != 1 {
 			return ErrAttempt
+		}
+		if a.Number > 1 {
+			return nil // The ticket has a history.
 		}
 		return unbindNormal(tx, a.Ticket)
 	})

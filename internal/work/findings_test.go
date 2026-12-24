@@ -319,41 +319,39 @@ func checkWithdrawnFix(t *testing.T, p project.Project, s *work.Store, design wo
 	}
 	inv, err := work.Inspect(p)
 	must(err)
-	// Whoever decides about the finding hears that it has no correction now. A
-	// manager who took the finding over withdrew the correction as well.
-	open, decider, told := inv.FindingDecisions[len(inv.FindingDecisions)-1], p.Manager, 0
+	open, decider := inv.FindingDecisions[len(inv.FindingDecisions)-1], p.Manager
 	referred := map[work.FindingRef]bool{}
 	for _, d := range inv.FindingDecisions {
 		referred[d.FindingRef] = referred[d.FindingRef] || d.Disposition == "refer"
 	}
 	for _, d := range inv.FindingDecisions {
 		if !referred[d.FindingRef] {
-			open, decider, told = d, project.Session{Home: p.Manager.Home, ID: "coordinator"}, 1
+			open, decider = d, project.Session{Home: p.Manager.Home, ID: "coordinator"}
 		}
 	}
+	// Its stage is accepted, so it can be corrected whatever becomes of the design.
+	hold, err := s.ReviewPlanning(p.Manager, work.Comparison{Revision: design.Output, Assignment: design.Job, Previous: design.Release, Decision: "hold", Reason: "question", Evidence: "asked"})
+	must(err)
 	d := work.FindingDecision{FindingRef: open.FindingRef, Previous: open.Revision, Disposition: "correct", ClosingCondition: "accents survive", Reason: "once more"}
 	r, err := s.DecideFinding(decider, d)
 	must(err)
 	order, err := s.IssueFix(project.Session{Home: p.Manager.Home, ID: "coordinator"}, work.FixRequest{Decision: r.Revision, Ticket: "K", Title: "Accents", Goal: "retain accents", Size: "small", Boundaries: "reader", Sources: "example", Verification: "read example"})
 	must(err)
+	if _, err = s.Take("K", order.Revision); !errors.Is(err, work.ErrHalted) {
+		t.Fatal("started during the hold", err)
+	}
+	_, err = s.ReviewPlanning(p.Manager, work.Comparison{Revision: design.Output, Assignment: design.Job, Previous: hold.Ref, Decision: "release", Reason: "answered", Evidence: "same"})
+	must(err)
 	a, err := s.Take("K", order.Revision)
 	must(err)
 	must(s.Attach(work.Target{Attempt: a.Attempt, Root: t.TempDir(), Base: "tip", Session: project.Session{Home: p.Manager.Home, ID: "worker-K"}}))
-	_, err = s.ReviewPlanning(p.Manager, work.Comparison{Revision: design.Output, Assignment: design.Job, Previous: design.Release, Decision: "hold", Reason: "question", Evidence: "asked"})
-	must(err)
 	d.Previous, d.Disposition, d.ClosingCondition = r.Revision, "dismiss", ""
 	if _, err = s.DecideFinding(decider, d); !errors.Is(err, work.ErrOwned) {
 		t.Fatal("displaced a started correction", err)
 	}
-	must(s.DecideStarted(p.Manager, work.StartedDecision{Ticket: "K", Decision: "withdraw", Reason: "the wrong way"}))
-	if got := judged(t, s, work.Withdrawn); len(got) != told || told != 0 && got[0].To != "coordinator" {
-		t.Fatal(got)
-	}
+	must(s.End(decider, work.Ended{Ticket: "K", Reason: "the wrong way"}, false))
 	_, err = s.DecideFinding(decider, d)
 	must(err)
-	if got := judged(t, s, work.Withdrawn); len(got) != 0 {
-		t.Fatal("decided and still told", got)
-	}
 }
 
 func starting(t *testing.T, s *work.Store, kinds ...string) (found []work.FirstStart) {

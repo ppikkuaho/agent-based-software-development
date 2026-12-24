@@ -47,8 +47,14 @@ func checkAssessment(t *testing.T, earlyReview bool) {
 	// order the planner gave them, and only as many as fit together.
 	ready := func(skip string, want ...string) {
 		t.Helper()
+		tried := map[string]bool{}
+		all, err := s.Ready(nil)
+		must(err)
+		for _, o := range all.Ready {
+			tried[o.Key()] = o.Ticket == skip
+		}
 		for range 2 {
-			supply, err := s.Ready(map[string]bool{skip: true})
+			supply, err := s.Ready(tried)
 			must(err)
 			var got []string
 			for _, o := range supply.Ready {

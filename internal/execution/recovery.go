@@ -56,8 +56,8 @@ func Inspect(p project.Project) (Inspection, error) {
 		out.Initial = append(out.Initial, inspectInitial(dir, root, launch))
 	}
 	for _, item := range inv.Attempts {
-		r := Recovery{Outstanding: item, Worktree: development.TicketRoot(dir, item.Ticket)}
-		live, e := ownerLive(lockPath(dir, item.Ticket))
+		r := Recovery{Outstanding: item, Worktree: rootOf(dir, item)}
+		live, e := ownerLive(lockPath(dir, r.Worktree))
 		r.OwnerLive = live
 		if e != nil {
 			r.Problems = append(r.Problems, e.Error())

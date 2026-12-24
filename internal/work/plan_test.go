@@ -128,7 +128,8 @@ func TestRecordedPlanIsNotAnOrder(t *testing.T) {
 // Protects planning after a design has come back smaller. In a real run the new
 // version left out a stage that was finished, and no plan at all could be
 // recorded any more, because orders required tickets of the old plan. That also
-// holds for work under way that the manager keeps.
+// holds for work under way, which goes on once the new version is released. Its
+// name cannot be planned again: the new stage would wait for it forever.
 func TestPlanNeedNotRepeatWhatIsOnMain(t *testing.T) {
 	f := producing(t)
 	f.must(f.s.SetAllowance(f.p.Manager, "fixture allowance", 2))
@@ -136,7 +137,7 @@ func TestPlanNeedNotRepeatWhatIsOnMain(t *testing.T) {
 	for _, ticket := range []string{"T", "done"} {
 		f.land(f.start(ticket, f.order(old, ticket)).Attempt, "")
 	}
-	f.start("kept", f.order(old, "kept"))
+	kept := f.start("kept", f.order(old, "kept"))
 
 	returned := f.review(f.read, f.read.Release, "return")
 	f.must(f.s.ReturnDesign(returned))
@@ -148,8 +149,17 @@ func TestPlanNeedNotRepeatWhatIsOnMain(t *testing.T) {
 	fixed, err := f.s.OfferFunctional(project.Session{Home: f.p.Manager.Home, ID: "designer"}, design)
 	f.must(err)
 	next := work.PlanningRequest{Job: fixed.PlanningJob, Output: fixed.Output}
+	if err = f.s.MayRun(kept.Attempt); !errors.Is(err, work.ErrHalted) {
+		t.Fatal("went on before the new version was released", err)
+	}
 	next.Release = f.review(next, "", "release")
-	f.must(f.s.DecideStarted(f.p.Manager, work.StartedDecision{Ticket: "kept", Decision: "keep", Reason: "still needed"}))
+	f.must(f.s.MayRun(kept.Attempt))
 	f.must(f.s.AssignPlanning(next))
+	for _, id := range []string{"done", "kept"} {
+		reused := work.ImplementationPlan{PlanningRequest: next, Sequence: "again", Verification: "show", Tickets: []work.PlannedTicket{{Ticket: id, Stage: "read", Title: id, Description: id, Size: "small"}}}
+		if _, err = f.s.RecordPlan(f.planner, reused); err == nil {
+			t.Fatal("reused", id)
+		}
+	}
 	f.plan(next, "read", "", "rest")
 }

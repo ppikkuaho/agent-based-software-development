@@ -10,8 +10,8 @@ import (
 )
 
 // A message is conversation. Sending one asks for no work, grants nothing and
-// does not wait. A wait is the separate choice of a worker to keep its
-// assignment until a particular message is answered.
+// does not wait. A wait is the separate choice of a worker not to be reminded
+// until it has news. It can check and submit all the same.
 const messageSchema = `
 CREATE TABLE IF NOT EXISTS messages (
  id INTEGER PRIMARY KEY AUTOINCREMENT, sender_home TEXT NOT NULL, sender TEXT NOT NULL, sender_role TEXT NOT NULL,
@@ -222,10 +222,8 @@ func (s *Store) Undelivered(to project.Session, reason string) error {
 	return err
 }
 
-var ErrWaiting = errors.New("assignment is waiting for an answer")
-
-// Wait keeps this assignment and its charge until a reply to the worker's own
-// message is accepted. An answer that already arrived leaves nothing to wait for.
+// Wait keeps the reminder away until the worker has taken a message from an
+// agent after its own. One that it took already leaves nothing to wait for.
 func (s *Store) Wait(t Target, message int64) (open bool, err error) {
 	err = s.change(func(tx *sql.Tx) error {
 		if actual, err := target(tx, t.Attempt); err != nil {
@@ -255,11 +253,16 @@ func (s *Store) Wait(t Target, message int64) (open bool, err error) {
 	return open, err
 }
 
-// waiting returns the oldest message whose answer still holds this attempt.
+// news is when the asker of the wait w first took a message from an agent after
+// its question. It need not be a reply, and can have been sent before.
+const news = `(SELECT r.accepted FROM messages m JOIN messages r ON r.recipient_home=m.sender_home AND r.recipient=m.sender
+ WHERE m.id=w.message AND r.sender<>'' AND julianday(r.accepted)>=julianday(m.sent) ORDER BY julianday(r.accepted) LIMIT 1)`
+
+// waiting returns the oldest question for which this attempt still waits.
 func waiting(q queryer, a Attempt) (int64, error) {
 	var id int64
 	err := q.QueryRow(`SELECT coalesce(min(message),0) FROM waits w WHERE ticket=? AND attempt=?
- AND NOT EXISTS(SELECT 1 FROM messages r WHERE r.reply_to=w.message AND r.accepted IS NOT NULL)`, a.Ticket, a.Number).Scan(&id)
+ AND `+news+` IS NULL`, a.Ticket, a.Number).Scan(&id)
 	return id, err
 }
 

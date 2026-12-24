@@ -4,14 +4,16 @@ import (
 	"errors"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"gui2/internal/project"
 	"gui2/internal/work"
 )
 
-// A worker keeps one charged assignment while it waits, whatever else arrives,
-// and only an accepted reply to its own message releases it.
-func TestOnlyTheReplyEndsAWait(t *testing.T) {
+// An implementer that waits is not reminded, and nobody else would wake it. So
+// whatever it takes from an agent after its question has to end the wait, also
+// a message that crossed with it, and a notice from GUI 2 must not.
+func TestNewsFromAnAgentEndsAWait(t *testing.T) {
 	root := t.TempDir()
 	t.Setenv("HOME", root)
 	must := func(err error) {
@@ -54,6 +56,7 @@ func TestOnlyTheReplyEndsAWait(t *testing.T) {
 		}
 		must(s.Accept(to, want))
 	}
+	crossing := send(manager, "T/1", 0, "the fixture moved")
 	question := send(worker.Session, "manager", 0, "which bound applies?")
 	must(s.MayRun(a.Attempt)) // Asking alone holds nothing.
 	accept(manager, question.ID)
@@ -64,7 +67,6 @@ func TestOnlyTheReplyEndsAWait(t *testing.T) {
 		t.Fatal(open, err)
 	}
 	must(s.Pause(manager, true))
-	note := send(manager, "T/1", 0, "the fixture moved")
 	if held, err := s.Pending(worker.Session); err != nil || len(held) != 0 {
 		t.Fatal("paused project delivered input", held, err)
 	}
@@ -72,27 +74,39 @@ func TestOnlyTheReplyEndsAWait(t *testing.T) {
 		t.Fatal("sender cannot see why input is held", sent, err)
 	}
 	must(s.Pause(manager, false))
-	accept(worker.Session, note.ID)
-	if err = s.MayRun(a.Attempt); !errors.Is(err, work.ErrWaiting) {
-		t.Fatal("an unrelated note ended the wait", err)
+	waits := func(want int64) {
+		t.Helper()
+		if got, err := s.Waiting(a.Attempt); err != nil || got != want {
+			t.Fatal("waits for", got, "want", want, err)
+		}
+		must(s.MayRun(a.Attempt)) // It can check and submit all the same.
 	}
+	waits(question.ID) // Sending is not receiving.
 	if _, err = s.Take("U", "v"); !errors.Is(err, work.ErrCapacity) {
 		t.Fatal("lost charge while waiting", err)
 	}
-	if _, err = s.Record(work.Submission{Attempt: a.Attempt}, "change"); !errors.Is(err, work.ErrWaiting) {
-		t.Fatal("submitted while waiting", err)
-	}
-	reply := send(manager, "", question.ID, "the lower one")
-	if err = s.MayRun(a.Attempt); !errors.Is(err, work.ErrWaiting) {
-		t.Fatal("sending is not receiving", err)
-	}
+	_, err = s.Tell(worker.Session, "checked run", "your check has finished")
+	must(err)
+	notice, err := s.Pending(worker.Session)
+	must(err)
+	must(s.Accept(worker.Session, []int64{notice[1].ID}))
+	waits(question.ID)
 	inv, err := work.Inspect(p)
 	must(err)
 	if inv.Attempts[0].WaitingFor != question.ID {
 		t.Fatal(inv.Attempts[0])
 	}
+	accept(worker.Session, crossing.ID)
+	waits(0)
+	time.Sleep(2 * time.Millisecond) // What it had before it asked again is no news.
+	second := send(worker.Session, "manager", 0, "and the upper one?")
+	_, err = s.Wait(worker, second.ID)
+	must(err)
+	waits(second.ID)
+	accept(manager, second.ID)
+	reply := send(manager, "", second.ID, "the lower one")
 	accept(worker.Session, reply.ID)
-	must(s.MayRun(a.Attempt))
+	waits(0)
 	// GUI 2 repeats its look after every change. The same fact must reach a
 	// conversation once, and its notice must not pass for help from an agent.
 	for i := range 2 {

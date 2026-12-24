@@ -33,15 +33,8 @@ func TicketRoot(dir, ticket string) string {
 
 // Checkout uses a separate detached worktree for each ticket. An unexpected
 // existing directory is evidence to inspect, not permission to reset it.
-func Checkout(p project.Project, ticket, base string) (Workspace, error) {
-	dir, err := p.Operations()
-	if err != nil {
-		return Workspace{}, err
-	}
-	if ticket == "" || base == "" {
-		return Workspace{}, errors.New("ticket and base required")
-	}
-	return checkoutAt(p.Workspace, TicketRoot(dir, ticket), base)
+func Checkout(p project.Project, root, base string) (Workspace, error) {
+	return checkoutAt(p.Workspace, root, base)
 }
 
 // Each review call owns a fresh detached checkout. Keep it with that

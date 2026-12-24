@@ -10,8 +10,8 @@ import (
 )
 
 // The software hands released designs to the planner without anyone choosing.
-// It must give it one at a time, ask for a comparison after a new release, not
-// take an old plan for that answer, and not ask for orders it cannot get.
+// It must give it one at a time, not again after a new release, and not ask for
+// orders it cannot get.
 func TestPlannerGetsOneDesignAtATime(t *testing.T) {
 	p, s, read, edit := planningPair(t)
 	must := func(err error) {
@@ -100,19 +100,11 @@ func TestPlannerGetsOneDesignAtATime(t *testing.T) {
 	}
 	again, err := s.ReviewPlanning(p.Manager, work.Comparison{Revision: read.Output, Assignment: read.Job, Previous: hold.Ref, Decision: "release", Reason: "resolved", Evidence: "CRLF"})
 	must(err)
-	next := read
-	next.Release = again.Ref
 	assign()
-	owes(work.Owed{Subject: read.Output, Decision: next.Release, Reason: receipt.Revision})
+	owes()
 	if replay, err := s.RecordPlan(planner, reader); err != nil || replay != receipt {
 		t.Fatal(replay, err)
 	}
-	owes(work.Owed{Subject: read.Output, Decision: next.Release, Reason: receipt.Revision})
-	reader.PlanningRequest, reader.Previous = next, receipt.Revision
-	_, err = s.RecordPlan(planner, reader)
-	must(err)
-	assign()
-	owes()
 
 	inv, err := work.Inspect(p)
 	must(err)
@@ -167,21 +159,13 @@ func TestPlannerGetsOneDesignAtATime(t *testing.T) {
 	}
 	plan := inv.PlannerAssignments[0].Plan.Revision
 	order := work.TicketDetail{Ticket: "T", Plans: []string{plan}, Goal: "test", Boundaries: "fixture", Sources: "notes", Verification: "verify"}
-	prepared, err := s.Detail(planner, order)
+	_, err = s.Detail(planner, order)
 	must(err)
 	supply([]string{"T"}, nil, []string{"U"})
-	hold, err = s.ReviewPlanning(p.Manager, work.Comparison{Revision: read.Output, Assignment: read.Job, Previous: next.Release, Decision: "hold", Reason: "clarify", Evidence: "line breaks"})
+	hold, err = s.ReviewPlanning(p.Manager, work.Comparison{Revision: read.Output, Assignment: read.Job, Previous: again.Ref, Decision: "hold", Reason: "clarify", Evidence: "line breaks"})
 	must(err)
 	supply(nil, []string{"T"}, []string{"U"})
-	again, err = s.ReviewPlanning(p.Manager, work.Comparison{Revision: read.Output, Assignment: read.Job, Previous: hold.Ref, Decision: "release", Reason: "resolved", Evidence: "CRLF"})
-	must(err)
-	reader.Release, reader.Previous = again.Ref, plan
-	must(s.AssignPlanning(reader.PlanningRequest))
-	same, err := s.RecordPlan(planner, reader)
-	must(err)
-	supply(nil, []string{"T"}, []string{"T", "U"})
-	order.Plans, order.Previous = []string{same.Revision}, prepared.Revision
-	_, err = s.Detail(planner, order)
+	_, err = s.ReviewPlanning(p.Manager, work.Comparison{Revision: read.Output, Assignment: read.Job, Previous: hold.Ref, Decision: "release", Reason: "resolved", Evidence: "CRLF"})
 	must(err)
 	supply([]string{"T"}, nil, []string{"U"})
 }

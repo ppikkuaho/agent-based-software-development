@@ -25,15 +25,16 @@ const planUsage = `gui2 plan ACTION WORKSPACE [REVISION]
            (low, medium, high, xhigh or max, if not the implementer's usual) and RequiresStages
            (Stage, Revision pairs for external functional prerequisites only; Revision is the design output).
   exhausted  from the attached planner: Reason (no more orders can be prepared yet)
-  confirm  from the bound manager after rechecking the same output: Plan (current plan revision),
-           Previous (prior planning release), Evidence and either or both of:
-           Orders: all affected unaccepted ticket IDs mapped to detail revisions and started
-           unfinished fixes mapped to correction decision revisions on that prior release.
-           Prerequisites: unaffected stage names mapped to their accepted integrated versions
-           on the original release. This confirms dependency use only, not a new acceptance.
-  keep | withdraw  from the bound manager, about a started ticket whose design changed: Ticket, Reason.
-           Kept, it goes on as ordered. Withdrawn, it frees its slot and will not land,
-           and the plan has to do without it.
+  reassign | withdraw  from the bound manager or the coordinator, about a started ticket, one JSON object on stdin:
+           Ticket, Reason. Both free its place at once, and its agent can no longer check or submit. It is told
+           once, with your reason. Its worktree stays as it is, also with work that was not committed.
+           reassign: another implementer gets the same order as soon as there is a place, in a worktree of its
+           own, with your reason and the place of the earlier worktree. Nothing more has to be done.
+           withdraw: the ticket will not land or start again. The plan has to do without it: what is still
+           needed is planned under a new name. A reassigned ticket can be withdrawn while its order waits.
+           If the order itself is wrong, withdraw the ticket and have it planned anew.
+           Refused from the submission to the end of the merge, and when the ticket is merged or withdrawn.
+           After a refused merge both are possible again.
   orders   latest detail receipts, not proof of current eligibility
   show     list assignments, current plan receipts and any release impact
   read     retrieve the retained plan at a revision`
@@ -64,13 +65,16 @@ func plan(args []string) error {
 			return enc.Encode(inv.Details)
 		}
 		return enc.Encode(inv.PlannerAssignments)
-	case "confirm":
-		manager, err := sessions.Current()
+	case "withdraw", "reassign":
+		actor, err := sessions.Worker()
+		if err != nil {
+			actor, err = sessions.Current()
+		}
 		if err != nil {
 			return err
 		}
-		var decision work.ImpactReview
-		if err = input(&decision); err != nil {
+		var e work.Ended
+		if err = input(&e); err != nil {
 			return err
 		}
 		s, err := work.Open(p)
@@ -78,28 +82,7 @@ func plan(args []string) error {
 			return err
 		}
 		defer s.Close()
-		ref, err := s.ConfirmImpact(manager, decision)
-		if err != nil {
-			return err
-		}
-		execution.Continue(p)
-		return enc.Encode(struct{ Revision string }{ref})
-	case "keep", "withdraw":
-		manager, err := sessions.Current()
-		if err != nil {
-			return err
-		}
-		var d work.StartedDecision
-		if err = input(&d); err != nil {
-			return err
-		}
-		d.Decision = args[0]
-		s, err := work.Open(p)
-		if err != nil {
-			return err
-		}
-		defer s.Close()
-		if err = s.DecideStarted(manager, d); err != nil {
+		if err = s.End(actor, e, args[0] == "reassign"); err != nil {
 			return err
 		}
 		execution.Continue(p)

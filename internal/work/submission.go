@@ -4,7 +4,6 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"path/filepath"
 
 	"gui2/internal/project"
@@ -69,7 +68,8 @@ func (s *Store) Target(a Attempt, session project.Session) (Target, error) {
 	return t, nil
 }
 
-// Assigned is the ticket this session works on, at its latest attempt.
+// Assigned is the ticket this session works on, at its latest attempt, unless
+// it was taken from it.
 func (s *Store) Assigned(session project.Session) (Target, error) {
 	var a Attempt
 	err := s.db.QueryRow(`SELECT ticket,attempt FROM targets WHERE home=? AND session=? ORDER BY attempt DESC LIMIT 1`, session.Home, session.ID).Scan(&a.Ticket, &a.Number)
@@ -77,6 +77,9 @@ func (s *Store) Assigned(session project.Session) (Target, error) {
 		return Target{}, ErrAttempt
 	}
 	if err != nil {
+		return Target{}, err
+	}
+	if err = stillIts(s.db, a); err != nil {
 		return Target{}, err
 	}
 	return target(s.db, a)
@@ -132,15 +135,11 @@ func (s *Store) Record(sub Submission, files string) (*Receipt, error) {
 		if _, err = target(tx, sub.Attempt); err != nil {
 			return err
 		}
-		if gone, e := isWithdrawn(tx, sub.Ticket); e != nil {
-			return e
-		} else if gone {
-			return fmt.Errorf("%w: ticket %s was withdrawn", ErrAttempt, sub.Ticket)
+		if err = stillIts(tx, sub.Attempt); err != nil {
+			return err
 		}
-		if pending, e := waiting(tx, sub.Attempt); e != nil {
-			return e
-		} else if pending != 0 {
-			return ErrWaiting
+		if err = mayGoOn(tx, sub.Ticket); err != nil {
+			return err
 		}
 		r := Receipt{Submission: sub, Files: files}
 		data, err := json.Marshal(r)

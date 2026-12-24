@@ -2,7 +2,6 @@ package execution
 
 import (
 	"cmp"
-	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -34,8 +33,25 @@ type Run struct {
 	Issue      string `json:",omitempty"`
 }
 
-func lockPath(dir, ticket string) string {
-	return filepath.Join(dir, fmt.Sprintf("ticket-%x.lock", sha256.Sum256([]byte(ticket))))
+// place names one implementer's work on a ticket. The first has the ticket's
+// own name. A ticket that was taken from it gets another worktree and lock.
+func place(dir string, a work.Attempt) string {
+	if a.Number > 1 {
+		return development.TicketRoot(dir, name(a))
+	}
+	return development.TicketRoot(dir, a.Ticket)
+}
+
+// rootOf is the same for work that is under way. A returned ticket keeps it.
+func rootOf(dir string, a work.Outstanding) string {
+	if a.Target != nil {
+		return a.Target.Root
+	}
+	return place(dir, a.Attempt)
+}
+
+func lockPath(dir, root string) string {
+	return filepath.Join(dir, "ticket-"+filepath.Base(root)+".lock")
 }
 
 func lockJob(path string, occupied error) (*os.File, error) {
@@ -61,11 +77,6 @@ func (r Runner) Start(ticket, revision string, base func() (string, error)) (Run
 	if err != nil {
 		return run, err
 	}
-	lock, err := lockJob(lockPath(dir, ticket), work.ErrOwned)
-	if err != nil {
-		return run, err
-	}
-	defer lock.Close()
 	if !filepath.IsAbs(r.Home) {
 		return run, errors.New("absolute Freehand home required")
 	}
@@ -86,6 +97,15 @@ func (r Runner) Start(ticket, revision string, base func() (string, error)) (Run
 	if err != nil {
 		return run, err
 	}
+	before, err := s.Attempts(ticket)
+	if err != nil {
+		return run, errors.Join(err, s.Close())
+	}
+	root := place(dir, work.Attempt{Ticket: ticket, Number: before + 1})
+	lock, err := lockJob(lockPath(dir, root), work.ErrOwned)
+	if err != nil {
+		return run, errors.Join(err, s.Close())
+	}
 	defer func() {
 		lock.Close()
 		lookAgain(r.Project, s, run.Outcome.Session)
@@ -100,7 +120,7 @@ func (r Runner) Start(ticket, revision string, base func() (string, error)) (Run
 	}
 	var tip string
 	if tip, err = base(); err == nil {
-		run.Workspace, err = development.Checkout(r.Project, ticket, tip)
+		run.Workspace, err = development.Checkout(r.Project, root, tip)
 	}
 	if err == nil {
 		err = r.launch(s, &run)
@@ -168,7 +188,10 @@ func (r Runner) launch(s *work.Store, run *Run) error {
 	h := r.headless(role, cmp.Or(a.Order.Effort, role.Effort), w.Root)
 	h.Env = append(h.Env, "GUI2_GO_SDK="+r.SDK, "GUI2_GO_MODULES="+r.Modules)
 	dir := filepath.Dir(run.Evidence)
-	order, err := json.MarshalIndent(a.Order, "", "  ")
+	order, err := json.MarshalIndent(struct {
+		work.Order
+		Earlier []work.Earlier `json:",omitempty"`
+	}{a.Order, a.Earlier}, "", "  ")
 	if err != nil {
 		return err
 	}
@@ -178,7 +201,7 @@ func (r Runner) launch(s *work.Store, run *Run) error {
 	}
 	run.Outcome, err = h.Start(task, log, func() error { return s.MayRun(a.Attempt) }, func(ref project.Session) error {
 		h.Resume = &ref
-		return errors.Join(s.Attach(work.Target{Attempt: a.Attempt, Root: w.Root, Base: w.Base, Session: ref}), remember(dir, lockPath(dir, a.Ticket), h, ref))
+		return errors.Join(s.Attach(work.Target{Attempt: a.Attempt, Root: w.Root, Base: w.Base, Session: ref}), remember(dir, lockPath(dir, w.Root), h, ref))
 	})
 	if err != nil {
 		return err

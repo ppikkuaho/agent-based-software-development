@@ -251,6 +251,9 @@ func (s *Store) Correct(actor project.Session, failed Attempt, cause string) (Ta
 		if err := s.deliveryActor(tx, actor, failed.Ticket); err != nil {
 			return err
 		}
+		if err := stillIts(tx, failed); err != nil {
+			return err
+		}
 		if _, err := activeTicket(tx, failed.Ticket); err != nil {
 			return err
 		}

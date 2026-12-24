@@ -34,7 +34,7 @@ CREATE TABLE IF NOT EXISTS acceptances (
  PRIMARY KEY(stage,revision), FOREIGN KEY(stage,revision) REFERENCES releases(stage,revision)
 );`
 
-func acceptance(tx *sql.Tx, ref StageRef) (*Acceptance, error) {
+func acceptance(tx queryer, ref StageRef) (*Acceptance, error) {
 	a := Acceptance{Assessment: Assessment{StageRef: ref}}
 	err := tx.QueryRow(`SELECT integrated,criteria,evidence,assessor,relay_home,relay_id,accepted FROM acceptances WHERE stage=? AND revision=?`, ref.Stage, ref.Revision).Scan(&a.IntegratedVersion, &a.Criteria, &a.Evidence, &a.Assessor, &a.Relay.Home, &a.Relay.ID, &a.Accepted)
 	if errors.Is(err, sql.ErrNoRows) {

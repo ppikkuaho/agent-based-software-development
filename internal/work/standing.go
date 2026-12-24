@@ -23,7 +23,7 @@ const (
 	Designed       = "designed" // handed in, and the manager has not decided
 	DesignHeld     = "design held"
 	DesignReturned = "design returned"
-	BeingPlanned   = "being planned" // released, and the planner owes a plan or a comparison
+	BeingPlanned   = "being planned" // released, and the planner owes a plan
 	Planned        = "planned"
 	Replaced       = "replaced" // no longer in the architecture, and something of it is open
 )
@@ -161,9 +161,10 @@ func (s *Store) StageProgress(ref StageRef) (StageProgress, error) {
 	return p, err
 }
 
-// Done is work of a closed stage that had a worktree of its own: a ticket, a
-// start of the review Job with its Evidence, or Job's recheck of a Decision.
-type Done struct{ Ticket, Job, Evidence, Decision string }
+// Done is work of a closed stage that had a worktree of its own: the Root of an
+// implementer, also of one whose ticket was taken, a start of the review Job
+// with its Evidence, or Job's recheck of a Decision.
+type Done struct{ Root, Job, Evidence, Decision string }
 
 // Done lists it also for replaced designs. A ticket of two stages is there with
 // the first that is closed.
@@ -184,7 +185,7 @@ func (s *Store) Done() ([]Done, error) {
 	}
 	var result []Done
 	add := func(query string, args ...any) error {
-		found, err := list(tx, func(r *sql.Rows, d *Done) error { return r.Scan(&d.Ticket, &d.Job, &d.Evidence, &d.Decision) }, query, args...)
+		found, err := list(tx, func(r *sql.Rows, d *Done) error { return r.Scan(&d.Root, &d.Job, &d.Evidence, &d.Decision) }, query, args...)
 		result = append(result, found...)
 		return err
 	}
@@ -196,8 +197,8 @@ func (s *Store) Done() ([]Done, error) {
 		if p.State != Closed {
 			continue
 		}
-		if err = add(`SELECT ticket,'','','' FROM normal_coverage WHERE stage=? AND revision=?
- UNION SELECT f.ticket,'','','' FROM finding_fixes f JOIN tickets USING(ticket) WHERE stage=?`, ref.Stage, ref.Revision, stageKey(ref)); err != nil {
+		if err = add(`SELECT DISTINCT root,'','','' FROM targets WHERE ticket IN (SELECT ticket FROM normal_coverage WHERE stage=? AND revision=?
+ UNION SELECT f.ticket FROM finding_fixes f JOIN tickets USING(ticket) WHERE stage=?)`, ref.Stage, ref.Revision, stageKey(ref)); err != nil {
 			return nil, err
 		}
 		for _, r := range reviews {
@@ -342,7 +343,7 @@ func design(tx *sql.Tx, a *assignment, finished string) error {
 	var decision string
 	var owed bool
 	a.output, a.Since = d.Output, d.Offered
-	err := tx.QueryRow(`SELECT decision,reviewed,EXISTS(SELECT 1 FROM effective_plans WHERE job=?2),EXISTS(SELECT 1 FROM open_planning WHERE job=?2) OR NOT EXISTS(SELECT 1 FROM planner_turns WHERE release=ref)
+	err := tx.QueryRow(`SELECT decision,reviewed,EXISTS(SELECT 1 FROM effective_plans WHERE job=?2),NOT EXISTS(SELECT 1 FROM plans WHERE job=?2)
  FROM planning_reviews WHERE output=?1 ORDER BY rowid DESC LIMIT 1`, d.Output, d.PlanningJob).Scan(&decision, &a.Since, &a.plan, &owed)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return err

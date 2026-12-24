@@ -225,6 +225,9 @@ func (p summaryPage) attempt(t work.TicketHistory, a work.AttemptHistory) (worke
 	stopped := !t.Withdrawn.IsZero()
 	last := a.Number == t.Attempts[len(t.Attempts)-1].Number
 	if a.Submitted.IsZero() {
+		if !a.Taken.IsZero() {
+			return p.span(a.Started, a.Taken), ""
+		}
 		if stopped {
 			return p.span(a.Started, t.Withdrawn) + " until withdrawn", ""
 		}
@@ -355,7 +358,9 @@ func (p summaryPage) waits(out io.Writer) {
 			if !a.Submitted.IsZero() && (!a.Offered.IsZero() || !gone) {
 				queue.add(a.Submitted, a.Offered, !a.Offered.IsZero() || t.Merged)
 			}
-			if a.Failure != "" && !last {
+			if a.Failure != "" && !a.Taken.IsZero() {
+				returned.add(a.Observed, a.Taken, true)
+			} else if a.Failure != "" && !last {
 				returned.add(a.Observed, t.Attempts[i+1].Started, true)
 			} else if a.Failure != "" && !gone {
 				returned.add(a.Observed, time.Time{}, false)

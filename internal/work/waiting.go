@@ -5,7 +5,6 @@ import (
 	"database/sql"
 	"errors"
 	"slices"
-	"strings"
 
 	"gui2/internal/project"
 )
@@ -22,7 +21,6 @@ const (
 	NeedsNewOrder    = "order"   // the order no longer fits the plan or design it was made from
 	NeedsResume      = "resume"  // the project is paused
 	Unclear          = "problem" // Detail has the error; it can contain a revision
-	// Confirm, in roles.go: Name is a stage whose design was released again.
 )
 
 type OrderProgress struct {
@@ -98,22 +96,16 @@ const orderedStillPlanned = `(SELECT rowid AS position,ticket,recorded FROM tick
  WHERE rowid=(SELECT max(rowid) FROM ticket_details WHERE ticket=d.ticket) AND ticket NOT IN (SELECT ticket FROM tickets)
  AND ticket IN (SELECT w.ticket FROM plan_waits w JOIN effective_plans p ON p.revision=w.plan))`
 
-// waitingClaims leaves out the orders that nobody waits for.
+// waitingClaims leaves out the orders that no plan has any more.
 func (s *Store) waitingClaims() ([]triedClaim, error) {
-	never, err := strs(s.db, `SELECT ticket FROM `+superseded)
-	if err != nil {
-		return nil, err
-	}
-	skip := map[string]bool{}
-	for _, ticket := range never {
-		skip[ticket] = true
-	}
 	planned, err := strs(s.db, `SELECT ticket FROM `+orderedStillPlanned)
 	if err != nil {
 		return nil, err
 	}
-	claims, err := s.tryClaims(skip)
-	return slices.DeleteFunc(claims, func(c triedClaim) bool { return !c.correction && !slices.Contains(planned, c.Ticket) }), err
+	claims, err := s.tryClaims(nil)
+	return slices.DeleteFunc(claims, func(c triedClaim) bool {
+		return c.Revision != "" && !c.correction && !slices.Contains(planned, c.Ticket)
+	}), err
 }
 
 func obstacle(refusal error) (needs, name, detail string) {
@@ -163,11 +155,7 @@ func (s *Store) Tickets() ([]TicketProgress, error) {
 }
 
 func (s *Store) tickets(tx *sql.Tx) ([]TicketProgress, error) {
-	open, err := unfinished(tx, map[string]bool{"landings": true, "waits": true}, `AND ticket IN `+ordinary+` AND ticket NOT IN (SELECT ticket FROM withdrawn)`)
-	if err != nil {
-		return nil, err
-	}
-	halted, err := affected(tx)
+	open, err := underWay(tx)
 	if err != nil {
 		return nil, err
 	}
@@ -193,45 +181,28 @@ func (s *Store) tickets(tx *sql.Tx) ([]TicketProgress, error) {
 			err = tx.QueryRow(`SELECT observed FROM landings WHERE ticket=? AND attempt=?`, t.Ticket, t.Number).Scan(&t.Since)
 		} else if u.Receipt != nil {
 			t.State, t.Since = Submitted, u.Receipt.Submitted
-		} else if t.Number > 1 {
+		} else if err = tx.QueryRow(`SELECT coalesce((SELECT json_extract(observation,'$.Failure') FROM landings WHERE ticket=?1 AND attempt=?2 AND (ticket,attempt) NOT IN (SELECT ticket,attempt FROM taken)),'')`, t.Ticket, t.Number-1).Scan(&t.Detail); t.Detail != "" {
 			t.State = Again
-			err = tx.QueryRow(`SELECT json_extract(observation,'$.Failure') FROM landings WHERE ticket=? AND attempt=?`, t.Ticket, t.Number-1).Scan(&t.Detail)
 		}
 		if err != nil {
 			return nil, err
 		}
-		if i := slices.IndexFunc(halted, func(a Affected) bool { return a.Ticket == t.Ticket }); i >= 0 {
-			t.State = Halted
-			if t.Detail, t.Since, err = changedDesigns(tx, halted[i]); err != nil {
-				return nil, err
-			}
+		h, err := halted(tx, t.Ticket)
+		if err != nil {
+			return nil, err
+		}
+		if merging := u.Stream != "" && u.Observation == nil; h != nil && !merging { // A merge under way finishes.
+			t.State, t.Since = Halted, h.since
+			t.Detail = `the design "` + h.design + `" ` + map[string]string{"hold": "is held", "return": "was returned"}[h.decision]
 		}
 		result = append(result, t)
 	}
 	return result, nil
 }
 
-// changedDesigns is Affected.Change with names, and when it was decided.
-func changedDesigns(tx *sql.Tx, a Affected) (what, since string, err error) {
-	var parts []string
-	for _, d := range a.designs {
-		name, err := designName(tx, d.output)
-		if err != nil {
-			return "", "", err
-		}
-		parts = append(parts, `the design "`+name+`" `+d.what)
-		if err = tx.QueryRow(`SELECT reviewed FROM planning_reviews WHERE output=? ORDER BY rowid DESC LIMIT 1`, d.output).Scan(&since); err != nil {
-			return "", "", err
-		}
-	}
-	return strings.Join(parts, ", "), since, nil
-}
-
 // Decision is something that To has to decide now. Kind is one of
 //   - for the manager: Undecided or Held (an assignment of the architecture),
-//     Designed or DesignHeld (a design), Halted (a ticket whose design changed;
-//     Detail says how), Confirm (a ticket or stage that rests on an earlier
-//     release; Detail says which of the two) and Unstaffed;
+//     Designed or DesignHeld (a design) and Unstaffed;
 //   - for the coordinator: Assessable (a stage) and Refusal (a ticket);
 //   - for whoever decides about a finding, named by its stage: the states of a
 //     finding that have a decider. Detail is its condition.
@@ -264,25 +235,9 @@ func (s *Store) Decisions() ([]Decision, error) {
 		return nil, err
 	}
 	for _, t := range tickets {
-		if t.State == Halted {
-			open = append(open, Decision{Manager, Halted, t.Title, t.Detail, t.Since})
-		} else if t.State == Refusal {
+		if t.State == Refusal {
 			open = append(open, Decision{Coordinator, Refusal, t.Title, t.Detail, t.Since})
 		}
-	}
-	earlier, err := list(tx, func(r *sql.Rows, d *Decision) error { return r.Scan(&d.Detail, &d.Name, &d.Since) },
-		`SELECT kind,name,reviewed FROM `+unconfirmed+` ORDER BY kind,name`)
-	if err != nil {
-		return nil, err
-	}
-	for _, d := range earlier {
-		d.To, d.Kind = Manager, Confirm
-		if d.Detail == "ticket" {
-			if d.Name, err = s.title(tx, d.Name); err != nil {
-				return nil, err
-			}
-		}
-		open = append(open, d)
 	}
 	var slots int
 	if err = tx.QueryRow(`SELECT coalesce((SELECT slots FROM production_allowance),0)`).Scan(&slots); err != nil {
@@ -347,7 +302,7 @@ func (s *Store) Duties() ([]Duty, error) {
 				return nil, err
 			}
 		}
-		if err = s.db.QueryRow(`SELECT coalesce((SELECT started FROM design_returns WHERE decision=?1),(SELECT started FROM planner_turns WHERE release=?1),
+		if err = s.db.QueryRow(`SELECT coalesce((SELECT started FROM design_returns WHERE decision=?1),(SELECT started FROM planner_assignments WHERE release=?1),
  (SELECT reviewed FROM design_reviews WHERE ref=?1),(SELECT c.recorded FROM finding_fixes f JOIN completions c USING(ticket) WHERE f.decision=?1),
  (SELECT reserved FROM initial_launches WHERE job=?2 AND not_started IS NULL),'')`, o.Decision, o.Job).Scan(&d.Since); err != nil {
 			return nil, err

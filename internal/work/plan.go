@@ -65,10 +65,10 @@ const inspectPlans = `WITH effective_plans AS (` + effectivePlans + `) `
 
 func plannerFor(q queryer, actor project.Session, request PlanningRequest) error {
 	var ok bool
-	err := q.QueryRow(`SELECT EXISTS(SELECT 1 FROM planner_turns a
+	err := q.QueryRow(`SELECT EXISTS(SELECT 1 FROM planner_assignments a
  JOIN planning_reviews r ON a.release=r.ref JOIN initial_launches l ON l.job=?
- WHERE l.home=? AND l.session=? AND a.job=? AND a.release=? AND r.output=?
-)`, Planner, actor.Home, actor.ID, request.Job, request.Release, request.Output).Scan(&ok)
+ WHERE l.home=? AND l.session=? AND a.job=? AND r.output=?
+)`, Planner, actor.Home, actor.ID, request.Job, request.Output).Scan(&ok)
 	if err == nil && !ok {
 		return ErrAuthority
 	}
@@ -193,18 +193,11 @@ func (s *Store) RecordPlan(actor project.Session, p ImplementationPlan) (PlanRec
 		if current != p.Previous {
 			return ErrStale
 		}
-		// A first result or a confirmed recheck may already be in flight.
-		// Later amendments cannot displace the version a new release will
-		// revisit. Historical receipt replay was resolved above.
+		// A first result may already be in flight. A later one cannot change the
+		// plan of a design that is held or returned.
 		if current != "" {
-			var expected string
-			if err = tx.QueryRow(`SELECT coalesce(previous,'') FROM planner_turns WHERE job=?`, p.Job).Scan(&expected); err != nil {
+			if err := checkCurrentPlanning(tx, p.PlanningRequest); err != nil {
 				return err
-			}
-			if expected != current {
-				if err := checkCurrentPlanning(tx, p.PlanningRequest); err != nil {
-					return err
-				}
 			}
 		}
 		receipt = PlanReceipt{p.Job, ref, p.Previous, now()}

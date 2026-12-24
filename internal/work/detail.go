@@ -219,6 +219,16 @@ func (s *Store) buildOrder(d TicketDetail) (Order, []PlanningRequest, error) {
 			o.RequiresStages = append(o.RequiresStages, dep)
 			continue
 		}
+		// An accepted stage can be built on, whatever becomes of its design.
+		accepted, err := acceptance(s.db, StageRef{stageKey(dep), dep.Revision})
+		if err != nil {
+			return Order{}, nil, err
+		}
+		if accepted != nil {
+			delete(required, dep.Stage)
+			o.RequiresStages = append(o.RequiresStages, dep)
+			continue
+		}
 		r, err := latestPlanning(s.db, dep.Revision)
 		if err != nil {
 			return Order{}, nil, err

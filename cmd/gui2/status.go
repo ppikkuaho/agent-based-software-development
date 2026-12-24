@@ -116,7 +116,7 @@ func look(p project.Project) (*view, error) {
 		return v, nil
 	}
 	for _, t := range v.tickets {
-		v.ask(t.Ticket, here.Ticket)
+		v.ask(t.Ticket, func(string) (bool, error) { return here.Ticket(t) })
 		if t.Target == nil || t.State == work.Submitted {
 			continue
 		}
@@ -441,10 +441,6 @@ func (v *view) decision(w *writer, d work.Decision) string {
 		return fmt.Sprintf("Release the design %q for work, or return it. It was handed in %s.", d.Name, at)
 	case work.DesignHeld:
 		return fmt.Sprintf("Release the design %q for work, or return it. It is on hold %s.", d.Name, since)
-	case work.Halted:
-		return fmt.Sprintf("Keep or withdraw the ticket %q, on which work had begun. It stands still %s, because %s.", d.Name, since, d.Detail)
-	case work.Confirm:
-		return fmt.Sprintf("Say whether the %s %q still fits. Its design was released again %s.", d.Detail, d.Name, at)
 	case work.Unstaffed:
 		return "Say how many implementers may work at once. Orders wait for that " + since + "."
 	case work.Assessable:
@@ -621,7 +617,7 @@ func (v *view) ticket(w *writer, t work.TicketProgress) string {
 	case work.Refusal:
 		return "Not merged " + w.at(t.Since) + ", because " + because(t.Detail) + ". The coordinator has to say how it goes on." + attempt
 	case work.Halted:
-		return "Stands still " + w.since(t.Since) + ", because " + t.Detail + ". The manager has to decide about it." + attempt
+		return "Stands still " + w.since(t.Since) + ", because " + t.Detail + "." + attempt
 	}
 	text := "Submitted by its implementer " + w.at(t.Since) + "."
 	at, known := v.queue[t.Stream]
@@ -716,8 +712,6 @@ func (v *view) ordered(w *writer) {
 			text = "Until it fits again: the plan or design it was made from has changed or is on hold."
 		case work.NeedsResume:
 			text = "Until the manager ends the pause."
-		case work.Confirm:
-			text = fmt.Sprintf("Until the manager says whether it still fits: the design of the stage %q was released again.", o.Name)
 		default:
 			text = "It cannot start: " + plain(o.Detail)
 		}

@@ -21,15 +21,8 @@ CREATE TABLE IF NOT EXISTS finding_fixes (
  decision TEXT PRIMARY KEY NOT NULL REFERENCES finding_decisions(revision),
  ticket TEXT NOT NULL UNIQUE REFERENCES tickets(ticket), ordered TEXT NOT NULL
 );
-CREATE TABLE IF NOT EXISTS fix_impacts (
- decision TEXT NOT NULL REFERENCES finding_fixes(decision),
- ref TEXT NOT NULL REFERENCES claim_reviews(ref), PRIMARY KEY(decision,ref)
-);
--- A fresh review can cover an existing fix, never the older acceptance.
 CREATE VIEW IF NOT EXISTS fix_authority AS
- SELECT f.ticket,f.decision,t.revision,coalesce(c.review,r.review) AS review,c.ref AS impact
- FROM finding_fixes f JOIN tickets t USING(ticket) JOIN releases r USING(stage,revision)
- LEFT JOIN claim_reviews c ON c.ref=(SELECT ref FROM fix_impacts i WHERE i.decision=f.decision ORDER BY i.rowid DESC LIMIT 1);`
+ SELECT f.ticket,f.decision,t.revision FROM finding_fixes f JOIN tickets t USING(ticket);`
 
 // A superseded decision remains readable and its receipt replayable,
 // but cannot issue work or let an old, unstarted order into production.
@@ -42,23 +35,6 @@ func currentFix(tx *sql.Tx, decision string) error {
 		return ErrStale
 	}
 	return nil
-}
-
-// A requested review already has evidence of stage work on the published
-// line. It needs a current release, not approval of the defect it found.
-func correctionAuthority(tx *sql.Tx, report ReviewReport) error {
-	if report.Accepted != "" {
-		_, err := acceptedStage(tx, report.StageRef)
-		return err
-	}
-	if _, err := reviewRequest(tx, report.ReviewJob); err != nil {
-		return err
-	}
-	release, err := normalReview(tx, report.StageRef)
-	if err != nil {
-		return err
-	}
-	return currentNormalReview(tx, report.Revision, release)
 }
 
 func (s *Store) IssueFix(actor project.Session, req FixRequest) (Order, error) {
@@ -136,9 +112,6 @@ func (s *Store) IssueFix(actor project.Session, req FixRequest) (Order, error) {
 			return err
 		}
 		if _, err = productionRoom(tx); err != nil {
-			return err
-		}
-		if err = correctionAuthority(tx, report); err != nil {
 			return err
 		}
 		var taken bool

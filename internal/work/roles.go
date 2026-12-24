@@ -169,7 +169,6 @@ const (
 	Architecture = "architecture"
 	Design       = "design"
 	Planning     = "plan"
-	Confirm      = "confirm"
 	Review       = "review"
 )
 
@@ -181,7 +180,7 @@ func (s *Store) Owed() ([]Owed, error) {
  UNION ALL SELECT l.job,'design',coalesce(b.output,d.assignment),coalesce(b.decision,''),coalesce(p.reason,''),home,session FROM design_starts d
   JOIN live l ON l.job='` + designJob("") + `'||d.review LEFT JOIN design_returns b ON b.review=d.review AND b.replacement IS NULL
   LEFT JOIN planning_reviews p ON p.ref=b.decision WHERE d.finished IS NULL
- UNION ALL SELECT l.job,'plan',r.output,CASE WHEN o.first THEN '' ELSE o.release END,coalesce(o.previous,''),home,session FROM open_planning o
+ UNION ALL SELECT l.job,'plan',r.output,CASE WHEN o.first THEN '' ELSE o.release END,'',home,session FROM open_planning o
   JOIN planning_reviews r ON r.ref=o.release JOIN live l ON l.job='` + Planner + `'
  UNION ALL SELECT l.job,'review',l.job,'','',home,session FROM live l WHERE (l.job LIKE '` + FunctionalQA + `:%' OR l.job LIKE '` + CodeReview + `:%')
   AND NOT EXISTS(SELECT 1 FROM review_reports r WHERE r.job=l.job)
@@ -217,8 +216,7 @@ func handedIn(tx *sql.Tx) ([]Judgment, error) {
   WHERE output NOT IN (SELECT output FROM planning_reviews)
  UNION ALL SELECT 'plan','manager',p.job||(SELECT group_concat(x,' ') FROM (SELECT ticket||'='||basis AS x FROM ticket_versions WHERE revision=p.revision
   UNION ALL SELECT c.stage||'>'||c.ticket||'='||v.basis FROM shared_coverage c JOIN ticket_versions v ON v.revision=c.owner_plan AND v.ticket=c.ticket WHERE c.revision=p.revision ORDER BY 1)),
-  p.previous,'','',p.revision,0 FROM effective_plans p
- UNION ALL SELECT 'confirm','manager',ref,group_concat(kind||' '||name,', ' ORDER BY kind||' '||name),'','',plan,0 FROM `+unconfirmed+` GROUP BY ref,plan`)
+  p.previous,'','',p.revision,0 FROM effective_plans p`)
 	for i, j := range result { // What identifies a plan is long.
 		_, basis, _ := strings.Cut(j.Fact, " ")
 		result[i].Fact = fmt.Sprintf("%s %x", j.Kind, sha256.Sum256([]byte(basis)))
@@ -241,7 +239,6 @@ const (
 	Referred   = "referred"
 	ToCorrect  = "correct"    // the manager's decision, which the coordinator orders
 	Unresolved = "unresolved" // a fix did not meet its closing condition
-	Withdrawn  = "withdrawn"  // the manager withdrew a fix that had started
 )
 
 // Judgments lists what each role has to be told once. It is no list of what is
@@ -270,9 +267,7 @@ func (s *Store) Judgments() ([]Judgment, error) {
   AND NOT EXISTS(SELECT 1 FROM finding_decisions n WHERE n.previous=d.revision)
  UNION ALL SELECT 'unresolved',CASE WHEN `+referred+` THEN 'manager' ELSE 'coordinator' END,k.decision,r.job,'','',k.revision,d.number FROM finding_rechecks k JOIN finding_decisions d ON d.revision=k.decision
   JOIN review_reports r ON r.revision=d.report WHERE k.result='unresolved'
-  AND NOT EXISTS(SELECT 1 FROM finding_decisions n WHERE n.previous=k.decision AND julianday(n.recorded)>julianday(k.recorded))
- UNION ALL SELECT 'withdrawn','coordinator',d.revision,r.job,'','','',d.number FROM finding_fixes f JOIN withdrawn USING(ticket) JOIN finding_decisions d ON d.revision=f.decision
-  JOIN review_reports r ON r.revision=d.report WHERE NOT `+referred+` AND NOT EXISTS(SELECT 1 FROM finding_decisions n WHERE n.previous=d.revision)`)
+  AND NOT EXISTS(SELECT 1 FROM finding_decisions n WHERE n.previous=k.decision AND julianday(n.recorded)>julianday(k.recorded))`)
 	if err != nil {
 		return nil, err
 	}
@@ -290,27 +285,16 @@ func assessable(tx *sql.Tx) (result []Judgment, err error) {
 	}
 	for _, j := range open {
 		ref := StageRef{j.Subject, j.Design}
-		// Which version has everything is for the assessment to verify. The
-		// stage can be judged again when what it rests on was confirmed again.
-		var basis []string
-		var failed error
-		_, problem := stageReady(tx, ref, func(v StageVersion) bool {
-			confirmed, err := prerequisiteReview(tx, v.StageRef)
-			basis, failed = append(basis, confirmed), errors.Join(failed, err)
-			return true
-		})
-		if failed != nil {
-			return nil, failed
-		}
-		review, err := normalReview(tx, ref)
-		if problem == nil && err == nil {
-			problem = currentNormalReview(tx, ref.Revision, review)
+		// Which version has everything is for the assessment to verify.
+		_, problem := stageReady(tx, ref, func(StageVersion) bool { return true })
+		if problem == nil {
+			problem = released(tx, ref.Revision)
 		}
 		if Refused(problem) {
 			continue
 		}
-		if err = errors.Join(problem, err); err != nil {
-			return nil, err
+		if problem != nil {
+			return nil, problem
 		}
 		var unfinished int
 		err = tx.QueryRow(`SELECT count(*)-count(completed),coalesce((SELECT json_extract(l.observation,'$.Combined') FROM completions d JOIN landings l USING(ticket,attempt)
@@ -322,8 +306,7 @@ func assessable(tx *sql.Tx) (result []Judgment, err error) {
 		if unfinished != 0 {
 			continue
 		}
-		slices.Sort(basis)
-		j.Fact += " at " + j.Version + " after " + strings.Join(append(slices.Compact(basis), review), " ")
+		j.Fact += " at " + j.Version
 		result = append(result, j)
 	}
 	return result, nil
@@ -384,7 +367,7 @@ func (s *Store) Demand(have Supply, reserve int) (*Demand, error) {
 		return nil, err
 	}
 	// Nobody can order from a design that is held, returned or replaced.
-	plans, err := planningRequests(tx, `SELECT p.job,r.output,t.release FROM effective_plans p JOIN planner_turns t USING(job) JOIN planning_reviews r ON r.ref=t.release`)
+	plans, err := planningRequests(tx, `SELECT p.job,r.output,t.release FROM effective_plans p JOIN planner_assignments t USING(job) JOIN planning_reviews r ON r.ref=t.release`)
 	if err != nil {
 		return nil, err
 	}

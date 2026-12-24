@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 
 	"gui2/internal/project"
+	"gui2/internal/work"
 )
 
 // Presence says who is at work at this moment. It asks the locks without
@@ -18,7 +19,9 @@ func Present(p project.Project) (Presence, error) {
 }
 
 // Ticket says whether a process holds the ticket: its implementer has a turn.
-func (w Presence) Ticket(ticket string) (bool, error) { return held(lockPath(w.dir, ticket)) }
+func (w Presence) Ticket(t work.TicketProgress) (bool, error) {
+	return held(lockPath(w.dir, rootOf(w.dir, work.Outstanding{Attempt: t.Attempt, Target: t.Target})))
+}
 
 // Role says the same of any other job.
 func (w Presence) Role(job string) (bool, error) { return held(initialLock(w.dir, job)) }

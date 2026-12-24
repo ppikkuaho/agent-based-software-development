@@ -12,20 +12,17 @@ import (
 // StageEvidence keeps implementation, landing and ticket acceptance separate.
 // This query makes no judgment about the capability or its stage dependencies.
 type StageEvidence struct {
-	PrerequisiteReview string         `json:",omitempty"`
-	ImpactReview       string         `json:",omitempty"`
-	Prerequisites      []StageVersion `json:",omitempty"`
-	Unassigned         []string       `json:",omitempty"`
-	Release            Release
-	Current            bool
-	Tickets            []TicketEvidence
-	Acceptance         *Acceptance      `json:",omitempty"`
-	PostAcceptance     []TicketEvidence `json:",omitempty"`
-	RequiredReviews    []string         `json:",omitempty"`
+	Prerequisites   []StageVersion `json:",omitempty"`
+	Unassigned      []string       `json:",omitempty"`
+	Release         Release
+	Current         bool
+	Tickets         []TicketEvidence
+	Acceptance      *Acceptance      `json:",omitempty"`
+	PostAcceptance  []TicketEvidence `json:",omitempty"`
+	RequiredReviews []string         `json:",omitempty"`
 }
 
 type TicketEvidence struct {
-	FixImpactReview    string `json:",omitempty"`
 	Order              Order
 	Attempts           []AttemptEvidence
 	CompletionEvidence string `json:",omitempty"`
@@ -112,13 +109,7 @@ func (s *Store) Stage(stage, revision string) (StageEvidence, error) {
 		if e = missing.Err(); e != nil {
 			return view, e
 		}
-		if tables["claim_reviews"] {
-			err = tx.QueryRow(`SELECT ref FROM claim_reviews, json_each(stages) st WHERE review=? AND st.value=?`, view.Release.Review, stage).Scan(&view.ImpactReview)
-			if err != nil && !errors.Is(err, sql.ErrNoRows) {
-				return view, err
-			}
-		}
-		err = currentNormalReview(tx, revision, view.Release.Review)
+		err = released(tx, revision)
 	} else {
 		err = current(tx, stage, revision)
 	}
@@ -132,12 +123,6 @@ func (s *Store) Stage(stage, revision string) (StageEvidence, error) {
 			return view, err
 		}
 		if view.Acceptance != nil {
-			if normal && tables["prerequisite_reviews"] {
-				view.PrerequisiteReview, err = prerequisiteReview(tx, StageRef{stage, revision})
-				if err != nil {
-					return view, err
-				}
-			}
 			view.Acceptance.Stage = stage
 			view.RequiredReviews = requiredReviews()
 		}
@@ -201,11 +186,6 @@ func (s *Store) Stage(stage, revision string) (StageEvidence, error) {
 			}
 			group := &view.Tickets
 			if evidence.Order.PostAcceptance != nil || evidence.Order.BeforeAcceptance != nil {
-				if normal && tables["fix_impacts"] {
-					if err = tx.QueryRow(`SELECT coalesce(impact,'') FROM fix_authority WHERE ticket=?`, id).Scan(&evidence.FixImpactReview); err != nil {
-						return view, err
-					}
-				}
 				if evidence.Order.PostAcceptance != nil {
 					group = &view.PostAcceptance
 				}

@@ -63,7 +63,7 @@ func (s *Store) Assess(actor project.Session, a StageAssessment, covered Coverag
 		if err := coordinator(tx, actor); err != nil {
 			return err
 		}
-		review, err := normalReview(tx, a.StageRef)
+		_, err := normalReview(tx, a.StageRef)
 		if errors.Is(err, sql.ErrNoRows) {
 			return ErrStale
 		}
@@ -91,7 +91,7 @@ func (s *Store) Assess(actor project.Session, a StageAssessment, covered Coverag
 		if covered.Version != a.IntegratedVersion {
 			return errors.New("different assessment version")
 		}
-		if err = currentNormalReview(tx, a.Revision, review); err != nil {
+		if err = released(tx, a.Revision); err != nil {
 			return err
 		}
 		criteria, err := stageReady(tx, a.StageRef, func(v StageVersion) bool { return slices.Contains(covered.Prerequisites, v) })
@@ -208,73 +208,17 @@ func normalReview(tx *sql.Tx, ref StageRef) (string, error) {
 	return review, err
 }
 
-func currentNormalReview(tx *sql.Tx, output, review string) error {
-	r, err := latestPlanning(tx, output)
-	if err != nil {
-		return err
-	}
-	if r == nil || r.Ref != review || r.Decision != "release" {
-		return ErrStale
-	}
-	source, err := planningSource(tx, *r)
-	if err != nil {
-		return err
-	}
-	return checkDesignRelease(tx, source)
+// released says that the latest decision on this design releases it, on an
+// architecture that still stands. It is asked before new work begins.
+func released(tx *sql.Tx, output string) error {
+	return checkCurrentPlanning(tx, PlanningRequest{Job: "planning-" + output, Output: output})
 }
 
-// A confirmation is scoped to use as a prerequisite. It does not
-// authorize a new corrective order against a historical release.
-func prerequisiteReview(tx *sql.Tx, ref StageRef) (string, error) {
-	var receipt, review string
-	err := tx.QueryRow(`SELECT ref,review FROM prerequisite_reviews WHERE stage=? AND revision=? ORDER BY rowid DESC LIMIT 1`, stageKey(ref), ref.Revision).Scan(&receipt, &review)
-	if errors.Is(err, sql.ErrNoRows) {
-		return "", nil
-	}
-	if err != nil {
-		return "", err
-	}
-	if err = currentNormalReview(tx, ref.Revision, review); errors.Is(err, ErrStale) {
-		return "", nil
-	}
-	return receipt, err
-}
-
+// An accepted stage stays accepted, whatever becomes of its design.
 func acceptedPrerequisite(tx *sql.Tx, ref StageRef) (*Acceptance, error) {
-	prior, err := acceptedStage(tx, ref)
-	if !errors.Is(err, ErrStale) {
-		return prior, err
+	prior, err := acceptance(tx, StageRef{stageKey(ref), ref.Revision})
+	if err == nil && prior == nil {
+		err = unmet{NeedsStage, ref.Stage, "stage " + ref.Stage + " not accepted"}
 	}
-	confirmed, err := prerequisiteReview(tx, ref)
-	if err != nil {
-		return nil, err
-	}
-	if confirmed == "" {
-		return nil, unmet{Confirm, ref.Stage, "the design of stage " + ref.Stage + " changed, and the manager has not confirmed the stage"}
-	}
-	return acceptance(tx, StageRef{stageKey(ref), ref.Revision})
-}
-
-// A fresh release of the same output does not renew an older acceptance.
-func acceptedStage(tx *sql.Tx, ref StageRef) (*Acceptance, error) {
-	key := stageKey(ref)
-	review, err := normalReview(tx, ref)
-	missing := unmet{NeedsStage, ref.Stage, "stage " + ref.Stage + " not accepted"}
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil, missing
-	}
-	if err != nil {
-		return nil, err
-	}
-	if err = currentNormalReview(tx, ref.Revision, review); err != nil {
-		return nil, err
-	}
-	prior, err := acceptance(tx, StageRef{key, ref.Revision})
-	if err != nil {
-		return nil, err
-	}
-	if prior == nil {
-		return nil, missing
-	}
-	return prior, nil
+	return prior, err
 }

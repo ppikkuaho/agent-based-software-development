@@ -2,218 +2,142 @@ package work
 
 import (
 	"database/sql"
-	"encoding/json"
 	"errors"
 	"fmt"
-	"strings"
 
 	"gui2/internal/project"
 )
 
-// A design can be held, returned or released again after a ticket built on it
-// has started. The ticket then stands still until the manager says whether it
-// goes on as ordered or is withdrawn. The decision holds for exactly what the
-// manager could see: another change asks again.
+// The manager or the coordinator can take a started ticket from its agent.
+// Withdrawn, it will not land, and the plan has to do without it. Reassigned,
+// its order is ready for another implementer, who can see the earlier worktree.
+// Rows with 'keep' are from before 2026-12-24 and say nothing any more.
 const startedSchema = `
 CREATE TABLE IF NOT EXISTS started_decisions (
  ticket TEXT NOT NULL REFERENCES tickets(ticket), decision TEXT NOT NULL CHECK(decision IN ('keep','withdraw')),
  basis TEXT NOT NULL, reason TEXT NOT NULL, recorded TEXT NOT NULL, PRIMARY KEY(ticket,basis)
 );
+CREATE TABLE IF NOT EXISTS taken (
+ ticket TEXT NOT NULL, attempt INTEGER NOT NULL, reason TEXT NOT NULL, recorded TEXT NOT NULL,
+ PRIMARY KEY(ticket,attempt), FOREIGN KEY(ticket,attempt) REFERENCES attempts(ticket,attempt)
+);
 CREATE VIEW IF NOT EXISTS withdrawn AS SELECT ticket FROM started_decisions WHERE decision='withdraw';`
 
-type StartedDecision struct {
-	Ticket, Decision, Reason string
-	Basis                    string `json:"-"` // what the manager had seen
-}
+const notTaken = `(a.ticket,a.attempt) NOT IN (SELECT ticket,attempt FROM taken)`
 
-// Affected is a started ticket whose design changed. Basis identifies the
-// change, and Change says it in words.
-type Affected struct {
-	Ticket, Basis, Change string
-	designs               []changedDesign
-}
+type Ended struct{ Ticket, Reason string }
 
-type changedDesign struct{ output, what string }
-
-// claimInputs returns the design releases a started ordinary ticket rests on,
-// or none for a prepared one. Only an explicit impact review can advance the
-// release for a covered output. Do not renew external waits.
-func claimInputs(tx *sql.Tx, ticket string) ([]PlanningRequest, error) {
-	var raw string
-	err := tx.QueryRow(`SELECT inputs FROM normal_claims WHERE ticket=?`, ticket).Scan(&raw)
-	if errors.Is(err, sql.ErrNoRows) {
-		// A coordinator's fix is scoped to the original published stage.
-		var in PlanningRequest
-		err = tx.QueryRow(`SELECT revision,review FROM fix_authority WHERE ticket=?`, ticket).Scan(&in.Output, &in.Release)
-		if errors.Is(err, sql.ErrNoRows) {
-			return nil, nil
-		}
-		return []PlanningRequest{in}, err
+// End takes a started ticket from its agent, for good or for another one. What
+// may already be on its way to main stays: it could get there twice, or be on
+// main and in work.
+func (s *Store) End(actor project.Session, e Ended, again bool) error {
+	if !completeRefs(e.Ticket, e.Reason) {
+		return errors.New("the ticket and the reason required")
 	}
-	if err != nil {
-		return nil, err
-	}
-	var in orderInputs
-	if err = json.Unmarshal([]byte(raw), &in); err != nil {
-		return nil, err
-	}
-	for i := range in.Plans {
-		req := &in.Requests[i]
-		if err = tx.QueryRow(`SELECT r.review FROM normal_coverage c JOIN releases r
-   ON r.stage=c.release_key AND r.revision=c.revision JOIN planning_reviews p ON p.ref=r.review
-   WHERE c.ticket=? AND c.revision=? ORDER BY p.rowid DESC LIMIT 1`, ticket, req.Output).Scan(&req.Release); err != nil {
-			return nil, err
+	return s.change(func(tx *sql.Tx) error {
+		if err := s.deliveryActor(tx, actor, e.Ticket); err != nil {
+			return err
 		}
-	}
-	return in.Requests, nil
-}
-
-// settled says that the manager has decided that this ticket goes on as
-// ordered, and that nothing under it has changed since.
-func settled(tx *sql.Tx, ticket string) (bool, error) {
-	var decided bool
-	if err := tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM started_decisions WHERE ticket=?)`, ticket).Scan(&decided); err != nil || !decided {
-		return false, err
-	}
-	inputs, err := claimInputs(tx, ticket)
-	if err != nil {
-		return false, err
-	}
-	a, err := change(tx, ticket, inputs)
-	return a == nil, err
-}
-
-// change compares what a ticket rests on with today's decisions. It is empty
-// if nothing changed, or if the manager kept the ticket after this change.
-func change(tx *sql.Tx, ticket string, inputs []PlanningRequest) (*Affected, error) {
-	a := Affected{Ticket: ticket}
-	for _, in := range inputs {
-		r, err := latestPlanning(tx, in.Output)
-		if err != nil {
-			return nil, err
-		}
-		if r == nil {
-			return nil, ErrStale
-		}
-		err = currentNormalReview(tx, in.Output, in.Release)
-		if err != nil && !errors.Is(err, ErrStale) {
-			return nil, err
-		}
-		var basis string // the architecture's decision under this design
-		if e := tx.QueryRow(`SELECT coalesce(a.review,'') FROM `+currentOffer+` JOIN design_state a USING(revision)
- WHERE a.assignment=(SELECT d.assignment FROM planning_reviews p JOIN design_reviews d ON d.ref=p.source WHERE p.ref=?)`, r.Ref).Scan(&basis); e != nil && !errors.Is(e, sql.ErrNoRows) {
-			return nil, e
-		}
-		a.Basis += r.Ref + " " + basis + " "
-		if err == nil {
-			continue
-		}
-		what := "rests on an architecture that changed"
+		var attempt int
+		var submitted, waits bool
+		err := tx.QueryRow(`SELECT attempt,submission IS NOT NULL AND coalesce(json_extract(observation,'$.Failure'),'')='',NOT `+notTaken+`
+ FROM attempts a JOIN tickets USING(ticket) LEFT JOIN landings USING(ticket,attempt)
+ WHERE ticket=? AND completed IS NULL AND ticket IN `+ordinary+` AND ticket NOT IN (SELECT ticket FROM withdrawn) ORDER BY attempt DESC LIMIT 1`, e.Ticket).Scan(&attempt, &submitted, &waits)
 		switch {
-		case r.Decision == "return":
-			what = "was returned"
-		case r.Decision == "hold":
-			what = "is held"
-		case r.Ref != in.Release:
-			what = "was released again"
+		case errors.Is(err, sql.ErrNoRows):
+			return fmt.Errorf("ticket %s has not started, or it is merged or withdrawn", e.Ticket)
+		case err != nil:
+			return err
+		case submitted:
+			return fmt.Errorf("ticket %s is submitted, and its merge has not ended", e.Ticket)
+		case again && waits:
+			return fmt.Errorf("ticket %s waits for another implementer already", e.Ticket)
+		case again:
+			_, err = tx.Exec(`INSERT INTO taken(ticket,attempt,reason,recorded) VALUES(?,?,?,?)`, e.Ticket, attempt, e.Reason, now())
+		default:
+			_, err = tx.Exec(`INSERT INTO started_decisions(ticket,decision,basis,reason,recorded) VALUES(?,'withdraw','',?,?)`, e.Ticket, e.Reason, now())
 		}
-		a.designs = append(a.designs, changedDesign{in.Output, what})
-	}
-	if len(a.designs) == 0 {
-		return nil, nil
-	}
-	var changes []string
-	for _, d := range a.designs {
-		changes = append(changes, "design "+d.output+" "+d.what)
-	}
-	a.Change = strings.Join(changes, ", ")
-	var decision string
-	err := tx.QueryRow(`SELECT decision FROM started_decisions WHERE ticket=? AND basis=?`, ticket, a.Basis).Scan(&decision)
-	if errors.Is(err, sql.ErrNoRows) {
-		return &a, nil
-	}
-	if err != nil || decision == "keep" {
-		return nil, err
-	}
-	return &a, nil
+		return err
+	})
 }
 
-func affected(tx *sql.Tx) ([]Affected, error) {
-	// A landing under way finishes. Its result is a fact either way.
-	tickets, err := strs(tx, `SELECT DISTINCT a.ticket FROM attempts a JOIN tickets t USING(ticket) WHERE t.completed IS NULL AND ticket IN `+ordinary+`
- AND ticket NOT IN (SELECT ticket FROM withdrawn) AND NOT EXISTS(SELECT 1 FROM landings l WHERE l.ticket=a.ticket AND l.observation IS NULL) ORDER BY a.ticket`)
-	if err != nil {
-		return nil, err
-	}
-	var result []Affected
-	for _, ticket := range tickets {
-		inputs, err := claimInputs(tx, ticket)
-		if err != nil {
-			return nil, err
-		}
-		a, err := change(tx, ticket, inputs)
-		if err != nil {
-			return nil, err
-		}
-		if a != nil {
-			result = append(result, *a)
-		}
-	}
-	return result, nil
+// Lost is a ticket that was taken from Worker, who has to hear of it once.
+type Lost struct {
+	Ended
+	Worker project.Session
 }
 
-// Affected lists the started tickets that wait for the manager's decision.
-func (s *Store) Affected() ([]Affected, error) {
+// Lost leaves out what the build before withdrew. It told of that itself, and
+// its rows have a basis.
+func (s *Store) Lost() ([]Lost, error) {
 	tx, err := s.db.Begin()
 	if err != nil {
 		return nil, err
 	}
 	defer tx.Rollback()
-	return affected(tx)
+	return list(tx, func(r *sql.Rows, l *Lost) error { return r.Scan(&l.Ticket, &l.Reason, &l.Worker.Home, &l.Worker.ID) },
+		`SELECT ticket,reason,home,session FROM taken JOIN targets USING(ticket,attempt)
+ UNION ALL SELECT ticket,reason,home,session FROM started_decisions d JOIN targets a USING(ticket) WHERE decision='withdraw' AND basis=''
+  AND attempt=(SELECT max(attempt) FROM targets WHERE ticket=d.ticket) AND `+notTaken)
 }
 
-// DecideStarted lets such a ticket go on as ordered, or withdraws it: it frees
-// its slot, will not land and completes nothing. Its history stays.
-func (s *Store) DecideStarted(manager project.Session, d StartedDecision) error {
-	if manager != s.project.Manager {
-		return ErrAuthority
+// stillIts refuses whatever the agent of an attempt wants to do on a ticket
+// that was taken from it.
+func stillIts(q queryer, a Attempt) error {
+	var how, reason string
+	err := q.QueryRow(`SELECT 'taken from this session',reason FROM taken WHERE ticket=?1 AND attempt=?2
+ UNION ALL SELECT 'withdrawn',reason FROM started_decisions WHERE ticket=?1 AND decision='withdraw' LIMIT 1`, a.Ticket, a.Number).Scan(&how, &reason)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
 	}
-	if strings.TrimSpace(d.Reason) == "" || (d.Decision != "keep" && d.Decision != "withdraw") {
-		return errors.New("keep or withdraw, and the reason, required")
-	}
-	return s.change(func(tx *sql.Tx) error {
-		list, err := affected(tx)
-		if err != nil {
-			return err
-		}
-		for _, a := range list {
-			if a.Ticket == d.Ticket {
-				_, err = tx.Exec(`INSERT INTO started_decisions(ticket,decision,basis,reason,recorded) VALUES(?,?,?,?,?)`, d.Ticket, d.Decision, a.Basis, d.Reason, now())
-				return err
-			}
-		}
-		return fmt.Errorf("ticket %s has not started, is finished or being landed, or its design has not changed", d.Ticket)
-	})
-}
-
-// StartedDecisions returns the decisions with the worker each one concerns.
-func (s *Store) StartedDecisions() (map[project.Session]StartedDecision, error) {
-	rows, err := s.db.Query(`SELECT d.ticket,d.decision,d.reason,d.basis,t.home,t.session FROM started_decisions d JOIN targets t USING(ticket) JOIN tickets USING(ticket)
- WHERE completed IS NULL ORDER BY d.rowid,t.attempt`)
 	if err != nil {
-		return nil, err
+		return err
 	}
-	defer rows.Close()
-	result := map[project.Session]StartedDecision{}
-	for rows.Next() {
-		var d StartedDecision
-		var worker project.Session
-		if err = rows.Scan(&d.Ticket, &d.Decision, &d.Reason, &d.Basis, &worker.Home, &worker.ID); err != nil {
-			return nil, err
-		}
-		result[worker] = d // the latest
+	return fmt.Errorf("%w: ticket %s was %s: %s", ErrAttempt, a.Ticket, how, reason)
+}
+
+// ErrHalted is a hold or a return under started work.
+var ErrHalted = fmt.Errorf("%w: held or returned", ErrStale)
+
+// halt is a design whose latest decision is a hold or a return, or that of the
+// assignment behind it. Started work on it stands still until the design, or
+// the one that replaces it, is released.
+type halt struct{ design, decision, since string }
+
+// halted looks at the decisions under the name of the design. A replacement
+// that nobody has decided about leaves the earlier decision in force.
+func halted(tx *sql.Tx, ticket string) (*halt, error) {
+	var h halt
+	err := tx.QueryRow(`SELECT assignment,decision,reviewed FROM (
+ SELECT d.assignment,p.decision,p.reviewed,row_number() OVER (PARTITION BY d.assignment ORDER BY p.rowid DESC) AS n
+  FROM planning_reviews p JOIN design_reviews d ON d.ref=p.source
+ UNION ALL SELECT assignment,decision,reviewed,row_number() OVER (PARTITION BY assignment
+  ORDER BY ref IN (SELECT review FROM `+currentOffer+` JOIN design_state USING(revision)) DESC,rowid DESC) FROM design_reviews)
+ WHERE n=1 AND decision IN ('hold','return') AND assignment IN (SELECT d.assignment FROM planning_reviews p JOIN design_reviews d ON d.ref=p.source
+  WHERE p.output IN (SELECT revision FROM tickets WHERE ticket=?1 UNION SELECT revision FROM normal_coverage WHERE ticket=?1)) LIMIT 1`, ticket).Scan(&h.design, &h.decision, &h.since)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
 	}
-	return result, rows.Err()
+	return &h, err
+}
+
+func mayGoOn(tx *sql.Tx, ticket string) error {
+	h, err := halted(tx, ticket)
+	if err == nil && h != nil {
+		err = fmt.Errorf("%w; ticket %s goes on after the next release of %s", ErrHalted, ticket, h.design)
+	}
+	return err
+}
+
+// Halted says that a ticket stands still for a hold or a return.
+func (s *Store) Halted(ticket string) (bool, error) {
+	tx, err := s.db.Begin()
+	if err != nil {
+		return false, err
+	}
+	defer tx.Rollback()
+	h, err := halted(tx, ticket)
+	return h != nil, err
 }
 
 func isWithdrawn(q queryer, ticket string) (is bool, err error) {
