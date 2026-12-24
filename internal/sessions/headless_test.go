@@ -40,3 +40,34 @@ func TestOtherEventsDoNotSpoilTheResult(t *testing.T) {
 		t.Fatal(out, err)
 	}
 }
+
+// The settings can go elsewhere in more than one way, and the manager does not
+// start as the other roles do. Both would be seen only on a bill.
+func TestOnlyClaudeIsTheActiveConnection(t *testing.T) {
+	home, bin := t.TempDir(), t.TempDir()
+	if err := os.WriteFile(filepath.Join(bin, "gui2-freehand"), nil, 0700); err != nil {
+		t.Fatal(err)
+	}
+	for text, claude := range map[string]bool{
+		`{"provider":"claude"}`:                                           true,
+		`{"provider":"claude","gateway":null}`:                            true,
+		`{"provider":"anthropic"}`:                                        false,
+		`{"model":"claude-opus-5-6"}`:                                     false, // Freehand then takes OpenAI.
+		`{"provider":"claude","gateway":{"api_base":"http://127.0.0.1"}}`: false,
+		`{`: false,
+		"":  false, // There is no file.
+	} {
+		file := filepath.Join(home, "config.json")
+		err := os.Remove(file)
+		if text != "" {
+			err = os.WriteFile(file, []byte(text), 0600)
+		}
+		if err != nil && !os.IsNotExist(err) {
+			t.Fatal(err)
+		}
+		args, err := start(nil, Role{Model: "m", Effort: "e"}, home, home, bin)
+		if claude != (err == nil) || claude != (args != nil) || err != nil && !strings.Contains(err.Error(), "active connection") {
+			t.Error(text, err)
+		}
+	}
+}

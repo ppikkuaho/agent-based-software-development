@@ -130,7 +130,7 @@ func start(p *project.Project, role Role, home, cwd, bin string) ([]string, erro
 	if _, err := os.Stat(harness); err != nil {
 		return nil, fmt.Errorf("private Freehand required: %w", err)
 	}
-	if err := os.MkdirAll(home, 0700); err != nil {
+	if err := (Headless{Home: home}).Refused(); err != nil {
 		return nil, err
 	}
 	// The window looks and types like Freehand alone: no status line, no

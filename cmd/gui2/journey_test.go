@@ -147,6 +147,7 @@ func TestOrderGetsToMainAndTheNextOneStarts(t *testing.T) {
 	must(os.WriteFile(filepath.Join(bin, "gui2-freehand"), []byte("#!/bin/sh\nGUI2_TEST_AS=freehand '"+self+"' \"$@\"\n"), 0700))
 	t.Setenv("HOME", root)
 	t.Setenv("FREEHAND_HOME", root)
+	must(os.WriteFile(filepath.Join(root, "config.json"), []byte(`{"provider":"claude"}`), 0600))
 	t.Setenv("GUI2_PROJECT", workspace)
 	must(os.WriteFile(filepath.Join(root, ".gitconfig"), []byte("[user]\n name = fixture\n email = fixture@example.invalid\n"), 0600))
 	run(root, "", "git", "init", "-q", "--bare", "-b", "main", authority)
