@@ -45,7 +45,9 @@ const Contents = `pipeline.json in the root of the repository:
   "use"     the command that puts the build into use; it needs "build" and a long test with "use": true, and does not run
             while the last judgment of any other long test is a failure
 A fast check that has passed is not run again until a file under uses, its command, its "on" or an input changes.
-A NAME has no / and does not begin with a dot; "build" and "use" cannot be names under "long".`
+A NAME has no / and does not begin with a dot; "build" and "use" cannot be names under "long".
+While a model that runs in the sandbox may build in the project, all of this runs in it on this Mac: without network,
+long tests with an empty HOME, and "use" not at all.`
 
 type pipeline struct {
 	Fast   map[string]definition

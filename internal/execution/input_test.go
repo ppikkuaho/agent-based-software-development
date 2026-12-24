@@ -114,6 +114,22 @@ echo '{"type":"result","session":"'"$d"'","model":"m","status":"done"}'
 	must(err)
 	must(os.WriteFile(name, []byte(strings.ReplaceAll(string(data), `"5m"`, `"1h", "CompactAt": 400000`)), 0600))
 	turn("designer", "1h", "400000", designer)
+
+	// Who runs the code is told how while a model in the sandbox can have written it, and only then.
+	reviewers := func(closed string) {
+		t.Helper()
+		for _, role := range []string{"code", "qa"} {
+			conversation(t, dir, root, "designer", role, filepath.Join(dir, "designer.lock"))
+			turn("designer", "1h", "400000", guidance[role]+" "+closed+messaging)
+		}
+	}
+	reviewers("")
+	data, err = os.ReadFile(name)
+	must(err)
+	must(os.WriteFile(name, []byte(strings.Replace(string(data), "{", `{"Models": [{"Model": "small", "Sandbox": true}],`, 1)), 0600))
+	reviewers("Run the code with dev run where that is enough. What such a model wrote then runs in a sandbox and not with the rights of the user. ")
+	conversation(t, dir, root, "designer", "designer", filepath.Join(dir, "designer.lock"))
+	turn("designer", "1h", "400000", designer)
 }
 
 // The coordinator can take a ticket from an agent that it hears is out of reach.

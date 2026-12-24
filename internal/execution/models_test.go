@@ -38,7 +38,9 @@ func TestTheListIsAskedAtEachStartAndTurn(t *testing.T) {
 		says  string
 	}{"gone": {`[]`, true, "The project's list no longer allows small. Give the ticket to another implementer with gui2 plan reassign, or allow the model again"},
 		"unknown field": {`[{"Model":"small","Later":true}]`, false,
-			"This build does not know Later at small in Models, so it does not allow that model. Give the ticket to another implementer with gui2 plan reassign"}} {
+			"This build does not know Later at small in Models, so it does not allow that model. Give the ticket to another implementer with gui2 plan reassign"},
+		"needs the sandbox": {`[{"Model":"small","Sandbox":true}]`, false,
+			"The project's list no longer allows small outside the sandbox, where this conversation works. Give the ticket to another implementer with gui2 plan reassign"}} {
 		t.Run(name, func(t *testing.T) {
 			home, err := filepath.EvalSymlinks(t.TempDir())
 			must(err)
@@ -225,6 +227,10 @@ echo '{"type":"result","session":"'"$d"'","model":"'"$2"'","status":"done"}'
 			set(listed, "other")
 			turn(small) // It can still be written to if it can have a turn.
 			set(c.list, "other")
+
+			if strings.Contains(c.list, "Sandbox") {
+				return // A start would be inside now: trials/closed.py.
+			}
 
 			// Neither a start nor the turns of the role's own model depend on the list.
 			fallen := start("LATE", late)
