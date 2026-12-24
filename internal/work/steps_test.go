@@ -14,6 +14,12 @@ import (
 // stepwise is production with one released design of the stages a, b, which
 // needs a, and c. Its planner owes the plan.
 func stepwise(t *testing.T) (production, work.PlanningRequest) {
+	return redesigned(t, work.FunctionalStage{Stage: "a", Criteria: "a works"}, work.FunctionalStage{Stage: "b", Criteria: "b works", Requires: []string{"a"}}, work.FunctionalStage{Stage: "c", Criteria: "c works"})
+}
+
+// redesigned is production in which the design of read was replaced by one with
+// these stages. Its planner owes the plan.
+func redesigned(t *testing.T, stages ...work.FunctionalStage) (production, work.PlanningRequest) {
 	f := producing(t)
 	f.must(f.s.SetAllowance(f.p.Manager, "fixture", 9))
 	f.plan(f.read, "read", "", "R")
@@ -22,7 +28,7 @@ func stepwise(t *testing.T) (production, work.PlanningRequest) {
 	f.must(err)
 	var d work.FunctionalDesign
 	f.must(json.Unmarshal([]byte(raw), &d))
-	d.Stages = []work.FunctionalStage{{Stage: "a", Criteria: "a works"}, {Stage: "b", Criteria: "b works", Requires: []string{"a"}}, {Stage: "c", Criteria: "c works"}}
+	d.Stages = stages
 	o, err := f.s.OfferFunctional(project.Session{Home: f.p.Manager.Home, ID: "designer"}, d)
 	f.must(err)
 	r := work.PlanningRequest{Job: o.PlanningJob, Output: o.Output}
@@ -73,8 +79,12 @@ func TestPlanInSteps(t *testing.T) {
 	f.must(err)
 	b := f.order(one, "B")
 	f.ripe()
-	if err = f.accept(r, "a"); err == nil {
-		t.Fatal("accepted a stage without a ticket")
+	// gui2 assess asks for the stage first.
+	_, unseen := work.Stage(f.p, "a", r.Output)
+	for _, err := range []error{unseen, f.accept(r, "a")} {
+		if err == nil || !strings.Contains(err.Error(), "nothing of stage a is on main") {
+			t.Fatal("a stage without a ticket:", err)
+		}
 	}
 	f.waits("B", b, work.Unclear, "", work.ErrDependency)
 	if o := ask(t, f.p, (*work.Store).Orders).Orders; !strings.Contains(o[0].Detail, "stage a has no ticket yet") {
@@ -103,6 +113,23 @@ func TestPlanInSteps(t *testing.T) {
 	f.ripe("a")
 	f.start("B", b)
 	f.must(f.accept(r, "a", "Z", "A"))
+}
+
+// The other design has a stage edit too, which needs read. That is not the edit
+// that read needs, so the two do not wait for each other.
+func TestStageLeftOutIsNotItsNamesake(t *testing.T) {
+	f, r := redesigned(t, work.FunctionalStage{Stage: "edit", Criteria: "edits"}, work.FunctionalStage{Stage: "read", Criteria: "reads", Requires: []string{"edit"}})
+	one, err := f.record(r, "", "B read")
+	f.must(err)
+	f.must(f.s.AssignPlanning(f.edit))
+	other, err := f.record(f.edit, "", "X edit")
+	f.must(err)
+	b := f.order(one, "B")
+	f.order(other, "X", work.StageRef{Stage: "read", Revision: r.Output})
+	f.waits("B", b, work.Unclear, "", work.ErrDependency)
+	_, err = f.record(r, one, "A edit", "B read")
+	f.must(err)
+	f.waits("B", b, work.NeedsTicket, "Title A", work.ErrDependency)
 }
 
 // Whether a stage is good enough without a withdrawn ticket is for the

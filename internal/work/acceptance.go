@@ -61,9 +61,7 @@ func stageTickets(haveFixes bool) string {
  AND t.ticket NOT IN (SELECT ticket FROM withdrawn)`
 	// A withdrawn, never started early fix is not a delivery obligation.
 	if haveFixes {
-		selection += ` AND NOT (json_type(t.details,'$.BeforeAcceptance') IS NOT NULL AND
- NOT EXISTS(SELECT 1 FROM attempts WHERE ticket=t.ticket) AND EXISTS(
- SELECT 1 FROM finding_fixes f JOIN finding_decisions d ON d.previous=f.decision WHERE f.ticket=t.ticket))`
+		selection += ` AND NOT (json_type(t.details,'$.BeforeAcceptance') IS NOT NULL AND t.ticket IN ` + superseded + `)`
 	}
 	return selection
 }
