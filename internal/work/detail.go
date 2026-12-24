@@ -18,6 +18,7 @@ type TicketDetail struct {
 	Plans                                           []string
 	Previous                                        string     `json:",omitempty"`
 	RequiresStages                                  []StageRef `json:",omitempty"`
+	RequiresTickets                                 []string   `json:",omitempty"` // besides those of the plan, with or without a design
 	Effort                                          string     `json:",omitempty"`
 	Model                                           string     `json:",omitempty"`
 	Files                                           []string   `json:",omitempty"` // what the implementer has in full from the start
@@ -190,6 +191,9 @@ func (s *Store) Detail(actor project.Session, d TicketDetail) (DetailReceipt, er
 		if err = checkFromTicket(tx, d.FromTicket, StageRef{}); err != nil {
 			return err
 		}
+		if err = checkRequired(tx, d.Ticket, d.RequiresTickets); err != nil {
+			return err
+		}
 		var current string
 		err = tx.QueryRow(`SELECT revision FROM ticket_details WHERE ticket=? ORDER BY rowid DESC LIMIT 1`, d.Ticket).Scan(&current)
 		if err != nil && !errors.Is(err, sql.ErrNoRows) {
@@ -254,6 +258,37 @@ func (s *Store) TakeBack(actor project.Session, e Ended) error {
 	})
 }
 
+// checkRequired refuses a name that would keep an order waiting for nothing.
+func checkRequired(tx *sql.Tx, own string, tickets []string) error {
+	for _, ticket := range tickets {
+		var refusal string
+		err := tx.QueryRow(`SELECT CASE WHEN ?1=?2 THEN 'is the ticket of this order'
+ WHEN ?1 IN (SELECT ticket FROM withdrawn) THEN 'was withdrawn'
+ WHEN ?1 IN `+superseded+` THEN 'is a correction that a new decision stopped'
+ WHEN ?1 IN (SELECT ticket FROM taken_back) THEN 'has no order in line; the last one was taken back'
+ WHEN ?1 NOT IN (SELECT ticket FROM tickets UNION SELECT ticket FROM ticket_details) THEN 'has no order'
+ WHEN ?1 NOT IN (SELECT ticket FROM tickets UNION SELECT ticket FROM `+orderedStillPlanned+`) THEN 'is in no current plan' ELSE '' END`, ticket, own).Scan(&refusal)
+		if err != nil {
+			return err
+		}
+		if refusal != "" {
+			return fmt.Errorf("RequiresTickets: ticket %q %s", ticket, refusal)
+		}
+	}
+	return nil
+}
+
+// addNames leaves the list of the plan as it is and adds each new name once.
+func addNames(names, more []string) []string {
+	names = slices.Clone(names)
+	for _, name := range more {
+		if !slices.Contains(names, name) {
+			names = append(names, name)
+		}
+	}
+	return names
+}
+
 func (s *Store) buildOrder(d TicketDetail) (Order, []PlanningRequest, error) {
 	o := Order{Effort: d.Effort, Model: d.Model, Files: d.Files, Ticket: d.Ticket, Goal: d.Goal, Boundaries: d.Boundaries, Sources: d.Sources, Verification: d.Verification, Planned: &OrderBasis{}}
 	if len(d.Plans) == 0 || d.Title+d.Reason+d.Acceptance+d.FromTicket+d.Kind != "" || d.ExpectedLines != nil || d.Sensitive != nil {
@@ -283,7 +318,7 @@ func (s *Store) buildOrder(d TicketDetail) (Order, []PlanningRequest, error) {
 				if o.Stage != "" {
 					return Order{}, nil, ErrChanged
 				}
-				o.Stage, o.Revision, o.Title, o.Size, o.ExpectedLines, o.Kind, o.Sensitive, o.Requires = t.Stage, plan.Output, t.Title, t.Size, t.ExpectedLines, t.Kind, t.Sensitive, t.Requires
+				o.Stage, o.Revision, o.Title, o.Size, o.ExpectedLines, o.Kind, o.Sensitive, o.Requires = t.Stage, plan.Output, t.Title, t.Size, t.ExpectedLines, t.Kind, t.Sensitive, addNames(t.Requires, d.RequiresTickets)
 				o.Planned.Description = t.Description
 				names = append([]string{t.Stage}, t.Also...)
 			}

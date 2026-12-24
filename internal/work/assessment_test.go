@@ -30,7 +30,7 @@ func checkAssessment(t *testing.T, earlyReview bool) {
 	must(err)
 	must(s.AttachInitial(start, actor))
 	must(s.SetAllowance(p.Manager, "fixture allowance", 1))
-	first, err := s.TakeFirstPlanning(read, t.TempDir())
+	first, err := s.TakeFirstPlanning(work.Planner, read, t.TempDir())
 	must(err)
 	must(s.AttachInitial(first, planner))
 	reader := work.ImplementationPlan{PlanningRequest: read, Sequence: "read", Parallel: "index", Verification: "show text", Alignment: "checked", Tickets: []work.PlannedTicket{{Ticket: "T", Stage: "read", Title: "Load", Description: "Read text", Size: "small"}, {Ticket: "I", Stage: "read", Title: "Index", Description: "Index text", Size: "small"}}}
@@ -264,7 +264,7 @@ func TestSharedTicketCannotHideAcceptanceCycle(t *testing.T) {
 		}
 	}
 	planner := project.Session{Home: p.Manager.Home, ID: "planner"}
-	first, err := s.TakeFirstPlanning(read, t.TempDir())
+	first, err := s.TakeFirstPlanning(work.Planner, read, t.TempDir())
 	must(err)
 	must(s.AttachInitial(first, planner))
 	plan := work.ImplementationPlan{PlanningRequest: read, Sequence: "read", Parallel: "none", Verification: "show text", Alignment: "checked", Tickets: []work.PlannedTicket{{Ticket: "T", Stage: "read", Title: "Load", Description: "Read text", Size: "small"}}}

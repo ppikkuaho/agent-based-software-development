@@ -40,9 +40,12 @@ const planUsage = `gui2 plan ACTION WORKSPACE [REVISION]
            Models in the project's settings.json lists as {"Model": NAME}; a second implementer gets the usual one), Files (array of paths
            from the root of the repository: the implementer has these files in full from its first call, as they are when it starts) and RequiresStages
            (Stage, Revision pairs for external functional prerequisites only; Revision is the design output).
+           RequiresTickets (optional, with and without a design: array of ticket names): the order starts by itself once all
+           of them are on main, also those that its plan names. Each has an order, has started or is merged; any other
+           name, and a withdrawn ticket, is refused.
            Only if the manager asked for a ticket without a design, from the planner or the architect:
            Title, Reason (why it is done) and Acceptance (what must hold afterwards) instead of Plans and RequiresStages. Its Ticket is a new
-           name. It cannot wait for a stage, and no plan can require it. It is done when it is merged, and
+           name. It cannot wait for a stage, only for tickets, and no plan can require it. It is done when it is merged, and
            then gets a code review. The architect can record one only after its first architecture, and
            cannot replace an order that has Plans.
            If it corrects something, FromTicket: the started ticket that the fault came from, if you can say.
@@ -67,7 +70,8 @@ const planUsage = `gui2 plan ACTION WORKSPACE [REVISION]
            detail, whose Previous is the order taken back. Nobody is told or asked for one, so write to
            whoever orders it if it should. Refused once the ticket has started, and for the correction of a finding.
   orders   latest detail receipts, not proof of current eligibility
-  show     list assignments, current plan receipts and any release impact
+  show     list assignments, each with the job of its Planner (a name for gui2 message send), current plan receipts
+           and any release impact
   read     retrieve the retained plan at a revision`
 
 func plan(args []string) error {

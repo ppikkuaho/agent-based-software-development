@@ -18,7 +18,7 @@ func TestDesignsShareOneImplementation(t *testing.T) {
 		}
 	}
 	planner := project.Session{Home: p.Manager.Home, ID: "planner"}
-	first, err := s.TakeFirstPlanning(read, t.TempDir())
+	first, err := s.TakeFirstPlanning(work.Planner, read, t.TempDir())
 	must(err)
 	must(s.AttachInitial(first, planner))
 	owner := work.ImplementationPlan{PlanningRequest: read, Sequence: "read and edit", Parallel: "none", Verification: "show and update text", Alignment: "checked", Tickets: []work.PlannedTicket{{Ticket: "T", Stage: "read", Title: "Note", Description: "Read and edit text", Size: "small"}}}
@@ -97,7 +97,7 @@ func TestCorrectedDesignRetiresOnlySupersededPlanEdges(t *testing.T) {
 		}
 	}
 	planner := project.Session{Home: p.Manager.Home, ID: "planner"}
-	first, err := s.TakeFirstPlanning(read, t.TempDir())
+	first, err := s.TakeFirstPlanning(work.Planner, read, t.TempDir())
 	must(err)
 	must(s.AttachInitial(first, planner))
 	take := func(req work.PlanningRequest) {

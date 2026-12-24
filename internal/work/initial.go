@@ -114,8 +114,8 @@ func (s *Store) NotStarted(r Reservation, reason string) error {
 		} else if n != 1 {
 			return ErrAttempt
 		}
-		if r.Job == Planner { // It never started, so it has only this assignment.
-			_, err = tx.Exec(`DELETE FROM planner_assignments`)
+		// A planner that never started has only this assignment.
+		if _, err = tx.Exec(`DELETE FROM planner_assignments WHERE planner=?`, r.Job); err != nil {
 			return err
 		}
 		// The launch and its evidence stay. A design has another row for its start.

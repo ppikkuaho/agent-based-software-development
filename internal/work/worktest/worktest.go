@@ -65,7 +65,7 @@ func Production(t testing.TB, p project.Project, s *work.Store, slots int) func(
 	o := Offer(t, p, s, work.FunctionalStage{Stage: "read", Criteria: "preserve lines"})
 	r, err := s.ReviewPlanning(p.Manager, work.Comparison{Revision: o.Output.Output, Assignment: o.Output.PlanningJob, Decision: "release", Reason: "matches", Evidence: "private comparison"})
 	must(t, err)
-	launch, err := s.TakeFirstPlanning(work.PlanningRequest{Job: o.Output.PlanningJob, Output: o.Output.Output, Release: r.Ref}, t.TempDir())
+	launch, err := s.TakeFirstPlanning(work.Planner, work.PlanningRequest{Job: o.Output.PlanningJob, Output: o.Output.Output, Release: r.Ref}, t.TempDir())
 	must(t, err)
 	planner := project.Session{Home: p.Manager.Home, ID: "planner"}
 	must(t, s.AttachInitial(launch, planner))

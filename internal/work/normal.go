@@ -74,10 +74,6 @@ func (s *Store) normalOrder(ticket, revision string) (*normalOrder, error) {
 	if latest != revision {
 		return nil, ErrStale
 	}
-	var planner project.Session
-	if err = s.db.QueryRow(`SELECT home,session FROM initial_launches WHERE job=? AND session IS NOT NULL`, Planner).Scan(&planner.Home, &planner.ID); err != nil {
-		return nil, err
-	}
 	raw, err := s.project.Revision(request)
 	if err != nil {
 		return nil, err
@@ -88,6 +84,12 @@ func (s *Store) normalOrder(ticket, revision string) (*normalOrder, error) {
 	}
 	if d.Ticket != ticket {
 		return nil, ErrChanged
+	}
+	var planner project.Session
+	if len(d.Plans) != 0 {
+		if err = s.db.QueryRow(`SELECT home,session FROM initial_launches WHERE job=? AND session IS NOT NULL`, Planner).Scan(&planner.Home, &planner.ID); err != nil {
+			return nil, err
+		}
 	}
 	_, inputs, err := s.buildOrder(d)
 	if err != nil {
