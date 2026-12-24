@@ -26,6 +26,8 @@ type request struct {
 	Stage, Format string
 	ToolNames     []string `json:",omitempty"`
 	JobInputs     bool     `json:",omitempty"`
+
+	stopped bool // the pool has confirmed the end of its job
 }
 
 // save records the request in its run. Without a Stage nothing was sent yet.
@@ -91,54 +93,95 @@ func (c GoCheck) pending(key, revision string) (*request, error) {
 	return pending, nil
 }
 
-// resume collects a request that was sent. It reports false if the request
-// had to be given up, and a new one may be sent.
-func (c GoCheck) resume(ctx context.Context, r *request) (Result, bool, error) {
-	dir := filepath.Dir(r.Stage)
-	err := c.sameInputs(r.Result)
-	if errors.Is(err, errChanged) {
-		return Result{}, false, c.giveUp(r, err)
-	}
-	if err = r.receive(ctx, err); err != nil && !errors.Is(err, errPoolExit) {
+// resume collects a request that was sent, whatever has changed since: what
+// counts for today's definition and inputs is asked of its result.
+func (c GoCheck) resume(ctx context.Context, r *request) (Result, error) {
+	err := r.receive(ctx, nil)
+	if err != nil && !errors.Is(err, errPoolExit) {
 		r.Outcome = "unavailable"
-		return r.Result, true, fmt.Errorf("inspect interrupted %s: %w", r.Run, err)
+		return r.Result, fmt.Errorf("inspect interrupted %s: %w", r.Run, err)
 	}
 	r.Recovered = true
-	result, err := finish(dir, r.Result, err)
-	return result, true, err
+	return finish(filepath.Dir(r.Stage), r.Result, err)
 }
 
-// giveUp ends a request that was sent by an earlier build, or with other
-// inputs. It can no longer become a pass of what is asked now, and must not
-// stand in its way.
-func (c GoCheck) giveUp(r *request, reason error) error {
-	if r.Stage != "" {
-		if id, err := r.find(); err == nil {
-			exec.Command("offload", "stop", id).Run() // else it ends by itself
-		}
-	}
-	r.Outcome = "unavailable"
-	r.Failures = append(r.Failures, "given up: "+reason.Error())
-	r.Duration = time.Since(r.Started)
-	return record(filepath.Join(c.Runs, r.Run), r.Result)
-}
-
-// stop ends the job of a request that nobody goes on with.
-func (r *request) stop(reason error) error {
+// end has the pool stop the job. offload stop returns when the job has ended,
+// and succeeds too if it had ended before.
+func (r *request) end() (string, error) {
 	id, err := r.find()
+	if err != nil || r.stopped {
+		return id, err
+	}
+	if said, err := exec.Command("offload", "stop", id).CombinedOutput(); err != nil {
+		return id, fmt.Errorf("offload stop %s: %w: %s", id, err, strings.TrimSpace(string(said)))
+	}
+	r.stopped = true
+	return id, nil
+}
+
+// stop ends the job of a request that nobody goes on with, and whose client
+// has gone, and collects what the job left.
+func (r *request) stop(reason error) error {
+	id, err := r.end()
 	if errors.Is(err, errPoolExit) {
 		return fmt.Errorf("%w: %w; the pool has no job of this run", errPoolExit, reason)
 	}
-	if err == nil {
-		var said []byte
-		if said, err = exec.Command("offload", "stop", id).CombinedOutput(); err != nil {
-			err = fmt.Errorf("offload stop %s: %w: %s", id, err, strings.TrimSpace(string(said)))
-		}
-	}
 	if err != nil {
-		return fmt.Errorf("%w; its job may still run: %w", reason, err)
+		return fmt.Errorf("not collected, because %w; its job may still run: %w", reason, err)
 	}
-	return fmt.Errorf("%w: %w; %s was stopped", errPoolExit, reason, id)
+	if lines := r.terminated(); lines != nil {
+		r.LastLines = lines
+		return wasStopped(id, reason)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	err = r.receive(ctx, nil)
+	if log := filepath.Join(filepath.Dir(r.Stage), id, "job.log"); exists(log) {
+		r.Log = log // The client's own ends with its word that the job keeps running.
+	}
+	return r.fate(id, reason, err)
+}
+
+func wasStopped(id string, reason error) error {
+	return fmt.Errorf("%w: %s was stopped, because %w", errPoolExit, id, reason)
+}
+
+// The pool's start script writes this, and only if the pool ended its command.
+var terminated = regexp.MustCompile(`(?m)^offload: stopped by SIGTERM .*$`)
+
+// terminated is the end of what a job printed that was stopped while it ran.
+// Such a job returns no files, so this spares the time to ask for them.
+func (r *request) terminated() []string {
+	log, _ := os.ReadFile(r.Log)
+	// The pool can start a job again, and the log keeps every start.
+	starts := jobStart.FindAllIndex(log, -1)
+	if !r.stopped || starts == nil {
+		return nil
+	}
+	log = log[starts[len(starts)-1][0]:]
+	at := terminated.FindIndex(log)
+	if at == nil {
+		return nil
+	}
+	return lastLines(string(log[:at[1]]), 20)
+}
+
+// fate tells a job that was stopped from one that had ended by itself, from
+// what was collected. No error means that the check has an outcome of its own.
+func (r *request) fate(id string, reason, err error) error {
+	ended := errors.Is(err, errPoolExit)
+	if err == nil || ended && exists(filepath.Join(filepath.Dir(r.Stage), id, "exit")) {
+		return err
+	}
+	if state := r.ending(id); ended && strings.HasPrefix(state, "removed") && !strings.Contains(state, "unknown to the scheduler") {
+		return wasStopped(id, reason)
+	}
+	return fmt.Errorf("%w: %w; %s does not run any more, but the pool does not say whether it was stopped or had ended by itself: %w", errPoolExit, reason, id, err)
+}
+
+func exists(path string) bool {
+	_, err := os.Stat(path)
+	return err == nil
 }
 
 // client is the pool's client. At the end of ctx it is asked to end, as from
@@ -325,8 +368,8 @@ func (r *request) listed(ctx context.Context) (id, state string, err error) {
 	return "", "", errors.New("several pool jobs for one run; inspect them")
 }
 
-// A fetched exit is a pool fact even when the SDK has since changed. Only
-// reconnect or reuse a product verdict with the original inputs. Never turn
+// receive reads what the job left, and follows the job for it unless blocked.
+// A fetched exit is a pool fact even when the SDK has since changed. Never turn
 // the collecting client's own exit into evidence that the remote job ended.
 func (r *request) receive(ctx context.Context, blocked error) error {
 	held, err := os.OpenFile(filepath.Join(filepath.Dir(r.Stage), "client.lock"), os.O_CREATE|os.O_RDWR, 0600)
@@ -380,6 +423,7 @@ func (r *request) receive(ctx context.Context, blocked error) error {
 		return errors.New("different pool operation")
 	}
 	var terminal error
+	said, _ := os.ReadFile(filepath.Join(job, "job.log"))
 	code, err := os.ReadFile(filepath.Join(job, "exit"))
 	if errors.Is(err, os.ErrNotExist) {
 		terminal = fmt.Errorf("%w: %s has no exit status: %s", errPoolExit, id, r.ending(id))
@@ -390,7 +434,11 @@ func (r *request) receive(ctx context.Context, blocked error) error {
 	} else if exit < 0 {
 		return fmt.Errorf("invalid pool exit %d", exit)
 	} else if exit > 1 {
-		terminal = fmt.Errorf("%w: %s exit %d: %s", errPoolExit, id, exit, r.transport())
+		last := r.transport()
+		if lines := lastLines(string(said), 1); lines != nil {
+			last = lines[0]
+		}
+		terminal = fmt.Errorf("%w: %s exit %d: %s", errPoolExit, id, exit, last)
 	} else {
 		result := r.Result
 		if r.Command != nil {
@@ -398,10 +446,10 @@ func (r *request) receive(ctx context.Context, blocked error) error {
 		} else {
 			terminal = collect(job, exit, &result)
 		}
-		if terminal == nil && blocked != nil {
-			return blocked
-		}
 		r.Result = result
+	}
+	if r.LastLines == nil {
+		r.LastLines = lastLines(string(said), 20)
 	}
 	if r.Command != nil && r.Log != filepath.Join(dir, "transport.log") {
 		r.Log = filepath.Join(dir, id, "job.log")
@@ -480,7 +528,11 @@ func (r *request) ending(id string) string {
 func (r *request) follow(ctx context.Context, id, job string) error {
 	dir := filepath.Dir(job)
 	var f *os.File
-	for _, args := range [][]string{{"log", id, "-f"}, {"fetch", id, "--output", job}} {
+	steps := [][]string{{"log", id, "-f"}, {"fetch", id, "--output", job}}
+	if r.stopped {
+		steps = steps[1:] // It has ended.
+	}
+	for _, args := range steps {
 		// The previous preflight may be old; even following the log can
 		// outlast available room. The inputs already occupy their space.
 		var storage Storage

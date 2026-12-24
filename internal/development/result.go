@@ -63,6 +63,7 @@ var packageDiagnostic = regexp.MustCompile(`^(panic: .+|exit status [1-9][0-9]*)
 var storageDiagnostic = regexp.MustCompile(`(?i): (no space left on device|disk quota exceeded)\b`)
 
 func summarize(phase string, code int, log string, r *Result) error {
+	r.LastLines = lastLines(log, 20)
 	if code != 0 && storageDiagnostic.MatchString(log) {
 		return fmt.Errorf("%s: storage error reported; inspect worker log", phase)
 	}
@@ -82,12 +83,21 @@ func summarize(phase string, code int, log string, r *Result) error {
 	// own package fails, and never count it as a named test. After exit 0
 	// there is none to keep: what is left has started and never finished.
 	pending := make(map[string]string)
+	type printed struct{ pack, text string }
+	var output []printed
+	failed := map[string]bool{}
 	for {
 		var e struct{ Action, Package, Test, Output, OutputType string }
 		if err := decoder.Decode(&e); errors.Is(err, io.EOF) {
 			break
 		} else if err != nil {
 			return err
+		}
+		if e.Output != "" {
+			output = append(output, printed{e.Package, e.Output})
+		}
+		if e.Action == "fail" {
+			failed[e.Package] = true
 		}
 		if e.Action == "build-output" && code != 0 {
 			if d := sourceDiagnostic.FindString(e.Output); d != "" {
@@ -138,6 +148,15 @@ func summarize(phase string, code int, log string, r *Result) error {
 			r.Failures = append(r.Failures, e.Package+"."+e.Test)
 		}
 	}
+	// After a failure only what the failed packages printed is of interest.
+	// What the compiler said belongs to no package.
+	var text strings.Builder
+	for _, p := range output {
+		if p.pack == "" || len(failed) == 0 || failed[p.pack] {
+			text.WriteString(p.text)
+		}
+	}
+	r.LastLines = lastLines(text.String(), 20)
 	switch {
 	case code == 0 && packages > 0 && r.Failed == 0 && len(pending) == 0:
 		r.Outcome = "pass"

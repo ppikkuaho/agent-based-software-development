@@ -193,8 +193,8 @@ func asked(args []string) (development.What, error) {
 			what.Command = &c
 			return what, nil
 		case "--on":
-			if c.On != "" || args[1] != "mac" {
-				return what, fmt.Errorf("unknown place %q: --on mac, or leave it out for any Linux machine", args[1])
+			if c.On != "" || args[1] == "" {
+				return what, errors.New("--on takes one place, once")
 			}
 			c.On = args[1]
 		case "--input":

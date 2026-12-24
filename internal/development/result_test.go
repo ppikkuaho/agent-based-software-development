@@ -11,7 +11,7 @@ func TestPackageFailureBeforeNamedTests(t *testing.T) {
 	const fail = `{"Action":"fail","Package":"fixture"}`
 	const frame = `{"Action":"output","Package":"fixture","OutputType":"frame","Output":"FAIL\tfixture\t0.005s\n"}`
 	for _, tc := range []struct{ log, want string }{
-		{start + panicLine + fail, "fixture: panic: package configuration failed"},
+		{start + panicLine + fail + `{"Action":"output","Package":"other","Output":"ok  \tother\n"}`, "fixture: panic: package configuration failed"},
 		{start + `{"Action":"output","Package":"fixture","Output":"exit status 1\n"}` + fail, "fixture: exit status 1"},
 		{start + `{"Action":"fail","Package":"fixture","Test":"TestBroken"}` + panicLine + fail, "fixture.TestBroken"},
 		{start + `{"Action":"output","Package":"fixture","Output":"setup rejected\n"}` + frame + fail, "fixture: package test failed"},
@@ -32,6 +32,9 @@ func TestPackageFailureBeforeNamedTests(t *testing.T) {
 			}
 		} else if err != nil || r.Outcome != "fail" || len(r.Failures) != 1 || r.Failures[0] != tc.want {
 			t.Errorf("want %q, got %+v, %v", tc.want, r, err)
+		}
+		if said := strings.Join(r.LastLines, "\n"); strings.Contains(said, "ok  \tother") || strings.Contains(tc.want, "configuration failed") && !strings.Contains(said, "configuration failed") {
+			t.Errorf("last lines %q of %s", said, tc.log)
 		}
 	}
 }
@@ -82,6 +85,8 @@ func TestPassNeedsEveryStartedPackageToFinish(t *testing.T) {
 		r := Result{Outcome: "unavailable"}
 		if err := summarize("test", 0, tc.log, &r); r.Outcome != tc.want || (err == nil) != (tc.want == "pass") {
 			t.Errorf("%s: want %s, got %+v, %v", tc.name, tc.want, r, err)
+		} else if r.LastLines[0] != "?   \tfix/notests\t[no test files]" {
+			t.Errorf("%s: last lines %q", tc.name, r.LastLines)
 		}
 	}
 }
