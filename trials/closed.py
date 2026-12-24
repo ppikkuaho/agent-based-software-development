@@ -207,9 +207,8 @@ def planner(order):
                              Verification="v", Files=["check.sh", "missing.txt"])
         answer(said)
         told += said                                    # a question can come in the middle of a turn
-        # Not all at once: each start looks at every port, and a busy Mac runs out of sockets.
-        if after := SANDBOX and {"old": "the list names a model", "one": "door one", "two": "door two", "three": "three waits"}.get(ticket):
-            wait(after)
+        if SANDBOX and ticket == "old":                 # it starts outside, and all others at once inside
+            wait("the list names a model")
     while True:
         questions, told = re.findall(r"^\[Agent message from .* · message (\d+)[^\n]*\n(old|one) asks", told, re.M), ""
         for number, ticket in questions:
