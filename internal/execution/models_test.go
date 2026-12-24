@@ -229,7 +229,7 @@ echo '{"type":"result","session":"'"$d"'","model":"'"$2"'","status":"done"}'
 			set(c.list, "other")
 
 			if strings.Contains(c.list, "Sandbox") { // It changes between making the folder and asking for the model.
-				set(listed, "usual")
+				set(listed, "other")
 				real, err := exec.LookPath("git")
 				must(err)
 				must(os.WriteFile(filepath.Join(home, "between"), []byte(settings(c.list, "other")), 0600))
