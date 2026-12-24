@@ -113,15 +113,26 @@ def planning(stages, tickets):
         answer((yield command(f"gui2 design offer {HERE}", Review=order["Review"], Design="d", Trace="t", Planning="p", Stages=stages)))
 
     def planner(order):
-        plan = answer((yield command(f"gui2 plan record {HERE}", Job=order["Job"], Output=order["Output"], Release=order["Release"],
-                                     Verification="v", Tickets=tickets)))
+        asked = []                                          # the numbers of messages without an answer yet
+
+        def hear(told):
+            asked.extend(re.findall(r"^(?:.* hook additional context: )?\[Agent message from .* · message (\d+)", told, re.M))
+
+        def run(line):
+            """A command. A message can come with its result."""
+            told = yield line
+            hear(told)
+            return answer(told)
+
+        plan = yield from run(command(f"gui2 plan record {HERE}", Job=order["Job"], Output=order["Output"], Release=order["Release"],
+                                      Verification="v", Tickets=tickets))
         for ticket in tickets:
-            answer((yield command(f"gui2 plan detail {HERE}", Ticket=ticket["Ticket"], Plans=[plan["Revision"]], Goal="g", Boundaries="b",
-                                  Sources="s", Verification="v")))
+            yield from run(command(f"gui2 plan detail {HERE}", Ticket=ticket["Ticket"], Plans=[plan["Revision"]], Goal="g", Boundaries="b",
+                                   Sources="s", Verification="v"))
         while True:
-            told = yield
-            for number in re.findall(r"^\[Agent message from .* · message (\d+)", told, re.M):
-                answer((yield f"echo 'It says heron.' | gui2 message reply {number}"))
+            while asked:
+                yield from run(f"echo 'It says heron.' | gui2 message reply {asked.pop(0)}")
+            hear((yield))
 
     return {f.__name__: f for f in (architect, designer, planner)}
 
