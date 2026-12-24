@@ -93,7 +93,7 @@ Work answers such questions from a snapshot: a private copy of the project's dat
 | Duties, Due, Agents | What each role still owes and whom it asked, the roles about to start, and every role that was started, with names |
 | Untaken | Messages that were not taken although somebody tried, and the reason |
 
-*Closed* is one rule, in StageProgress: the stage is accepted, every review of it has reported, every finding has a decision that ends it, and no ticket of it is open. Dismissed, deferred, closed, or corrected and rechecked as met end a finding. An unmet recheck that arrives after the decision opens it again. The reasons why orders wait are those of the real claims, which `Ready` makes too and takes back. `Judgments` is what somebody has to be told once and keeps settled matters, so it is not the list of open decisions.
+*Closed* is one rule, in StageProgress: the stage is accepted, every review of it has reported, every finding has a decision that ends it, and no ticket of it is open. Dismissed, deferred, closed, or corrected and rechecked as met end a finding. An unmet recheck that arrives after the decision opens it again. *Ready to be judged* is one rule too, which the message to the coordinator and the page both ask: every planned ticket of the stage is on main, its design is released, and nothing ordered for it is open. The reasons why orders wait are those of the real claims, which `Ready` makes too and takes back. `Judgments` is what somebody has to be told once and keeps settled matters, so it is not the list of open decisions.
 
 ### Deployment and storage
 
