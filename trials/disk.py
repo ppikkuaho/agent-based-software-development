@@ -1,7 +1,8 @@
 """disk.py BUILD: the disk is full while a change is being merged, and then while an implementer hands one in. The trial
 lies on a small disk image of its own, which shows nowhere on the screen. After space is freed nobody helps: main has to have
-each change exactly once, the records have to be whole, and what was refused has to have said why. It prints what was said."""
+each change exactly once, the records have to be whole, and gui2 and dev submit have to have named the full disk. It prints what was said."""
 import contextlib
+import re
 import shutil
 import subprocess
 import sys
@@ -33,12 +34,26 @@ def fill():
                     f.write(b"x" * size)
 
 
+def names_it(said):
+    print("said on the full disk:", said, flush=True)
+    assert re.search(r"^(gui2|dev): the disk is full: .", said, re.M), "a full disk is not named"
+
+
+def refused():
+    """What gui2 says if it cannot record. It can if others have just removed files."""
+    fill()
+    try:
+        t.manager("gui2", "production", "allowance", t.project, Slots=1, Decision="on the full disk")
+    except SystemExit as said:
+        return str(said)
+
+
 def on_main(ticket):
     subjects = t.git("log", "--format=%s", "main", cwd=t.authority).splitlines()
     return subjects.count(f"{ticket} is made"), subjects.count(f"Merge {ticket}")
 
 
-place = Path(tempfile.mkdtemp(prefix="gui2-disk-")).resolve()
+place = Path(tempfile.mkdtemp(prefix="gui2-disk-", dir="/tmp")).resolve()
 image, disk = place / "disk.dmg", place / "disk"
 quiet = {"check": True, "stdout": subprocess.DEVNULL}
 subprocess.run(["hdiutil", "create", "-size", "200m", "-fs", "APFS", "-volname", place.name, image], **quiet)
@@ -56,6 +71,7 @@ try:
             fill()
             full = time.monotonic()
             print(f"the disk is full while {ticket} is {doing}", flush=True)
+            names_it(t.until("gui2 cannot record", refused))
             while time.monotonic() < full + 75:             # longer than the watcher's regular look
                 time.sleep(0.1)
                 fill()                                      # others remove files meanwhile
@@ -68,7 +84,7 @@ try:
         for ticket in (x["Ticket"] for x in TICKETS):
             assert on_main(ticket) == (1, 1), (ticket, on_main(ticket))
         assert t.sql("PRAGMA integrity_check") == [("ok",)], t.sql("PRAGMA integrity_check")
-        print("dev submit said on the full disk:", (place / "said").read_text())
+        names_it((place / "said").read_text())
         for to, body in t.sql("SELECT recipient, body FROM messages WHERE sender='' AND recipient<>'manager' ORDER BY id"):
             print(f"GUI 2 to {to}: {body}")
 finally:

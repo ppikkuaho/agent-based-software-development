@@ -83,7 +83,7 @@ func first(found []Trial, err error) (*Trial, error) {
 
 func (s *Store) RecordTrial(t Trial) error {
 	_, err := s.db.Exec(`INSERT INTO trials(test,version,began,ended,outcome,folder) VALUES(?,?,?,?,?,?)`, t.Test, t.Version, t.Began, t.Ended, t.Outcome, t.Folder)
-	return err
+	return nameFullDisk(s.project, err)
 }
 
 // About names a failure in the notice of it.

@@ -137,16 +137,6 @@ func (r Runner) Start(ticket, revision string, base func() (string, error)) (Run
 	// A failed process or a lost result must not discard a committed receipt.
 	var lookup error
 	run.Receipt, lookup = s.Receipt(run.Assignment.Attempt)
-	if err == nil && lookup == nil {
-		if run.Receipt == nil {
-			// A worker whose ticket stands for a reason has stopped in order.
-			// What it waits for gives the same session another turn.
-			left, e := s.WithImplementer(run.Assignment.Attempt)
-			if e != nil || left {
-				err = errors.Join(e, errors.New("no submission: review blocker or follow up with original session"))
-			}
-		}
-	}
 	err = errors.Join(err, lookup)
 	if err != nil {
 		run.Issue = err.Error()

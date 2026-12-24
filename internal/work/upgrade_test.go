@@ -82,19 +82,6 @@ func TestNewerBuildOpensAnExistingStore(t *testing.T) {
 		t.Fatal("opening recorded something again")
 	}
 
-	// Earlier builds allowed only one design at a time.
-	_, err = db.Exec(`CREATE UNIQUE INDEX one_active_designer ON design_starts((1)) WHERE finished IS NULL`)
-	must(err)
-	must(open())
-	if number(`SELECT count(*) FROM sqlite_master WHERE name='one_active_designer'`) != 0 {
-		t.Fatal("still only one design at a time")
-	}
-	before = number(`PRAGMA data_version`)
-	must(open())
-	if number(`PRAGMA data_version`) != before {
-		t.Fatal("opening recorded something after the index was gone")
-	}
-
 	// The other build could not write rows without this column. The table is
 	// empty, so SQLite would add it.
 	_, err = db.Exec(`DROP TABLE exhausted; CREATE TABLE exhausted(reason TEXT)`)

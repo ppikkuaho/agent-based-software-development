@@ -247,6 +247,21 @@ func TestAskingLeavesTheProjectAsItIs(t *testing.T) {
 	}
 }
 
+// Whoever reads that the disk is full frees space. With enough of it, SQLite's
+// own reason has to stay.
+func TestAMissingFolderIsNoFullDisk(t *testing.T) {
+	f := producing(t)
+	dir, err := f.p.ExistingOperations()
+	f.must(err)
+	file := filepath.Join(dir, "work.sqlite")
+	f.must(f.s.Close())
+	f.must(os.Remove(file))
+	f.must(os.Symlink(filepath.Join(dir, "missing", "work.sqlite"), file))
+	if _, err = work.Open(f.p); err == nil || !strings.HasPrefix(err.Error(), "unable to open database file") {
+		t.Fatal(err)
+	}
+}
+
 // Whoever reads why an order waits acts on it. So the reason is that of the
 // claim itself, not of a second version of its rules.
 func TestAnOrderWaitsForWhatItsClaimSays(t *testing.T) {
@@ -532,7 +547,7 @@ func TestStageIsClosedOnlyWhenNothingOfItIsOpen(t *testing.T) {
 	for _, k := range h.Tickets {
 		text := fmt.Sprintf("%s correction=%t merged=%t withdrawn=%t", k.Title, k.Correction, k.Merged && !k.Completed.IsZero(), !k.Withdrawn.IsZero())
 		for _, a := range k.Attempts {
-			text += fmt.Sprintf(" %d:%s", a.Number, a.Failure)
+			text += fmt.Sprintf(" %d", a.Number)
 		}
 		for _, q := range k.Questions {
 			text += fmt.Sprintf(" answered=%t", q.Answered.After(q.Asked))
@@ -549,10 +564,10 @@ func TestStageIsClosedOnlyWhenNothingOfItIsOpen(t *testing.T) {
 		got = append(got, k.Kind+" "+k.Name+" "+k.Decision)
 	}
 	if want := []string{
-		"Title T correction=false merged=true withdrawn=false 1: answered=true",
-		"Title F correction=true merged=true withdrawn=false 1:",
-		"Title G correction=true merged=true withdrawn=false 1:",
-		"Title K correction=true merged=false withdrawn=true 1:",
+		"Title T correction=false merged=true withdrawn=false 1 answered=true",
+		"Title F correction=true merged=true withdrawn=false 1",
+		"Title G correction=true merged=true withdrawn=false 1",
+		"Title K correction=true merged=false withdrawn=true 1",
 		"Title F unresolved", "Title G met", "last line dismiss",
 		"design reader hold", "design reader release", "design reader hold", "design reader release", "design reader release", "design reader hold", "design reader release",
 	}; !slices.Equal(got, want) {

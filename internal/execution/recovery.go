@@ -1,124 +1,63 @@
 package execution
 
 import (
-	"fmt"
-	"os"
-	"os/exec"
-	"strconv"
-	"strings"
-
-	"gui2/internal/development"
 	"gui2/internal/project"
-	"gui2/internal/sessions"
 	"gui2/internal/work"
 )
 
-// Recovery is an observation, never a lease. An absent process or a quiet
-// journal cannot prove that a detached tool has no outstanding effects.
-type Recovery struct {
-	work.Outstanding
-	OwnerLive   bool
-	Activity    sessions.Activity
-	Worktree    string
-	Head        string
-	WorkingPIDs []int
-	Problems    []string `json:",omitempty"`
+// Inspection is who has what work and where. What was planned, designed and
+// reviewed has commands of its own.
+type Inspection struct {
+	Entry             *work.Entry             `json:",omitempty"`
+	AssignmentInForce string                  `json:",omitempty"`
+	AssignmentChanges []work.AssignmentChange `json:",omitempty"`
+	Paused            bool
+	Slots             *int             // how many implementers may work at once, null until it is set
+	Initial           []LaunchPresence `json:",omitempty"`
+	Attempts          []AttemptPresence
 }
 
-type Inspection struct {
-	work.ProjectState
-	Initial  []InitialRecovery `json:",omitempty"`
-	Attempts []Recovery
+// OwnerLive is an observation, never a lease. Without an owner, a detached
+// tool can still be at work.
+type LaunchPresence struct {
+	work.Launch
+	OwnerLive bool
+}
+
+type AttemptPresence struct {
+	work.Outstanding
+	OwnerLive bool
+	Worktree  string
 }
 
 func Inspect(p project.Project) (Inspection, error) {
 	inv, err := work.Inspect(p)
-	if err != nil {
-		return Inspection{}, err
-	}
-	out := Inspection{ProjectState: inv.ProjectState}
-	if len(inv.Attempts) == 0 && len(inv.Launches) == 0 {
-		return out, nil
+	out := Inspection{Entry: inv.Entry, AssignmentInForce: inv.AssignmentInForce, AssignmentChanges: inv.AssignmentChanges, Paused: inv.Paused, Slots: inv.Slots}
+	if err != nil || len(inv.Attempts) == 0 && len(inv.Launches) == 0 {
+		return out, err
 	}
 	dir, err := p.ExistingOperations()
 	if err != nil {
 		return out, err
 	}
-	reviews := map[string]bool{}
-	for _, review := range inv.Reviews {
-		reviews[review.Job] = true
-	}
 	for _, launch := range inv.Launches {
-		root := p.Workspace
-		if reviews[launch.Job] {
-			root = development.ReviewRoot(launch.Evidence)
+		l := LaunchPresence{Launch: launch}
+		// A later start of the same job has the same lock.
+		if l.NotStarted == "" {
+			if l.OwnerLive, err = held(initialLock(dir, l.Job)); err != nil {
+				return out, err
+			}
 		}
-		out.Initial = append(out.Initial, inspectInitial(dir, root, launch))
+		out.Initial = append(out.Initial, l)
 	}
 	for _, item := range inv.Attempts {
-		r := Recovery{Outstanding: item, Worktree: rootOf(dir, item)}
-		live, e := ownerLive(lockPath(dir, r.Worktree))
-		r.OwnerLive = live
-		if e != nil {
-			r.Problems = append(r.Problems, e.Error())
+		a := AttemptPresence{Outstanding: item, Worktree: rootOf(dir, item)}
+		if a.OwnerLive, err = held(lockPath(dir, a.Worktree)); err != nil {
+			return out, err
 		}
-		if !live {
-			r.inspect()
-		}
-		out.Attempts = append(out.Attempts, r)
+		out.Attempts = append(out.Attempts, a)
 	}
 	return out, nil
 }
 
 func ownerLive(path string) (bool, error) { return project.Held(path) }
-
-func (r *Recovery) inspect() {
-	var err error
-	if r.Target == nil {
-		r.Problems = append(r.Problems, "no confirmed session attachment; investigate original start")
-	} else if r.Target.Root != r.Worktree {
-		r.Problems = append(r.Problems, "unexpected ticket worktree")
-	} else {
-		r.Activity, err = sessions.Inspect(r.Target.Session, r.Worktree)
-		if err != nil {
-			r.Problems = append(r.Problems, err.Error())
-		}
-		if r.Activity.Busy {
-			return
-		}
-		checkout := development.Workspace{Root: r.Worktree, Base: r.Target.Base}
-		if r.Head, err = checkout.Pin(); err != nil {
-			r.Problems = append(r.Problems, err.Error())
-		}
-	}
-	r.WorkingPIDs, err = workingPIDs(r.Worktree)
-	if err != nil {
-		r.Problems = append(r.Problems, err.Error())
-	}
-}
-
-// Only ask for process IDs with a cwd in this ticket. Do not copy command
-// lines or environments. lsof returns 1 for an empty selection on macOS.
-func workingPIDs(root string) ([]int, error) {
-	if _, err := os.Stat(root); err != nil {
-		return nil, err
-	}
-	cmd := exec.Command("lsof", "-nP", "-a", "-d", "cwd", "-Fp", "+D", root)
-	var stderr strings.Builder
-	cmd.Stderr = &stderr
-	data, err := cmd.Output()
-	if err != nil && (cmd.ProcessState == nil || cmd.ProcessState.ExitCode() != 1 || stderr.Len() != 0) {
-		return nil, fmt.Errorf("check remaining processes: %w: %s", err, stderr.String())
-	}
-	var ids []int
-	for _, line := range strings.Fields(string(data)) {
-		if strings.HasPrefix(line, "p") {
-			id, err := strconv.Atoi(line[1:])
-			if err != nil {
-				return nil, err
-			}
-			ids = append(ids, id)
-		}
-	}
-	return ids, nil
-}

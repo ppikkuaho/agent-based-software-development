@@ -15,9 +15,7 @@ type Outstanding struct {
 	Target  *Target `json:",omitempty"`
 }
 
-// ProjectState is shared by durable inspection and live recovery. Only
-// launches and ticket attempts need enrichment from the running processes.
-type ProjectState struct {
+type Inventory struct {
 	FindingDecisions   []FindingStatus     `json:",omitempty"`
 	Reviews            []ReviewStatus      `json:",omitempty"`
 	Details            []DetailReceipt     `json:",omitempty"`
@@ -31,13 +29,9 @@ type ProjectState struct {
 	AssignmentChanges  []AssignmentChange  `json:",omitempty"`
 	AssignmentInForce  string              `json:",omitempty"`
 	Paused             bool
-	Slots              *int // how many implementers may work at once, null until it is set
-}
-
-type Inventory struct {
-	ProjectState
-	Launches []Launch `json:",omitempty"`
-	Attempts []Outstanding
+	Slots              *int     // how many implementers may work at once, null until it is set
+	Launches           []Launch `json:",omitempty"`
+	Attempts           []Outstanding
 }
 
 // Inspect also answers before the first production operation.

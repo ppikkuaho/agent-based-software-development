@@ -269,7 +269,7 @@ func (s *Store) PrepareReview(job ReviewJob, mainline []string) (ReviewCall, err
 	for _, ticket := range v.Tickets {
 		// A stage goes on while a review of an earlier version waits.
 		if !slices.ContainsFunc(ticket.Attempts, func(a AttemptEvidence) bool {
-			return a.Observation != nil && a.Observation.Failure == "" && slices.Contains(mainline, a.Observation.Combined)
+			return a.Observation != nil && slices.Contains(mainline, a.Observation.Combined)
 		}) {
 			continue
 		}
@@ -336,14 +336,14 @@ func reviewer(q queryer, actor project.Session, job ReviewJob) (string, error) {
 }
 
 // checkFromTicket accepts the ticket that a fault came from: none, or one that
-// has started, for this stage if one is given.
+// has started and is not withdrawn, for this stage if one is given.
 func checkFromTicket(tx *sql.Tx, ticket string, of StageRef) error {
 	if ticket == "" {
 		return nil
 	}
 	names, err := list(tx, func(r *sql.Rows, name *string) error { return r.Scan(name) },
-		`SELECT ticket FROM tickets WHERE ticket IN (SELECT ticket FROM attempts)
- AND (?1='' OR stage=?3 OR ticket IN (SELECT ticket FROM normal_coverage WHERE stage=?1 AND revision=?2)) ORDER BY ticket`, of.Stage, of.Revision, stageKey(of))
+		`SELECT ticket FROM tickets t WHERE ticket IN (SELECT ticket FROM attempts) AND ticket NOT IN (SELECT ticket FROM withdrawn)
+ AND (?='' OR `+stageTickets+`) ORDER BY ticket`, of.Stage, of.Stage, of.Revision)
 	if err == nil && !slices.Contains(names, ticket) {
 		err = fmt.Errorf("FromTicket %q cannot be meant; leave it out or use one of: %s", ticket, strings.Join(names, ", "))
 	}
