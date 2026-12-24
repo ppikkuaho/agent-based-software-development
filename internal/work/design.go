@@ -73,10 +73,7 @@ CREATE TABLE IF NOT EXISTS design_starts (
  revision TEXT NOT NULL, assignment TEXT NOT NULL, review TEXT PRIMARY KEY NOT NULL REFERENCES design_reviews(ref),
  started TEXT NOT NULL, finished TEXT,
  FOREIGN KEY(revision,assignment) REFERENCES design_assignments(revision,assignment)
-);
-CREATE UNIQUE INDEX IF NOT EXISTS one_active_designer ON design_starts((1)) WHERE finished IS NULL;`
-
-var ErrDesignerBusy = errors.New("functional designer already assigned")
+);`
 
 type DesignStart struct {
 	DesignAssignment
@@ -87,7 +84,7 @@ type DesignStart struct {
 // basis. Use it to address the one process responsible for that release.
 func designJob(review string) string { return "design-" + review }
 
-// TakeDesign joins the active-designer charge and the launch reservation.
+// TakeDesign joins the start of a design and the launch reservation.
 // A superseding offer cannot silently retarget an active designer.
 func (s *Store) TakeDesign(revision, id, review, evidence string) (DesignStart, Reservation, error) {
 	if _, _, err := s.releasedDesign(revision, id, review); err != nil {
@@ -109,13 +106,6 @@ func (s *Store) TakeDesign(revision, id, review, evidence string) (DesignStart, 
 		if decision != "release" {
 			return errors.New("functional design not released")
 		}
-		active, err := activeDesign(tx)
-		if err != nil {
-			return err
-		}
-		if active != nil {
-			return ErrDesignerBusy
-		}
 		result = DesignStart{DesignAssignment: DesignAssignment{id, basis}, Revision: revision, Review: review, Started: now()}
 		res, err := tx.Exec(`INSERT INTO design_starts(revision,assignment,review,started) VALUES(?,?,?,?) ON CONFLICT(review) DO NOTHING`, revision, id, review, result.Started)
 		if err != nil {
@@ -134,15 +124,26 @@ func (s *Store) TakeDesign(revision, id, review, evidence string) (DesignStart, 
 	return result, reservation, nil
 }
 
-func activeDesign(tx *sql.Tx) (*DesignStart, error) {
-	var item DesignStart
-	err := tx.QueryRow(`SELECT s.revision,s.assignment,a.basis,s.review,s.started FROM design_starts s
- JOIN design_assignments a USING(revision,assignment) WHERE s.finished IS NULL`).Scan(&item.Revision, &item.ID, &item.Basis, &item.Review, &item.Started)
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil, nil
-	}
+// ActiveDesign is a design under way.
+type ActiveDesign struct {
+	DesignStart
+	NeedsImpactReview bool
+}
+
+func activeDesigns(tx *sql.Tx) ([]ActiveDesign, error) {
+	rows, err := tx.Query(`SELECT s.revision,s.assignment,a.basis,s.review,s.started FROM design_starts s
+ JOIN design_assignments a USING(revision,assignment) WHERE s.finished IS NULL ORDER BY s.rowid`)
 	if err != nil {
 		return nil, err
 	}
-	return &item, nil
+	defer rows.Close()
+	var result []ActiveDesign
+	for rows.Next() {
+		var item ActiveDesign
+		if err = rows.Scan(&item.Revision, &item.ID, &item.Basis, &item.Review, &item.Started); err != nil {
+			return nil, err
+		}
+		result = append(result, item)
+	}
+	return result, rows.Err()
 }
