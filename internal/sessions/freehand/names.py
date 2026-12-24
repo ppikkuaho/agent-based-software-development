@@ -40,7 +40,8 @@ class Names:
             raise ValueError("this conversation was begun with names to keep from the service, and GUI2_NAMES has none now")
         while GIVEN and "names" not in agent.meta:      # kept with the conversation: its words hold in every later turn
             chance = uuid.uuid4().hex
-            look = subprocess.run(["git", "grep", "--no-index", "-qF", *(f"-e{w}" for w in runs(spelled(chance))), "."],
+            look = subprocess.run(["git", "-c", "core.hooksPath=/dev/null", "grep", "--no-index", "-qF",
+                                   *(f"-e{w}" for w in runs(spelled(chance))), "."],
                                   cwd=agent.cfg["workdir"], stderr=subprocess.PIPE)
             if look.returncode > 1:
                 raise ValueError(f"cannot look for the words in the project: {look.stderr.decode()}")

@@ -213,7 +213,7 @@ func (l *line) ask(group []work.Merge, may func(work.Merge) error) (allowed []wo
 // is recorded by now, so a failure only goes to the log.
 func (m Merger) follow() {
 	folder := func(args ...string) (string, error) {
-		cmd := m.command("git", args...)
+		cmd := m.command(args...)
 		cmd.Dir = m.Workspace
 		return run(cmd)
 	}
@@ -405,7 +405,7 @@ func (l *line) recordOne(c work.Merge, a work.MergeAnswer) (work.MergeAnswer, er
 
 // join merges two commits without a worktree.
 func (m Merger) join(main, revision string) (tree string, conflicts []string, err error) {
-	cmd := m.command("git", "-c", "core.quotePath=false", "merge-tree", "--write-tree", "--name-only", "--no-messages", main, revision)
+	cmd := m.command("-c", "core.quotePath=false", "merge-tree", "--write-tree", "--name-only", "--no-messages", main, revision)
 	out, err := cmd.Output()
 	lines := strings.Split(strings.TrimSpace(string(out)), "\n")
 	var exit *exec.ExitError
@@ -454,13 +454,13 @@ func (m Merger) unlock() error {
 	return nil
 }
 
-func (m Merger) command(name string, args ...string) *exec.Cmd {
-	cmd := exec.Command(name, args...)
+func (m Merger) command(args ...string) *exec.Cmd {
+	cmd := project.Git(args...)
 	cmd.Dir = m.Authority
 	return cmd
 }
 
-func (m Merger) git(args ...string) (string, error) { return run(m.command("git", args...)) }
+func (m Merger) git(args ...string) (string, error) { return run(m.command(args...)) }
 
 // holds is for the questions that git answers with its exit status.
 func (m Merger) holds(args ...string) (bool, error) {

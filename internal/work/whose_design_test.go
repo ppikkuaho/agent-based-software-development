@@ -80,8 +80,8 @@ func TestWhoseDesign(t *testing.T) {
 		}
 	}
 
-	// Until each planner may record its own, `planner` writes for both. Whose
-	// it is follows from the assignment.
+	g := f // the reader's planner
+	g.planner = agent("reader's")
 	recorded := func(want map[string]int) {
 		t.Helper()
 		all, err := s.Recorded()
@@ -93,16 +93,16 @@ func TestWhoseDesign(t *testing.T) {
 		}
 	}
 	f.must(s.SetAllowance(p.Manager, "fixture", 9))
-	old := f.plan(read, "read", "", "T", "left", "open")
+	old := g.plan(read, "read", "", "T", "left", "open")
 	shared, err := s.RecordPlan(f.planner, work.ImplementationPlan{PlanningRequest: edit, Sequence: "any", Verification: "show",
 		Shared:  []work.SharedCoverage{{Stage: "edit", Ticket: "T", Plan: old}},
 		Tickets: []work.PlannedTicket{{Ticket: "E", Stage: "edit", Title: "E", Description: "E", Size: "small"}}})
 	f.must(err)
 	recorded(map[string]int{"planner": 1, "reader's": 1})
 	plans(map[string]string{"T": readers, "E": work.Planner, "unknown": work.Planner})
-	both, err := s.Detail(f.planner, work.TicketDetail{Ticket: "T", Plans: []string{old, shared.Revision}, Goal: "g", Boundaries: "b", Sources: "s", Verification: "v"})
+	both, err := s.Detail(g.planner, work.TicketDetail{Ticket: "T", Plans: []string{old, shared.Revision}, Goal: "g", Boundaries: "b", Sources: "s", Verification: "v"})
 	f.must(err)
-	left := f.order(old, "left")
+	left := g.order(old, "left")
 	recorded(map[string]int{"planner": 1, "reader's": 3})
 	f.land(f.start("T", both.Revision).Attempt)
 	f.start("left", left)
@@ -135,7 +135,7 @@ func TestWhoseDesign(t *testing.T) {
 	f.must(s.AssignPlanning(next))
 	given(map[string]string{edit.Job: work.Planner, read.Job: readers, next.Job: readers})
 	f.plan(edit, "edit", shared.Revision, "E") // the link would still need T in a plan
-	f.plan(next, "read", "", "anew")
+	g.plan(next, "read", "", "anew")
 	plans(map[string]string{"T": readers, "left": readers, "K": readers, "anew": readers, "E": work.Planner})
 
 	h, err := s.History()
