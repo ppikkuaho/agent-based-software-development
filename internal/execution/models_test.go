@@ -228,12 +228,22 @@ echo '{"type":"result","session":"'"$d"'","model":"'"$2"'","status":"done"}'
 			turn(small) // It can still be written to if it can have a turn.
 			set(c.list, "other")
 
-			if strings.Contains(c.list, "Sandbox") {
-				return // A start would be inside now: trials/closed.py.
+			if strings.Contains(c.list, "Sandbox") { // It changes between making the folder and asking for the model.
+				set(listed, "usual")
+				real, err := exec.LookPath("git")
+				must(err)
+				must(os.WriteFile(filepath.Join(home, "between"), []byte(settings(c.list, "other")), 0600))
+				must(os.WriteFile(filepath.Join(home, "git"), []byte("#!/bin/sh\n'"+real+`' "$@" || exit
+case "$*" in *"worktree add"*) mv "$HOME/between" "`+dir+`/settings.json";; esac
+`), 0700))
+				t.Setenv("PATH", home+":"+os.Getenv("PATH"))
 			}
 
 			// Neither a start nor the turns of the role's own model depend on the list.
 			fallen := start("LATE", late)
+			if _, err := os.Stat(filepath.Join(home, "between")); err == nil {
+				t.Fatal("the list has not changed in between")
+			}
 			turn(fallen)
 			turn(usual)
 			models("usual", "small", "small", "small", "small", "small", "other", "other", "usual")
