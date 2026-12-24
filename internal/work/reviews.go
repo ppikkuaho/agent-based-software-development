@@ -188,13 +188,18 @@ func shareQA(tx *sql.Tx, r *ReviewStatus) (bool, error) {
 	if own := small[i].launched || i == len(small)-1; own || small[i+1].accepted {
 		return own, nil
 	}
-	// Nothing more comes of a design that is not the current one.
+	// Nothing more comes of a design that is not the current one. On hold it
+	// still is: a release or a return ends that.
 	start, err := planningSource(tx, DesignReview{Revision: r.Revision, Assignment: "planning-" + r.Revision})
 	if err == nil {
 		err = checkDesignRelease(tx, start)
 	}
 	if errors.Is(err, ErrStale) {
-		return true, nil
+		var held bool
+		if err = tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM `+currentOffer+` JOIN design_state a USING(revision) JOIN design_reviews r ON r.ref=a.review
+ WHERE a.assignment=? AND a.basis=? AND r.decision='hold')`, start.ID, start.Basis).Scan(&held); err != nil || !held {
+			return true, err
+		}
 	}
 	for _, x := range small[i+1:] {
 		r.ToCome = append(r.ToCome, x.name)
