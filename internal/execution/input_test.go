@@ -130,7 +130,7 @@ func TestOnlyAnAgentOutOfReachIsReported(t *testing.T) {
 		reports                int
 	}{
 		{"stopped_usage_limit", "Usage limit reached", sessions.Unanswered + ": Usage limit reached", 0},
-		{"error", "Claude is not signed in (gone)", sessions.Unanswered + ": Claude is not signed in (gone)", 0},
+		{"stopped_unanswered", "No answer", sessions.Unanswered + ": No answer", 0},
 		{"error", "Prompt is too long", "Prompt is too long", 1},
 	} {
 		t.Run(c.words, func(t *testing.T) {

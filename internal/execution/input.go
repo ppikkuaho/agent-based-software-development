@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"strings"
 
 	"gui2/internal/development"
 	"gui2/internal/project"
@@ -231,7 +230,7 @@ func inputTurn(s *work.Store, h sessions.Headless, log *os.File) (*sessions.Outc
 
 // failed gives the reason of Freehand for a turn that ended without its work.
 func failed(out sessions.Outcome) error {
-	if out.Status == "stopped_usage_limit" || strings.HasPrefix(out.Summary, "Claude is not signed in") { // both from claude.py
+	if out.Status == "stopped_usage_limit" || out.Status == "stopped_unanswered" { // both from claude.patch
 		return fmt.Errorf(sessions.Unanswered+": %s", out.Summary)
 	}
 	return errors.New(cmp.Or(out.Summary, "conversation turn ended with status "+out.Status))

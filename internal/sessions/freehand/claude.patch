@@ -27,6 +27,24 @@
              self.provider.apply_window(self)
          self.load_prompt()
          self.meta["src_hash"] = src_hash(RUNTIME_DIR)   # the code running now is what is on disk
+@@ -1826,7 +1828,7 @@
+                 self.log(f"resumed at turn {self.meta['turn']} ({len(self.items)} items)")
+             status, summary = self.run_turn(interactive=False)
+             self.finish(status, summary)
+-            return 1 if status in ("error", "stopped_usage_limit") else 0
++            return 1 if status in ("error", "stopped_usage_limit", "stopped_unanswered") else 0
+ 
+     def add_user_context(self, text: str) -> None:
+         """Interactive, between turns: something the person shares without asking for a turn (e.g. `!command`).
+@@ -1870,7 +1872,7 @@
+                 raise
+             self.meta["status"] = "idle" if status in ("replied", "done") else status
+             self.meta["finish_summary"] = None if status in ("replied", "done") else summary
+-            if status == "error":
++            if status in ("error", "stopped_unanswered"):
+                 self.journal("turn_end", status=status, summary=summary)
+             self.save_meta()
+             return status, summary
 @@ -1995,6 +1997,8 @@
                      self.save_transcript()
                      self.save_meta()
@@ -36,7 +54,21 @@
                  if exc.code == USAGE_LIMIT_CODE:
                      return "stopped_usage_limit", ("Usage limit reached on your ChatGPT plan (or on Freehand's share "
                                                     f"of it). Manage usage: {_auth.USAGE_URL}")
-@@ -2057,6 +2061,9 @@
+@@ -2005,9 +2009,12 @@
+                     window = f" of {int(self.cfg['context_window']):,}" if self.cfg.get("context_window") else ""
+                     return "context_full", (f"the context no longer fits the model's window{window} tokens "
+                                             f"(last request: {m['last_context_tokens']:,} tokens before this turn)")
++                if self.cfg.get("provider") == _providers.CLAUDE and (
++                        exc.status in (0, 429) or exc.status >= 500):       # 0: no connection
++                    return "stopped_unanswered", self.failure_text(exc)
+                 return "error", self.failure_text(exc)
+             except _auth.NeedLogin as exc:
+-                return "error", f"{exc}"
++                return "stopped_unanswered" if self.cfg.get("provider") == _providers.CLAUDE else "error", f"{exc}"
+             self.edited_pending = False      # the API accepted what we sent
+             if resp.get("_steered"):
+                 self.steered(list(resp["_steered"]))
+@@ -2057,6 +2064,9 @@
                  self.journal("assistant", text=reply)
              if resp.get("input_transformations"):        # Anthropic: thinking blocks the API dropped (e.g. after edits)
                  self.journal("input_transformations", entries=resp["input_transformations"])
@@ -129,3 +161,12 @@
      if provider == "openai-chat":
          return f"{agent.cfg.get('api_base') or 'set api_base'} · {key_text(env) or 'no API key'}"
      kind = agent.meta.get("auth") or ""
+@@ -3385,7 +3389,7 @@
+             message = usercommands.expand(workdir, message, project=trusted, taken=COMMANDS) or message
+             # leaves the session idle, for the next message
+             status, summary = agent.submit(message, on_cancel=stopped, interactive=False)
+-            rc = 1 if status in ("error", "stopped_usage_limit") else 0
++            rc = 1 if status in ("error", "stopped_usage_limit", "stopped_unanswered") else 0
+     except KeyboardInterrupt:
+         if not tidied:
+             stopped()
