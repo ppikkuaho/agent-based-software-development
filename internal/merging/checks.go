@@ -31,6 +31,7 @@ type pipeline struct {
 	Budget float64 // the seconds a merge may take
 	Build  string
 	Long   map[string]longTest
+	Use    string // puts the build into use
 }
 
 func (p pipeline) budget() float64 { return cmp.Or(p.Budget, 60) }
@@ -88,13 +89,18 @@ func (m Merger) checks(commit string) (p pipeline, wrong, err error) {
 			}
 		}
 	}
+	marked := false
 	for name, l := range p.Long {
-		if l.Run == "" || !plain(name) || name == build {
-			return p, fmt.Errorf("pipeline.json: long test %q needs a name without / that is not %s, and a command in run", name, build), nil
+		marked = marked || l.Use
+		if l.Run == "" || !plain(name) || name == build || name == use {
+			return p, fmt.Errorf("pipeline.json: long test %q needs a name without / that is not %s or %s, and a command in run", name, build, use), nil
 		}
 		if _, err := l.every(); err != nil {
 			return p, fmt.Errorf(`pipeline.json: every of long test %q is "merge" or a time like "24h"`, name), nil
 		}
+	}
+	if p.Use != "" && (p.Build == "" || !marked) {
+		return p, errors.New(`pipeline.json: use needs a build, and a long test with "use": true that judges it`), nil
 	}
 	return p, nil, nil
 }

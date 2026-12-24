@@ -57,6 +57,23 @@ func (s *Store) PassBefore(t Trial) (*Trial, error) {
 	return first(s.trials(`WHERE test=?1 AND outcome='pass' AND rowid<(SELECT max(rowid) FROM trials WHERE test=?1 AND version=?2) ORDER BY rowid DESC LIMIT 1`, t.Test, t.Version))
 }
 
+// Good says whether every marked test has passed on this version, and the last
+// judgment of no other test is a failure. tests says of each if it is marked.
+func (s *Store) Good(version string, tests map[string]bool) (bool, error) {
+	for test, marked := range tests {
+		where := `WHERE test=? AND outcome!='unknown' ORDER BY rowid DESC LIMIT 1`
+		args := []any{test}
+		if marked {
+			where, args = `WHERE test=? AND version=? AND outcome='pass'`, append(args, version)
+		}
+		last, err := first(s.trials(where, args...))
+		if err != nil || marked && last == nil || last != nil && last.Outcome == Fail {
+			return false, err
+		}
+	}
+	return true, nil
+}
+
 func first(found []Trial, err error) (*Trial, error) {
 	if len(found) == 0 {
 		return nil, err
