@@ -26,7 +26,7 @@ func TestReviewGetsTheAssignmentInForce(t *testing.T) {
 	must(err)
 	first := inv.Entry.AssignmentRevision
 	planner := project.Session{Home: p.Manager.Home, ID: "planner"}
-	launch, err := s.TakeFirstPlanning(read, t.TempDir())
+	launch, err := s.TakeFirstPlanning(work.Planner, read, t.TempDir())
 	must(err)
 	must(s.AttachInitial(launch, planner))
 	must(s.SetAllowance(p.Manager, "fixture allowance", 1))

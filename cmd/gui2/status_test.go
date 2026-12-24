@@ -165,7 +165,7 @@ func TestFirstLineIsRightWhileWorkingAfterACrashAndAtTheEnd(t *testing.T) {
 		return r.Ref
 	}
 	request := work.PlanningRequest{Job: design.PlanningJob, Output: design.Output, Release: judge("", "release")}
-	launch, err = s.TakeFirstPlanning(request, t.TempDir())
+	launch, err = s.TakeFirstPlanning(work.Planner, request, t.TempDir())
 	must(err)
 	must(s.AttachInitial(launch, agent("planner")))
 	plan, err := s.RecordPlan(agent("planner"), work.ImplementationPlan{PlanningRequest: request, Sequence: "any", Verification: "v", Tickets: []work.PlannedTicket{
@@ -313,7 +313,7 @@ func TestFirstLineNamesTheStageThatNoPlanHas(t *testing.T) {
 	release, err := s.ReviewPlanning(p.Manager, work.Comparison{Revision: o.Output.Output, Assignment: o.Output.PlanningJob, Decision: "release", Reason: "r", Evidence: "e"})
 	must(err)
 	request := work.PlanningRequest{Job: o.Output.PlanningJob, Output: o.Output.Output, Release: release.Ref}
-	launch, err = s.TakeFirstPlanning(request, t.TempDir())
+	launch, err = s.TakeFirstPlanning(work.Planner, request, t.TempDir())
 	must(err)
 	must(s.AttachInitial(launch, agent("planner")))
 	plan, err := s.RecordPlan(agent("planner"), work.ImplementationPlan{PlanningRequest: request, Sequence: "any", Verification: "v", Tickets: []work.PlannedTicket{
