@@ -300,9 +300,16 @@ func TestAnOrderWaitsForWhatItsClaimSays(t *testing.T) {
 	}
 	again.Tickets[1].Requires = []string{"T"}
 	again.Tickets[2].Description = "something else"
-	_, err := f.s.RecordPlan(f.planner, again)
+	second, err := f.s.RecordPlan(f.planner, again)
 	f.must(err)
 	f.waits("W", four, work.NeedsNewOrder, "", work.ErrStale)
+	// A plan may drop an ordered ticket. Nobody renews that order.
+	again.Previous, again.Tickets = second.Revision, again.Tickets[:2]
+	_, err = f.s.RecordPlan(f.planner, again)
+	f.must(err)
+	if o := ask(t, f.p, (*work.Store).Orders); len(o.Orders) != 2 || o.Orders[0].Ticket != "V" || o.Orders[1].Ticket != "E" || len(o.Unordered) != 0 {
+		t.Fatal("a dropped ticket still waits, or another does not", o)
+	}
 }
 
 // What waits for a decision is there until it is decided and no longer.

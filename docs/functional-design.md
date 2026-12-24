@@ -19,7 +19,7 @@
 
 Live editing can wait. No attribution of every write, injection during ordinary ongoing calls, save history, watcher, reminder or automatic continuation is needed for either stage. This deferral does not waive full delivery after reset or protection when agents save. D179: notify when live editing is implemented.
 
-The notice now exists. While the manager works, it learns before its next model call which of the two files somebody else edited and when, once and without the text. Its own saves are not reported, an edit starts no turn, and saving against an older version still conflicts. Until the owner has approved the words, nothing is sent.
+While the manager works, it learns before its next model call which of the two files somebody else edited and when, once and without the text. Its own saves are not reported, an edit starts no turn, and saving against an older version still conflicts.
 
 ## Stage 2. Deliver and correct a prepared change (FD2, FD4 and FD5 in part)
 

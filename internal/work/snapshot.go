@@ -25,7 +25,8 @@ import (
 // the project's folder, so do not ask it to retain any.
 //
 // A project before production has no database. Its snapshot has no entry, and
-// asking creates nothing.
+// asking creates nothing. The settings are recorded right after the entry, so
+// where they are and no entry is, the records were lost.
 func Snapshot(p project.Project) (*Store, error) {
 	dir, err := p.ExistingOperations()
 	file := filepath.Join(dir, "work.sqlite")
@@ -54,6 +55,22 @@ func Snapshot(p project.Project) (*Store, error) {
 	}
 	s, err := ownStore(p, db, true)
 	if err != nil {
+		return nil, err
+	}
+	_, err = os.Stat(filepath.Join(dir, "settings.json"))
+	if dir == "" {
+		err = os.ErrNotExist
+	}
+	if err == nil {
+		var begun bool
+		if err = db.QueryRow(`SELECT EXISTS(SELECT 1 FROM production_entry)`).Scan(&begun); err == nil && !begun {
+			err = fmt.Errorf("production has begun, but its records are missing from %s", file)
+		}
+	} else if errors.Is(err, os.ErrNotExist) {
+		err = nil
+	}
+	if err != nil {
+		s.Close()
 		return nil, err
 	}
 	if err = s.ensurePlanWaits(); err != nil {

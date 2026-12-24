@@ -213,8 +213,8 @@ func managerSave(current project.Session) error {
 	return json.NewEncoder(os.Stdout).Encode(saved)
 }
 
-// managerNotice gets the revisions the manager knows. Without an edit, or
-// without words for it, Text is empty and the manager is told nothing.
+// managerNotice gets the revisions the manager knows. Without an edit Text is
+// empty and the manager is told nothing.
 func managerNotice(current project.Session) error {
 	var known map[string]string
 	if err := json.NewDecoder(os.Stdin).Decode(&known); err != nil {
@@ -230,9 +230,7 @@ func managerNotice(current project.Session) error {
 	}
 	notice.Edits = edits
 	if len(edits) > 0 {
-		if text := execution.SteeringEdited(edits); text != "" {
-			notice.Text = sessions.Attributed("GUI 2", 0, 0, text)
-		}
+		notice.Text = sessions.Attributed("GUI 2", 0, 0, execution.SteeringEdited(edits))
 	}
 	return json.NewEncoder(os.Stdout).Encode(notice)
 }
