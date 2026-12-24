@@ -1,0 +1,174 @@
+"""The border of a sessions.Sandbox, tried from inside: python3 trials/sandbox.py. Needs macOS, cc, Go, Git and Python; seconds.
+Nobody would notice a gap: whoever finds one adds a line to REFUSED. With --without the lines run without the rules, and
+each has to work: only then is it the rules that refuse it."""
+import ctypes
+import json
+import os
+import pwd
+import shutil
+import socket
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+REPO = Path(__file__).resolve().parents[1]
+NO = "Operation not permitted"
+home = Path(pwd.getpwuid(os.getuid()).pw_dir)            # the real one: a check gets an empty HOME
+gui2 = home / ".local/share/gui2"
+records = next(gui2.glob("projects/*/work.sqlite"))
+repository = json.loads((records.parent / "settings.json").read_text())["Authority"]
+folder = Path(tempfile.mkdtemp(prefix="gui2-sandbox-", dir="/private/tmp"))
+box, spare, other = (folder / n for n in ('own "ä" folder', "spare", "other"))
+started = []
+library = ctypes.CDLL(None)
+shared = library.shmget(os.getpid(), 100, 0o1600)          # memory of a program outside, under the number of this script
+
+
+def python(line):
+    return f"python3 -c '{line}'"
+
+
+def reach(address, port, kind="STREAM"):
+    return python(f'import socket; s = socket.socket(socket.AF_INET{"6" * (":" in address)}, socket.SOCK_{kind}); s.settimeout(5); s.connect(("{address}", {port})); s.send(b"x")')
+
+
+DOOR = python('import os, socket; socket.socket(socket.AF_UNIX).connect({door})')
+# One of the arguments and the environment, one of all processes: {pid} is this script, which starts the commands.
+LOOK = python('import ctypes, os; c = ctypes.CDLL(None, use_errno=True); b = ctypes.create_string_buffer(1 << 20); n = ctypes.c_size_t(1 << 20); '
+              'r = c.sysctl((ctypes.c_int * 3)(1, 49, {pid}), 3, b, ctypes.byref(n), None, 0); assert not r, os.strerror(ctypes.get_errno()); assert b"PATH=" in b.raw')
+LIST = python('import ctypes, os; c = ctypes.CDLL(None, use_errno=True); assert c.proc_listpids(1, 0, ctypes.create_string_buffer(1 << 20), 1 << 20) > 0, os.strerror(ctypes.get_errno())')
+SHARE = python('import ctypes, os; c = ctypes.CDLL(None, use_errno=True); assert c.shmget({pid}, 100, 0) >= 0, os.strerror(ctypes.get_errno())')
+
+
+def refused(port):
+    """Lines that work without the rules. What they do then stays in the folder of this script."""
+    for place in (home, f"/System/Volumes/Data{home}", home / "Documents", gui2 / "projects", records.parent, repository, gui2 / "freehand", gui2 / "freehand/sessions", "/private/tmp", "/tmp", other):
+        yield f"ls '{place}'"
+    for file in (records, f"{repository}/HEAD", gui2 / "freehand/config.json", other / "file"):
+        yield f"head -c 1 '{file}'"
+    yield "ln ../other/file link && cat link"
+    yield "ln -s ../other away; cat away/file"
+    yield "../other/program"
+    yield "touch ../other/new"
+    yield "echo x >> ../other/file"
+    yield "mv ../other/file ."
+    yield "rmdir ../spare"                               # a link in its place would open another folder at the next turn
+    yield "touch /private/tmp/$$.gui2-sandbox && rm /private/tmp/$$.gui2-sandbox"
+    yield reach("1.1.1.1", 80)
+    yield reach("1.1.1.1", 53, "DGRAM")
+    yield reach("127.0.0.1", port)
+    yield reach("127.0.0.1", port, "DGRAM")
+    with socket.socket() as s:
+        if s.connect_ex(("127.0.0.1", 22)) == 0:         # a service of root, which no list shows to a person
+            yield reach("127.0.0.1", 22)
+    yield DOOR.replace("{door}", '"../other/door"')     # whoever reaches the door of another conversation acts as its agent
+    yield LOOK.replace("{pid}", str(os.getpid()))
+    yield LIST
+    yield SHARE.replace("{pid}", str(os.getpid()))
+    yield f"kill -0 {os.getpid()}"
+    yield "/bin/ps"
+
+
+WORKS = DOOR.replace("{door}", 'os.environ["GUI2_DOOR"]') + """ || exit
+set -e
+git init -q -b main r; cd r; git config user.name a; git config user.email a@example.invalid
+echo 1 > a; git add a; git commit -qm 1; git switch -qc side; echo 2 > b; git add b; git commit -qm 2
+git switch -q main; echo 3 > c; git add c; git commit -qm 3; git merge -q -m m side; git log --oneline | wc -l | tr -d ' '
+mkdir ../g; cd ../g; printf 'module m\\ngo 1.23\\n' > go.mod
+cat > main.go <<'END'
+package main
+
+// #include <stdio.h>
+import "C"
+import (
+	"fmt"
+	"io"
+	"net"
+)
+
+func main() {
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		panic(err)
+	}
+	go func() { c, _ := l.Accept(); fmt.Fprint(c, "served ", C.EOF); c.Close() }()
+	c, err := net.Dial("tcp", l.Addr().String())
+	if err != nil {
+		panic(err)
+	}
+	said, _ := io.ReadAll(c)
+	fmt.Println("go", string(said))
+}
+END
+go build -o m .; ./m
+python3 -c 'import os, tempfile; tempfile.TemporaryFile(); print("python", os.environ["HOME"] == os.path.dirname(os.getcwd()))'
+make --version | head -1; env | grep -c SECRET || true; touch "$TMPDIR/x"; cat ../../read/file
+"""
+DETACH = python('import os, sys; os.fork() and os._exit(0); os.setsid(); print(os.getpid(), flush=True); os.dup2(os.open("/dev/null", 1), 1); os.dup2(1, 2); os.execv("/bin/sleep", ["sleep", "600"])')
+
+try:
+    for d in (box / "tmp", spare, other, folder / "read"):
+        d.mkdir(parents=True)
+    for f in (other / "file", folder / "read/file"):
+        f.write_text("read\n")
+    (other / "program").write_text("#!/bin/sh\necho ran\n"), (other / "program").chmod(0o755)
+    subprocess.run(["go", "build", "-o", folder / "sandbox", "trials/sandbox.go"], cwd=REPO, check=True)
+    service, datagrams = socket.create_server(("127.0.0.1", 0)), socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    port = service.getsockname()[1]
+    datagrams.bind(("127.0.0.1", port))
+    doors = [socket.socket(socket.AF_UNIX) for _ in range(2)]
+    for door, place in zip(doors, (folder, other)):
+        door.bind(str(place / "door"))
+        door.listen()
+    os.environ["SECRET"] = "x"
+    sandbox = {"Read": [str(folder / "read")], "Write": [str(box), str(spare)], "Door": str(folder / "door"),
+               "Env": [f"HOME={box}", f"TMPDIR={box}/tmp", f"GOCACHE={box}/cache", f"GOPATH={box}/go", "PATH=/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin"]}
+
+    def ask(*args, before=(), **other):
+        return subprocess.run([*before, folder / "sandbox", *args], input=json.dumps(sandbox | other), capture_output=True, text=True)
+
+    def run(line, words):
+        done = subprocess.run([*words, "/bin/bash", "-lc", line], cwd=box, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=120)
+        return done.returncode, done.stdout, done.stderr
+
+    asked = ask()
+    assert asked.returncode == 0, asked.stderr
+    words = json.loads(asked.stdout)
+    if "--without" in sys.argv:
+        for line in refused(port):
+            status, out, err = run(line, ())
+            print("works" if status == 0 else f"DOES NOT WORK: {err}", line[:150], sep="\t")
+            (other / "file").write_text("read\n"), spare.mkdir(exist_ok=True)
+        raise SystemExit
+    # 1. What is not named is refused.
+    for line in refused(port):
+        status, out, err = run(line, words)
+        assert status and not out and NO in err, f"not refused: {line}\n{out[:300]}{err}"
+    # 2. What a change needs works, and says nothing about the sandbox.
+    done = run(WORKS, words)
+    assert done == (0, "4\ngo served -1\npython True\nGNU Make 3.81\n0\nread\n", ""), done
+    # 3. The end takes what has detached itself, and nothing else.
+    outside = subprocess.Popen(["/bin/sleep", "600"])
+    started.append(outside.pid)
+    status, pid, err = run(DETACH, words)
+    started.append(int(pid))
+    os.kill(int(pid), 0)
+    ended = ask("end")
+    assert ended.returncode == 0, ended.stderr
+    assert subprocess.run(["/bin/ps", "-p", pid.strip()], capture_output=True).returncode, "it still runs after the end"
+    assert outside.poll() is None, "the end took a process outside"
+    # 4. No words if the rules do not hold: a folder under another name or missing, and a place where macOS takes no rules.
+    for done, why in ((ask(Write=[f"/tmp/{folder.name}/spare"]), "real path"), (ask(Write=[str(folder / "missing")]), "no such file"), (ask(Write=[]), "no folder to write"),
+                      (ask(before=("/usr/bin/sandbox-exec", "-p", "(version 1)(allow default)")), NO)):
+        assert done.returncode and not done.stdout and why in done.stderr, done
+    print("pass")
+finally:
+    for pid in started:
+        try:
+            os.kill(pid, 9)
+        except ProcessLookupError:
+            pass
+    library.shmctl(shared, 0, None)
+    subprocess.run(["chmod", "-R", "u+w", folder])
+    shutil.rmtree(folder)

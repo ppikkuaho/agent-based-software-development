@@ -13,6 +13,11 @@
       "run": "python3 trials/use.py",
       "uses": ["use.sh", "keeper.sh", "local.gui2.keeper.plist", "cmd/gui2-helper", "go.mod", "trials/use.py"],
       "on": "mac"
+    },
+    "sandbox": {
+      "run": "python3 trials/sandbox.py",
+      "uses": ["internal/sessions", "internal/project", "docs/principles.go", "docs/principles.md", "go.mod", "go.sum", "trials/sandbox.py", "trials/sandbox.go"],
+      "on": "mac"
     }
   },
   "build": "FREEHAND=$GUI2_INPUTS/FreeHand-5415e45.zip PYTHON=$GUI2_INPUTS/python/bin/python ./build.sh \"$GUI2_BUILD\"",
