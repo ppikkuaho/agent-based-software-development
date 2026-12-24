@@ -1,4 +1,4 @@
-"""practice.py BUILD LIST N [--places P] [--copy FOLDER] [--keep]: a practice project made from our own repository as it was at
+"""practice.py BUILD LIST N [--places P] [--model M --effort E [--real]] [--copy FOLDER] [--keep]: a practice project made from our own repository as it was at
 an earlier commit, with orders that we have built already, and thrown away at the end. N is how many of the list, from its
 beginning, or names with commas. Here a script hands in our own change of each ticket. A scenario of its own brings another
 implementer, and more if it wants:
@@ -10,7 +10,11 @@ implementer, and more if it wants:
 
 LIST is {"Base": COMMIT, "Tickets": [{"Ticket", "Order", "Merged", "Kind", "Lines", "Sensitive", "Meets"}]}. Our repository and
 our records are only read. What an order points to outside the repository lies in the folder SOURCES of the practice one. Base's
-own checks run before each merge, also while the project's list names a model in the sandbox; CHECKS says what is left out there."""
+own checks run before each merge, also while the project's list names a model in the sandbox; CHECKS says what is left out there.
+
+With --model and --effort the project's list has that model with Sandbox, and every order names it. With --real too the installed
+Claude builds, on the owner's plan, and all other roles stay scripted. Then it ends when everything is merged or nobody goes on,
+or with kill PID, and FOLDER has what it left. Ten at once: --places 10."""
 import argparse
 import contextlib
 import fcntl
@@ -24,7 +28,7 @@ import tempfile
 from pathlib import Path
 
 SANDBOX = True                                          # for kit.py: the tests of some tickets start one. A scenario says it itself
-from kit import HERE, REPO, answer, command, trial
+from kit import HERE, MANAGER, NOBODY, REPO, answer, answers, command, trial
 
 SOURCES = "sources"
 SHARE = Path.home() / ".local/share"
@@ -41,6 +45,7 @@ FREEHAND, USE = "sh internal/sessions/freehand/tests/check.sh", "python3 trials/
 CHECKS = {FREEHAND: f"{PS} || {{ echo 'left out, no ps in the sandbox: {STOP}'; perl -pi -e 's/def {STOP}/def left_out/' "
                     f"internal/sessions/freehand/tests/test_claude.py; }}; OFFLOAD_INPUTS=$GUI2_INPUTS {FREEHAND}",
           USE: f"if {PS}; then {USE}; else echo 'left out, no ps in the sandbox'; fi"}
+FIX = "8f0eebe3914614632930a5eacfee5cdd4e8cae84"         # without it the check freehand fails now and then on a busy Mac, whatever the change is
 LARGE = 1_000_000                                       # bytes of one file or folder
 
 
@@ -167,12 +172,12 @@ class Sources:
 
 
 @contextlib.contextmanager
-def practice(t, file, which, places=2):
+def practice(t, file, which, places=2, model=None, effort=None):
     """Makes the project in this trial and begins production. Gives the tickets, once all their orders are in line. At the
     end it waits for the checks that run, a minute or two on a busy Mac: they have folders of their own in /tmp, which
     only they can remove. Another Ctrl-C ends them at once and can leave these."""
     try:
-        yield begin(t, file, which, places)
+        yield begin(t, file, which, places, model, effort)
     finally:
         with contextlib.suppress(StopIteration):        # there are no records yet
             with open(t.records() / "merging.lock", "a") as lock:
@@ -181,14 +186,17 @@ def practice(t, file, which, places=2):
                 fcntl.flock(lock, fcntl.LOCK_EX)
 
 
-def begin(t, file, which, places):
+def begin(t, file, which, places, model, effort):
     base, tickets = chosen(file, which)
     t.git("fetch", "-q", "--no-tags", "--no-write-fetch-head", WORK, base)
     t.git("reset", "-q", "--hard", base)                # the kit's own first commit goes
     t.git("reflog", "expire", "--expire=now", "--all")
     t.git("prune", "--expire=now")
     sources = Sources(t.project, base)
-    orders = [sources.order(row) for row in tickets]
+    named = {"Model": model, "Effort": effort} if model else {}
+    orders = [sources.order(row) | named for row in tickets]
+    if ours("merge-base", base, FIX).strip() != FIX:
+        t.run("git", "apply", "--index", stdin=ours("show", "--format=", FIX))
     # No long tests of main: they are for this Mac as a whole, and one asks the real Claude. Under another name nobody runs them, and
     # a ticket that changes them still can.
     pipeline = t.project / "pipeline.json"
@@ -207,12 +215,15 @@ def begin(t, file, which, places):
                               Assignments=[{"ID": "practice", "Basis": "b"}])))
         for o in orders:
             answer((yield command(f"gui2 plan detail {HERE}", **o)))
+        yield from answers(NOBODY)                      # implementers know it as the planner
 
     t.roles["architect"] = architect
     t.roles.setdefault("reviewer", reviewer)
-    t.begin(implementers=0, assignment="Build the tickets that are in line.")
-    settings = t.records() / "settings.json"            # the archive of Go modules and, beside it, the other inputs of the checks
-    settings.write_text(json.dumps(json.loads(settings.read_text()) | {"Modules": json.loads((LIVE / "settings.json").read_text())["Modules"]}))
+    t.roles.setdefault("coordinator", lambda _: answers(NOBODY))
+    listed = {"Models": [{"Model": model, "Sandbox": True}],    # and no other role has it, so none of them is ever real
+              "Roles": {r: {"Model": "scripted"} for r in ("architect", "coordinator", "implementer", "qa", "code")}} if model else {}
+    # Modules: the archive of Go modules and, beside it, the other inputs of the checks
+    t.begin(implementers=0, assignment="Build the tickets that are in line.", Modules=json.loads((LIVE / "settings.json").read_text())["Modules"], **listed)
     t.compiled()
     t.until("all orders are in line", lambda: t.sql("SELECT count(*) FROM ticket_details")[0][0] == len(orders))
     t.manager("gui2", "production", "allowance", t.project, Slots=places, Decision="trial")
@@ -279,48 +290,37 @@ def our_change(t, tickets):
     return implementer
 
 
-def copy(t, folder):
-    """What the results are read from: authority.git, records without checkouts and compiled code, and the model of each implementer."""
-    records, to = t.records(), Path(folder).resolve() / "records"
-    to.mkdir(parents=True)
-    t.git("clone", "-q", "--bare", "--no-hardlinks", t.authority, to.parent / "authority.git")
-    with contextlib.closing(sqlite3.connect(records / "work.sqlite")) as old, contextlib.closing(sqlite3.connect(to / "work.sqlite")) as new:
-        old.backup(new)
-        sessions = new.execute("SELECT home,session FROM targets").fetchall()
-        with new:                                       # these say with which model and effort each has worked
-            new.execute("UPDATE targets SET home=?", (str(to.parent / "freehand"),))
-    for home, session in sessions:
-        (to.parent / "freehand/sessions" / session).mkdir(parents=True)
-        shutil.copy(Path(home, "sessions", session, "config.json"), to.parent / "freehand/sessions" / session)
-    for place in [records / "revisions", records / "merging/output", *records.glob("execution-*")]:
-        if place.exists():
-            shutil.copytree(place, to / place.relative_to(records), ignore=shutil.ignore_patterns("checkout"))
-    for name in ("settings.json", "continue.log"):
-        shutil.copy(records / name, to)
-
-
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     for name in ("build", "list", "which"):
         p.add_argument(name)
     p.add_argument("--places", type=int, default=2)
+    p.add_argument("--model")
+    p.add_argument("--effort")
+    p.add_argument("--real", action="store_true")
     p.add_argument("--copy")
     p.add_argument("--keep", action="store_true")
     a = p.parse_args()
-    if a.copy and Path(a.copy).exists():
-        raise SystemExit(f"{a.copy} is there already")
+    if bool(a.model) != bool(a.effort) or a.real and not (a.model and a.copy):
+        p.error("--model and --effort belong together, and --real needs both and --copy")
     tickets = chosen(a.list, a.which)[1]
-    with trial(a.build, {}) as t:
-        t.roles["implementer"] = our_change(t, tickets)
-        try:
-            with practice(t, a.list, a.which, a.places):
+
+    def reviewed():
+        return t.sql("SELECT count(*) FROM review_reports")[0][0] == len(tickets)
+
+    with trial(a.build, {}, real={a.model} if a.real else (), copy=a.copy) as t:
+        if not a.real:
+            t.roles["implementer"] = our_change(t, tickets)
+        with practice(t, a.list, a.which, a.places, a.model, a.effort):
+            if a.real:                                  # GUI 2 itself tells the manager when nobody goes on
+                t.until("all is reviewed or stands still", lambda: reviewed() or t.sql("SELECT 1 FROM messages WHERE recipient=? AND about LIKE 'open %'", MANAGER), 6 * 3600)
                 for row in tickets:
-                    t.until(f"{row['Ticket']} is merged", lambda: t.complete(row["Ticket"]), 1800)
-                    print(f"{row['Ticket']} is merged", flush=True)
-                t.until("every change is reviewed", lambda: t.sql("SELECT count(*) FROM review_reports")[0][0] == len(tickets))
-        finally:
-            if a.copy and list(t.home.glob(".local/share/gui2/projects/*/settings.json")):
-                copy(t, a.copy)
+                    print(f"{row['Ticket']} is {'' if t.complete(row['Ticket']) else 'not '}merged", flush=True)
+                return
+            for row in tickets:
+                t.until(f"{row['Ticket']} is merged", lambda: t.complete(row["Ticket"]), 1800)
+                print(f"{row['Ticket']} is merged", flush=True)
+            t.until("every change is reviewed", reviewed)
 
 
 if __name__ == "__main__":
