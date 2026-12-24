@@ -69,11 +69,7 @@ func (set Settings) slow(p project.Project, s *work.Store) (about, text string, 
 	if err != nil {
 		return "", "", err
 	}
-	budget, err := m.Budget()
-	if err != nil {
-		return "", "", err
-	}
-	about, middle, err := s.Slow(budget)
+	about, middle, budget, err := s.Slow(m.Budget)
 	return about, overBudget(middle, budget), err
 }
 
