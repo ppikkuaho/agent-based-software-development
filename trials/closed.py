@@ -1,8 +1,9 @@
 """closed.py BUILD: implementers in the sandbox. A Go project whose list gets a model with Sandbox while one implementer is at
 work: that one goes on outside, and all others work inside, each through its own door. The first, built by the listed model,
-tries to get out, in two turns, and is merged all the same. A second implementer reads the folder of the first. When the
-list is empty again, an agent inside stays there, and the next one works outside. Before that, a small production without
-rules that hold: nobody starts. It needs two to three minutes. It needs GUI 2's inputs, for a module that takes long to compile."""
+tries to get out, in two turns, and is merged all the same.
+A second implementer reads the folder of the first. When the list is empty again, an
+agent inside stays there, and the next one works outside. Before that, a small production without rules that hold: nobody
+starts. It needs two to three minutes. It needs GUI 2's inputs, for a module that takes long to compile."""
 import json
 import os
 import re
