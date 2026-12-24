@@ -236,13 +236,13 @@ Keep the work order short. State the objective and scope. Link to the relevant r
 
 Use a separate Git worktree per implementation ticket and manage storage as volume grows. The implementer can read the entire project. Its assignment and the agreed architecture determine what it can change. Start with minimal context. The planner considers overlap, but initially the implementer needs no separate briefing on other workers’ expected changes. Revisit this if rework warrants it.
 
-Keep the development environment available throughout the assignment. An implementer runs its own tests in its worktree. The checks of a merge run on this Mac or on a machine of the pool, as `Workers` in the project’s `settings.json` says; placement, caching, output and cleanup are left to the infrastructure. The first deployment need not distribute the sessions themselves. Account for limited disk space when sharing tools and caches, staging inputs and retaining outputs.
+Keep the development environment available throughout the assignment. Allocate compute for substantial builds and checks separately when needed. A worker can edit on one machine and run a check on another. Where possible, let the implementer request the operation and leave placement, caching, resource allocation, output collection and cleanup to the infrastructure. The first deployment need not distribute the sessions themselves. Account for limited disk space when sharing tools and caches, staging inputs and retaining outputs.
 
 Allow lightweight shell operations and small checks in the worker’s environment. Favor the pool for larger tests and similar work to avoid overloading the Mac. Keep the infrastructure details the implementer needs to a minimum. Avoid intercepting and classifying every command.
 
-Each project names the checks of a merge in `pipeline.json`. An implementer runs any other command, such as a single test, directly in its worktree.
+Each project names the checks of a merge in `pipeline.json`. An implementer can run any command, such as a single test, with `dev run`.
 
-The implementer waits for the result of `dev submit`. It identifies the version checked. Later changes are not automatically covered.
+The implementer waits for the result. It identifies the version checked. Later changes are not automatically covered.
 
 Return a concise outcome with duration, counts where applicable, failures and short relevant error messages. Give references to the full results and log so the implementer can retrieve details when needed.
 
