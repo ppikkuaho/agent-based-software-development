@@ -324,3 +324,53 @@ echo '{"type":"result","session":"'"$d"'","model":"m","status":"done"}'
 	look("withdrawn", 0, 0)
 	turn("a message was waiting after the withdrawal", "news")
 }
+
+// A returning manager that hears that nobody merges a change resumes production.
+// For a design it holds itself that moves nothing, so it must not hear it then,
+// and has to once the hold ends: nothing else says it. The tests of the page
+// know such a ticket, but not what the manager is told.
+func TestReturningManagerHearsOfAChangeOnlyIfItCanGoOn(t *testing.T) {
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	must(err)
+	t.Setenv("HOME", root)
+	must(os.MkdirAll(filepath.Join(root, "project"), 0700))
+	p, err := project.Establish(project.Session{Home: root, ID: "manager"}, "test", filepath.Join(root, "project"))
+	must(err)
+	s, err := work.Open(p)
+	must(err)
+	defer s.Close()
+	worktest.Production(t, p, s, 1)
+	must(Settings{}.Record(p))
+	inv, err := work.Inspect(p)
+	must(err)
+	design := inv.ReleasedPlanning[0]
+	planner := project.Session{Home: root, ID: "planner"}
+	plan, err := s.RecordPlan(planner, work.ImplementationPlan{PlanningRequest: work.PlanningRequest{Job: design.PlanningJob, Output: design.Output, Release: design.PlanningReview.Ref}, Sequence: "any", Verification: "show",
+		Tickets: []work.PlannedTicket{{Ticket: "T", Stage: "read", Title: "T", Description: "T", Size: "small"}}})
+	must(err)
+	order, err := s.Detail(planner, work.TicketDetail{Ticket: "T", Plans: []string{plan.Revision}, Goal: "g", Boundaries: "b", Sources: "s", Verification: "v"})
+	must(err)
+	a, err := s.Take("T", order.Revision)
+	must(err)
+	must(s.Attach(work.Target{Attempt: a.Attempt, Session: project.Session{Home: root, ID: "worker"}, Root: root, Base: "base"}))
+	_, err = s.Submit(work.Merge{Attempt: a.Attempt, Who: "worker", Revision: "commit"})
+	must(err)
+	previous := design.PlanningReview.Ref
+	for _, decision := range []string{"hold", "release"} {
+		review, err := s.ReviewPlanning(p.Manager, work.Comparison{Revision: design.Output, Assignment: design.PlanningJob, Previous: previous, Decision: decision, Reason: decision, Evidence: "checked"})
+		must(err)
+		previous = review.Ref
+		must(Unattended(p))
+		told, err := s.Pending(p.Manager)
+		must(err)
+		if heard := slices.ContainsFunc(told, func(m work.Message) bool { return strings.Contains(m.Text, "nobody is working on it: ticket T/1") }); heard != (decision == "release") {
+			t.Fatal(decision, told)
+		}
+	}
+}

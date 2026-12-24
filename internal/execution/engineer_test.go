@@ -57,12 +57,14 @@ func TestAFailedLongTestIsToldOnceWithItsMerges(t *testing.T) {
 		must(s.RecordTrial(work.Trial{Test: "story", Version: version, Began: "b", Ended: "e", Outcome: outcome, Folder: "/out"}))
 		var texts []string
 		for range 2 { // The second look finds it told.
-			must(w.tellFailures())
+			must(w.tellDue())
 		}
 		all, err := s.Pending(p.Manager)
 		must(err)
 		for _, m := range all {
-			texts = append(texts, m.Text)
+			if strings.HasPrefix(m.Text, "The long test ") {
+				texts = append(texts, m.Text)
+			}
 		}
 		return texts
 	}
@@ -207,10 +209,11 @@ func TestSlowMergesAreToldOnceUntilTheyWereFastAgain(t *testing.T) {
 			must(err)
 		}
 		for range 2 { // The second look finds it told.
-			must(w.tellSlow())
+			must(w.tellDue())
 		}
 		told, err := s.Pending(p.Manager)
 		must(err)
+		told = slices.DeleteFunc(told, func(m work.Message) bool { return !strings.HasPrefix(m.Text, "The last ten merges ") })
 		if len(told) != messages {
 			t.Fatalf("%d messages, want %d: %v", len(told), messages, told)
 		}

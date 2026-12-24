@@ -39,8 +39,7 @@ func New(p project.Project, authority, modules, sdk, path string, workers []stri
 	if err != nil {
 		return Merger{}, err
 	}
-	m := Merger{Workspace: p.Workspace, Dir: filepath.Join(dir, "merging"), Authority: authority, Inputs: filepath.Dir(modules), Modules: modules, SDK: sdk, Path: path, Workers: workers}
-	return m, os.MkdirAll(filepath.Join(m.Dir, "passes"), 0700)
+	return Merger{Workspace: p.Workspace, Dir: filepath.Join(dir, "merging"), Authority: authority, Inputs: filepath.Dir(modules), Modules: modules, SDK: sdk, Path: path, Workers: workers}, nil
 }
 
 // GoCache is the one cache of compiled code of a project, for its checks and
