@@ -14,7 +14,7 @@ An implementer tries its part in the worktree, with the commands of the project.
 
 ## A repository of its own
 
-A ticket's folder can have a Git repository of its own instead of a worktree of the project's, for an agent in the sandbox (`closed.go`). Nobody gets one yet. It has the files of main without their history, and no name or address of the project's repository.
+A ticket's folder can have a Git repository of its own instead of a worktree of the project's, for an agent in the sandbox (`closed.go`). An implementer gets one that starts while the project's list names such a model ([Execution](../execution/architecture.md)). It has the files of main without their history, and no name or address of the project's repository.
 
 - *The file beside it,* `TicketRoot` + `.closed`, says that a folder is one of these, also after it was removed. It lists the *first commits*, each with the real version of main that it stands for. The first one has no parent; a newer main becomes one more, on top of the last.
 - *The agent owns the folder.* Its settings, hooks and nested repositories can name programs, and it can put a link anywhere. So nothing outside reads or writes a file there. Git runs there only behind the words of `Sandbox.Command`, asked for once in each command of `dev`, each removal and each restoring, and is ended after five minutes with everything it started. Commits go in and out as bundles on its input and output. Outside, only the folder is made, renamed and removed. Do not call the methods of `Workspace` on it, nor `File`: its base is only in the project's folder.

@@ -257,16 +257,18 @@
          cmd = str(args.get("command") or "")
          raw_timeout = args.get("timeout_s") if args.get("timeout_s") is not None else (
              self.cfg.get("bash_timeout_s") or 120)
-@@ -1614,6 +1634,8 @@
+@@ -1614,6 +1634,10 @@
              f.write(f"$ {cmd}\n".encode())
              f.flush()
              argv = [shell, "-lc", cmd]
-+            if self.gui2 is not None or os.environ.get("GUI2_BRIDGE"):     # a profile can put another gui2 or dev first
++            if words := os.environ.get("GUI2_COMMANDS"):   # a sandbox and the whole environment; it can read this conversation
++                argv = [w.replace("GUI2_CONVERSATION", str(self.h)) for w in json.loads(words)] + argv
++            elif self.gui2 is not None or os.environ.get("GUI2_BRIDGE"):     # a profile can put another gui2 or dev first
 +                argv[-1] = f"export PATH={shlex.quote(env['PATH'])}; {cmd}"
              p = subprocess.Popen(argv, cwd=cwd, stdout=f, stderr=subprocess.STDOUT,
                                   stdin=subprocess.DEVNULL, start_new_session=True, env=env)
              with self._cancel_lock:
-@@ -1780,6 +1802,8 @@
+@@ -1780,6 +1804,8 @@
      def start(self) -> bool:
          """Load state, config and prompt. Returns whether an earlier run of this session was resumed."""
          resumed = self.load_state()
@@ -275,7 +277,7 @@
          self.state_loaded = True
          self.load_config()
          previous = getattr(self, "provider", None)
-@@ -1835,8 +1859,10 @@
+@@ -1835,8 +1861,10 @@
                  self._check_cancel()
                  self.load_transcript_if_edited(when="between turns")    # e.g. edited by the person with /context
                  self.flush_notes()
@@ -288,7 +290,7 @@
                  self.meta["status"] = "running"
                  self.save_transcript()
                  status, summary = self.run_turn(interactive=interactive)
-@@ -1846,6 +1872,8 @@
+@@ -1846,6 +1874,8 @@
                  # Saved while the lock is still held: once it is free another process may start a turn, and a save
                  # from here after that would put this process's older transcript over that turn's.
                  (on_cancel or self.interrupted)()
@@ -297,7 +299,7 @@
                  raise
              self.meta["status"] = "idle" if status in ("replied", "done") else status
              self.meta["finish_summary"] = None if status in ("replied", "done") else summary
-@@ -1877,6 +1905,7 @@
+@@ -1877,6 +1907,7 @@
          empty_replies = 0
          progress = _progress.Reminder() if self.cfg.get("progress_updates") is True else None
          rollback: tuple[list[dict[str, Any]], bool] | None = None
@@ -305,7 +307,7 @@
          while True:
              m = self.meta
              if m["turn"] - start_turn >= int(self.cfg.get("max_turns") or 10**9):
-@@ -1891,6 +1920,8 @@
+@@ -1891,6 +1922,8 @@
                  self.items = frozen
                  self.save_transcript()
              self.flush_notes()
@@ -314,7 +316,7 @@
              for text, images in self.take_pending():
                  message = self.provider.user([{"type": "input_text", "text": text}, *images])
                  self.items.append(message)
-@@ -1912,10 +1943,13 @@
+@@ -1912,10 +1945,13 @@
                      self.append_note(note)
                      self.journal("progress_reminder", count=progress.sent)
                      self.save_transcript()
@@ -330,7 +332,7 @@
              except ModelError as exc:
                  # An effort validation error cannot be repaired by rewriting the conversation or dropping thinking.
                  if exc.status == 400 and re.search(r"\beffort\b|\breasoning_effort\b", exc.body, re.I):
-@@ -2045,6 +2079,9 @@
+@@ -2045,6 +2081,9 @@
                      try:
                          if name == "bash":
                              result = self.tool_bash(args, k)

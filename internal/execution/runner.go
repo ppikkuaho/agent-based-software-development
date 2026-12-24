@@ -119,7 +119,7 @@ func (r Runner) Start(ticket, revision string, base func() (string, error)) (Run
 	}
 	var tip string
 	if tip, err = base(); err == nil {
-		run.Workspace, err = development.Checkout(r.Project, root, tip)
+		run.Workspace, err = r.checkout(dir, root, tip)
 	}
 	if err == nil {
 		err = r.launch(s, &run)
@@ -177,7 +177,7 @@ func (r Runner) headless(role sessions.Role, root, lock string) sessions.Headles
 	return h
 }
 
-func (r Runner) launch(s *work.Store, run *Run) error {
+func (r Runner) launch(s *work.Store, run *Run) (err error) {
 	a, w := run.Assignment, run.Workspace
 	role := r.Implementer()
 	role.Effort = cmp.Or(a.Order.Effort, role.Effort)
@@ -205,13 +205,24 @@ func (r Runner) launch(s *work.Store, run *Run) error {
 	if err != nil {
 		return err
 	}
-	task := role.Instruction + "\n\n" + string(order) + ordered(w, a.Order.Files)
+	task := role.Instruction + "\n\n" + string(order) + ordered(development.Workspace{Root: r.Project.Workspace, Base: w.Base}, a.Order.Files)
 	if err = os.WriteFile(filepath.Join(run.Evidence, "order.txt"), []byte(task), 0600); err != nil {
 		return err
 	}
+	var read []string
+	for _, e := range a.Earlier {
+		if e.Worktree != "" {
+			read = append(read, e.Worktree)
+		}
+	}
+	serve, leave, err := r.enclose(&h, read)
+	if err != nil {
+		return err
+	}
+	defer func() { err = errors.Join(err, leave()) }()
 	run.Outcome, err = start(h, task, log, func() error { return s.MayRun(a.Attempt) }, func(ref project.Session) error {
 		h.Resume = &ref
-		return errors.Join(s.Attach(work.Target{Attempt: a.Attempt, Root: w.Root, Base: w.Base, Session: ref}), remember(dir, lock, role.Name, listed, h, ref))
+		return serve(ref, errors.Join(s.Attach(work.Target{Attempt: a.Attempt, Root: w.Root, Base: w.Base, Session: ref}), remember(dir, lock, role.Name, listed, h, ref, read...)))
 	})
 	if err != nil {
 		return err
