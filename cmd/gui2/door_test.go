@@ -18,6 +18,9 @@ import (
 	"gui2/internal/sessions"
 )
 
+// replied finds the number of a message that answers one.
+var replied = regexp.MustCompile(`message (\d+), reply`)
+
 // behindDoor is a turn of an implementer that has the door and nothing else: its
 // commands get an environment from nothing, which names another conversation, and
 // on a Mac they cannot read the records. In its first turn it asks the planner,
@@ -58,7 +61,7 @@ func behindDoor(path, directory, task string) error {
 	direct := append(os.Environ(), "FREEHAND_SESSION="+path)
 	in := func(input string, args ...string) result { return call(inside, nil, input, args...) }
 
-	if found := regexp.MustCompile(`message (\d+), reply`).FindStringSubmatch(task); found != nil {
+	if found := replied.FindStringSubmatch(task); found != nil {
 		if !strings.Contains(task, "It says fine.") {
 			return errors.New("no answer in " + task)
 		}

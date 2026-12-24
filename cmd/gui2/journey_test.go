@@ -92,7 +92,7 @@ func freehand() error {
 	if _, input, found := strings.Cut(string(task), "{"); found {
 		_ = json.NewDecoder(strings.NewReader("{" + input)).Decode(&order)
 	}
-	if resumed || order.Ticket == "second" {
+	if order.Ticket == "second" || replied.MatchString(string(task)) {
 		if err := behindDoor(path, directory, string(task)); err != nil {
 			err = fmt.Errorf("behind the door: %w", err)
 			return errors.Join(err, os.WriteFile(filepath.Join(os.Getenv("FREEHAND_HOME"), "failed"), []byte(err.Error()), 0600))
@@ -106,6 +106,11 @@ func freehand() error {
 			err = fmt.Errorf("%s: %w: %s", order.Ticket, err, text)
 			return errors.Join(err, os.WriteFile(filepath.Join(os.Getenv("FREEHAND_HOME"), "failed"), []byte(err.Error()), 0600))
 		}
+	}
+	// As Freehand notes the end of a turn. Without it the turn counts as cut off.
+	if err = errors.Join(os.MkdirAll(filepath.Join(path, "log"), 0700), os.WriteFile(filepath.Join(path, "log", "journal.jsonl"), nil, 0600),
+		os.WriteFile(filepath.Join(path, ".state", "meta.json"), []byte(`{"status":"done"}`), 0600)); err != nil {
+		return err
 	}
 	return out.Encode(map[string]any{"type": "result", "session": path, "model": option("--model"), "status": "done"})
 }
