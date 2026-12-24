@@ -18,13 +18,14 @@ import (
 	"gui2/internal/work"
 )
 
-var all = []func(facts) Figure{cost, ticketTime, throughput, components, steering}
+var all = []func(facts) Figure{cost, ticketTime, throughput, components, cache, contextSize, steering}
 
 type facts struct {
 	work.History
 	changes []work.ProductionChange
 	now     time.Time
 	calls   []call
+	heard   []heard
 	models  map[string]string                                  // of each ticket, what the implementer of its latest attempt used
 	lost    []string                                           // what the journals do not say
 	partly  map[string]bool                                    // the tickets of which not every call has a price
