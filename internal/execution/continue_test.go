@@ -629,15 +629,9 @@ func TestStandstillIsToldToTheCoordinatorThenTheManager(t *testing.T) {
 	inv, err := work.Inspect(p)
 	must(err)
 	coordinator := project.Session{Home: root, ID: "coordinator"}
-	if to, err := s.Coordinator(); err != nil {
-		t.Fatal(err)
-	} else if to != nil {
-		coordinator = *to
-	} else {
-		launch, err := s.ReserveInitial(inv.Entry.CoordinatorJob, t.TempDir())
-		must(err)
-		must(s.AttachInitial(launch, coordinator))
-	}
+	launch, err := s.ReserveInitial(inv.Entry.CoordinatorJob, t.TempDir())
+	must(err)
+	must(s.AttachInitial(launch, coordinator))
 	must(os.WriteFile(lockPath(dir, root), nil, 0600))
 	must(remember(dir, lockPath(dir, root), "implementer", sessions.Headless{Home: root, Directory: root}, a.Target.Session))
 	commits, err := s.Commits()
