@@ -165,6 +165,12 @@ func TestMachineIsReadyAfterItsFirstRun(t *testing.T) {
 	must(exec.Command("tar", "-czf", m.Modules, "-C", dir, "modules").Run())
 	must(exec.Command("tar", "-czf", m.SDK, "-C", dir, "bin").Run())
 	stand := map[string]string{"ssh": `while [ "$1" = -o ]; do shift 2; done; shift; exec "$@"`}
+	// Free are as many GB as the file says, and 2 more when the old compiled code of closed checks is gone.
+	old, young := filepath.Join(kept, "closed-checks", "gocache", "old-a"), filepath.Join(kept, "closed-checks", "gocache", "young-a")
+	free := func(gb string) { must(os.WriteFile(filepath.Join(dir, "free"), []byte(gb), 0600)) }
+	free("11")
+	stand["df"] = `free=$(cat '` + dir + `/free'); [ -e '` + old + `' ] || free=$((free + 2))
+echo Filesystem 1024-blocks Used Available Capacity Mounted; echo "/dev/x 1 1 $((free * 1024 * 1024)) 1% /"`
 	// The Mac does not have these two.
 	for name, text := range map[string]string{"flock": "exit 0", "setsid": `exec perl -e 'setpgrp; exec @ARGV' "$@"`} {
 		if _, err := exec.LookPath(name); err != nil {
@@ -227,6 +233,47 @@ func TestMachineIsReadyAfterItsFirstRun(t *testing.T) {
 	check("without Go, on this Mac", "mac", without, passed, mac)
 	check("without Go, first", "linux", without, passed, machine)
 	check("without Go, ready", "", without, passed, machine)
+	// Protects: a machine keeps 10 GB free. With less it loses only old compiled code, and takes a job only if that makes room.
+	must(os.MkdirAll(filepath.Dir(old), 0700))
+	files := func() string {
+		out, err := exec.Command("find", filepath.Join(dir, "two"), kept, "-type", "f", "!", "-name", "old-a").Output()
+		must(err)
+		return string(out)
+	}
+	for _, c := range []struct {
+		free          string
+		place         int
+		cleared, stay bool // the old file, and all others as they were
+	}{{"7", mac, true, true}, {"9", machine, true, false}, {"11", machine, false, false}} {
+		then := time.Now().Add(-110 * time.Minute)
+		must(os.WriteFile(old, nil, 0600))
+		must(os.Chtimes(old, then, then))
+		must(os.WriteFile(young, nil, 0600))
+		free(c.free)
+		before := files()
+		if c.stay {
+			log, err := os.Create(filepath.Join(dir, "output"))
+			must(err)
+			j.sums[0] = "new" // The machine is not ready for this one.
+			status, err := m.ask(machine, "first", j, log)
+			log.Close()
+			if input("a"); err != nil || status != 0 {
+				t.Errorf("a first run with %s GB: status %d, %v", c.free, status, err)
+			}
+			must(os.WriteFile(old, nil, 0600))
+			must(os.Chtimes(old, then, then))
+		}
+		check("with "+c.free+" GB", "", "true", passed, c.place)
+		if _, err := os.Stat(old); os.IsNotExist(err) != c.cleared {
+			t.Errorf("with %s GB, old compiled code: %v", c.free, err)
+		}
+		if _, err := os.Stat(young); err != nil {
+			t.Errorf("with %s GB, young compiled code: %v", c.free, err)
+		}
+		if after := files(); c.stay && after != before {
+			t.Errorf("with %s GB, files before:\n%safter:\n%s", c.free, before, after)
+		}
+	}
 	// Without a border nothing of a closed command runs at a worker, and the machine is not ready for one.
 	j.Run, j.closed = "touch "+filepath.Join(dir, "ran"), "closed"
 	for _, c := range []struct {
