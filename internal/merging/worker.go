@@ -62,6 +62,9 @@ func Unjudged(a work.MergeAnswer) bool {
 func (j job) ended(log io.Writer, status int, where string) (int, error) {
 	if status == late {
 		fmt.Fprintf(log, "\nThe check did not end within %.0f seconds.", j.limit.Seconds())
+		if j.limited {
+			fmt.Fprint(log, "\nRun it in your own shell: dev run ends everything after that time.")
+		}
 	}
 	_, err := fmt.Fprintf(log, "\nRan on %s.\n", where)
 	return status, err
@@ -73,9 +76,12 @@ var again = 5 * time.Second
 
 func (m Merger) offer(j job, log *os.File, avoid int) (status, place int, err error) {
 	mac, words := len(m.Workers), []string{"ask"}
-	if j.On == "linux" {
+	if j.limited {
+		words = []string{"run"}
+	} else if j.On == "linux" {
 		words = append(words, "first") // No other place can do it.
 	}
+	kept := j.limited && mac > 1 // The first worker is for checks, however many dev runs there are.
 	if mac > 0 && j.On != "mac" && !m.sameGo() {
 		m.Workers = nil // of this copy
 	}
@@ -83,7 +89,7 @@ func (m Merger) offer(j job, log *os.File, avoid int) (status, place int, err er
 	for began := time.Now(); ; time.Sleep(pause) {
 		for _, word := range words {
 			for i := range m.Workers {
-				if i == avoid || j.On == "mac" {
+				if i == avoid || j.On == "mac" || kept && i == 0 {
 					continue
 				}
 				if status, err = m.ask(i, word, j, log); status != 0 || err != nil {
@@ -325,7 +331,7 @@ func execute(cmd *exec.Cmd, place string, log *os.File, limit time.Duration) (st
 
 // ask brings the check to a worker and waits for the outcome. Without one the
 // status is 0, whatever the reason. An error is one of this Mac. The word is that
-// of worker.sh: "ask", or "first" for a machine that is not ready yet.
+// of worker.sh: "ask", "first" for a machine that is not ready yet, or "run" for a dev run.
 func (m Merger) ask(i int, word string, j job, log *os.File) (int, error) {
 	said, _ := os.ReadFile(m.worker(i))
 	starts := started.FindAllStringSubmatch(string(said), -1)

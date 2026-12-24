@@ -123,6 +123,7 @@ def remove_sandboxes(folder):
     for file in Path("/private/tmp").glob("gui2-" + "[0-9a-f]" * 16 + "/sandbox"):
         with contextlib.suppress(FileNotFoundError):        # that of another, which has just ended
             if f'"{folder}/' in file.read_text():
+                kill(file.parent)                       # what a command detached can still work there
                 remove(file.parent)
 
 
@@ -220,7 +221,8 @@ class Way:
 class Trial:
     def __init__(self, build, roles, folder, real=(), maker=None):
         self.roles, self.folder, self.error = roles, folder, None
-        self.real, self.silent, self.stopped = real, None, {}   # the models that are asked, why they answer nobody now, and whom
+        self.real, self.silent = real, None                 # the models that are asked, and why they answer nobody now
+        self.calls, self.answered, self.failed = {}, 0, (0, None)   # answers by conversation, when the last came, the last failure
         self.maker, self.login, self.service = maker, None, f"the service of {maker}" if maker else "Claude"
         self.refuse, self.refused = None, []                # what the model says instead of an answer, and when it did
         self.agents, self.ran, self.heard = {}, [], {}      # by first text; (role, command, what it said); conversations
@@ -348,16 +350,21 @@ exec {shlex.quote(str(place / "scripted"))} "$@"
 """)
         (place / "claude").chmod(0o700)
 
+    def asks(self, conversation):
+        """Whether it goes to the service that the run is about. The scripted roles are always answered."""
+        return conversation.get("connection") == self.maker if self.maker else conversation["model"] in self.real
+
     def look(self):
         """With real models or another maker: says when they answer nobody, which is no fault of a ticket, and answers for the manager."""
         for meta in self.freehand.glob("sessions/*/.state/meta.json"):
-            with contextlib.suppress(OSError, ValueError):  # Freehand writes it just now
-                noted = json.loads(meta.read_text())
+            with contextlib.suppress(OSError, ValueError), open(meta) as file:      # Freehand writes it just now
+                noted, at = json.load(file), os.fstat(file.fileno()).st_mtime
                 if noted.get("status") in ("stopped_usage_limit", "stopped_unanswered"):
-                    self.stopped[meta] = noted["model_calls"], noted["finish_summary"]
-                elif meta in self.stopped and noted["model_calls"] > self.stopped[meta][0]:     # not when it only tries again
-                    del self.stopped[meta]
-        silent = next((why for _, why in self.stopped.values()), None)
+                    self.failed = max(self.failed, (at, noted["finish_summary"]))
+                elif noted["model_calls"] > self.calls.get(meta, 0) and self.asks(json.loads((meta.parents[1] / "config.json").read_text())):
+                    self.answered = max(self.answered, at)  # whoever got it: a merged ticket's agent is not asked again
+                self.calls[meta] = noted["model_calls"]
+        silent = self.failed[1] if self.failed[0] > self.answered else None
         if silent != self.silent:
             print(time.strftime("%H:%M"), f"{self.service} answers nobody, which counts for no ticket: {silent}" if silent else f"{self.service} answers again", flush=True)
             if silent and not self.maker and ours(silent):
