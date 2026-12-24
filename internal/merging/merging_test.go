@@ -630,6 +630,45 @@ func TestDevRunsLeaveTheMacToMerges(t *testing.T) {
 	}
 }
 
+// Protects: a dev run finds the inputs of every check, also one that two of them
+// name. One that is missing is named before anything runs, and no name in a
+// pipeline.json that is not on main opens a file beside the folder for inputs.
+func TestDevRunHasTheInputsOfAllChecks(t *testing.T) {
+	if merging.Apart(t) {
+		return
+	}
+	f := newFixture(t)
+	p, err := project.Open(f.workspace)
+	f.must(err)
+	inputs := filepath.Join(f.root, "inputs")
+	f.must(os.Mkdir(inputs, 0700))
+	m, err := merging.New(p, f.authority, "", "", os.Getenv("PATH"), nil)
+	f.must(err)
+	m.Inputs = inputs
+	for _, name := range []string{"inputs/one", "inputs/two", "secret"} {
+		f.must(os.WriteFile(filepath.Join(f.root, name), []byte(name+"\n"), 0600))
+	}
+	run := func(second, command string) (string, bool, error) {
+		f.must(os.WriteFile(filepath.Join(f.workspace, "pipeline.json"), []byte(`{"fast": {"a": {"run": "true", "inputs": ["one"]}, "b": {"run": "true", "inputs": ["one", "`+second+`"]}}}`), 0600))
+		var out strings.Builder
+		ok, err := m.RunCommand(f.workspace, command, &out)
+		return out.String(), ok, err
+	}
+	if out, ok, err := run("two", `cd "$GUI2_INPUTS" && cat *`); err != nil || !ok || out != "inputs/one\ninputs/two\n\nRan on this Mac.\n" {
+		t.Errorf("%q %v %v", out, ok, err)
+	}
+	ran := filepath.Join(f.root, "ran")
+	if out, ok, err := run("three", "touch '"+ran+"'"); err == nil || ok || !strings.Contains(err.Error(), "inputs/three") {
+		t.Errorf("a missing input: %q %v %v", out, ok, err)
+	}
+	if _, err := os.Stat(ran); err == nil {
+		t.Error("the command ran without an input")
+	}
+	if out, ok, err := run("../secret", `cat "$GUI2_INPUTS/../secret"; ls "$GUI2_INPUTS"`); err != nil || !ok || strings.Contains(out, "secret\n") {
+		t.Errorf("a name that leads out: %q %v %v", out, ok, err)
+	}
+}
+
 // Protects: a dev run that is killed, as the shell tool does after its timeout,
 // leaves nothing running on this Mac beside the runs that get its lock.
 func TestKilledDevRunEndsItsCommand(t *testing.T) {

@@ -229,12 +229,13 @@ done`
 	}
 	const machine, mac = 0, 1
 	end := worker("one", "") // without that file
-	// Protects: a dev run, which has no inputs, goes to each machine that has the Go and the modules of the project, and to
-	// no other. It does not pass for the first run of a check, which would then never be made.
+	// Protects: a dev run goes to each machine that has the Go and the modules of the project, and to no other, and brings
+	// the inputs. It does not pass for the first run of a check, which would then never be made.
 	devRun := func(when string, place int) {
 		t.Helper()
-		j.limited, j.Inputs, j.sums = true, nil, nil
-		check(when, "", "true", passed, place)
+		input("dev")
+		j.limited = true
+		check(when, "", `grep -q dev "$GUI2_INPUTS/input"`, passed, place)
 		j.limited = false
 	}
 	devRun("a dev run before Go is there", mac)
@@ -242,8 +243,8 @@ done`
 	check("before a first run", "", "true", passed, mac)
 	check("no other place", "linux", "exit 1", failed, machine)
 	check("after a first run that failed", "", "true", passed, machine)
-	devRun("a dev run where a check with inputs has run", machine)
-	check("a check without inputs after a dev run", "", "true", passed, mac)
+	devRun("a dev run whose input is not there", machine)
+	check("a check with the same input after a dev run", "", "true", passed, mac)
 	check("its first run", "linux", "true", passed, machine)
 	check("after its first run", "", "true", passed, machine)
 	input("b")

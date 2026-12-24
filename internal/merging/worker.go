@@ -515,7 +515,8 @@ func (m Merger) StartWorkers() error {
 }
 
 // RunCommand runs a command with the files of a worktree as they are, in the first
-// place that takes it. It says whether the command passed.
+// place that takes it, and with the inputs of all fast checks. It says whether the
+// command passed.
 func (m Merger) RunCommand(root, command string, out io.Writer) (bool, error) {
 	place, err := os.MkdirTemp(m.Runs, "gui2-run-")
 	if err != nil {
@@ -529,11 +530,19 @@ func (m Merger) RunCommand(root, command string, out io.Writer) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	p, _, err := m.checks(tree) // Only for the budget, and where Go is.
+	p, wrong, err := m.checks(tree)
 	if err != nil {
 		return false, err
 	}
-	j, err := m.prepare(place, tree, definition{Run: command, On: p.goOn}, p.limit())
+	d := definition{Run: command, On: p.goOn}
+	if wrong == nil { // Otherwise a name could lead out of the folder for inputs.
+		for _, check := range p.Fast {
+			d.Inputs = append(d.Inputs, check.Inputs...)
+		}
+		slices.Sort(d.Inputs)
+		d.Inputs = slices.Compact(d.Inputs)
+	}
+	j, err := m.prepare(place, tree, d, p.limit())
 	if err != nil {
 		return false, err
 	}
