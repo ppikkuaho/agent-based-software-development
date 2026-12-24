@@ -15,7 +15,8 @@ import (
 func TestWakes(t *testing.T) {
 	const (
 		plan   = "A plan was recorded: 1a, the first for its design. Read it."
-		orders = "3 more orders are wanted. 0 are ready, for 3 slots."
+		orders = "3 more orders are wanted from you. 0 are ready, for 3 slots."
+		before = "3 more orders are wanted. 0 are ready, for 3 slots." // the words until December 2026, which the records keep
 	)
 	now := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 	tick := func() time.Time { now = now.Add(time.Minute); return now }
@@ -46,7 +47,7 @@ func TestWakes(t *testing.T) {
 			turn(gui2, plan)[:1],                                                     // its process was killed, as another turn follows
 			turn(gui2, plan)[:1])},
 		{role: "planner", session: "p", events: slices.Concat(
-			turn(gui2, orders, "cd /a && git -C b commit -qm x"),
+			turn(gui2, before, "cd /a && git -C b commit -qm x"),
 			turn(gui2, orders, "gui2 plan exhausted . <<'E'\nAll wait.\nE"),
 			turn(gui2, orders, "git -c user.name='A B' commit -qm y"))},
 	}}

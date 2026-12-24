@@ -1203,10 +1203,10 @@ func TestAPlannerAtWorkIsNotAskedAndKeepsItsShare(t *testing.T) {
 	must(err)
 	replenish()
 	asks(work.Planner, "")
-	asks("planner-b", "3 more orders are wanted. 0 are ready, for 5 slots. Planned tickets without a current order: B.")
+	asks("planner-b", "3 more orders are wanted from you. 0 are ready, for 5 slots. Planned tickets without a current order: B.")
 	turn.Close()
 	replenish()
-	asks(work.Planner, "3 more orders are wanted. 0 are ready, for 5 slots. Planned tickets without a current order: A.")
+	asks(work.Planner, "3 more orders are wanted from you. 0 are ready, for 5 slots. Planned tickets without a current order: A.")
 	asks("planner-b", "3 more")
 }
 
