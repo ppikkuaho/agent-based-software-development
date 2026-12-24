@@ -16,7 +16,8 @@ the scripted Claude of its tests. No model, pool or project in use is touched. I
 not judge, anything else for a failure. After the build, `--keep` ends the processes but leaves the folder to look at.
 
 With real={"claude-haiku-5-5"} every call for one of these models goes to the installed Claude, with GUI 2's own login and on
-the owner's plan. All others stay scripted. copy=FOLDER keeps the conversations, the records and the private repository there."""
+the owner's plan. All others stay scripted. maker=NAME is for a list whose entry has this Maker: with real the login of that name in
+GUI 2's own Freehand home is used and no Claude, without it a stand-in that leads to this process. copy=FOLDER keeps the conversations, the records and the private repository there."""
 import contextlib
 import ctypes
 import fcntl
@@ -26,6 +27,7 @@ import json
 import os
 import pwd
 import re
+import secrets
 import shlex
 import shutil
 import signal
@@ -36,6 +38,7 @@ import sys
 import tempfile
 import threading
 import time
+import urllib.parse
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
@@ -138,9 +141,13 @@ def signed_in():                                        # the login belongs to t
     return subprocess.run([installed()["program"], "auth", "status"], env=env, capture_output=True).returncode == 0
 
 
-def reachable():
+def reachable(login=None):
+    """Whether there is a way to Claude, or to the service of this login."""
+    base = login and (login.get("gateway") or login).get("api_base")    # without one it is the provider's own
+    own = "openai" if login and "openai" in login.get("provider", "openai") else "anthropic"
+    at = urllib.parse.urlsplit(base or f"https://api.{own}.com")
     try:
-        socket.create_connection(("api.anthropic.com", 443), 10).close()
+        socket.create_connection((at.hostname, at.port or (80 if at.scheme == "http" else 443)), 10).close()
         return True
     except OSError:
         return False
@@ -208,9 +215,10 @@ class Way:
 
 
 class Trial:
-    def __init__(self, build, roles, folder, real=()):
+    def __init__(self, build, roles, folder, real=(), maker=None):
         self.roles, self.folder, self.error = roles, folder, None
         self.real, self.silent, self.stopped = real, None, {}   # the models that are asked, why they answer nobody now, and whom
+        self.maker, self.login, self.service = maker, None, f"The service of {maker}" if maker else "Claude"
         self.refuse, self.refused = None, []                # what the model says instead of an answer, and when it did
         self.agents, self.ran, self.heard = {}, [], {}      # by first text; (role, command, what it said); conversations
         self.bin, self.home, self.project = folder / "bin", folder / "home", folder / "home/project"
@@ -223,7 +231,9 @@ class Trial:
                     "TERM": "xterm-256color", "LANG": "en_US.UTF-8", "PATH": f"{self.bin}:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin", "GUI2_PROJECT": str(self.project)}
         (self.home / ".gitconfig").write_text("[user]\n name = trial\n email = trial@example.invalid\n[gc]\n auto = 0\n[maintenance]\n auto = false\n")
         self.claude()
-        if real:
+        if maker:
+            self.sign_in()
+        elif real:
             self.ask(installed())
         session = self.freehand / "sessions" / MANAGER
         (session / "session.json").write_text(json.dumps({"id": MANAGER, "cwd": str(self.home / "chat"), "interactive": True}))
@@ -248,10 +258,13 @@ class Trial:
                     self.end_headers()
                     self.wfile.write(json.dumps(trial.refuse).encode())
                     return
-                try:
-                    say = trial.next(asked["messages"])
-                except (Exception, SystemExit) as exc:      # run() ends with the latter, also when a role calls it
-                    trial.error, say = trial.error or exc, None
+                if self.path.endswith("/chat/completions"):
+                    self.send_response(200)
+                    self.send_header("Content-Type", "application/json")
+                    self.end_headers()
+                    self.wfile.write(json.dumps(trial.chat(asked)).encode())
+                    return
+                say = trial.say(asked["messages"])
                 content = ({"type": "tool_use", "id": f"toolu_{time.time_ns()}", "name": "mcp__freehand__bash", "input": {"command": say}}
                            if say else {"type": "text", "text": "done"})
                 self.send_response(200)
@@ -266,6 +279,40 @@ class Trial:
         (place / "claude").chmod(0o700)
         (self.freehand / "config.json").write_text(json.dumps(
             {"provider": "claude", "claude": {"program": str(place / "claude"), "config_dir": str(place / "config")}}))
+
+    def say(self, messages):
+        try:
+            return self.next(messages)
+        except (Exception, SystemExit) as exc:              # run() ends with the latter, also when a role calls it
+            self.error = self.error or exc
+
+    def chat(self, asked):
+        """What the scripted service of another maker answers, in the form of Chat Completions."""
+        say = self.say([m | {"content": m.get("content") or ""} for m in asked["messages"] if m["role"] != "system"])
+        call = {"id": f"call_{time.time_ns()}", "type": "function", "function": {"name": "bash", "arguments": json.dumps({"command": say})}}
+        return {"model": asked["model"], "choices": [{"index": 0, "finish_reason": "tool_calls" if say else "stop", "message": {
+            "role": "assistant", "content": None if say else "done", **({"tool_calls": [call]} if say else {})}}],
+            "usage": {"prompt_tokens": 1000, "completion_tokens": 10}}
+
+    def sign_in(self):
+        """Takes the one login with the maker's name. The file with the key is only a link. A sign-in is not taken: Freehand renews it
+        in a new file, which would be gone with the trial, and the owner's would no longer be valid."""
+        home, file = FREEHAND, self.freehand / "config.json"
+        if not self.real:                                   # outside the trial, and gone with this process, also with --keep
+            self.stand_in = tempfile.TemporaryDirectory(prefix="gui2-login-")
+            home = Path(self.stand_in.name)
+            login = {"provider": "openai-chat", "api_base": (self.folder / "claude/api").read_text() + "v1", "auth": "api_key", "api_key_env": "THE_KEY"}
+            (home / "config.json").write_text(json.dumps({"connections": {"c1": {"name": self.maker, "config": login}}}))
+            (home / "auth.json").write_text(json.dumps({"api_keys": {"THE_KEY": f"sk-{secrets.token_hex(16)}"}}))
+        saved = json.loads((home / "config.json").read_text()).get("connections") or {}
+        found = [c for c in saved.values() if c.get("name") == self.maker]
+        if len(found) != 1:
+            raise SystemExit(f"{len(found) or 'no'} logins in {home} have the name {self.maker!r}; it has to be exactly one")
+        self.login = found[0]["config"]
+        if self.login.get("auth") != "api_key":
+            raise SystemExit(f"the login {self.maker!r} is not one with a key (auth is {self.login.get('auth')!r}): a trial cannot use a sign-in")
+        file.write_text(json.dumps(json.loads(file.read_text()) | {"connections": {"maker": found[0]}}))
+        (self.freehand / "auth.json").symlink_to(home / "auth.json")
 
     def ask(self, real):
         """The real models are asked through this program, all others stay with the scripted one."""
@@ -286,7 +333,7 @@ exec {shlex.quote(str(place / "scripted"))} "$@"
         (place / "claude").chmod(0o700)
 
     def look(self):
-        """With real models: says when they answer nobody, which is no fault of a ticket, and answers for the manager."""
+        """With real models or another maker: says when they answer nobody, which is no fault of a ticket, and answers for the manager."""
         for meta in self.freehand.glob("sessions/*/.state/meta.json"):
             with contextlib.suppress(OSError, ValueError):  # Freehand writes it just now
                 noted = json.loads(meta.read_text())
@@ -296,8 +343,8 @@ exec {shlex.quote(str(place / "scripted"))} "$@"
                     del self.stopped[meta]
         silent = next((why for _, why in self.stopped.values()), None)
         if silent != self.silent:
-            print(time.strftime("%H:%M"), f"Claude answers nobody, which counts for no ticket: {silent}" if silent else "Claude answers again", flush=True)
-            if silent and ours(silent):
+            print(time.strftime("%H:%M"), f"{self.service} answers nobody, which counts for no ticket: {silent}" if silent else f"{self.service} answers again", flush=True)
+            if silent and not self.maker and ours(silent):
                 raise SystemExit(silent)
         self.silent = silent
         for number, in self.sql("SELECT id FROM messages WHERE recipient=? AND sender<>'' AND accepted IS NULL", MANAGER):
@@ -305,10 +352,11 @@ exec {shlex.quote(str(place / "scripted"))} "$@"
             self.manager("gui2", "message", "reply", number, text=NOBODY)
 
     def about(self):
-        """What has to stand beside every figure of a run with real models."""
-        silent = self.silent or (None if reachable() else "it cannot be reached")
-        return (f"Real: {', '.join(sorted(self.real))}. All other roles were scripted, also the reviews: nobody has looked at a change." +
-                f"\nAt the end Claude answered nobody: {silent}. What is not on main counts for no ticket." * bool(silent))
+        """What has to stand beside every figure of a run with real models or another maker."""
+        silent = self.silent or (None if reachable(self.login) else "it cannot be reached")
+        return ((f"Real: {', '.join(sorted(self.real))}" + f" through the login {self.maker}" * bool(self.maker) if self.real else
+                 f"The service of {self.maker} was scripted") + ". All other roles were scripted, also the reviews: nobody has looked at a change." +
+                f"\nAt the end {self.service} answered nobody: {silent}. What is not on main counts for no ticket." * bool(silent))
 
     def copy(self, to):
         """What a run is read from, without checks' compiled code. Afterwards, because then nobody writes any more."""
@@ -323,7 +371,7 @@ exec {shlex.quote(str(place / "scripted"))} "$@"
             shutil.copytree(source, to / name, symlinks=True, ignore=without if source != self.authority else None)
         with contextlib.closing(sqlite3.connect(to / "records/work.sqlite")) as db, db:     # compare.py finds the models there
             db.execute("UPDATE targets SET home=?", (str(to / "freehand"),))
-        if self.real:
+        if self.real or self.maker:
             (to / "about.txt").write_text(self.about() + "\n")
         print(f"copied to {to}", flush=True)
 
@@ -470,14 +518,14 @@ exec {shlex.quote(str(place / "scripted"))} "$@"
             if self.error:
                 raise self.error
             if (refused := self.folder / "claude/refused").exists():
-                raise SystemExit(f"the scripted Claude refused a call: {refused.read_text()}")
-            if self.real:
+                raise SystemExit(f"the scripted program refused a call: {refused.read_text()}")
+            if self.real or self.maker:
                 self.look()
             if found := happened():
                 return found
             if time.monotonic() > end:
-                if self.real and (self.silent or not reachable()):
-                    cannot_judge(f"Claude answers nobody: {self.silent or 'it cannot be reached'}")
+                if (self.real or self.maker) and (self.silent or not reachable(self.login)):
+                    cannot_judge(f"{self.service} answers nobody: {self.silent or 'it cannot be reached'}")
                 log = ""
                 with contextlib.suppress(StopIteration, OSError):
                     log = (self.records() / "continue.log").read_text()[-3000:]
@@ -499,7 +547,7 @@ def interrupted(number, _):
 
 
 @contextlib.contextmanager
-def trial(build, roles, place="/tmp", real=(), copy=None):
+def trial(build, roles, place="/tmp", real=(), copy=None, maker=None):
     build, copy, t = Path(build).resolve(), copy and Path(copy).resolve(), None
     if copy and copy.exists():
         raise SystemExit(f"{copy} is there already")
@@ -511,7 +559,7 @@ def trial(build, roles, place="/tmp", real=(), copy=None):
     folder = Path(tempfile.mkdtemp(prefix="gui2-trial-", dir=place)).resolve()       # short: the path of a socket has a limit
     print(f"build {(build / 'commit').read_text()[:12]} in {folder}", flush=True)
     try:
-        t = Trial(build, roles, folder, real)
+        t = Trial(build, roles, folder, real, maker)
         try:
             yield t
         finally:                                            # also if the scenario failed: this may be why
@@ -523,11 +571,11 @@ def trial(build, roles, place="/tmp", real=(), copy=None):
             signal.signal(number, signal.SIG_IGN)           # a second Ctrl-C must not leave half of it
         kill(folder)
         remove_sandboxes(folder)
-        if real:                                            # from here on nobody writes there any more
+        if real and not maker:                              # from here on nobody writes there any more
             for left in (Path(installed()["config_dir"]) / "projects").glob(re.sub(r"[^a-zA-Z0-9]", "-", str(folder)) + "*"):
                 shutil.rmtree(left)
-            if t:
-                print(t.about(), flush=True)
+        if t and (real or maker):
+            print(t.about(), flush=True)
         if copy and t:
             t.copy(copy)                                    # if this fails, the folder stays
         if "--keep" not in sys.argv:
