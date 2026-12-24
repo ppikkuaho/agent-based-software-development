@@ -138,10 +138,11 @@ func realPath(folder string) error {
 // address: the rules call each address of this Mac localhost. nettop also shows
 // those of root, such as the login from outside; lsof and netstat do not. On a
 // busy Mac it can hang, or end with status 0 before it has heard of all of them:
-// of 1,321 looks 5 lacked some, and with the next one none did. So three are joined.
+// with 20 callers at once 1 look in 10 lacked some, of 5,500 times three joined
+// 46, five 8 and six none. One after the other: side by side was not faster.
 func services(nettop string) (ports []string, err error) {
-	for tries, looks := 0, 0; looks < 3; tries++ {
-		if tries == 10 {
+	for tries, looks := 0, 0; looks < 6; tries++ {
+		if tries == 13 {
 			return nil, fmt.Errorf("cannot see which services listen on this Mac: %w", err)
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
