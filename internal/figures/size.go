@@ -20,10 +20,12 @@ var (
 		`\.(md|rst|adoc|txt|jsonl?|ya?ml|toml|xml|plist|csv|tsv|svg|lock|sum|mod)$`)
 )
 
+func init() { add(6, components) }
+
 // components of a Go project are its packages. A file in a folder without Go
 // belongs to the package above it. In other projects they are the folders.
 func components(f facts) Figure {
-	r := Figure{Number: 6, Name: "Architecture",
+	r := Figure{Name: "Architecture",
 		Definition: "Lines without tests for each component, and which component uses which."}
 	files, imports, module := map[string]float64{}, map[string][]string{}, ""
 	err := f.main(func(name string, content []byte) {

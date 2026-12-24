@@ -9,8 +9,10 @@ import (
 
 func number(n int) together { return sumBy(func([]row) float64 { return float64(n) }) }
 
+func init() { add(1, cost) }
+
 func cost(f facts) Figure {
-	r := Figure{Number: 1, Name: "Work per cost", divides: true, Missing: f.notInCosts(),
+	r := Figure{Name: "Work per cost", divides: true, Missing: f.notInCosts(),
 		Definition: "List price of all model calls, divided by merged tickets, and by accepted stages. For a single ticket: the calls of its implementers only. By role and by model."}
 	accepted := 0
 	for _, s := range f.Stages {
@@ -50,8 +52,10 @@ func cost(f facts) Figure {
 	return r
 }
 
+func init() { add(10, steering) }
+
 func steering(f facts) Figure {
-	r := Figure{Number: 10, Name: "Steering and building", Missing: f.notInCosts(),
+	r := Figure{Name: "Steering and building", Missing: f.notInCosts(),
 		Definition: "Three shares of the cost: steering (manager, coordinator, planner, architect), building (designers, implementers), checking (reviews, test engineer)."}
 	var whole float64
 	for _, c := range f.calls {

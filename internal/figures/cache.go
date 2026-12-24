@@ -60,8 +60,10 @@ func (f facts) carriedBy() (roles []carried, missing []string, unknownLife int) 
 	return roles, missing, unknownLife
 }
 
+func init() { add(7, cache) }
+
 func cache(f facts) Figure {
-	r := Figure{Number: 7, Name: "Cache",
+	r := Figure{Name: "Cache",
 		Definition: "Share of the tokens in that came from the cache. A loss: a call that finds at least 20,000 tokens fewer there than the call before it had sent. " +
 			"Its cause is what stands between the two: compaction, own shortening of the context, a turn that ended with an error, a wait longer than the cache lives, otherwise \"not known\". By role."}
 	roles, missing, unknownLife := f.carriedBy()
@@ -132,8 +134,10 @@ func byCause(rows []row, _ bool) string {
 	return strings.Join(text, ", ")
 }
 
+func init() { add(8, contextSize) }
+
 func contextSize(f facts) Figure {
-	r := Figure{Number: 8, Name: "Context",
+	r := Figure{Name: "Context",
 		Definition: "Tokens in for each model call: the middle and the highest. By role."}
 	var roles []carried
 	roles, r.Missing, _ = f.carriedBy()

@@ -8,8 +8,10 @@ import (
 	"gui2/internal/work"
 )
 
+func init() { add(4, quality) }
+
 func quality(f facts) Figure {
-	r := Figure{Number: 4, Name: "Quality", divides: true,
+	r := Figure{Name: "Quality", divides: true,
 		Definition: "Share of tickets that were merged with their first submission. Faults found afterwards: findings that led to a correction, for each merged ticket, by the model of the implementer.",
 		Missing:    []string{"faults that nobody has found"}}
 	// What merged on its own has no refusal that judged it. If only main did not
