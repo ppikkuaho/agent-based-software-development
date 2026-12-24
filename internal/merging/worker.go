@@ -513,7 +513,7 @@ func (m Merger) RunCommand(root, command string, out io.Writer) (bool, error) {
 	}
 	j.limited = true
 	if j.closed != "" {
-		j.closed = "closed" // Its cache is not that of the checks.
+		j.closed = ForAgents // Its cache is not that of the checks.
 	}
 	output := filepath.Join(place, "output")
 	status, _, err := m.runCheck(j, output, nowhere)

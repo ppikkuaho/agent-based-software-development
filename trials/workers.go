@@ -59,7 +59,8 @@ const try = `while read -r line; do timeout 10 bash -c "$line" >/dev/null 2>&1 <
 END
 setsid sleep STAY >/dev/null 2>&1 </dev/null & sleep 0.5`
 
-const works = `set -e; touch file "$HOME/file" /tmp/file "$TMPDIR/file" "$GOCACHE/file"; mkdir -p "$GOMODCACHE"; touch "$GOMODCACHE/file"
+const works = `set -e; test "$(ls /proc/$$/fd | tr -d '\n')" = 012 # An open folder would lead out.
+touch file "$HOME/file" /tmp/file "$TMPDIR/file" "$GOCACHE/file"; mkdir -p "$GOMODCACHE"; touch "$GOMODCACHE/file"
 go version; cd "$TMPDIR"; echo 'package main
 import "net"
 func main() { l, err := net.Listen("tcp", "127.0.0.1:0"); if err == nil { _, err = net.Dial("tcp", l.Addr().String()) }; if err != nil { panic(err) }; println("served") }' >m.go; go run m.go; python3 -c 'print("python")'`
@@ -86,7 +87,7 @@ TZ=Europe/Helsinki
 const earlier = "0be0e5d:internal/merging/worker.sh"
 const without = `#!/bin/bash
 [ "$1" != work ] || { mkdir bin && ln -s /usr/bin/* bin/ && rm bin/bwrap && export PATH=$PWD/bin; }
-exec bash real.sh "$@"
+exec bash "$(dirname "$0")/real.sh" "$@"
 `
 
 type trial struct {
@@ -150,8 +151,17 @@ func (t *trial) with(name, script string, do func()) {
 			fmt.Printf("%s", out)
 		}
 		if strings.Contains(t.kept, "/offload/projects/dir-worker-") {
-			time.Sleep(5 * time.Second)
-			t.there("chmod -R u+rwX " + t.kept + "; rm -rf " + t.kept)
+			// Until its client has ended, it writes beside the log.
+			for n := 0; n < 60; n++ {
+				if lock, err := project.Lock(filepath.Join(t.m.Pool, "worker-0.log.lock")); err != nil || lock != nil {
+					lock.Close()
+					break
+				}
+				time.Sleep(time.Second)
+			}
+			remove := "chmod -R u+rwX " + t.kept + " 2>/dev/null; rm -rf " + t.kept
+			t.there(remove)
+			command("", "ssh", "-o", "BatchMode=yes", "srv1", remove) // The pool sends everything from there.
 		}
 		t.kept = ""
 	}()
@@ -284,6 +294,7 @@ func main() {
 			t.allow(true)
 			out := t.check("echo ran")
 			demand(!strings.Contains(out, "ran"), "a command without a border", out)
+			t.there("ls " + t.job + "/r.*/no-border")
 			demand(strings.TrimSpace(t.there("ls "+t.kept+" | grep -c ^ready || true")) == "0", "ready without a border")
 			t.allow(false)
 			demand(strings.HasPrefix(t.check("echo ran"), "ran\n"), "an open check does not run there")

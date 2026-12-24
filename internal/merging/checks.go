@@ -262,6 +262,9 @@ func (m Merger) pass(key string) string { return filepath.Join(m.Dir, "passes", 
 // and nothing else, so that a file somebody forgot to name is missing at once.
 func (m Merger) place(name string) string { return filepath.Join(m.Dir, "checks", name) }
 
+// The folders of the caches of closed commands: a check's, and that of what agents run.
+const forChecks, ForAgents = "closed-checks", "closed"
+
 // job is a check that is ready to run: its files, its home, the folder of its
 // inputs with their digests, and the name of a pass.
 type job struct {
@@ -280,7 +283,7 @@ func (m Merger) prepare(place, commit string, d definition, limit time.Duration)
 	if sandboxed, err := work.Sandboxed(filepath.Dir(m.Dir)); err != nil {
 		return j, err
 	} else if sandboxed {
-		j.closed = "closed-checks"
+		j.closed = forChecks
 	}
 	if err := os.MkdirAll(j.files, 0700); err != nil {
 		return j, err
