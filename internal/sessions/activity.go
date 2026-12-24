@@ -19,8 +19,7 @@ type Activity struct {
 	Busy   bool
 	Status string
 	// CutOff are the output files of commands that ran when the session's
-	// process ended. Each begins with the command, which is not in the
-	// transcript: Freehand saves that after a command. It may still run.
+	// process ended. They may still run, which Freehand does not say.
 	CutOff []string `json:",omitempty"`
 }
 

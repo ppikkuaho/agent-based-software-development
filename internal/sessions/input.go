@@ -5,7 +5,9 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"syscall"
+	"unicode"
 
 	"gui2/internal/project"
 )
@@ -25,7 +27,9 @@ func Attributed(from string, message, replyTo int64, text string) string {
 	if from == "GUI 2" {
 		return fmt.Sprintf("[Message from GUI 2, not from an agent or the user · %s]\n%s", ref, text)
 	}
-	return fmt.Sprintf("[Agent message from %s · %s]\n%s", from, ref, text)
+	// Freehand drops blanks at the end of what begins a turn. It would take the
+	// message once more if it then did not find it in the conversation.
+	return fmt.Sprintf("[Agent message from %s · %s]\n%s", from, ref, strings.TrimRightFunc(text, unicode.IsSpace))
 }
 
 func inputPipe(ref project.Session) string {

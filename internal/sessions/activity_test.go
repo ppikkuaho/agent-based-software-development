@@ -9,7 +9,7 @@ import (
 
 // Protects the waking of a session whose process ended during a command. In a
 // real run such a session could never be woken again. Now it is woken and has to
-// be told of the command, once: the conversation does not have it.
+// be told once that the command may still run.
 func TestCommandCutOffIsKnownUntilTheNextTurn(t *testing.T) {
 	dir := t.TempDir()
 	must := func(err error) {

@@ -124,7 +124,7 @@ func duty(o work.Owed) string {
 }
 
 func cutOff(file string) string {
-	return fmt.Sprintf("Your process was stopped while a command was running. That command is not in this conversation, and it may still be running. %s has the command and its output so far.", file)
+	return fmt.Sprintf("Your process was stopped while a command was running. The command may still be running. %s has its output so far.", file)
 }
 
 func stoppedAgain(what string, session project.Session) string {

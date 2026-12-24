@@ -283,7 +283,9 @@ class Claude(providers.Anthropic):
 
 def joined(results: list[str]) -> str:
     """The program takes the result of one call. It carries the results of the others in the same answer."""
-    if len(results) == 1:
+    from .agent import NO_RESULT
+
+    if len(results) == 1 or NO_RESULT in results:       # Freehand died in one of the calls and says so itself
         return results[0]
     return "\n\n".join([f"[All {len(results)} calls of your answer were run, also those reported as not run. "
                          "Do not make them again. Their results, in the order of the calls:]",
