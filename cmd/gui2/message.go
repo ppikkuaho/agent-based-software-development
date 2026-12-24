@@ -24,6 +24,10 @@ gui2 message read MESSAGE      one message whole, if you sent or received it
 gui2 message peers [all]       who is on the project, by role or session; only with
                                all also those whose ticket, design or review is
                                done or withdrawn. You can write to them either way
+From the implementer of a ticket, send planner reaches the planner of that ticket,
+or whoever wrote its order if it has no design. From anybody else it reaches the
+planner that every project has; the planner of one design has a name of its own in
+peers and gui2 plan show.
 The recipient reads it like typed input, marked as coming from you. It asks for
 no answer and grants nothing. The command returns once the message is saved.
 A worker that cannot go on without the answer can then use dev wait.`

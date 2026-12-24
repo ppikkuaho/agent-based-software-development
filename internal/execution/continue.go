@@ -482,17 +482,13 @@ func (w *watcher) look() (open bool, problem error) {
 	for _, f := range starts {
 		problem = errors.Join(problem, w.start("job", f.Job, "job "+f.Job))
 	}
-	// In the middle of a turn the planner may already be preparing more. Ask
-	// whether it is at work before the orders.
-	busy := false
-	agents, err := w.s.Agents()
-	if i := slices.IndexFunc(agents, func(a work.Agent) bool { return a.Job == work.Planner }); i >= 0 {
-		busy, err = atWork(initialLock(w.dir, work.Planner), agents[i].Session)
-	}
+	// In the middle of a turn a planner may already be preparing more. Ask who is
+	// at work before the orders.
+	busy, err := w.plannersAtWork()
 	ready, problems := w.s.Ready(w.tried)
 	problem = errors.Join(problem, err, problems)
-	if !busy && err == nil && problems == nil {
-		problem = errors.Join(problem, w.replenish(ready))
+	if err == nil && problems == nil {
+		problem = errors.Join(problem, w.replenish(ready, busy))
 	}
 	for _, order := range ready.Ready {
 		problem = errors.Join(problem, w.start("ticket", order.Ticket, order.Key()))
@@ -521,14 +517,34 @@ func (w *watcher) start(kind, id, key string) error {
 	return nil
 }
 
-// replenish asks the planner for more orders, once until it answers.
-func (w *watcher) replenish(ready work.Supply) error {
-	d, err := w.s.Demand(ready)
-	if d == nil || err != nil {
-		return err
+func (w *watcher) plannersAtWork() (busy []project.Session, err error) {
+	agents, err := w.s.Agents()
+	for _, a := range agents {
+		if a.Role != work.Planner || a.Session == nil {
+			continue
+		}
+		live, err := atWork(initialLock(w.dir, a.Job), a.Session)
+		if err != nil {
+			return nil, err
+		}
+		if live {
+			busy = append(busy, *a.Session)
+		}
 	}
-	_, err = tell(w.Project, w.s, d.Planner, d.Fact, wanted(*d, w.Project.Workspace))
-	return err
+	return busy, err
+}
+
+// replenish asks each planner that is not at work for its share of the missing
+// orders, once until it answers.
+func (w *watcher) replenish(ready work.Supply, busy []project.Session) error {
+	due, problem := w.s.Demands(ready)
+	for _, d := range due {
+		if !slices.Contains(busy, d.Planner) {
+			_, err := tell(w.Project, w.s, d.Planner, d.Fact, wanted(d, w.Project.Workspace))
+			problem = errors.Join(problem, err)
+		}
+	}
+	return problem
 }
 
 // notice is what somebody has to hear once. Only telling it needs the text, and

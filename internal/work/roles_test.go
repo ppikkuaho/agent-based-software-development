@@ -58,11 +58,11 @@ func TestPlannerGetsOneDesignAtATime(t *testing.T) {
 	}
 	first()
 	planner := project.Session{Home: p.Manager.Home, ID: "planner"}
-	launch, err := s.TakeFirstPlanning(read, t.TempDir())
+	launch, err := s.TakeFirstPlanning(work.Planner, read, t.TempDir())
 	must(err)
 	must(s.NotStarted(launch, "exec failed"))
 	first()
-	launch, err = s.TakeFirstPlanning(read, t.TempDir())
+	launch, err = s.TakeFirstPlanning(work.Planner, read, t.TempDir())
 	must(err)
 	must(s.AttachInitial(launch, planner))
 	assign()

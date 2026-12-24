@@ -8,6 +8,7 @@ import http.server
 import json
 import os
 import re
+import shlex
 import subprocess
 import sys
 import tempfile
@@ -79,23 +80,27 @@ class Names(unittest.TestCase):
             **({"tool_calls": [{"id": i, "type": "function", "function": {"name": "bash", "arguments": a}} for i, a in made]}
                if made else {})}}]}
 
-    def turn(self, provider: str, work: Path, names: list[str], task: str, *steps: Callable[[str], Any], session: str = "",
-             **env: str) -> dict[str, Any]:
-        self.steps[:] = steps
-        done = subprocess.run(
+    def run_once(self, provider: str, work: Path, task: str, session: str, **env: str) -> subprocess.CompletedProcess[str]:
+        return subprocess.run(
             [sys.executable, "-I", "-B", "-c", RUN, "--provider", provider, "--api-base", self.url, "--model", "m", "-p", "-",
              "--json", *(["--resume", session] if session else [])], input=task, text=True, capture_output=True, cwd=work,
             env={"HOME": str(self.dir), "FREEHAND_HOME": str(self.dir / "freehand"), "PATH": os.environ["PATH"],
-                 "LANG": "en_US.UTF-8", "USER": "local", "GUI2_NAMES": json.dumps(names), **env})
+                 "LANG": "en_US.UTF-8", "USER": "local", **env})
+
+    def turn(self, provider: str, work: Path, names: list[str], task: str, *steps: Callable[[str], Any], session: str = "",
+             **env: str) -> dict[str, Any]:
+        self.steps[:] = steps
+        done = self.run_once(provider, work, task, session, GUI2_NAMES=json.dumps(names), **env)
         events = [json.loads(line) for line in done.stdout.splitlines()]
         self.assertTrue(events, done.stderr)
         self.assertEqual((events[-1].get("summary"), len(self.steps)), ("ok", 0), done.stderr[-3000:])
         return next(e for e in events if e["type"] == "session")
 
     def test_no_name_goes_out_and_commands_get_them_back(self) -> None:
-        names = ["Väinö Mäki", "Väinö", "Mäki", "vmaki", "vmaki@example.org", "/Users/vmaki"]
+        names = ["Väinö Mäki", "Väinö", "Mäki", "vmaki", "vmaki@example.org", "/Users/vmaki", "Weiß"]
         lines = ["old Mäki, MÄKI, mÄkI", "old " + unicodedata.normalize("NFD", "Mäki MÄKI"), r"old M\303\244ki M\303\204KI",
-                 r"old M\u00e4ki M\u00c4KI", "old xVmakix7 = vmaki@example.org # Väinö Mäki, /Users/vmaki/a"]
+                 r"old M\u00e4ki M\u00c4KI", "old xVmakix7 = vmaki@example.org # Väinö Mäki, /Users/vmaki/a",
+                 r"old Weiß WEISS Wei\303\237 WEI\303\237"]          # the capitals of this letter are two
         for provider in ("openai-chat", "openai-responses"):
             with self.subTest(provider):
                 self.got.clear()
@@ -127,7 +132,7 @@ class Names(unittest.TestCase):
                 self.assertEqual(len(self.sent), 6)
                 for sent in self.sent:
                     sent = unicodedata.normalize("NFC", sent).lower()
-                    for part in ("väin", "mäk", "vmaki", r"m\303", r"m\u00", "äki", "example.org"):
+                    for part in ("väin", "mäk", "vmaki", r"m\303", r"m\u00", "äki", "example.org", "weiß", "weiss", "wei\\"):
                         self.assertNotIn(part, sent)
 
     def test_ordinary_words_in_code_stay(self) -> None:
@@ -137,12 +142,49 @@ class Names(unittest.TestCase):
 
         def edit(request: str) -> list[str]:
             shown = re.search(r"// .* wrote (?s:.*?) \{\}\n", request)[0]
-            self.assertRegex(shown, r"^// owner\w+ wrote this in /Users/owner\w+/src, not owner\w+\.\nfunc Mark\(will bool\) \{\}\n$")
+            self.assertRegex(shown, r"^// owner\w+ owner\w+ wrote this in /Users/owner\w+/src, not owner\w+\.owner\w+@owner\w+\.owner\w+\.\nfunc Mark\(will bool\) \{\}\n$")
             return [f"cat > a.go <<'EOF'\n{shown}// more\nEOF"]
 
         self.turn("openai-chat", self.dir, ["Mark Will", "mark.will", "mark.will@example.org", "/Users/will"], "Edit a.go",
                   lambda _: ["cat a.go"], edit, lambda _: "ok")
         self.assertEqual((self.dir / "a.go").read_text(), code + "// more\n")
+
+    def test_a_name_in_a_command_is_quoted_as_it_looks(self) -> None:
+        # Unseen, a space in a name made "rm -r" delete two other files, with exit 0.
+        names = ["Aino Virta", "Aino", "Virta", "Sean O'Brien", "Mäki"]
+        out = self.dir / "work" / "out"
+        for folder in ("Aino Virta", "Sean O'Brien", "kept"):
+            (out / folder).mkdir(parents=True)
+            (out / folder / "x").touch()
+        for file in ("Aino", "Virta"):
+            (out / file).touch()
+        (out / unicodedata.normalize("NFD", "Mäki.md")).write_text("read decomposed\n")
+        (out.parent / "Mäki.txt").write_text("read escaped\n")
+
+        def use(request: str) -> list[str]:
+            person, = re.findall(r"^owner\w+ owner\w+$", request, re.M)
+            other, = re.findall(r"^owner\w+ owner\w+'owner\w+$", request, re.M)
+            decomposed, = re.findall(r"^owner\w+\.md$", request, re.M)
+            escaped, = re.findall(r'^\?\? "(owner\w+\\owner\w+\\owner\w+\.txt)"$', request, re.M)
+            return [f"rm -r {shlex.quote('out/' + person)}", f"rm -r {shlex.quote('out/' + other)}",
+                    f"cat out/{decomposed}", f"cat $'{escaped}'"]
+
+        def read(request: str) -> str:
+            self.assertIn("read decomposed\n", request)
+            self.assertIn("read escaped\n", request)
+            return "ok"
+
+        self.turn("openai-chat", out.parent, names, "Clean up", lambda _: ["ls out", "git init -q; git status --short"], use, read)
+        self.assertEqual(sorted(p.name for p in out.iterdir() if p.suffix != ".md"), ["Aino", "Virta", "kept"])
+        for sent in self.sent:
+            self.assertNotRegex(sent, r"(?i)aino|virta|sean|brien|\\303|ki\.(txt|md)")
+
+    def test_a_conversation_begun_with_names_needs_them(self) -> None:
+        begun = self.turn("openai-chat", self.dir, ["Mäki"], "Hello Mäki", lambda _: "ok")
+        done = self.run_once("openai-chat", self.dir, "Go on", begun["id"])
+        self.assertNotEqual(done.returncode, 0)
+        self.assertIn("begun with names", done.stdout + done.stderr)
+        self.assertEqual(len(self.sent), 1)
 
 
 if __name__ == "__main__":

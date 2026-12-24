@@ -18,6 +18,7 @@ type TicketDetail struct {
 	Plans                                           []string
 	Previous                                        string     `json:",omitempty"`
 	RequiresStages                                  []StageRef `json:",omitempty"`
+	RequiresTickets                                 []string   `json:",omitempty"` // besides those of the plan, with or without a design
 	Effort                                          string     `json:",omitempty"`
 	Model                                           string     `json:",omitempty"`
 	Files                                           []string   `json:",omitempty"` // what the implementer has in full from the start
@@ -45,7 +46,9 @@ type DetailReceipt struct{ Ticket, Revision, Previous, Recorded string }
 const detailSchema = `
 CREATE TABLE IF NOT EXISTS ticket_details (
  revision TEXT PRIMARY KEY NOT NULL, ticket TEXT NOT NULL, previous TEXT NOT NULL,
- request TEXT UNIQUE NOT NULL, recorded TEXT NOT NULL, UNIQUE(ticket,previous)
+ request TEXT UNIQUE NOT NULL, recorded TEXT NOT NULL,
+ author_home TEXT NOT NULL DEFAULT '', author TEXT NOT NULL DEFAULT '', -- empty if a build before this recorded it. That build cannot read a column session here.
+ UNIQUE(ticket,previous)
 );
 CREATE TABLE IF NOT EXISTS orders_taken_back (
  revision TEXT PRIMARY KEY NOT NULL REFERENCES ticket_details(revision),
@@ -90,23 +93,36 @@ func (s *Store) requested(where string, args ...any) (d TicketDetail, err error)
 	return d, err
 }
 
-// orders says who may record or take back an order: the planner, and one without
+// orderer refuses everybody but the attached planner of this ticket.
+func orderer(q queryer, actor project.Session, ticket string) error {
+	var job string
+	var ok bool
+	err := q.QueryRow(`SELECT job,EXISTS(SELECT 1 FROM initial_launches l WHERE l.job=p.job AND home=? AND session=?) FROM (SELECT `+plannerOf("?")+` AS job) p`, actor.Home, actor.ID, ticket).Scan(&job, &ok)
+	if err == nil && !ok {
+		err = fmt.Errorf("%w: ticket %s is planned by %s", ErrAuthority, ticket, job)
+	}
+	return err
+}
+
+// orders says who may record or take back an order: its planner, and one without
 // a design also the architect, but none that would replace one with Plans. The
 // review of such a ticket needs an architecture, so the architect offers one first.
 func (s *Store) orders(q queryer, actor project.Session, ticket string, direct bool) error {
-	err := planner(q, actor)
+	err := orderer(q, actor, ticket)
 	if !errors.Is(err, ErrAuthority) || !direct {
 		return err
 	}
-	e, err := entry(q, s.project.Manager)
-	if err != nil {
-		return err
+	e, failed := entry(q, s.project.Manager)
+	if failed != nil {
+		return failed
 	}
 	if e == nil {
-		return ErrAuthority
-	}
-	if err = architect(q, s.project.Manager, actor, e.ArchitectureJob); err != nil {
 		return err
+	}
+	if failed = architect(q, s.project.Manager, actor, e.ArchitectureJob); errors.Is(failed, ErrAuthority) {
+		return err // It names who may.
+	} else if failed != nil {
+		return failed
 	}
 	var planned, offered bool
 	err = q.QueryRow(`SELECT coalesce((SELECT revision NOT IN `+orderedUndesigned+` FROM ticket_details WHERE ticket=? ORDER BY rowid DESC LIMIT 1),0),
@@ -190,6 +206,9 @@ func (s *Store) Detail(actor project.Session, d TicketDetail) (DetailReceipt, er
 		if err = checkFromTicket(tx, d.FromTicket, StageRef{}); err != nil {
 			return err
 		}
+		if err = checkRequired(tx, d.Ticket, d.RequiresTickets); err != nil {
+			return err
+		}
 		var current string
 		err = tx.QueryRow(`SELECT revision FROM ticket_details WHERE ticket=? ORDER BY rowid DESC LIMIT 1`, d.Ticket).Scan(&current)
 		if err != nil && !errors.Is(err, sql.ErrNoRows) {
@@ -209,7 +228,7 @@ func (s *Store) Detail(actor project.Session, d TicketDetail) (DetailReceipt, er
 			return ErrStale
 		}
 		receipt = DetailReceipt{d.Ticket, ref, d.Previous, now()}
-		_, err = tx.Exec(`INSERT INTO ticket_details(revision,ticket,previous,request,recorded) VALUES(?,?,?,?,?)`, ref, d.Ticket, d.Previous, request, receipt.Recorded)
+		_, err = tx.Exec(`INSERT INTO ticket_details(revision,ticket,previous,request,recorded,author_home,author) VALUES(?,?,?,?,?,?,?)`, ref, d.Ticket, d.Previous, request, receipt.Recorded, actor.Home, actor.ID)
 		if err != nil {
 			return err
 		}
@@ -231,8 +250,13 @@ func (s *Store) TakeBack(actor project.Session, e Ended) error {
 		return errors.New("the ticket and the reason required")
 	}
 	return s.change(func(tx *sql.Tx) error {
-		if s.orders(tx, actor, e.Ticket, true) != nil {
-			if err := s.deliveryActor(tx, actor); err != nil {
+		// Its author still can when the plan has left the ticket out, which then has no planner.
+		var author bool
+		if err := tx.QueryRow(`SELECT coalesce((SELECT author_home=? AND author=? FROM ticket_details WHERE ticket=? ORDER BY rowid DESC LIMIT 1),0)`, actor.Home, actor.ID, e.Ticket).Scan(&author); err != nil {
+			return err
+		}
+		if !author {
+			if err := s.orders(tx, actor, e.Ticket, true); err != nil && s.deliveryActor(tx, actor) != nil {
 				return err
 			}
 		}
@@ -252,6 +276,37 @@ func (s *Store) TakeBack(actor project.Session, e Ended) error {
 		}
 		return err
 	})
+}
+
+// checkRequired refuses a name that would keep an order waiting for nothing.
+func checkRequired(tx *sql.Tx, own string, tickets []string) error {
+	for _, ticket := range tickets {
+		var refusal string
+		err := tx.QueryRow(`SELECT CASE WHEN ?1=?2 THEN 'is the ticket of this order'
+ WHEN ?1 IN (SELECT ticket FROM withdrawn) THEN 'was withdrawn'
+ WHEN ?1 IN `+superseded+` THEN 'is a correction that a new decision stopped'
+ WHEN ?1 IN (SELECT ticket FROM taken_back) THEN 'has no order in line; the last one was taken back'
+ WHEN ?1 NOT IN (SELECT ticket FROM tickets UNION SELECT ticket FROM ticket_details) THEN 'has no order'
+ WHEN ?1 NOT IN (SELECT ticket FROM tickets UNION SELECT ticket FROM `+orderedStillPlanned+`) THEN 'is in no current plan' ELSE '' END`, ticket, own).Scan(&refusal)
+		if err != nil {
+			return err
+		}
+		if refusal != "" {
+			return fmt.Errorf("RequiresTickets: ticket %q %s", ticket, refusal)
+		}
+	}
+	return nil
+}
+
+// addNames leaves the list of the plan as it is and adds each new name once.
+func addNames(names, more []string) []string {
+	names = slices.Clone(names)
+	for _, name := range more {
+		if !slices.Contains(names, name) {
+			names = append(names, name)
+		}
+	}
+	return names
 }
 
 func (s *Store) buildOrder(d TicketDetail) (Order, []PlanningRequest, error) {
@@ -283,7 +338,7 @@ func (s *Store) buildOrder(d TicketDetail) (Order, []PlanningRequest, error) {
 				if o.Stage != "" {
 					return Order{}, nil, ErrChanged
 				}
-				o.Stage, o.Revision, o.Title, o.Size, o.ExpectedLines, o.Kind, o.Sensitive, o.Requires = t.Stage, plan.Output, t.Title, t.Size, t.ExpectedLines, t.Kind, t.Sensitive, t.Requires
+				o.Stage, o.Revision, o.Title, o.Size, o.ExpectedLines, o.Kind, o.Sensitive, o.Requires = t.Stage, plan.Output, t.Title, t.Size, t.ExpectedLines, t.Kind, t.Sensitive, addNames(t.Requires, d.RequiresTickets)
 				o.Planned.Description = t.Description
 				names = append([]string{t.Stage}, t.Also...)
 			}
@@ -398,7 +453,17 @@ func checkOrderInputs(tx *sql.Tx, actor project.Session, ticket string, plans []
 	if !slices.Equal(refs, plans) {
 		return ErrStale
 	}
-	return checkOrderReleases(tx, actor, len(plans), inputs)
+	if len(plans) != 0 {
+		if err = orderer(tx, actor, ticket); err != nil {
+			return err
+		}
+	}
+	for _, req := range inputs {
+		if err = checkCurrentPlanning(tx, req); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // plansInForce has the plans that have the ticket or borrow it.
@@ -427,21 +492,6 @@ func plansInForce(q interface {
 		refs = append(refs, ref)
 	}
 	return refs, rows.Err()
-}
-
-func checkOrderReleases(tx *sql.Tx, actor project.Session, count int, inputs []PlanningRequest) error {
-	var err error
-	for i, req := range inputs {
-		if i < count {
-			if err = plannerFor(tx, actor, req); err != nil {
-				return err
-			}
-		}
-		if err := checkCurrentPlanning(tx, req); err != nil {
-			return err
-		}
-	}
-	return nil
 }
 
 func details(tx *sql.Tx) ([]DetailReceipt, error) {

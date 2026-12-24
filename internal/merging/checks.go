@@ -9,13 +9,13 @@ import (
 	"io"
 	"maps"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
 	"time"
 
+	"gui2/internal/project"
 	"gui2/internal/work"
 )
 
@@ -341,7 +341,7 @@ func (m Merger) prepare(place, commit string, d definition, limit time.Duration)
 
 // files runs git on a folder of files, with the objects of the authority.
 func (m Merger) files(folder, index, stdin string, args ...string) (string, error) {
-	cmd := exec.Command("git", args...)
+	cmd := project.Git(args...)
 	cmd.Dir, cmd.Stdin = folder, strings.NewReader(stdin)
 	cmd.Env = append(os.Environ(), "GIT_DIR="+m.Authority, "GIT_WORK_TREE="+folder, "GIT_INDEX_FILE="+index)
 	return run(cmd)

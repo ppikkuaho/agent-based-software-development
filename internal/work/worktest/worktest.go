@@ -49,6 +49,44 @@ func Offer(t testing.TB, p project.Project, s *work.Store, stages ...work.Functi
 	return o
 }
 
+// Another adds a further functional design and releases it for planning.
+func (o *Offered) Another(t testing.TB, p project.Project, s *work.Store, id string, stages ...work.FunctionalStage) work.PlanningRequest {
+	t.Helper()
+	o.Draft.Previous = o.Architecture.Revision
+	o.Draft.Assignments = append(o.Draft.Assignments, work.DesignAssignment{ID: id, Basis: id + " input"})
+	var err error
+	o.Architecture, err = s.OfferDraft(o.Architect, o.Draft)
+	must(t, err)
+	review, err := s.ReviewComparison(p.Manager, work.Comparison{Revision: o.Architecture.Revision, Assignment: id, Decision: "release", Reason: "matches", Evidence: "checked " + id})
+	must(t, err)
+	_, r, err := s.TakeDesign(o.Architecture.Revision, id, review.Ref, t.TempDir())
+	must(t, err)
+	designer := project.Session{Home: p.Manager.Home, ID: "designer of " + id}
+	must(t, s.AttachInitial(r, designer))
+	output, err := s.OfferFunctional(designer, work.FunctionalDesign{Review: review.Ref, Design: id + " design", Trace: "map", Planning: "plan " + id, Stages: stages})
+	must(t, err)
+	return Released(t, p, s, output)
+}
+
+// Released releases a functional design for planning.
+func Released(t testing.TB, p project.Project, s *work.Store, output work.DesignReceipt) work.PlanningRequest {
+	t.Helper()
+	r, err := s.ReviewPlanning(p.Manager, work.Comparison{Revision: output.Output, Assignment: output.PlanningJob, Decision: "release", Reason: "matches", Evidence: "private comparison"})
+	must(t, err)
+	return work.PlanningRequest{Job: output.PlanningJob, Output: output.Output, Release: r.Ref}
+}
+
+// Plan starts the planner with this job, whose conversation has the same name,
+// for this design.
+func Plan(t testing.TB, p project.Project, s *work.Store, job string, design work.PlanningRequest) project.Session {
+	t.Helper()
+	launch, err := s.TakeFirstPlanning(job, design, t.TempDir())
+	must(t, err)
+	planner := project.Session{Home: p.Manager.Home, ID: job}
+	must(t, s.AttachInitial(launch, planner))
+	return planner
+}
+
 // Land puts the attempt's commit on main, as version main.
 func Land(t testing.TB, s *work.Store, a work.Attempt, main string) {
 	t.Helper()
@@ -63,12 +101,7 @@ func Land(t testing.TB, s *work.Store, a work.Attempt, main string) {
 func Production(t testing.TB, p project.Project, s *work.Store, slots int) func(ticket string) (revision string) {
 	t.Helper()
 	o := Offer(t, p, s, work.FunctionalStage{Stage: "read", Criteria: "preserve lines"})
-	r, err := s.ReviewPlanning(p.Manager, work.Comparison{Revision: o.Output.Output, Assignment: o.Output.PlanningJob, Decision: "release", Reason: "matches", Evidence: "private comparison"})
-	must(t, err)
-	launch, err := s.TakeFirstPlanning(work.PlanningRequest{Job: o.Output.PlanningJob, Output: o.Output.Output, Release: r.Ref}, t.TempDir())
-	must(t, err)
-	planner := project.Session{Home: p.Manager.Home, ID: "planner"}
-	must(t, s.AttachInitial(launch, planner))
+	planner := Plan(t, p, s, work.Planner, Released(t, p, s, o.Output))
 	must(t, s.SetAllowance(p.Manager, "fixture", slots))
 	return func(ticket string) string {
 		t.Helper()

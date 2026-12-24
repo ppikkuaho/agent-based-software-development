@@ -35,7 +35,14 @@ class Connection(unittest.TestCase):
             def do_POST(self) -> None:
                 body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
                 test.asked.append((self.path, self.headers["Authorization"], body))
-                message = {"role": "assistant", **test.answers.pop(0)}
+                answer = test.answers.pop(0)
+                if "role" not in answer:        # an error, as it is
+                    self.send_response(401 if "error" in answer else 200)
+                    self.send_header("Content-Type", "application/json")
+                    self.end_headers()
+                    self.wfile.write(json.dumps(answer).encode())
+                    return
+                message = answer
                 data = json.dumps({"choices": [{"index": 0, "message": message, "finish_reason": "tool_calls" if "tool_calls" in message
                                                 else "stop"}], "usage": {"prompt_tokens": 5, "completion_tokens": 5}}).encode()
                 self.send_response(200)
@@ -83,23 +90,30 @@ class Connection(unittest.TestCase):
         self.answers = [{"content": None, "tool_calls": [{"id": "c1", "type": "function", "function": {
                             "name": "bash", "arguments": json.dumps({"command": look})}}]},
                         {"content": "first " * 2000}, {"content": "second"}, {"content": "the summary"}, {"content": "third"}]
+        self.answers = [{"role": "assistant", **answer} for answer in self.answers]
+        wrong = f"Incorrect API key provided: {KEY}, for "
+        self.answers += [{"error": {"message": wrong + "the summary"}}, {"message": wrong + "the turn"},     # which is asked again
+                         {"error": {"message": wrong + "the turn again"}}]
         said = [self.freehand("begin " * 2000, "--connection", "maker-key")]
         self.assertEqual(said[0].returncode, 0, said[0].stdout[-2000:] + said[0].stderr)
         sid = json.loads(said[0].stdout.splitlines()[0])["id"]
         said += [self.freehand("go on", "--resume", sid), self.freehand("and on", "--resume", sid, GUI2_COMPACT_AT="1")]
+        refused = self.freehand("once more " * 2000, "--resume", sid, GUI2_COMPACT_AT="1")      # its summary too
         for one in said:
             self.assertIn(json.loads(one.stdout.splitlines()[-1])["status"], ("done", "replied"), one.stdout[-2000:] + one.stderr)
-        self.assertEqual([(path, key) for path, key, _ in self.asked], [("/this/chat/completions", f"Bearer {KEY}")] * 5)
+        self.assertEqual([(path, key) for path, key, _ in self.asked], [("/this/chat/completions", f"Bearer {KEY}")] * 8)
         self.assertEqual({(body["model"], body.get("of")) for _, _, body in self.asked}, {("m", None)})
-        self.assertIn("the summary", json.dumps(self.asked[-1][2]["messages"]))         # so the fourth was asked for it
-        self.assertNotIn("second", json.dumps(self.asked[-1][2]["messages"]))
+        self.assertIn("the summary", json.dumps(self.asked[4][2]["messages"]))         # so the fourth was asked for it
+        self.assertNotIn("second", json.dumps(self.asked[4][2]["messages"]))
         self.assertIn("FREEHAND_HOME=", json.dumps(self.asked[1][2]["messages"]))       # the look did see something
         self.assertEqual(json.loads((self.home / "sessions" / sid / "config.json").read_text())["connection"], "maker-key")
+        for what in ("the summary", "the turn", "the turn again"):
+            self.assertIn(f"Incorrect API key provided: [the key], for {what}", refused.stdout)
         files = [f for f in self.dir.rglob("*") if f.is_file()]
         self.assertTrue({"journal.jsonl", "transcript.json", "config.json"} <= {f.name for f in files})
         self.assertTrue(any("trace" in f.parts for f in files))
         self.assertEqual([f.name for f in files if KEY.encode() in f.read_bytes()], ["auth.json"])
-        self.assertNotIn(KEY, "".join(o.stdout + o.stderr for o in said) + json.dumps([body for _, _, body in self.asked]))
+        self.assertNotIn(KEY, "".join(o.stdout + o.stderr for o in [*said, refused]) + json.dumps([body for _, _, body in self.asked]))
 
     def test_unclear_login_is_refused_before_anything_is_sent(self) -> None:
         # Protects the choice of who pays: Freehand itself would go to the active login, or take a plan or a key as it finds them.
