@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"path/filepath"
 
 	"gui2/internal/execution"
 	"gui2/internal/merging"
@@ -25,9 +24,7 @@ From anyone:
   stage      Stage, Revision (show ticket criteria and attempts and any recorded acceptance)
 Production starts and merges tickets by itself.
 gui2 production --help begins it and sets how many implementers may work.
-It uses gui2-freehand and dev beside this executable. Before production begins, set FREEHAND_HOME,
-GUI2_GO_SDK, GUI2_GO_MODULES and GUI2_AUTHORITY to absolute paths. They are recorded once in
-settings.json, beside the project's operations.`
+It uses gui2-freehand and dev beside this executable.`
 
 func input(v any) error {
 	d := json.NewDecoder(os.Stdin)
@@ -107,18 +104,8 @@ func clients(p project.Project) (execution.Runner, merging.Merger, error) {
 		return r, m, err
 	}
 	set, err := execution.ReadSettings(p)
-	if errors.Is(err, os.ErrNotExist) {
-		set, err = execution.Settings{Home: os.Getenv("FREEHAND_HOME"),
-			SDK: os.Getenv("GUI2_GO_SDK"), Modules: os.Getenv("GUI2_GO_MODULES"),
-			Authority: os.Getenv("GUI2_AUTHORITY"), QueueState: os.Getenv("GUI2_QUEUE_STATE"), Path: os.Getenv("PATH")}, nil
-	}
 	if err != nil {
 		return r, m, err
-	}
-	for _, v := range []string{set.Authority, set.SDK, set.Modules} {
-		if !filepath.IsAbs(v) {
-			return r, m, errors.New("absolute private authority and input paths required; see gui2 prepared --help")
-		}
 	}
 	m, err = set.Merger(p)
 	return execution.Runner{Project: p, Bin: own, Settings: set}, m, err

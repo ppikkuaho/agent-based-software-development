@@ -58,8 +58,8 @@ def in_use(version):
 
 def version(**files):
     """Merge a change without a ticket: these files with these texts. It passes what no file fails."""
-    t.git("fetch", "-q", "origin")
-    t.git("reset", "-q", "--hard", "origin/main")
+    t.git("fetch", "-q", t.authority, "main")
+    t.git("reset", "-q", "--hard", "FETCH_HEAD")
     for name, text in files.items():
         (t.project / name).write_text(text + "\n")
     t.git("add", ".")
@@ -123,7 +123,6 @@ echo "$(cat '{app}/trying') $(sh digest.sh '{app}/current/')" > '{t.folder}/used
  "long": {"start": {"run": "sh start.sh", "every": "merge", "use": true}, "other": {"run": "sh other.sh", "every": "merge"}}}\n""")
     t.git("add", ".")
     t.git("commit", "-qm", "long tests")
-    t.git("push", "-q", "origin", "main")
 
     hold("start")                                       # the first version is not judged before an agent has its turn
     hold("other")

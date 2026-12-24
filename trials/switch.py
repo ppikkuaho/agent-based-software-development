@@ -74,7 +74,6 @@ with trial(old, roles | {"architect": alone}) as t:
     (t.project / "check.sh").write_text(f"ps -axwwo command= | grep '^{app}/.*/gui2 merge ' >> '{t.folder}/merges'\n"
                                         f"until test -e '{t.folder}/release'; do sleep 0.1; done\n")
     t.git("commit", "-qam", "a check that waits")
-    t.git("push", "-q", "origin", "main")
 
     t.begin(implementers=3)
     t.until("the architect has said who runs it", lambda: "alone" in turns)

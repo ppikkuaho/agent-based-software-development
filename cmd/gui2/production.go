@@ -16,7 +16,10 @@ const productionUsage = `gui2 production ACTION WORKSPACE (bound manager only)
   assignment   retain an architecture or operational assignment from stdin as text; no start
   begin        after verification and user authorization, JSON: AssignmentRevision,
                VerificationRef, AuthorizationRef
-               Records the entry and the private delivery paths. The architect and the
+               WORKSPACE needs a Git repository with a commit and main checked out. That commit
+               becomes main of a private repository beside the project's records, unless
+               GUI2_AUTHORITY names one. GUI2_GO_SDK and GUI2_GO_MODULES name the archives of Go.
+               The paths are recorded once, in settings.json there. The architect and the
                coordinator then start by themselves, and what follows is told to whoever decides.
   change       record that another retained assignment is in force from now on, JSON:
                AssignmentRevision, Previous (the one in force, see prepared inspect), Decision
@@ -95,13 +98,15 @@ func production(args []string) error {
 		}
 		return err
 	case "begin":
-		r, _, err := clients(p)
-		if err != nil {
-			return err
-		}
-		r.Home = actor.Home
 		var req work.Production
 		if err = input(&req); err != nil {
+			return err
+		}
+		set, err := execution.ReadSettings(p)
+		if errors.Is(err, os.ErrNotExist) {
+			set, err = execution.FirstSettings(p)
+		}
+		if err != nil {
 			return err
 		}
 		s, err := work.Open(p)
@@ -113,7 +118,7 @@ func production(args []string) error {
 		if err != nil {
 			return err
 		}
-		if err = r.Record(p); err != nil {
+		if err = set.Record(p); err != nil {
 			return err
 		}
 		execution.Continue(p)
