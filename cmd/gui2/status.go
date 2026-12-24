@@ -231,7 +231,7 @@ func (v *view) headline(w *writer) {
 		}
 		w.text(0, "Production is paused. Nothing new starts, is merged or is told until the manager resumes it.")
 		if busy > 0 {
-			w.text(0, "Running agents finish their turn. Still working: "+count(busy, "agent")+".")
+			w.text(0, "Running agents finish their turn and still take messages. Still working: "+count(busy, "agent")+".")
 		} else {
 			w.text(0, "Nobody is working.")
 		}

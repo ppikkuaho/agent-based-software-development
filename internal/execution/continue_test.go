@@ -248,6 +248,57 @@ func TestRefusedStartIsTriedAgainInAQuietProject(t *testing.T) {
 	}
 }
 
+// An implementer who finishes its turn during a pause still runs checks, and
+// without workers they are slow. A ticket stays open for the whole pause, so
+// workers for it, or a watcher, would wait for nothing.
+func TestPauseKeepsWorkersOnlyForWhoHasATurn(t *testing.T) {
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	must(err)
+	p, s, _ := working(t, root)
+	dir, err := p.Operations()
+	must(err)
+	must(os.WriteFile(filepath.Join(dir, "settings.json"), []byte(`{"Workers":["any"]}`), 0600))
+	calls := filepath.Join(root, "calls")
+	must(os.WriteFile(calls, nil, 0600))
+	must(os.Mkdir(filepath.Join(root, "bin"), 0700))
+	must(os.WriteFile(filepath.Join(root, "bin", "offload"), []byte("#!/bin/sh\necho asked >> '"+calls+"'\n"), 0700))
+	t.Setenv("PATH", filepath.Join(root, "bin")+":"+os.Getenv("PATH"))
+	must(s.Pause(p.Manager, true))
+	commits, err := s.Commits()
+	must(err)
+	watch := func(turn time.Duration, want int) {
+		t.Helper()
+		must(os.WriteFile(calls, nil, 0600))
+		synctest.Test(t, func(t *testing.T) { // The clock jumps, as above.
+			if turn > 0 {
+				lock, err := lockJob(lockPath(dir, root), work.ErrOwned)
+				must(err)
+				time.AfterFunc(turn, func() { lock.Close() })
+			}
+			w := &watcher{Runner: Runner{Project: p}, dir: dir, s: s, running: map[string]bool{}, tried: map[string]bool{}, ended: make(chan ended)}
+			began := time.Now()
+			_, err := w.run(commits)
+			must(err)
+			if took := time.Since(began); took < turn || took > turn+regular {
+				t.Fatal("watched for", took, "with a turn of", turn)
+			}
+		})
+		data, err := os.ReadFile(calls)
+		must(err)
+		if n := strings.Count(string(data), "\n"); n != want {
+			t.Fatal("asked for a worker", n, "times, want", want, "with a turn of", turn)
+		}
+	}
+	watch(2*regular+regular/2, 3) // Each worker ends at once here, so every regular look asks again.
+	watch(0, 0)
+}
+
 // An agent whose process was stopped in its turn relies on another one,
 // whatever it was doing, and everybody else on this not being repeated for
 // ever: each turn costs a model's work. The tests of reminders know only agents
