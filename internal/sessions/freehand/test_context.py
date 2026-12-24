@@ -78,15 +78,9 @@ class ManagerContext(unittest.TestCase):
         # Told twice, a manager reads for nothing. Told of its own save, it looks for an editor who does not exist.
         # Lost with a conversation that Freehand takes back, it works on with an old direction, and nothing shows it.
         binary = str(Path(os.environ["GUI2_TEST_BIN"]).resolve(strict=True))
-        real, text = gui2.call, "[Message from GUI 2] fixture"       # the same words each time, as within one minute
+        text = "The charter was edited at 14:05. You have not read the latest version."
         requests: list[dict[str, Any]] = []
         steps: list[Any] = []
-
-        def bridge(program: str, agent: Agent, operation: str, data: bytes | None = None) -> Any:
-            answer = real(program, agent, operation, data)
-            if operation == "manager-notice" and answer["Edits"]:
-                answer["Text"] = text
-            return answer
 
         def send(_: Any, url: str, headers: Any, body: dict[str, Any], read: Any) -> dict[str, Any]:
             requests.append(json.loads(json.dumps(body)))
@@ -103,8 +97,7 @@ class ManagerContext(unittest.TestCase):
         with (tempfile.TemporaryDirectory() as home, patch.dict(os.environ, {
                 "HOME": home, "FREEHAND_HOME": str(Path(home) / "freehand")}),
               patch.object(socket.socket, "connect", side_effect=AssertionError("offline only")),
-              patch.object(gui2, "call", bridge), patch.object(Agent, "credentials", return_value=(None, "local")),
-              patch.object(providers, "_post", send)):
+              patch.object(Agent, "credentials", return_value=(None, "local")), patch.object(providers, "_post", send)):
             workspace = Path(home) / "project"
             agent = Agent(session.create(Path(home), interactive=True, overrides={
                 "mid_turn_steering": "off", "request_max_retries": 0, "stream_max_retries": 0}))
@@ -118,7 +111,8 @@ class ManagerContext(unittest.TestCase):
                 return [str(r["input"]).count(text) for r in requests[first:]]
 
             def edit(content: str) -> tuple[str, dict[str, str]]:
-                return "bash", {"command": f"printf %s {shlex.quote(content)} > {shlex.quote(str(charter))}"}
+                file = shlex.quote(str(charter))                    # always the same time, as within one minute
+                return "bash", {"command": f"printf %s {shlex.quote(content)} > {file}; touch -t 202612241405 {file}"}
 
             self.assertEqual(told(("bash", {"command": shlex.join([binary, "establish", str(workspace)])})), [0, 0])
             charter = Path(json.loads(subprocess.check_output([binary, "open", workspace]))["Records"]["Charter"])
@@ -126,7 +120,7 @@ class ManagerContext(unittest.TestCase):
             self.assertEqual(told(edit("one"), edit(before), ("bash", {"command": "true"})), [0, 1, 2, 2])
             self.assertEqual(told(("save_steering", {"file": "Charter", "replacement": "own"})), [2, 2])
             kept = len(agent.items)
-            charter.write_text("two")
+            subprocess.run(edit("two")[1]["command"], shell=True, check=True)
             self.assertEqual(told(providers.HTTPStatusError(503, "down")), [3])
             self.assertEqual(told(), [3])
             agent.items = agent.items[:kept]                        # as the terminal does when the user goes back

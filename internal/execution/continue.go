@@ -538,20 +538,18 @@ func (w *watcher) background(a work.Outstanding) (busy bool, err error) {
 			}
 			continue
 		}
-		if text := checkEnded(b); text != "" {
-			// The look can have read the ticket before it was submitted.
-			open := w.s.MayRun(a.Attempt)
-			if work.Refused(open) || errors.Is(open, work.ErrAttempt) {
-				return true, err
-			}
-			if open != nil && !errors.Is(open, work.ErrWaiting) {
-				return true, errors.Join(err, open)
-			}
-			told, e := tell(w.Project, w.s, a.Target.Session, "checked "+b.Run, text)
-			if told || e != nil {
-				busy, err = true, errors.Join(err, e)
-				continue // The next look finds it told, or repeats it after a pause.
-			}
+		// The look can have read the ticket before it was submitted.
+		open := w.s.MayRun(a.Attempt)
+		if work.Refused(open) || errors.Is(open, work.ErrAttempt) {
+			return true, err
+		}
+		if open != nil && !errors.Is(open, work.ErrWaiting) {
+			return true, errors.Join(err, open)
+		}
+		told, e := tell(w.Project, w.s, a.Target.Session, "checked "+b.Run, checkEnded(b))
+		if told || e != nil {
+			busy, err = true, errors.Join(err, e)
+			continue // The next look finds it told, or repeats it after a pause.
 		}
 		err = errors.Join(err, runs(w.dir).Forget(a.Target.Root, b.Run))
 	}

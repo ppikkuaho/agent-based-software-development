@@ -11,17 +11,26 @@ import (
 )
 
 // Every text GUI 2 itself puts into a conversation is here. The owner decides
-// the wording, as with the instructions (not approved yet, 2026-12-23). Each is
-// a fact and where to read more. Only the reminder says how to end the work.
+// the wording, as with the instructions. The first two were approved on
+// 2026-12-24, the others not yet. Each is a fact and where to read more. Only
+// the reminder says how to end the work.
 
-// SteeringEdited says which steering files were edited, and when. The words are
-// with the owner (2026-12-24). Without them the manager is not told.
-func SteeringEdited([]project.Edit) string { return "" }
+// SteeringEdited tells the manager which steering files somebody else edited,
+// and at what local time.
+func SteeringEdited(edits []project.Edit) string {
+	names := map[string]string{"Charter": "charter", "CurrentWork": "current work list"}
+	var told []string
+	for _, e := range edits {
+		told = append(told, fmt.Sprintf("The %s was edited at %s. You have not read the latest version.", names[e.File], e.Changed.Local().Format("15:04")))
+	}
+	return strings.Join(told, "\n")
+}
 
-// checkEnded tells an implementer that its background check has ended, with the
-// commit, the outcome (pass, fail or unavailable) and the run. The words are with
-// the owner (2026-12-24). Without them nothing is sent.
-var checkEnded = func(development.Begun) string { return "" }
+// checkEnded tells an implementer that its background check has ended. The
+// outcome is pass, fail or unavailable.
+func checkEnded(b development.Begun) string {
+	return fmt.Sprintf("Your check of %s has finished: %s. dev result %s shows it.", b.Revision, b.Outcome, b.Run)
+}
 
 func returned(t work.Attempt, l work.Landing, evidence string) string {
 	return fmt.Sprintf("Ticket %s is yours again, as attempt %d. The last one was not merged: %s. The investigation found: “%s”. %s", t.Ticket, t.Number, l.Observation.Failure, l.Cause, evidence)
