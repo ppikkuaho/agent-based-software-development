@@ -41,7 +41,7 @@ func submit(workspace, revision string) error {
 			who = actor.ID // as dev submit records it
 		}
 	}
-	return execution.Submit(p, s, work.Merge{Who: who, Revision: strings.TrimSpace(string(full))}, os.Stdout)
+	return execution.Submit(p, s, work.Merge{Who: who, Revision: strings.TrimSpace(string(full))}, nil, os.Stdout)
 }
 
 // merge makes the first runs last, when what needed the merged tickets has begun.
