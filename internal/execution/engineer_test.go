@@ -397,19 +397,24 @@ func TestAMissingNightlyCopyIsToldOnceForEachGoodCopy(t *testing.T) {
 	const away, full = "ssh: connect to host srv1 port 22: Operation timed out", "less than 11 GB are free on srv1"
 	failed := "failed " + ago(0) + " 03:10: "
 
-	told() // not installed
-	copied("last good copy: none\n" + failed + away + "\n")
+	told()                                                  // not installed
+	copied("last good copy: none\n" + failed + away + "\n") // by an older copy.sh
 	told()
+	copied("last good copy: none since " + ago(3) + "\n" + failed + away + "\n")
+	told()
+	never := text(ago(12), away)
+	copied("last good copy: none since " + ago(12) + "\n" + failed + away + "\n")
+	told(never)
 	copied("last good copy: " + ago(3) + "\n" + failed + away + "\n")
-	told()
+	told(never)
 	first := text(ago(9), away)
 	copied("last good copy: " + ago(9) + "\n" + failed + away + "\n")
-	told(first)
+	told(never, first)
 	copied("last good copy: " + ago(9) + "\n" + failed + full + "\n") // the same copy, another failure
-	told(first)
+	told(never, first)
 	partly := "last good copy: " + ago(4) + ", without /x/project/.gui2\n"
 	copied(partly) // a good one
-	told(first)
+	told(never, first)
 	copied(partly + failed + full + "\n") // too old in its turn
-	told(first, text(ago(4), full))
+	told(never, first, text(ago(4), full))
 }

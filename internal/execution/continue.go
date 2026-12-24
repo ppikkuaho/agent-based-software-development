@@ -469,9 +469,9 @@ func (r Runner) notices(s *work.Store) (due []notice, problem error) {
 	return due, errors.Join(problem, err)
 }
 
-// copyMissing reads what copy.sh wrote: the day of the last good copy, if that
-// was more than three days ago, and why the last attempt failed. It is empty if
-// there is no such day or no failure, because the words need both.
+// copyMissing reads what copy.sh wrote: the day of the last good copy, or of the
+// first failure if there was none, if that was more than three days ago, and why
+// the last attempt failed. It is empty without a day or a failure: the words need both.
 func (r Runner) copyMissing() (made, said string, err error) {
 	dir, err := r.Project.ExistingOperations()
 	if err != nil {
@@ -483,7 +483,8 @@ func (r Runner) copyMissing() (made, said string, err error) {
 	}
 	good, failed, _ := strings.Cut(strings.TrimSpace(string(text)), "\n")
 	made, _, _ = strings.Cut(strings.TrimPrefix(good, "last good copy: "), ",") // What it is without follows.
-	if err != nil || made == "none" || failed == "" {
+	made = strings.TrimPrefix(made, "none since ")
+	if err != nil || made == "none" || failed == "" { // An older copy.sh wrote no day after "none".
 		return "", "", err
 	}
 	day, err := time.ParseInLocation(time.DateOnly, made, time.Local)
