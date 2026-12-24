@@ -246,9 +246,9 @@ class Trial:
         self.manager("gui2", "session-input", text=f"[{number}]")
         return body
 
-    def begin(self, implementers=2):
+    def begin(self, implementers=2, assignment="A trial."):
         """The owner's go-ahead, as the manager records it."""
-        ref = self.manager("gui2", "production", "assignment", self.project, text="A trial.")["AssignmentRevision"]
+        ref = self.manager("gui2", "production", "assignment", self.project, text=assignment)["AssignmentRevision"]
         self.manager("gui2", "production", "begin", self.project, AssignmentRevision=ref, VerificationRef="trial", AuthorizationRef="trial")
         self.manager("gui2", "production", "allowance", self.project, Slots=implementers, Decision="trial")
 

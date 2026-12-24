@@ -23,8 +23,8 @@ env -i HOME="$OFFLOAD_CACHE/home" PATH="$OFFLOAD_CACHE/go/bin:/usr/local/bin:/us
 	GOSUMDB=off GOTOOLCHAIN=local GOMAXPROCS="$OFFLOAD_NCPUS" sh -c "go vet ./... && go test -count=1 ./..." </dev/null
 echo $? >"$OFFLOAD_OUT/status"
 '
-# The 90 minutes include the wait for a machine: gui2 long counts a test without an end after two hours as failed.
-within 5400 offload any --project gui2 -n uncached-linux --class background --ncpus 4 --mem 2G --wait-for-memory \
+# The 20 minutes include the wait for a machine: until this ends, no newer version gets its long tests.
+within 1200 offload any --project gui2 -n uncached-linux --class background --ncpus 4 --mem 2G --wait-for-memory \
 	--disk 4096 --expected-seconds 300 --max-runtime-seconds 900 -i "$sdk" -i "$modules" -o "$work/result" \
 	-- bash -c "$job" 2>"$work/offload"
 ended=$?

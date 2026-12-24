@@ -163,18 +163,19 @@ func saveJSON(dir, name string, result any) error {
 // headless is a conversation in root with the programs of this build. An
 // implementer is known by its lock, also in a later turn.
 func (r Runner) headless(model, effort, root, lock string) sessions.Headless {
+	dir := filepath.Dir(lock) // that of the project's records
 	h := sessions.Headless{
 		Binary: filepath.Join(r.Bin, "gui2-freehand"), Home: r.Home, Directory: root,
 		Model: model, Effort: effort,
-		Env: []string{
-			"HOME=" + os.Getenv("HOME"), "USER=local", "LOGNAME=local", "TZ=Europe/Helsinki",
-			"PATH=" + r.Bin + string(os.PathListSeparator) + os.Getenv("PATH"),
-			"GUI2_PROJECT=" + r.Project.Workspace, "GUI2_BRIDGE=" + filepath.Join(r.Bin, "gui2"),
-		},
+		Env: append(merging.GoEnv(dir),
+			"HOME="+os.Getenv("HOME"), "USER=local", "LOGNAME=local", "TZ=Europe/Helsinki",
+			"PATH="+r.Bin+string(os.PathListSeparator)+os.Getenv("PATH"),
+			"GUI2_PROJECT="+r.Project.Workspace, "GUI2_BRIDGE="+filepath.Join(r.Bin, "gui2"),
+		),
 	}
-	if dir := filepath.Dir(lock); lock == lockPath(dir, root) {
+	if lock == lockPath(dir, root) {
 		// Only the dev of an earlier build reads the first two, if one is used again.
-		h.Env = append(h.Env, "GUI2_GO_SDK="+r.SDK, "GUI2_GO_MODULES="+r.Modules, "GOCACHE="+merging.GoCache(dir))
+		h.Env = append(h.Env, "GUI2_GO_SDK="+r.SDK, "GUI2_GO_MODULES="+r.Modules)
 	}
 	return h
 }
