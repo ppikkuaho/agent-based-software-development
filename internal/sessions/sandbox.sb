@@ -21,7 +21,7 @@
 (allow file-read-metadata file-test-existence ABOVE (literal "/private") (literal "/private/var") (literal "/private/var/db") (literal "/opt")
   (literal "/Library") (literal "/Library/Preferences") (literal "/Applications") (literal "/Applications/Xcode.app"))
 (allow file-read* file-test-existence (literal "/tmp") (literal "/var") (literal "/etc"))    ; links, which lead to closed folders too
-(allow file-test-existence (subpath "/etc") (subpath "/var/select"))            ; only here macOS asks by the name before a link is followed
+(allow file-test-existence (subpath "/etc") (subpath "/var/select") (subpath "/var/db/timezone"))    ; asked before a link is followed
 (allow file-read-data (literal "/"))                                            ; no program starts without it
 (allow file-read* file-test-existence file-write-data file-write-create file-ioctl (literal "/dev/null") (literal "/dev/zero") (subpath "/dev/fd"))
 (allow file-read* file-test-existence (literal "/dev/stdin") (literal "/dev/stdout") (literal "/dev/stderr") (literal "/dev/random") (literal "/dev/urandom"))

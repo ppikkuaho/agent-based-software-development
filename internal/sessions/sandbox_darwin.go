@@ -125,7 +125,7 @@ func (s Sandbox) rules(services []string) (string, error) {
 	filter := func(kind, path string) string { return "(" + kind + " " + strconv.Quote(path) + ") " }
 	var read, write, itself, above, ports string
 	for i, folder := range slices.Concat(s.Read, s.Write) {
-		if err := real(folder); err != nil {
+		if err := realPath(folder); err != nil {
 			return "", err
 		}
 		if i < len(s.Read) {
@@ -141,7 +141,7 @@ func (s Sandbox) rules(services []string) (string, error) {
 	}
 	door := "/no door"
 	if s.Door != "" {
-		if err := real(filepath.Dir(s.Door)); err != nil {
+		if err := realPath(filepath.Dir(s.Door)); err != nil {
 			return "", err
 		}
 		door = s.Door
@@ -153,8 +153,8 @@ func (s Sandbox) rules(services []string) (string, error) {
 		"DOOR", filter("literal", door), "MARK", s.mark()).Replace(sandboxRules), nil
 }
 
-// real refuses another name of a folder than its own. The rules would not know it.
-func real(folder string) error {
+// realPath refuses another name of a folder than its own. The rules would not know it.
+func realPath(folder string) error {
 	path, err := filepath.EvalSymlinks(folder)
 	if err == nil && path != folder {
 		err = fmt.Errorf("the sandbox needs the real path of %s, %s", folder, path)
@@ -216,7 +216,8 @@ func (s Sandbox) environment() ([]string, error) {
 	env := append(slices.Clone(s.Env), "SDKROOT="+sdk)
 	for i, v := range env {
 		if path, ok := strings.CutPrefix(v, "PATH="); ok {
-			env[i] = "PATH=" + strings.Replace(path, "/usr/bin", folders+"/usr/bin", 1)
+			path = strings.Replace(":"+path+":", ":/usr/bin:", ":"+folders+"/usr/bin:", 1)
+			env[i] = "PATH=" + path[1:len(path)-1]
 		}
 	}
 	if s.Door != "" {
@@ -238,8 +239,8 @@ for folder; do [ -w "$folder" ] || echo "$folder cannot be written"; done
 echo tried; read`, "try", home, strings.Join(ports, " "))...)
 	cmd.Args = append(cmd.Args, s.Write...)
 	cmd.Dir = "/"
-	var said strings.Builder
-	cmd.Stderr = &said
+	var said, failed strings.Builder
+	cmd.Stderr = &failed
 	in, err := cmd.StdinPipe()
 	if err != nil {
 		return err
@@ -263,8 +264,8 @@ echo tried; read`, "try", home, strings.Join(ports, " "))...)
 	}
 	in.Close()
 	_ = cmd.Wait() // read finds nothing, so the status says nothing.
-	if !ended || said.Len() > 0 {
-		return fmt.Errorf("the rules of the sandbox do not hold: %s", strings.TrimSpace(said.String()))
+	if why := strings.TrimSpace(said.String() + failed.String()); !ended || why != "" {
+		return fmt.Errorf("the rules of the sandbox do not hold: %s", why)
 	}
 	return nil
 }
