@@ -207,22 +207,28 @@ var holders = regexp.MustCompile(`(?m)^p(\d+)\nf.*\nau$`)
 const withCaller = "(read; kill -9 0) <&0 &\n"
 
 // here runs the check on this Mac. That of a merge goes on if the merge is killed.
-func (m Merger) here(j job, log *os.File) (int, error) {
-	modules := ""
-	if m.Modules != "" {
-		sum, err := digest(m.Modules)
-		if err != nil {
-			return 0, err
+func (m Merger) here(j job, log *os.File) (status int, err error) {
+	place, cache, modules := filepath.Dir(j.home), m.Dir, ""
+	var words []string // of the sandbox
+	if j.closed == "" {
+		modules, err = m.modules()
+	} else {
+		read := []string{j.inputs}
+		for _, input := range j.Inputs {
+			read = append(read, filepath.Join(m.Inputs, input))
 		}
-		folder := filepath.Join(m.Dir, "modules", sum)
-		if err = m.unpack(folder); err != nil {
-			return 0, err
+		var in *inside
+		if in, err = m.enter(j.closed, place, read, []string{j.files}, "GUI2_INPUTS="+j.inputs, zone); err == nil {
+			defer func() { err = errors.Join(err, in.leave()) }()
+			cache, j.home, words = filepath.Join(m.Dir, j.closed), in.home, in.words
 		}
-		modules = filepath.Join(folder, "modules")
+	}
+	if err != nil {
+		return 0, err
 	}
 	// TMPDIR is not set, because the path of a socket can have only 104 characters.
-	cmd := exec.Command("bash", "-c", script, "worker.sh", "check", j.files, j.inputs,
-		m.Dir, modules, j.home, m.Path, j.Run)
+	cmd := exec.Command("bash", append([]string{"-c", script, "worker.sh", "check", j.files, j.inputs,
+		cache, modules, j.home, m.Path, j.Run}, words...)...)
 	cmd.Env = []string{"PATH=" + m.Path}
 	if j.limited {
 		cmd.Args[2] = withCaller + script
@@ -230,7 +236,7 @@ func (m Merger) here(j job, log *os.File) (int, error) {
 			return 0, err
 		}
 	}
-	status, inTime, err := execute(cmd, filepath.Dir(j.home), log, j.limit)
+	status, inTime, err := execute(cmd, place, log, j.limit)
 	switch {
 	case err != nil:
 		return 0, err
@@ -247,11 +253,25 @@ func (m Merger) here(j job, log *os.File) (int, error) {
 // clear removes old compiled code from this Mac, wherever the checks ran. A
 // failure only goes to the log.
 func (m Merger) clear() {
-	cmd := exec.Command("bash", "-c", script, "worker.sh", "clear", "", "", m.Dir)
-	cmd.Env = []string{"PATH=" + m.Path}
+	cmd := exec.Command("bash", "-s", "clear", "", "", m.Dir)
+	cmd.Env, cmd.Stdin = []string{"PATH=" + m.Path}, strings.NewReader(script) // An error names the arguments.
 	if _, err := run(cmd); err != nil {
 		fmt.Fprintln(os.Stderr, time.Now().Format(time.RFC3339), "old compiled code stays:", err)
 	}
+}
+
+// modules is the folder that the archive of Go modules is unpacked to, or empty
+// in a project without one.
+func (m Merger) modules() (string, error) {
+	if m.Modules == "" {
+		return "", nil
+	}
+	sum, err := digest(m.Modules)
+	if err != nil {
+		return "", err
+	}
+	folder := filepath.Join(m.Dir, "modules", sum)
+	return filepath.Join(folder, "modules"), m.unpack(folder)
 }
 
 // unpack makes the folder of the modules if there is none. Checks that begin
@@ -511,9 +531,8 @@ func (m Merger) RunCommand(root, command string, out io.Writer) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	j.limited = true
-	if j.closed != "" {
-		j.closed = ForAgents // Its cache is not that of the checks.
+	if j.limited = true; j.closed != "" {
+		j.closed = ForAgents // It runs whatever an agent likes.
 	}
 	output := filepath.Join(place, "output")
 	status, _, err := m.runCheck(j, output, nowhere)

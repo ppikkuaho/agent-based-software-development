@@ -44,6 +44,7 @@ type round struct {
 	due     []string
 	use     bool // the version is good, but not in use yet
 	left    bool // a test has not judged this version, also if it is not due yet
+	closed  bool // all of it runs in the sandbox, and use not at all
 }
 
 // usable says whether the version is to be put into use now.
@@ -51,7 +52,7 @@ func (r round) usable(s *work.Store, version string) (bool, error) {
 	if r.Use == "" {
 		return false, nil
 	}
-	if last, err := s.LastTrial(use); err != nil || last != nil && last.Version == version {
+	if last, err := s.LastTrial(use); err != nil || last != nil && (last.Version == version || r.closed && wasNotRun(*last)) {
 		return false, err
 	}
 	marked := map[string]bool{}
@@ -71,6 +72,9 @@ func (m Merger) round(s *work.Store) (r round, err error) {
 	var wrong error
 	if r.pipeline, wrong, err = m.checks(r.version); wrong != nil || err != nil || len(r.Long) == 0 {
 		return r, err // Every change is refused until the file is right.
+	}
+	if r.closed, err = work.Sandboxed(filepath.Dir(m.Dir)); err != nil {
+		return r, err
 	}
 	var made *work.Trial
 	if r.Build != "" {
@@ -157,13 +161,26 @@ func (m Merger) Long(s *work.Store) (err error) {
 	if err = os.RemoveAll(checkout); err != nil {
 		return err
 	}
-	if _, err = m.git("clone", "-q", "--shared", "--no-checkout", m.Authority, checkout); err != nil {
+	objects := "--shared"
+	if r.closed { // The repository of main is closed there, and a link to one of its files would open that.
+		objects = "--no-hardlinks"
+	}
+	if _, err = m.git("clone", "-q", objects, "--no-checkout", m.Authority, checkout); err != nil {
 		return err
 	}
 	if _, err = m.git("-C", checkout, "checkout", "-q", "--detach", r.version); err != nil {
 		return err
 	}
-	env := append(append(os.Environ(), GoEnv(dir)...), "PATH="+m.Path, "GUI2_INPUTS="+m.Inputs)
+	own := []string{"GUI2_INPUTS=" + m.Inputs}
+	kept := filepath.Join(dir, "builds", r.version) // what the next build removes
+	place := kept
+	if r.closed { // The build may write only in a folder that is there, and its own must not be there yet.
+		kept += ".closed"
+		place = filepath.Join(kept, "build")
+	}
+	if r.Build != "" {
+		own = append(own, "GUI2_BUILD="+place)
+	}
 	try := func(test, command string) (outcome string, err error) {
 		t := work.Trial{Test: test, Version: r.version, Began: time.Now().Format(time.RFC3339Nano), Outcome: work.Fail, Folder: output}
 		log, err := os.Create(Output(t))
@@ -171,8 +188,23 @@ func (m Merger) Long(s *work.Store) (err error) {
 			return "", err
 		}
 		defer log.Close()
-		cmd := exec.Command("nice", "-n", "10", "sh", "-c", command) // Second to whatever else runs here.
-		cmd.Dir, cmd.Env = checkout, env
+		words := []string{"-n", "10"} // Second to whatever else runs here.
+		if r.closed {
+			read, write := []string{m.Inputs}, []string{checkout}
+			if test == build {
+				write = append(write, kept)
+			} else if r.Build != "" {
+				read = append(read, place)
+			}
+			var in *inside
+			if in, err = m.enter(forChecks, filepath.Dir(checkout), read, write, own...); err != nil {
+				return "", err
+			}
+			defer func() { err = errors.Join(err, in.leave()) }()
+			words = append(words, in.words...)
+		}
+		cmd := exec.Command("nice", append(words, "sh", "-c", command)...)
+		cmd.Dir, cmd.Env = checkout, slices.Concat(os.Environ(), GoEnv(dir), []string{"PATH=" + m.Path}, own)
 		status, inTime, err := execute(cmd, filepath.Dir(checkout), log, longLimit)
 		switch {
 		case err != nil:
@@ -191,21 +223,20 @@ func (m Merger) Long(s *work.Store) (err error) {
 		return t.Outcome, s.RecordTrial(t)
 	}
 	if r.Build != "" {
-		builds := filepath.Join(dir, "builds")
-		place := filepath.Join(builds, r.version)
-		env = append(env, "GUI2_BUILD="+place)
 		made, err := s.LastTrial(build)
 		if err != nil {
 			return err
 		}
-		if made == nil || made.Version != r.version { // Otherwise it has passed, or no test would be due.
-			if err = errors.Join(os.RemoveAll(place), os.MkdirAll(builds, 0700)); err != nil {
+		_, gone := os.Stat(place)
+		// Otherwise it has passed, or no test would be due. It can have been made before the list named such a model.
+		if made == nil || made.Version != r.version || r.closed && gone != nil {
+			if err = errors.Join(os.RemoveAll(kept), os.MkdirAll(filepath.Dir(place), 0700)); err != nil {
 				return err
 			}
 			if outcome, err := try(build, r.Build); err != nil || outcome != work.Pass {
 				return err
 			}
-			if err = clear(builds, r.version); err != nil {
+			if err = clear(filepath.Dir(kept), filepath.Base(kept)); err != nil {
 				return err
 			}
 		}
@@ -217,6 +248,8 @@ func (m Merger) Long(s *work.Store) (err error) {
 		good, err := r.usable(s, r.version)
 		switch {
 		case err != nil:
+		case good && r.closed:
+			err = m.notRun(s, r, output, own)
 		case good:
 			_, err = try(use, r.Use)
 		case len(r.due) == 0:

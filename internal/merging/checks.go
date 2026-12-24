@@ -9,6 +9,7 @@ import (
 	"io"
 	"maps"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -262,9 +263,6 @@ func (m Merger) pass(key string) string { return filepath.Join(m.Dir, "passes", 
 // and nothing else, so that a file somebody forgot to name is missing at once.
 func (m Merger) place(name string) string { return filepath.Join(m.Dir, "checks", name) }
 
-// The folders of the caches of closed commands: a check's, and that of what agents run.
-const forChecks, ForAgents = "closed-checks", "closed"
-
 // job is a check that is ready to run: its files, its home, the folder of its
 // inputs with their digests, and the name of a pass.
 type job struct {
@@ -273,18 +271,13 @@ type job struct {
 	sums                     []string
 	limit                    time.Duration
 	limited                  bool   // a dev run, which needs a lock to run on this Mac
-	closed                   string // the folder of its cache, if it runs in the sandbox
+	closed                   string // the folder for Go if it runs in the sandbox, see Closed
 }
 
 // prepare makes the folder, and the name of a pass from the files, the command,
 // where it can run and the inputs.
 func (m Merger) prepare(place, commit string, d definition, limit time.Duration) (job, error) {
 	j := job{definition: d, files: filepath.Join(place, "sent", "files"), home: filepath.Join(place, "home"), inputs: filepath.Join(place, "inputs"), limit: limit}
-	if sandboxed, err := work.Sandboxed(filepath.Dir(m.Dir)); err != nil {
-		return j, err
-	} else if sandboxed {
-		j.closed = forChecks
-	}
 	if err := os.MkdirAll(j.files, 0700); err != nil {
 		return j, err
 	}
@@ -293,7 +286,16 @@ func (m Merger) prepare(place, commit string, d definition, limit time.Duration)
 		return j, err
 	}
 	running.Close()
+	if closed, err := work.Sandboxed(filepath.Dir(m.Dir)); err != nil {
+		return j, err
+	} else if closed {
+		j.closed = forChecks
+	}
 	if err = errors.Join(os.RemoveAll(j.inputs), os.Mkdir(j.inputs, 0700)); err != nil {
+		return j, err
+	}
+	// Git cannot take away what lies in a folder that an earlier check closed.
+	if _, err = run(exec.Command("find", j.files, "-type", "d", "!", "-perm", "-700", "-exec", "chmod", "u+rwx", "{}", ";")); err != nil {
 		return j, err
 	}
 	git := func(index, stdin string, args ...string) (string, error) {

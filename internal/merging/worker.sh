@@ -7,15 +7,16 @@
 clear_up() { # CACHE
 	# Go itself keeps for five days what nobody uses. It sets the time of what it uses if that is more than an hour old, so
 	# what goes here has been unused for at least 40 minutes.
-	find "$1/gocache" -type f -name '*-[ad]' -mmin +100 -delete
+	find "$1/gocache" -type f -name '*-[ad]' -mmin +100 -exec rm -f {} +
 	local status=$?
 	# What a Go command leaves that was killed. A long test can be at work in there, so this waits longer.
 	find "$1/gotmp" -mindepth 1 -maxdepth 1 -mmin +180 -exec rm -rf {} + && return $status
 }
 
 case $1 in
-check) # FILES INPUTS CACHE MODULES HOME PATH COMMAND: MODULES is empty in a project without that archive
-	# With this file in the request the command is closed in; it holds the name of the folder for the cache. It is no argument,
+check) # FILES INPUTS CACHE MODULES HOME PATH COMMAND [WORD...]: MODULES is empty in a project without that archive. The words
+	# go before the command in the sandbox of the Mac and have its whole environment.
+	# At a worker the border is made here. With this file in the request the command is closed in; it holds the name of the folder for the cache. It is no argument,
 	# because a worker that an earlier build started would leave out one that it does not know, and the command would run open.
 	closed=${2%/files}/closed cache=$4 box=()
 	[ ! -e "$closed" ] || cache=$4/$(cat "$closed") || exit
@@ -40,15 +41,18 @@ check) # FILES INPUTS CACHE MODULES HOME PATH COMMAND: MODULES is empty in a pro
 	fi
 	# The zone is fixed and not that of the Mac: it is not part of the name of a pass, so the same commit could pass here
 	# and fail elsewhere unseen. One that is not UTC finds mistakes with local time.
-	"${box[@]}" env -i HOME="$6" PATH="$7" TZ=Europe/Helsinki GUI2_INPUTS="$3" \
+	if [ $# -gt 8 ]; then "${@:9}" sh -c "$8" </dev/null; else "${box[@]}" env -i HOME="$6" PATH="$7" TZ=Europe/Helsinki GUI2_INPUTS="$3" \
 		GOCACHE="$cache/gocache" GOMODCACHE="$cache/gomodules" ${5:+GOPROXY="file://$5" GOSUMDB=off} GOTOOLCHAIN=local \
-		GOTMPDIR="$work" GOFLAGS=-trimpath ${tmp:+GOMAXPROCS="$OFFLOAD_NCPUS" TMPDIR=$tmp} sh -c "$8" </dev/null
+		GOTMPDIR="$work" GOFLAGS=-trimpath ${tmp:+GOMAXPROCS="$OFFLOAD_NCPUS" TMPDIR=$tmp} sh -c "$8" </dev/null; fi
 	status=$?
 	clear_up "$cache" 2>/dev/null
 	exit $status
 	;;
 clear) # - - CACHE: only what "check" does at its end, for a Mac whose checks run elsewhere
 	mkdir -p "$4/gocache" "$4/gotmp" && clear_up "$4"
+	status=$?
+	for cache in "$4/closed" "$4/closed-checks"; do [ ! -d "$cache" ] || clear_up "$cache" || status=1; done
+	exit $status
 	;;
 work)
 	cd "$OFFLOAD_JOB_DIR" && touch alive lock request || exit
