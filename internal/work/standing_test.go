@@ -195,8 +195,8 @@ func TestAskingLeavesTheProjectAsItIs(t *testing.T) {
 	f.must(err)
 	defer db.Close()
 	// What a build before this one left: no table for changed assignments or
-	// taken tickets, an older view and no index of what a plan waits for.
-	_, err = db.Exec(`DROP TABLE assignment_changes; DROP TABLE taken; DELETE FROM plan_waits; DELETE FROM detail_waits;
+	// taken tickets, and an older view.
+	_, err = db.Exec(`DROP TABLE assignment_changes; DROP TABLE taken;
  CREATE VIEW withdrawn AS SELECT ticket FROM tickets`)
 	f.must(err)
 	f.waits("T", "", "", "", nil)

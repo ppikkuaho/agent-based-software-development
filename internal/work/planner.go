@@ -90,17 +90,11 @@ func (s *Store) preparePlanning(request PlanningRequest) (PlannerInput, DesignSt
 	if err != nil {
 		return input, DesignStart{}, err
 	}
-	if _, err = s.project.Revision(r.Ref); err != nil {
-		return input, DesignStart{}, err
-	}
 	input, err = s.planningMaterial(r, start)
 	if err == nil {
 		err = s.db.QueryRow(`SELECT revision FROM current_plans WHERE job=?`, request.Job).Scan(&input.PreviousPlan)
 		if errors.Is(err, sql.ErrNoRows) {
 			err = nil
-		}
-		if err == nil && input.PreviousPlan != "" {
-			_, err = s.project.Revision(input.PreviousPlan)
 		}
 	}
 	return input, start, err
@@ -205,7 +199,7 @@ func planningRequests(tx *sql.Tx, query string) ([]PlanningRequest, error) {
 
 // Inspect from the assignment side too: a return can move the original
 // output into history. Its started work must still be visible for review.
-func plannerAssignments(tx *sql.Tx, current ArchitectureView, tables map[string]bool) ([]PlannerAssignment, error) {
+func plannerAssignments(tx *sql.Tx, current ArchitectureView) ([]PlannerAssignment, error) {
 	rows, err := tx.Query(`SELECT p.job,r.output,p.release,p.started,r.source,d.assignment
  FROM planner_assignments p JOIN planning_reviews r ON r.ref=p.release
  JOIN design_reviews d ON d.ref=r.source ORDER BY p.rowid`)
@@ -225,14 +219,12 @@ func plannerAssignments(tx *sql.Tx, current ArchitectureView, tables map[string]
 			return nil, err
 		}
 		a.NeedsImpactReview = err != nil || current.designers[id] != source
-		if tables["plans"] {
-			var r PlanReceipt
-			err = tx.QueryRow(`SELECT job,revision,previous,recorded,NOT EXISTS(SELECT 1 FROM effective_plans e WHERE e.revision=p.revision) FROM current_plans p WHERE job=?`, a.Job).Scan(&r.Job, &r.Revision, &r.Previous, &r.Recorded, &a.Superseded)
-			if err == nil {
-				a.Plan = &r
-			} else if !errors.Is(err, sql.ErrNoRows) {
-				return nil, err
-			}
+		var r PlanReceipt
+		err = tx.QueryRow(`SELECT job,revision,previous,recorded,NOT EXISTS(SELECT 1 FROM effective_plans e WHERE e.revision=p.revision) FROM current_plans p WHERE job=?`, a.Job).Scan(&r.Job, &r.Revision, &r.Previous, &r.Recorded, &a.Superseded)
+		if err == nil {
+			a.Plan = &r
+		} else if !errors.Is(err, sql.ErrNoRows) {
+			return nil, err
 		}
 		result = append(result, a)
 	}

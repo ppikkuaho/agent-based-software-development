@@ -56,18 +56,12 @@ type Coverage struct {
 
 // The stage view and the transactional publication check must select
 // the same tickets, including coverage shared across designs.
-func stageTickets(haveFixes bool) string {
-	selection := `EXISTS(SELECT 1 FROM normal_coverage c WHERE (c.ticket=t.ticket OR (c.release_key=t.stage AND c.revision=t.revision)) AND c.stage=? AND c.revision=?)
- AND t.ticket NOT IN (SELECT ticket FROM withdrawn)`
-	// A withdrawn, never started early fix is not a delivery obligation.
-	if haveFixes {
-		selection += ` AND NOT (json_type(t.details,'$.BeforeAcceptance') IS NOT NULL AND t.ticket IN ` + superseded + `)`
-	}
-	return selection
-}
+// A withdrawn, never started early fix is not a delivery obligation.
+const stageTickets = `EXISTS(SELECT 1 FROM normal_coverage c WHERE (c.ticket=t.ticket OR (c.release_key=t.stage AND c.revision=t.revision)) AND c.stage=? AND c.revision=?)
+ AND t.ticket NOT IN (SELECT ticket FROM withdrawn) AND NOT (json_type(t.details,'$.BeforeAcceptance') IS NOT NULL AND t.ticket IN ` + superseded + `)`
 
 func checkPublications(tx *sql.Tx, ref StageRef, covered map[string]string) error {
-	rows, err := tx.Query(`SELECT ticket,completed,(SELECT max(attempt) FROM attempts a WHERE a.ticket=t.ticket) FROM tickets t WHERE `+stageTickets(true), ref.Stage, ref.Revision)
+	rows, err := tx.Query(`SELECT ticket,completed,(SELECT max(attempt) FROM attempts a WHERE a.ticket=t.ticket) FROM tickets t WHERE `+stageTickets, ref.Stage, ref.Revision)
 	if err != nil {
 		return err
 	}

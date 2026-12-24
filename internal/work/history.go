@@ -424,7 +424,7 @@ func questions(tx *sql.Tx, t TicketHistory) ([]Question, error) {
 }
 
 func (s *Store) pastReviews(tx *sql.Tx, h *History) error {
-	reviews, err := reviewJobs(tx, true, true)
+	reviews, err := reviewJobs(tx)
 	if err != nil {
 		return err
 	}
