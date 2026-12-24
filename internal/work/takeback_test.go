@@ -54,7 +54,7 @@ func TestAnOrderIsTakenBackBeforeItStarts(t *testing.T) {
 		back(actor, "")
 		back(actor, "taken back")
 		supply := line()
-		if d, err := f.s.Demand(supply, 4); err != nil || d == nil || !slices.Equal(d.Unordered, []string{"U"}) {
+		if d, err := f.s.Demand(supply); err != nil || d == nil || !slices.Equal(d.Unordered, []string{"U"}) {
 			t.Fatal("the planner is asked for", d, err)
 		}
 		// The same text again has no effect, so it gets no receipt. Without

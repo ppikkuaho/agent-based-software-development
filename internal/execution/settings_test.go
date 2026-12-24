@@ -9,7 +9,7 @@ import (
 	"gui2/internal/project"
 )
 
-// Models, efforts and the reserve are compared by editing this file between
+// Models and efforts are compared by editing this file between
 // runs. An edit that does not apply would credit one setting with the results of
 // another. Another build may know more roles and fields, and its file is read.
 func TestEditedSettingsApply(t *testing.T) {
@@ -53,9 +53,6 @@ func TestEditedSettingsApply(t *testing.T) {
 	if got := set.role("planner", ""); got != planner {
 		t.Fatal("changed another role", got)
 	}
-	if set, err = edit(`"OrdersAhead": 4`, `"OrdersAhead": 7`); err != nil || set.OrdersAhead != 7 {
-		t.Fatal(set.OrdersAhead, err)
-	}
 	// A file from before the field has the standard; a slip is named, not ignored.
 	set, err = edit(`"Cache": "1h"`, `"Cache": ""`)
 	must(err)
@@ -86,7 +83,7 @@ func TestEditedSettingsApply(t *testing.T) {
 	if got := set.role("designer", ""); got != designer {
 		t.Fatal(got)
 	}
-	if _, err = edit(`"Home"`, `"Unknown": {"a": 1}, "Home"`); err != nil {
+	if _, err = edit(`"Home"`, `"Unknown": {"a": 1}, "OrdersAhead": 4, "Home"`); err != nil {
 		t.Fatal(err)
 	}
 }

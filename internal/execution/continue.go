@@ -1,7 +1,6 @@
 package execution
 
 import (
-	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -28,9 +27,6 @@ const (
 	regular = time.Minute
 	// How soon a recorded change is noticed.
 	cadence = 2 * time.Second
-	// How many orders the planner should have ready (owner, 2026-12-23:
-	// start with 4 and adjust). It is no grant of slots.
-	reserve = 4
 )
 
 // Settings are the project's production paths and what can be tuned while it
@@ -40,8 +36,7 @@ const (
 type Settings struct {
 	Home, SDK, Modules, Authority, Path string
 
-	Roles       map[string]RoleSetting `json:",omitempty"`
-	OrdersAhead int                    `json:",omitempty"`
+	Roles map[string]RoleSetting `json:",omitempty"`
 	// Where the pool keeps a worker for checks, one for each entry: "any", or a
 	// machine by the name that the pool has for it. Merging takes them over into
 	// the list of all projects if there is none yet; after that only that counts.
@@ -95,7 +90,7 @@ func (set Settings) Record(p project.Project) error {
 	if _, err = os.Stat(name); !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
-	set.Roles, set.OrdersAhead = standard(), reserve
+	set.Roles = standard()
 	return saveJSON(filepath.Dir(name), filepath.Base(name), set)
 }
 
@@ -407,22 +402,12 @@ func (w *watcher) start(kind, id, key string) error {
 
 // replenish asks the planner for more orders, once until it answers.
 func (w *watcher) replenish(ready work.Supply) error {
-	d, ahead, err := demand(w.Project, w.s, ready)
+	d, err := w.s.Demand(ready)
 	if d == nil || err != nil {
 		return err
 	}
-	_, err = tell(w.Project, w.s, d.Planner, d.Fact, wanted(*d, ahead, w.Project.Workspace))
+	_, err = tell(w.Project, w.s, d.Planner, d.Fact, wanted(*d, w.Project.Workspace))
 	return err
-}
-
-func demand(p project.Project, s *work.Store, ready work.Supply) (d *work.Demand, ahead int, err error) {
-	set, err := ReadSettings(p)
-	if err != nil {
-		return nil, 0, err
-	}
-	ahead = cmp.Or(set.OrdersAhead, reserve)
-	d, err = s.Demand(ready, ahead)
-	return d, ahead, err
 }
 
 // notice is what somebody has to hear once. Only telling it needs the text, and
@@ -571,9 +556,9 @@ func Untold(p project.Project, s *work.Store) (bool, error) {
 	if err != nil {
 		return false, nil // As in a look: the page has the reason beside the order.
 	}
-	d, _, err := demand(p, s, ready)
+	d, err := s.Demand(ready)
 	if d == nil || err != nil {
-		return false, nil // The page names settings that cannot be read.
+		return false, err
 	}
 	return s.Tell(d.Planner, d.Fact, "")
 }
