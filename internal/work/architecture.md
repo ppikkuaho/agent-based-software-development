@@ -47,7 +47,17 @@ Consider independent tickets `T` and `U` in different stages. Executable `V` dep
 
 **An order that has not started can be taken back** by the manager, the coordinator or the planner, and one without a design also by the architect, with a reason (`gui2 plan takeback`, table `orders_taken_back`). Only this version leaves the line. The ticket keeps its name and its place in the plan, and nobody is asked for a new version, which whoever may order the ticket can record at any time. The claim checks this in its own transaction, so an order either starts or is taken back. A correction is stopped by a new decision on its finding (F).
 
-`demand(project)` uses implementation capacity, tickets that can be taken together, expected demand during preparation and outstanding requests. Request approximately how much additional work is needed and why from the one persistent planner. No duplicate request for the same outstanding need. Once the planner has said that it can prepare no more, it is asked again only when a ticket that it named is merged or withdrawn, a plan or an order with `Plans` changes, or a design with planned tickets without an order is released after a hold or a return. `detail(plannedTicket, revision, order)` adds the short objective, boundaries, relevant context, design and acceptance references and verification expectations near execution. Preserve identity, title, description, dependencies and rough size. The planner may keep related work together or report exhaustion. The request creates no quota or deadline. The planner and implementer share detailed test design.
+`demand(project)` uses implementation capacity, tickets that can be taken together, expected demand during preparation and outstanding requests. Request approximately how much additional work is needed and why. No duplicate request for the same outstanding need. `Demands` in `internal/work/roles.go` divides what is missing equally, rounded up, among the planners who can order, and each is asked about its own tickets only. A planner has no part in it while it owes a plan, has nothing to order or has said that it can prepare no more. One that is at work keeps its share; Execution asks it after its turn.
+
+**"I can prepare no more" holds for the planner that said it** (`exhausted.planner`). An order, a plan or such a word of another planner wakes nobody else. A planner that is never asked again would be noticed by nobody, so its word lapses when
+- a ticket that it named is merged or withdrawn, whoever planned it;
+- one of its plans or of its orders with `Plans` changes. That includes an order that no longer fits because another plan now links its ticket or no longer does: only its planner can write it again;
+- a design with tickets that it can order is released after a hold or a return;
+- the design of another planner gets its first plan, with a stage that one of those tickets needs. A later version of a design has a first plan of its own. A changed plan does not count, also if it adds such a stage.
+
+The last two count from the last request to this planner, because it may not have seen what came during its turn. Whose an order is follows from the plan it was written for (view `order_planners`), so that it never counts for another planner when a plan drops its ticket.
+
+`detail(plannedTicket, revision, order)` adds the short objective, boundaries, relevant context, design and acceptance references and verification expectations near execution. Preserve identity, title, description, dependencies and rough size. The planner may keep related work together or report exhaustion. The request creates no quota or deadline. The planner and implementer share detailed test design.
 
 ## F. Acceptance and findings
 

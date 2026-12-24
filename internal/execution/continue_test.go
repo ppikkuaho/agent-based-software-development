@@ -1148,3 +1148,64 @@ func TestStandstillIsToldWhateverTheWatcherWaitsFor(t *testing.T) {
 		})
 	}
 }
+
+// Protects: a planner in the middle of a turn is not asked for orders, but
+// keeps its share, and the others are asked all the same. Otherwise one that
+// works for hours keeps the others idle, or they write its orders too.
+func TestAPlannerAtWorkIsNotAskedAndKeepsItsShare(t *testing.T) {
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	must(err)
+	t.Setenv("HOME", root)
+	must(os.MkdirAll(filepath.Join(root, "project"), 0700))
+	p, err := project.Establish(project.Session{Home: root, ID: "manager"}, "test", filepath.Join(root, "project"))
+	must(err)
+	s, err := work.Open(p)
+	must(err)
+	defer s.Close()
+	o := worktest.Offer(t, p, s, work.FunctionalStage{Stage: "a", Criteria: "a"})
+	designs := []work.PlanningRequest{worktest.Released(t, p, s, o.Output), o.Another(t, p, s, "b", work.FunctionalStage{Stage: "b", Criteria: "b"})}
+	jobs := []string{work.Planner, "planner-b"}
+	for i, design := range designs {
+		worktest.Plan(t, p, s, jobs[i], design)
+	}
+	for i, ticket := range []string{"A", "B"} { // Until each planner may record its own.
+		_, err = s.RecordPlan(project.Session{Home: root, ID: work.Planner}, work.ImplementationPlan{PlanningRequest: designs[i], Sequence: "any", Verification: "show",
+			Tickets: []work.PlannedTicket{{Ticket: ticket, Stage: strings.ToLower(ticket), Title: ticket, Description: ticket, Size: "small"}}})
+		must(err)
+	}
+	must(s.SetAllowance(p.Manager, "fixture", 5))
+	dir, err := p.Operations()
+	must(err)
+	w := &watcher{Runner: Runner{Project: p}, dir: dir, s: s}
+	asks := func(job, want string) {
+		t.Helper()
+		got, err := s.Pending(project.Session{Home: root, ID: job})
+		must(err)
+		if want == "" && len(got) != 0 || want != "" && (len(got) != 1 || !strings.HasPrefix(got[0].Text, want)) {
+			t.Fatalf("%s was asked %v, want %q", job, got, want)
+		}
+	}
+	ready, err := s.Ready(nil)
+	must(err)
+	replenish := func() {
+		t.Helper()
+		busy, err := w.plannersAtWork()
+		must(err)
+		must(w.replenish(ready, busy))
+	}
+	turn, err := lockJob(initialLock(dir, work.Planner), work.ErrOwned)
+	must(err)
+	replenish()
+	asks(work.Planner, "")
+	asks("planner-b", "3 more orders are wanted. 0 are ready, for 5 slots. Planned tickets without a current order: B.")
+	turn.Close()
+	replenish()
+	asks(work.Planner, "3 more orders are wanted. 0 are ready, for 5 slots. Planned tickets without a current order: A.")
+	asks("planner-b", "3 more")
+}
