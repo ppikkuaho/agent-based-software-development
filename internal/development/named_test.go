@@ -143,7 +143,6 @@ func TestGateSaysWhatWaitsAndStopsTheRest(t *testing.T) {
 		return `"sh", "-c", "echo at work; while ! test -e ` + file + `; do sleep 0.05; done; exit 1"`
 	}
 	f.names(`{"first": {"run": [` + until(goOn) + `]}, "second": {"on": "mac", "run": [` + until(goOn+"-2") + `]}}`)
-	defer os.WriteFile(goOn+"-2", nil, 0600)
 	check(os.WriteFile(filepath.Join(f.pool, "state"), []byte("queued"), 0600))
 	said := func(want string) {
 		t.Helper()
@@ -173,7 +172,7 @@ func TestGateSaysWhatWaitsAndStopsTheRest(t *testing.T) {
 	end := <-done
 	r := end.r
 	if end.err != nil || r.Outcome != "fail" || r.Parts[0].Outcome != "fail" || r.Parts[1].Outcome != "unavailable" ||
-		!strings.Contains(r.Parts[1].Failures[0], "check first failed") || r.FailedRun() != r.Parts[0].Run {
+		!strings.Contains(r.Parts[1].Failures[0], "was stopped, because check first failed") || r.FailedRun() != r.Parts[0].Run {
 		t.Fatalf("%+v %v", r, end.err)
 	}
 	stopped, _ := filepath.Glob(filepath.Join(f.pool, "jobs", "*", "stopped"))
@@ -182,6 +181,43 @@ func TestGateSaysWhatWaitsAndStopsTheRest(t *testing.T) {
 	}
 	if _, err := os.Stat(waiting); err == nil || !strings.Contains(out.String(), "--- first (") {
 		t.Fatal("still waiting, or no output passed on", out.String())
+	}
+}
+
+// offload stop succeeds for a job that has ended too, so whoever corrects the
+// ticket read that a check was stopped which had passed or failed by itself.
+// The test above has only a job that still runs.
+func TestCheckThatEndedBesideAFailureKeepsItsOutcome(t *testing.T) {
+	for name, tc := range map[string]struct{ fault, other, outcome, said string }{
+		"passed":         {"delivery is slow", "echo its own words", "pass", "its own words"},
+		"failed":         {"delivery is slow", "echo its own words; exit 3", "fail", "its own words"},
+		"client gone":    {"delivery fails", "echo its own words", "pass", "its own words"},
+		"pool is silent": {"delivery and fetch fail", "sleep 60", "unavailable", "does not say whether it was stopped or had ended by itself"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newFixture(t)
+			f.fault(tc.fault)
+			goOn := filepath.Join(f.pool, "go-on")
+			f.names(`{"other": {"on": "mac", "run": ["sh", "-c", "` + tc.other + `"]}, "first": {"run": ["sh", "-c", "while ! test -e ` + goOn + `; do sleep 0.05; done; exit 1"]}}`)
+			go func() {
+				defer os.WriteFile(goOn, nil, 0600)
+				for deadline := time.Now().Add(20 * time.Second); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
+					if done, _ := filepath.Glob(filepath.Join(f.pool, "jobs", "*", "done")); len(done) == 1 || f.jobs() == 2 && tc.other == "sleep 60" {
+						return
+					}
+				}
+			}()
+			r, err := f.Gate(context.Background(), f.w, "", new(bytes.Buffer))
+			check(err)
+			text, err := json.Marshal(r.Parts[0])
+			check(err)
+			if r.Outcome != "fail" || r.Parts[0].Outcome != tc.outcome || !strings.Contains(string(text), tc.said) || r.FailedRun() != r.Parts[1].Run {
+				t.Fatalf("%+v", r)
+			}
+			if strings.Contains(string(text), "was stopped,") || strings.Contains(string(text), "keeps running") {
+				t.Fatalf("%s", text)
+			}
+		})
 	}
 }
 

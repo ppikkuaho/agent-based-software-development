@@ -29,9 +29,10 @@ type Result struct {
 	Parts []Part `json:",omitempty"`
 	// Of a command only. The Go check has none of them, and only a command
 	// that the project names has a name.
-	Check     string   `json:",omitempty"`
-	Command   *Command `json:",omitempty"`
-	Exit      *int     `json:",omitempty"`
+	Check   string   `json:",omitempty"`
+	Command *Command `json:",omitempty"`
+	Exit    *int     `json:",omitempty"`
+	// What the job printed last.
 	LastLines []string `json:",omitempty"`
 	// How far a check is that has no result yet. Its Outcome is "unfinished".
 	State                                                    string   `json:",omitempty"`
@@ -147,15 +148,13 @@ func (c GoCheck) returned(r Result, tree string) error {
 	return nil
 }
 
-var errChanged = errors.New("changed since the check was sent")
-
 func (c GoCheck) sameInputs(r Result) error {
 	script, err := os.ReadFile(filepath.Join(c.Runs, r.Run, "check.sh"))
 	if err != nil {
 		return err
 	}
 	if string(script) != r.script() {
-		return fmt.Errorf("check definition %w", errChanged)
+		return errors.New("check definition changed since the check was sent")
 	}
 	inputs, err := c.inputs(r.Command)
 	if err != nil {
@@ -167,7 +166,7 @@ func (c GoCheck) sameInputs(r Result) error {
 			return err
 		}
 		if !strings.Contains(r.Inputs, sum+"  "+in.name+"\n") {
-			return fmt.Errorf("check input %s %w", in.name, errChanged)
+			return fmt.Errorf("check input %s changed since the check was sent", in.name)
 		}
 	}
 	return nil
@@ -359,6 +358,19 @@ func (c GoCheck) launch(ctx context.Context, w Workspace, dir string, r *request
 	}
 	cmd := client(ctx, append(args, r.args(r.script())...)...)
 	cmd.Dir, cmd.Stdout, cmd.Stderr, cmd.ExtraFiles = r.Stage, log, log, []*os.File{held}
+	leave := cmd.Cancel
+	cmd.Cancel = func() error {
+		if _, ok := r.acknowledged(); !ok {
+			return leave()
+		}
+		// The client is there already, so it is the quickest to deliver what the
+		// job left, unless its log shows that nothing will come. If it does not,
+		// or this fails, the job is stopped and collected below.
+		if _, err := r.end(); err == nil && r.terminated() != nil {
+			return leave()
+		}
+		return nil
+	}
 	if err = r.save(dir, key); err != nil {
 		return err
 	}
@@ -380,13 +392,18 @@ func (c GoCheck) launch(ctx context.Context, w Workspace, dir string, r *request
 		err = nil
 	}
 	err = r.receive(ctx, err)
-	if err != nil && !worker && !errors.Is(err, errPoolExit) {
-		// Nobody will collect this job. It must not hold a machine, and its
-		// input must not stay on the pool's server.
+	if err != nil && !worker {
+		reason := err
 		if ctx.Err() != nil {
-			err = context.Cause(ctx)
+			reason = context.Cause(ctx)
 		}
-		err = r.stop(err)
+		if !errors.Is(err, errPoolExit) {
+			// Nobody will collect this job. It must not hold a machine, and its
+			// input must not stay on the pool's server.
+			err = r.stop(reason)
+		} else if id, _ := r.acknowledged(); r.stopped {
+			err = r.fate(id, reason, err)
+		}
 	}
 	disposable = err == nil || errors.Is(err, errPoolExit)
 	return err

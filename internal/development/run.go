@@ -27,12 +27,11 @@ type Part struct {
 	Log                     string
 }
 
-func (c GoCheck) part(name string, r Result) Part {
+func (r Result) part(name string) Part {
 	p := Part{Check: name, Run: r.Run, On: r.Command.place(), Outcome: r.Outcome, State: r.State, Exit: r.Exit,
 		Started: r.Started, Duration: r.Duration, Failures: r.Failures, LastLines: r.LastLines, Log: r.Log}
 	if r.Command == nil && r.Outcome != "unfinished" {
 		p.Passed, p.Failed = &r.Passed, &r.Failed
-		p.LastLines = c.goLines(r)
 	}
 	return p
 }
@@ -134,62 +133,10 @@ func (c GoCheck) claim(w Workspace, revision string, checks []named) (lock *os.F
 	if lock, err = lockCheck(filepath.Join(c.Runs, key+".lock")); err != nil {
 		return nil, nil, key, err
 	}
-	if r, err = c.pending(key, revision); err != nil {
-		return lock, nil, key, err
-	}
-	if r != nil {
-		// The parts of one pass must all be of today's definitions and inputs.
-		if err = c.outdated(r); errors.Is(err, errChanged) {
-			if err = c.abandon(r, err); err != nil {
-				return lock, nil, key, err
-			}
-			r = nil
-		}
-	}
-	err = nil // What else is wrong with the request, its run will say.
-	if r == nil {
+	if r, err = c.pending(key, revision); r == nil && err == nil {
 		r, err = c.create(revision, checks, key)
 	}
 	return lock, r, key, err
-}
-
-// outdated returns errChanged if anything of the request was sent with another
-// script or other inputs than it would be now.
-func (c GoCheck) outdated(r *request) error {
-	if len(r.Parts) == 0 {
-		if r.Stage == "" {
-			return nil
-		}
-		return c.sameInputs(r.Result)
-	}
-	for _, p := range r.Parts {
-		part, _, err := c.request(p.Run)
-		if err != nil {
-			return err
-		}
-		if err = c.outdated(part); errors.Is(err, errChanged) {
-			return fmt.Errorf("check %s: %w", p.Check, err)
-		}
-	}
-	return nil
-}
-
-func (c GoCheck) abandon(r *request, reason error) error {
-	for _, p := range r.Parts {
-		if got, err := c.ended(p.Run); err != nil {
-			return err
-		} else if got {
-			continue
-		}
-		part, _, err := c.request(p.Run)
-		if err == nil {
-			err = c.giveUp(part, reason)
-		}
-		if err != nil {
-			return err
-		}
-	}
-	return c.giveUp(r, reason)
 }
 
 func (c GoCheck) ended(run string) (bool, error) {
@@ -206,13 +153,10 @@ func (c GoCheck) complete(ctx context.Context, w Workspace, r *request, key stri
 	dir := filepath.Join(c.Runs, r.Run)
 	if len(r.Parts) == 0 {
 		if r.Stage != "" {
-			result, collected, err := c.resume(ctx, r)
-			if !collected && err == nil {
-				err = fmt.Errorf("%s was given up: its inputs %w; repeat the same command", r.Run, errChanged)
-			}
-			return result, err
+			return c.resume(ctx, r)
 		}
-		return finish(dir, r.Result, c.launch(ctx, w, dir, r, key, worker))
+		err := c.launch(ctx, w, dir, r, key, worker)
+		return finish(dir, r.Result, err)
 	}
 	ctx, cancel := context.WithCancelCause(ctx)
 	defer cancel(nil)
@@ -233,7 +177,7 @@ func (c GoCheck) complete(ctx context.Context, w Workspace, r *request, key stri
 			}
 			result, err := c.complete(ctx, w, part, own, worker)
 			if !worker && result.Outcome == "fail" {
-				cancel(fmt.Errorf("stopped, because check %s failed", p.Check))
+				cancel(fmt.Errorf("check %s failed", p.Check))
 			}
 			problems[i] = err
 		}()
@@ -248,7 +192,7 @@ func (c GoCheck) complete(ctx context.Context, w Workspace, r *request, key stri
 		if err != nil || result.Outcome == "unfinished" {
 			open = errors.Join(open, fmt.Errorf("check %s: %w", p.Check, errors.Join(problems[i], err)))
 		}
-		r.Parts[i] = c.part(p.Check, result)
+		r.Parts[i] = result.part(p.Check)
 		r.Parts[i].Run = p.Run
 		outcomes[result.Outcome]++
 		if result.Outcome != "pass" {
@@ -281,7 +225,7 @@ func (c GoCheck) unfinishedSet(r Result) (Result, error) {
 		if err != nil {
 			return Result{}, err
 		}
-		r.Parts[i] = c.part(p.Check, part)
+		r.Parts[i] = part.part(p.Check)
 		state := part.Outcome
 		if part.State != "" {
 			state = part.State
@@ -292,53 +236,16 @@ func (c GoCheck) unfinishedSet(r Result) (Result, error) {
 	return r, nil
 }
 
-// FailedRun is the run that shows why r failed: the first part that did, or r.
+// FailedRun is the run that shows why r failed: the part that did so first, or
+// r. The gate records one that failed beside it only after that.
 func (r Result) FailedRun() string {
+	run, first := r.Run, time.Time{}
 	for _, p := range r.Parts {
-		if p.Outcome == "fail" {
-			return p.Run
+		if end := p.Started.Add(p.Duration); p.Outcome == "fail" && (first.IsZero() || end.Before(first)) {
+			run, first = p.Run, end
 		}
 	}
-	return r.Run
-}
-
-// goLines are the last lines Go printed. Its test log is a stream of events,
-// and after a failure only those of the packages that failed are of interest.
-func (c GoCheck) goLines(r Result) []string {
-	job, _, _ := strings.Cut(r.Environment, "\n")
-	out := filepath.Join(c.Runs, r.Run, filepath.Base(job), "out")
-	phase, err := os.ReadFile(filepath.Join(out, "phase"))
-	if job == "" || err != nil {
-		log, _ := os.ReadFile(r.Log)
-		return lastLines(string(log), 20)
-	}
-	log, err := os.ReadFile(filepath.Join(out, strings.TrimSpace(string(phase))+".log"))
-	if err != nil {
-		return nil
-	}
-	type event struct{ Action, Package, Test, Output string }
-	var events []event
-	failed := map[string]bool{}
-	for d := json.NewDecoder(strings.NewReader(string(log))); ; {
-		var e event
-		if err = d.Decode(&e); err != nil {
-			break
-		}
-		events = append(events, e)
-		if e.Action == "fail" {
-			failed[e.Package] = true
-		}
-	}
-	if !errors.Is(err, io.EOF) {
-		return lastLines(string(log), 20) // of go build or go vet
-	}
-	var text strings.Builder
-	for _, e := range events {
-		if e.Action == "build-output" || len(failed) == 0 || failed[e.Package] {
-			text.WriteString(e.Output)
-		}
-	}
-	return lastLines(text.String(), 20)
+	return run
 }
 
 // look is how often the gate reads what its jobs printed. The shortest limit

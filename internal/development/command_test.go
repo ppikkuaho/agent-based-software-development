@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"syscall"
 	"testing"
@@ -53,10 +54,14 @@ func standIn(args []string) int {
 	pool := os.Getenv("GUI2_TEST_POOL")
 	fault, _ := os.ReadFile(filepath.Join(pool, "fault"))
 	job := func(id string) string { return filepath.Join(pool, "jobs", id) }
+	// A test that failed or was killed leaves no process: each ends when the
+	// test's folder or the test itself has gone.
+	owner, _ := strconv.Atoi(os.Getenv("GUI2_TEST_OWNER"))
+	abandoned := func(dir string) bool { return !exists(dir) || syscall.Kill(owner, 0) != nil }
 	wait := func(id string) {
-		for {
-			if _, err := os.Stat(filepath.Join(job(id), "done")); err == nil {
-				return
+		for !exists(filepath.Join(job(id), "done")) {
+			if abandoned(job(id)) {
+				os.Exit(130)
 			}
 			time.Sleep(10 * time.Millisecond)
 		}
@@ -64,7 +69,11 @@ func standIn(args []string) int {
 	fetch := func(id, to string) {
 		check(os.MkdirAll(filepath.Dir(to), 0700))
 		check(exec.Command("cp", "-R", filepath.Join(job(id), "back"), to).Run())
-		fmt.Printf("offload: %s exit 0 -> %s\n", id, to)
+		state := "exit 0"
+		if !exists(filepath.Join(to, "exit")) {
+			state = "removed"
+		}
+		fmt.Printf("offload: %s %s -> %s\n", id, state, to)
 	}
 	switch args[0] {
 	case "job": // the machine
@@ -78,7 +87,25 @@ func standIn(args []string) int {
 		if string(fault) == "started again" {
 			fmt.Fprintf(log, "gui2: command starts at %s\nfirst start: no space left on device\n", os.Getenv("GUI2_TEST_REVISION"))
 		}
-		cmd.Run()
+		cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+		check(cmd.Start())
+		ended := make(chan struct{})
+		go func() { cmd.Wait(); close(ended) }()
+		for running := true; running; {
+			select {
+			case <-ended:
+				running = false
+			case <-time.After(20 * time.Millisecond):
+				if stopped := exists(filepath.Join(dir, "stopped")); stopped || abandoned(dir) {
+					syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+					<-ended
+					if stopped {
+						check(os.WriteFile(filepath.Join(dir, "done"), nil, 0600))
+					}
+					return 0
+				}
+			}
+		}
 		check(os.WriteFile(filepath.Join(dir, "back", "exit"), fmt.Appendln(nil, cmd.ProcessState.ExitCode()), 0600))
 		if string(fault) == "end lost" {
 			check(os.Remove(filepath.Join(dir, "back", "out", "command.exit")))
@@ -111,12 +138,19 @@ func standIn(args []string) int {
 		}
 		return 0
 	case "fetch":
+		if string(fault) == "delivery and fetch fail" {
+			return 2
+		}
 		fetch(args[1], args[3])
 		return 0
 	case "free":
 		return 0
 	case "stop":
-		check(os.WriteFile(filepath.Join(job(args[1]), "stopped"), nil, 0600))
+		check(os.WriteFile(filepath.Join(job(args[1]), "asked to stop"), nil, 0600))
+		if !exists(filepath.Join(job(args[1]), "done")) {
+			check(os.WriteFile(filepath.Join(job(args[1]), "stopped"), nil, 0600))
+			wait(args[1])
+		}
 		return 0
 	}
 	if string(fault) == "refused" {
@@ -155,6 +189,14 @@ func standIn(args []string) int {
 		return 130
 	}
 	wait(id)
+	if args[0] == "mac" && strings.HasPrefix(string(fault), "delivery") {
+		for !exists(filepath.Join(dir, "asked to stop")) && !abandoned(dir) {
+			time.Sleep(10 * time.Millisecond)
+		}
+		if string(fault) != "delivery is slow" {
+			return 130
+		}
+	}
 	fetch(id, filepath.Join(stage, "offload-jobs", id))
 	return 0
 }
@@ -203,6 +245,7 @@ func newFixture(t *testing.T) fixture {
 	check(os.WriteFile(filepath.Join(root, "bin", "offload"), []byte(script), 0700))
 	t.Setenv("PATH", filepath.Join(root, "bin")+":"+os.Getenv("PATH"))
 	t.Setenv("GUI2_TEST_POOL", f.pool)
+	t.Setenv("GUI2_TEST_OWNER", strconv.Itoa(os.Getpid()))
 	// What git archive would leave out must reach the command.
 	check(os.WriteFile(filepath.Join(f.w.Root, ".gitattributes"), []byte("secret export-ignore\n"), 0600))
 	check(os.WriteFile(filepath.Join(f.w.Root, "secret"), []byte("committed\n"), 0600))
@@ -352,27 +395,41 @@ func TestCutOffSetGoesOnWithItsJobs(t *testing.T) {
 	}
 }
 
-// After a new build is put into use, a check its predecessor left unfinished
-// must not hold up its commit, nor pass for the check of today. Only a test
-// with another script than today's shows that.
+// After a new build is put into use, or an input is replaced, a check left
+// unfinished must neither hold up its commit nor pass for the check of today.
+// Only a test that changes them between the two requests shows that.
 func TestUnfinishedCheckOfAnOlderBuild(t *testing.T) {
-	f := newFixture(t)
-	dir := filepath.Join(f.Runs, "run-1")
-	stage := filepath.Join(dir, "stage-1")
-	check(os.MkdirAll(stage, 0700))
-	r := request{Stage: stage, JobInputs: true, Result: Result{Run: "run-1", Revision: "rev", Log: filepath.Join(dir, "transport.log"), Storage: &Storage{}}}
-	data, err := json.Marshal(r)
-	check(err)
-	check(os.WriteFile(filepath.Join(dir, "check-key"), data, 0600))
-	check(os.WriteFile(r.Log, []byte("offload: dir-stage-1-abcd-gui2-check-261222-200001-abcd on desktop\n"), 0600))
-	check(os.WriteFile(filepath.Join(dir, "check.sh"), []byte("an earlier script"), 0600))
-	if _, collected, err := interrupted(f.GoCheck); collected || err != nil {
-		t.Fatal("still in the way", err)
-	}
-	if r, err := f.Result("run-1"); err != nil || r.Outcome != "unavailable" || len(r.Failures) != 1 {
-		t.Fatal(r, err)
-	}
-	if again, err := f.pending("check-key", "rev"); again != nil || err != nil {
-		t.Fatal("found again", again, err)
+	today := commandScript
+	t.Cleanup(func() { commandScript = today })
+	for _, changed := range []string{"definition", "input data.bin"} {
+		t.Run(changed, func(t *testing.T) {
+			f := newFixture(t)
+			revision := f.names(`{"one": {"run": ["true"], "inputs": ["data.bin"]}}`)
+			f.fault("reply lost")
+			if changed == "definition" {
+				commandScript = "# an earlier build\n" + today
+			}
+			first, err := f.Check(f.w, What{})
+			if !errors.Is(err, errUncollected) {
+				t.Fatal("not left unfinished", first, err)
+			}
+			commandScript = today
+			if changed != "definition" {
+				check(os.WriteFile(filepath.Join(filepath.Dir(f.SDK), "data.bin"), []byte("newer"), 0600))
+			}
+			f.fault("")
+			old, err := f.Check(f.w, What{})
+			if err != nil || old.Run != first.Run || old.Outcome != "pass" || f.jobs() != 1 {
+				t.Fatal("not collected", old, err, f.jobs())
+			}
+			if err = f.Passing(f.w.Root, old.Run, revision); err == nil || !strings.Contains(err.Error(), "check "+changed+" changed since") {
+				t.Fatal("it counts for today's check", err)
+			}
+			again, err := f.Check(f.w, What{})
+			if err != nil || again.Run == old.Run {
+				t.Fatal("not started anew", again, err)
+			}
+			check(f.Passing(f.w.Root, again.Run, revision))
+		})
 	}
 }
