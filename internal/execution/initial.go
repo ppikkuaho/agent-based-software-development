@@ -52,16 +52,24 @@ func inspectInitial(dir, root string, l work.Launch) InitialRecovery {
 }
 
 // firstTurn is what each role starts with: its settings, its input and its
-// claim, which checks again what the input was made from.
-func (r Runner) firstTurn(f work.FirstStart, published func(string) ([]string, error)) (sessions.Outcome, error) {
+// claim, which checks again what the input was made from. Between the role's
+// instruction and the input stands the command that ends the work.
+func (r Runner) firstTurn(f work.FirstStart, main Mainline) (sessions.Outcome, error) {
 	entry := func(s *work.Store, evidence string) (work.Reservation, error) {
 		return s.ReserveInitial(f.Entry, f.Job, evidence)
+	}
+	role := func(name string) sessions.Role {
+		set := r.role(name, "")
+		if end := ending(work.Owed{Kind: f.Kind}, r.Project.Workspace); end != "" {
+			set.Instruction += "\n\n" + end
+		}
+		return set
 	}
 	switch f.Kind {
 	case work.Coordinator:
 		// It works from the project's charter and current work, not from the
 		// architect's instructions.
-		return r.runRole(f.Job, r.role("coordinator", ""), func(*work.Store, string) (any, string, error) {
+		return r.runRole(f.Job, role("coordinator"), func(*work.Store, string) (any, string, error) {
 			pair, err := r.Project.ReadSteering()
 			return struct {
 				Job, ArchitectureAssignmentRevision string
@@ -70,7 +78,7 @@ func (r Runner) firstTurn(f work.FirstStart, published func(string) ([]string, e
 			}{f.Job, f.Entry.AssignmentRevision, pair, r.Project.Records}, r.Project.Workspace, err
 		}, entry)
 	case work.Architecture:
-		return r.runRole(f.Job, r.role("architect", ""), func(*work.Store, string) (any, string, error) {
+		return r.runRole(f.Job, role("architect"), func(*work.Store, string) (any, string, error) {
 			text, err := r.Project.Revision(f.Entry.AssignmentRevision)
 			return struct {
 				Job, AssignmentRevision, Assignment string
@@ -78,7 +86,7 @@ func (r Runner) firstTurn(f work.FirstStart, published func(string) ([]string, e
 			}{f.Job, f.Entry.AssignmentRevision, text, r.Project.Records}, r.Project.Workspace, err
 		}, entry)
 	case work.Design:
-		return r.runRole(f.Job, r.role("designer", ""), func(s *work.Store, _ string) (any, string, error) {
+		return r.runRole(f.Job, role("designer"), func(s *work.Store, _ string) (any, string, error) {
 			input, err := s.DesignInput(f.Revision, f.Assignment, f.Release)
 			return input, r.Project.Workspace, err
 		}, func(s *work.Store, evidence string) (work.Reservation, error) {
@@ -86,16 +94,16 @@ func (r Runner) firstTurn(f work.FirstStart, published func(string) ([]string, e
 			return reservation, err
 		})
 	case work.Planning:
-		return r.runRole(f.Job, r.role("planner", ""), func(s *work.Store, _ string) (any, string, error) {
+		return r.runRole(f.Job, role("planner"), func(s *work.Store, _ string) (any, string, error) {
 			input, err := s.PlannerInput(f.Planning)
 			return input, r.Project.Workspace, err
 		}, func(s *work.Store, evidence string) (work.Reservation, error) {
 			return s.TakeFirstPlanning(f.Planning, evidence)
 		})
 	case work.FunctionalQA:
-		return r.startReview(f.Review, r.role("qa", ""), published)
+		return r.startReview(f.Review, role("qa"), main)
 	case work.CodeReview:
-		return r.startReview(f.Review, r.role("code", ""), published)
+		return r.startReview(f.Review, role("code"), main)
 	}
 	return sessions.Outcome{}, fmt.Errorf("no role for %s", f.Kind)
 }
@@ -116,11 +124,11 @@ func (r Runner) startProposal(actor project.Session, parent, key, ref string, ro
 
 // A review is an independent call, not a continuation of the worker or
 // coordinator. Integration supplies the exact accepted mainline object.
-func (r Runner) startReview(job work.ReviewJob, role sessions.Role, published func(string) ([]string, error)) (sessions.Outcome, error) {
+func (r Runner) startReview(job work.ReviewJob, role sessions.Role, main Mainline) (sessions.Outcome, error) {
 	var checkout development.Workspace
 	var call work.ReviewCall
 	return r.runRole(job.Job, role, func(s *work.Store, evidence string) (any, string, error) {
-		mainline, err := published(job.IntegratedVersion)
+		mainline, err := main.Published(job.IntegratedVersion)
 		if err != nil {
 			return nil, "", err
 		}
@@ -128,7 +136,10 @@ func (r Runner) startReview(job work.ReviewJob, role sessions.Role, published fu
 			return nil, "", err
 		}
 		checkout, err = development.ReviewCheckout(r.Project, evidence, job.IntegratedVersion)
-		return call.Input(), checkout.Root, err
+		return struct {
+			work.ReviewInput
+			MergeCheck development.MergeCheck
+		}{call.Input(), main.MergeCheck(job.IntegratedVersion)}, checkout.Root, err
 	}, func(s *work.Store, evidence string) (work.Reservation, error) {
 		head, err := checkout.Pin()
 		if err != nil {
@@ -143,7 +154,7 @@ func (r Runner) startReview(job work.ReviewJob, role sessions.Role, published fu
 
 // Job runs the first turn of a role, from its claim to its end. Work decides
 // whether it is still due.
-func (r Runner) Job(job string, published func(string) ([]string, error)) error {
+func (r Runner) Job(job string, main Mainline) error {
 	s, err := work.Open(r.Project)
 	if err != nil {
 		return err
@@ -152,7 +163,7 @@ func (r Runner) Job(job string, published func(string) ([]string, error)) error 
 	var out sessions.Outcome
 	due, err := s.FirstStarts()
 	if i := slices.IndexFunc(due, func(f work.FirstStart) bool { return f.Job == job }); i >= 0 {
-		out, err = r.firstTurn(due[i], published)
+		out, err = r.firstTurn(due[i], main)
 	} else if err == nil {
 		err = work.ErrStale
 	}

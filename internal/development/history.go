@@ -14,17 +14,39 @@ import (
 // Ran is one request for checks, as it was recorded. Several checks at once are
 // one, and so is one that the pool had to start twice.
 type Ran struct {
-	Run     string
-	Queue   bool // of the merge queue, else of an implementer
-	Typed   bool // a command that the project does not name
-	Started time.Time
-	Outcome string // empty without a result
-	Why     string // the first failure
-	Missing string // why there is no result, or that it cannot be read
-	Checks  []RanCheck
+	Run   string
+	Queue bool // of the merge queue, else of an implementer
+	Typed bool // a command that the project does not name
+	// The commit that was checked. Empty if that is not known.
+	Revision string
+	Started  time.Time
+	Outcome  string // empty without a result
+	Why      string // the first failure
+	Missing  string // why there is no result, or that it cannot be read
+	Checks   []RanCheck
 }
 
 type RanCheck struct{ Name, Run, Outcome, Why string }
+
+// MergeCheck is how the merge queue checked one version. Run is the folder of
+// its run. Checks is empty if the run was a single check.
+type MergeCheck struct {
+	Run     string `json:",omitempty"`
+	Outcome string
+	Checks  []NamedOutcome `json:",omitempty"`
+	Reason  string         `json:",omitempty"` // why the outcome is missing, if known
+}
+
+type NamedOutcome struct{ Name, Outcome string }
+
+// Recorded is one run as History gives it, except for Queue: History alone
+// knows what gates/ names.
+func (c GoCheck) Recorded(run string) (Ran, error) {
+	if !validRun(run) {
+		return Ran{}, errRunName
+	}
+	return c.ran(run), nil
+}
 
 // History lists every run, also those of older builds. Unlike Result it does
 // not ask the pool how far one is.
@@ -65,7 +87,7 @@ func (c GoCheck) History() ([]Ran, error) {
 		all = append(all, ran)
 	}
 	for run := range queue {
-		all = append(all, Ran{Run: run, Queue: true, Missing: "its folder is gone"})
+		all = append(all, Ran{Run: run, Queue: true, Missing: folderGone})
 	}
 	all = slices.DeleteFunc(all, func(r Ran) bool { return parts[r.Run] })
 	slices.SortFunc(all, func(a, b Ran) int {
@@ -77,6 +99,8 @@ func (c GoCheck) History() ([]Ran, error) {
 	return all, nil
 }
 
+const folderGone = "its folder is gone"
+
 func (c GoCheck) ran(run string) Ran {
 	ran := Ran{Run: run}
 	dir := filepath.Join(c.Runs, run)
@@ -87,6 +111,10 @@ func (c GoCheck) ran(run string) Ran {
 			ran.Missing = "its result cannot be read: " + err.Error()
 		}
 	} else if errors.Is(err, os.ErrNotExist) {
+		if _, err = os.Stat(dir); errors.Is(err, os.ErrNotExist) {
+			ran.Missing = folderGone
+			return ran
+		}
 		ran.Missing = "it has no result: still under way, or cut off"
 	} else {
 		ran.Missing = "its result cannot be read: " + err.Error()
@@ -114,7 +142,7 @@ func (c GoCheck) ran(run string) Ran {
 	// none for either.
 	keys, _ := filepath.Glob(filepath.Join(dir, "check-*"))
 	ran.Queue = len(keys) == 0 && r.Operation != "" && r.Operation != "read "+checksFile
-	ran.Started, ran.Outcome, ran.Why = r.Started, r.Outcome, first(r.Failures)
+	ran.Revision, ran.Started, ran.Outcome, ran.Why = r.Revision, r.Started, r.Outcome, first(r.Failures)
 	for _, p := range r.Parts {
 		ran.Checks = append(ran.Checks, RanCheck{p.Check, p.Run, p.Outcome, first(p.Failures)})
 	}

@@ -11,9 +11,10 @@ import (
 )
 
 // Every text GUI 2 itself puts into a conversation is here. The owner decides
-// the wording, as with the instructions. The first two were approved on
-// 2026-12-24, the others not yet. Each is a fact and where to read more. Only
-// the reminder says how to end the work.
+// the wording, as with the instructions. The first two and the sentence of
+// ending were approved on 2026-12-24, the others not yet. Each is a fact and
+// where to read more. An assignment and its reminder also say which command
+// ends the work.
 
 // SteeringEdited tells the manager which steering files somebody else edited,
 // and at what local time.
@@ -36,14 +37,35 @@ func returned(t work.Attempt, l work.Landing, evidence string) string {
 	return fmt.Sprintf("Ticket %s is yours again, as attempt %d. The last one was not merged: %s. The investigation found: “%s”. %s", t.Ticket, t.Number, l.Observation.Failure, l.Cause, evidence)
 }
 
+// ending says which command ends an assignment, in the owner's words
+// (2026-12-24). It is empty for a role whose work no command ends. A first start
+// names the kind of review, and Owed only that it is one.
+func ending(o work.Owed, workspace string) string {
+	var command string
+	switch o.Kind {
+	case work.Architecture, work.Design:
+		command = o.Kind + " offer"
+	case work.Planning:
+		command = "plan record"
+	case work.Review, work.FunctionalQA, work.CodeReview:
+		command = "review record"
+		if o.Decision != "" {
+			command = "review recheck"
+		}
+	default:
+		return ""
+	}
+	return fmt.Sprintf("It ends with gui2 %s %s.", command, workspace)
+}
+
 func assigned(o work.Owed, workspace string) string {
 	if o.Kind == work.Review {
 		return fmt.Sprintf("The fix for one of your findings is on main at %s. It was to be closed when: “%s”. gui2 review checkout %s with Decision %s gives you its order and a separate copy. Record your check with gui2 review recheck %s.", o.Subject, o.Reason, workspace, o.Decision, workspace)
 	}
 	if o.Kind != work.Planning {
-		return fmt.Sprintf("The manager returned %s. The manager wrote: “%s”. The whole comparison: gui2 %s read %s %s. Your assignment is open again.", duty(o), o.Reason, o.Kind, workspace, o.Decision)
+		return fmt.Sprintf("The manager returned %s. The manager wrote: “%s”. The whole comparison: gui2 %s read %s %s. Your assignment is open again. %s", duty(o), o.Reason, o.Kind, workspace, o.Decision, ending(o, workspace))
 	}
-	read := fmt.Sprintf("gui2 plan show %s has the assignment, gui2 design read %s %s the design and gui2 architecture show %s the architecture.", workspace, workspace, o.Subject, workspace)
+	read := fmt.Sprintf("gui2 plan show %s has the assignment, gui2 design read %s %s the design and gui2 architecture show %s the architecture. %s", workspace, workspace, o.Subject, workspace, ending(o, workspace))
 	if o.Reason != "" {
 		return fmt.Sprintf("Design %s was released again after your plan %s. Compare the two and record the plan again, changed or not. %s", o.Subject, o.Reason, read)
 	}
@@ -107,15 +129,8 @@ func reminder(a work.Attempt) string {
 	return fmt.Sprintf("You stopped, and ticket %s is still assigned to you. It ends with dev submit. If you need an answer first, ask with gui2 message and run dev wait with the message number. If you cannot go on, tell the coordinator why.", a.Ticket)
 }
 
-func roleReminder(o work.Owed) string {
-	end := "offer"
-	switch {
-	case o.Kind == work.Review && o.Decision != "":
-		end = "recheck"
-	case o.Kind == work.Planning || o.Kind == work.Review:
-		end = "record"
-	}
-	return fmt.Sprintf("You stopped, and your assignment is still open: %s. It ends with gui2 %s %s. If you need an answer first, ask with gui2 message. If you cannot go on, tell the coordinator why.", duty(o), o.Kind, end)
+func roleReminder(o work.Owed, workspace string) string {
+	return fmt.Sprintf("You stopped, and your assignment is still open: %s. %s If you need an answer first, ask with gui2 message. If you cannot go on, tell the coordinator why.", duty(o), ending(o, workspace))
 }
 
 func duty(o work.Owed) string {

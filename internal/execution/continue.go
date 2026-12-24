@@ -587,7 +587,7 @@ func (w *watcher) attendRole(o work.Owed) error {
 	if free, err := idleRole(w.s, w.dir, o); !free || err != nil {
 		return err
 	}
-	return w.attend(o.Job+" "+o.Decision, duty(o), o.Session, roleReminder(o))
+	return w.attend(o.Job+" "+o.Decision, duty(o), o.Session, roleReminder(o, w.Project.Workspace))
 }
 
 // attend reminds an agent that stopped once. If it stops again, or cannot be
