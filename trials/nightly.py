@@ -1,0 +1,173 @@
+"""nightly.py BUILD: copy.sh copies a project with an accepted stage, a ticket at work and a merge under way. Everything is
+deleted and restored: code and records are the same, and production goes on to its end. ssh is a stand-in that works on
+a folder in place of srv1; df and date say what the scenario wants. Nothing is installed."""
+import hashlib
+import re
+import shutil
+import sqlite3
+import subprocess
+import sys
+
+from kit import HERE, REPO, answer, command, kill, planning, trial
+
+STAGES = [{"Stage": "one", "Criteria": "c"}, {"Stage": "two", "Criteria": "c", "Requires": ["one"]}]
+TICKETS = [{"Ticket": f"ticket-{n}", "Stage": s, "Title": f"Ticket {n}", "Description": "d", "Size": "small"}
+           for n, s in (("done", "one"), ("at-work", "two"), ("merging", "two"))]
+reassigned = []
+
+
+def implementer(order):
+    ticket = order["Ticket"]
+    if ticket == "ticket-at-work":
+        yield f"touch '{t.folder}/working'; until test -e '{t.folder}/go-on'; do sleep 0.1; done"
+    if ticket == "ticket-merging":                      # its check waits
+        yield f"touch '{t.folder}/hold'"
+    yield f"echo fine > {ticket}.txt; git add .; git commit -qm '{ticket} is made'"
+    assert (yield from t.way.hand_in()), "refused"
+
+
+def coordinator(order):
+    while True:
+        told = yield
+        for stage, design, version in re.findall(r"Everything planned for stage (\S+) of design (\w+) is on main, the last of it at (\w+)", told):
+            answer((yield command(f"gui2 assess {HERE}", Stage=stage, Revision=design, IntegratedVersion=version, Evidence="seen")))
+        for ticket in re.findall(r"^Still assigned: .*?\b(ticket-[a-z-]*[a-z]).* could not be reached", told, re.M):
+            reassigned.append(ticket)
+            answer((yield command(f"gui2 plan reassign {HERE}", Ticket=ticket, Reason="its worktree was lost")))
+
+
+def stand_in(name, text):
+    (tools / name).write_text(f"#!/bin/sh\n{text}\n")
+    (tools / name).chmod(0o700)
+
+
+def copy(when, *args):
+    """What copy.sh does at that moment, or with these arguments."""
+    (t.folder / "now").write_text(when)
+    return subprocess.run(["/bin/sh", REPO / "copy.sh", *args], env=t.env | {"PATH": f"{tools}:/usr/bin:/bin:/usr/sbin:/sbin"},
+                          capture_output=True, text=True)
+
+
+def says():
+    return (share / "copy.txt").read_text().splitlines()
+
+
+def good(night):
+    done = copy(f"{night} 03:10")
+    assert done.returncode == 0 and says() == [f"last good copy: {night}"], (done, says())
+
+
+def fails(night, why, last):
+    before = nights()
+    done = copy(f"{night} 03:10")
+    assert done.returncode and says() == [f"last good copy: {last}", f"failed {night} 03:10: {why}"], (done, says())
+    assert nights() == before, nights()
+
+
+def nights():
+    return sorted(p.name for p in nightly.iterdir()) if nightly.exists() else []
+
+
+def tree(folder):
+    return {str(p.relative_to(folder)): (p.stat().st_mode, p.stat().st_mtime_ns // 10**9, hashlib.sha256(p.read_bytes()).hexdigest())
+            for p in sorted(folder.rglob("*")) if p.is_file()}
+
+
+def state():
+    """The code and the records that a copy has to have."""
+    records = t.records()
+    with sqlite3.connect(f"file:{records}/work.sqlite?mode=rw", uri=True) as db:
+        rows = list(db.iterdump())
+    return {"rows": rows, "refs": t.git("for-each-ref", cwd=t.authority), "tree": t.git("ls-tree", "-r", "main", cwd=t.authority),
+            "sessions": tree(t.freehand / "sessions"), "setup": tree(share / "setup"), "documents": tree(t.project / ".gui2"),
+            "revisions": tree(records / "revisions"), "bindings": [p.read_text() for p in (share / "projects").glob(".*.json")],
+            "files": {p.name: p.read_text() for p in records.glob("se*.json")}}
+
+
+def differ(a, b):
+    return [k for k in a if a[k] != b[k]]
+
+
+with trial(sys.argv[1], planning(STAGES, TICKETS) | {"implementer": implementer, "coordinator": coordinator}) as t:
+    assert t.env["HOME"].startswith(f"{t.folder}/")     # copy.sh works on it
+    share, tools = t.home / ".local/share/gui2", t.folder / "tools"
+    srv1 = t.folder / "srv1"
+    nightly = srv1 / "backups/gui2/nightly"
+    for d in (tools, srv1, share / "setup", share / "claude"):
+        d.mkdir()
+    (share / "freehand").symlink_to(t.freehand)
+    (share / "setup/look.py").write_text("print('look')\n")
+    (share / "claude/login").write_text("a-secret-login")
+    stand_in("ssh", f"""test ! -e '{t.folder}/away' || {{ echo 'ssh: connect to host srv1 port 22: Operation timed out' >&2; exit 255; }}
+while test "$1" = -o; do shift 2; done
+test "$1" = srv1 && shift && cd '{srv1}' && HOME='{srv1}' exec sh -c "$*" """)
+    stand_in("date", f"""exec /bin/date -j -f '%Y-%m-%d %H:%M' "$(cat '{t.folder}/now')" "$@" """)
+    # Free are 12 GB, or 1 GB for each night that is gone from those that the scenario has written here.
+    stand_in("df", f"""free=12; test ! -e '{t.folder}/full' || free=$(($(cat '{t.folder}/full') - $(ls | wc -l)))
+echo Filesystem 1024-blocks Used Available Capacity Mounted; echo "/dev/x 1 1 $((free * 1024 * 1024)) 1% /" """)
+    (t.project / "check.sh").write_text(f"while test -e '{t.folder}/hold'; do sleep 0.1; done\n")
+    t.git("commit", "-qam", "a check that can wait")
+    t.git("push", "-q", "origin", "main")
+    t.begin(implementers=2)
+    design = t.plan()
+    t.until("stage one is accepted", lambda: t.sql("SELECT 1 FROM acceptances WHERE stage=?", f"design:{design}:one"))
+    t.until("a ticket is at work", (t.folder / "working").exists)
+    t.until("a merge is under way", lambda: t.sql("SELECT 1 FROM merges WHERE ticket='ticket-merging' AND joined<>''"))
+
+    before = t.until("nothing changes", lambda: (s := state()) and not differ(s, state()) and s)
+    assert copy("2026-01-01 02:59").returncode == 0 and not (share / "copy.txt").exists() and not nightly.exists()
+    (t.folder / "away").touch()
+    fails("2026-01-01", "ssh: connect to host srv1 port 22: Operation timed out", "none")
+    (t.folder / "away").unlink()
+    (t.folder / "full").write_text("10")
+    fails("2026-01-01", "less than 11 GB are free on srv1", "none")
+    (t.folder / "full").unlink()
+    good("2026-01-01")
+    assert not differ(before, state()), differ(before, state())
+    assert nightly.stat().st_mode & 0o777 == 0o700
+    first = nightly / "2026-01-01"
+    record, = (first / "projects").glob("*/")
+    assert {p.name for p in first.iterdir()} == {"projects", "freehand", "setup"}
+    assert [p.name for p in (first / "freehand").iterdir()] == ["sessions"]
+    assert {re.sub("session-.*", "session", p.name) for p in record.iterdir()} == {
+        "settings.json", "session", "revisions", "work.sqlite", "authority.bundle", ".gui2"}
+    assert not [p for p in srv1.rglob("*") if p.is_file() and b"a-secret-login" in p.read_bytes()]
+    print("away and full it failed and wrote nothing; then the copy was made, with what is named and nothing else")
+
+    nightly.chmod(0o755)
+    fails("2026-01-02", "nightly/ on srv1 is not for its own user alone", "2026-01-01")
+    nightly.chmod(0o700)
+    (nightly / "2026-01-01.part").mkdir()               # as one that was cut off
+    for day in range(2, 9):
+        good(f"2026-01-0{day}")
+    assert nights() == [f"2026-01-0{day}" for day in range(2, 9)], nights()
+    one, other = (nightly / f"2026-01-0{day}/setup/look.py" for day in (2, 8))
+    assert one.stat().st_ino == other.stat().st_ino
+    (t.folder / "full").write_text("14")                # 7 are there and 7 GB are free: 11 with 3 of them
+    good("2026-01-09")
+    assert nights() == [f"2026-01-0{day}" for day in (6, 7, 8, 9)], nights()
+    (t.folder / "full").write_text("5")
+    done = copy("2026-01-10 03:10")
+    assert done.returncode and nights() == ["2026-01-09"] and says()[0] == "last good copy: 2026-01-09", (done, nights())
+    print("seven stayed, unchanged files are shared, and for space the oldest went but never the last")
+
+    refused = copy("2026-01-10 12:00", "restore", "2026-01-09")
+    assert refused.returncode and "is there already" in refused.stderr and not differ(before, state()), refused
+    kill(t.folder)
+    for gone in (share / "projects", share / "setup", t.freehand / "sessions", t.project, t.authority):
+        shutil.rmtree(gone)
+    done = copy("2026-01-10 12:00", "restore", "2026-01-09")
+    assert done.returncode == 0, done
+    after = state()
+    assert not differ(before, after), differ(before, after)
+    assert t.git("rev-parse", "HEAD") == t.git("rev-parse", "main", cwd=t.authority)
+    print("everything was deleted and restored, the same as at the copy")
+    (t.folder / "go-on").touch()
+    (t.folder / "hold").unlink()
+    t.run("gui2", "continue", t.project)
+    for ticket in TICKETS:
+        t.until(f"{ticket['Ticket']} is complete", lambda: t.complete(ticket["Ticket"]))
+    t.until("stage two is accepted", lambda: t.sql("SELECT 1 FROM acceptances WHERE stage=?", f"design:{design}:two"))
+    subjects = t.git("log", "--format=%s", "main", cwd=t.authority).splitlines()
+    assert all(subjects.count(f"{ticket['Ticket']} is made") == 1 for ticket in TICKETS), subjects
+    print("production went on to its end; given out again:", *reassigned)
