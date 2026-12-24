@@ -16,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	"gui2/internal/development"
 	"gui2/internal/merging"
 	"gui2/internal/project"
 	"gui2/internal/work"
@@ -123,7 +124,8 @@ func newFixture(t *testing.T) fixture {
 	f.must(os.Mkdir(filepath.Join(root, "bin"), 0700))
 	// After the kill it must not answer: on a busy machine that is read first.
 	f.must(os.WriteFile(filepath.Join(root, "bin", "git"), []byte(fmt.Sprintf(`#!/bin/sh
-case "$KILL:$*" in
+all=$*
+case "$KILL:${all#-c core.hooksPath=/dev/null }" in
 noted:"ls-tree --name-only"*|checked:update-ref*) kill -9 $PPID; sleep 9;;
 moved:update-ref*) %[1]s "$@"; kill -9 $PPID; sleep 9;;
 joined:*"commit-tree "*"Checked only"*) kill -9 $PPID; sleep 9;;
@@ -773,6 +775,54 @@ func TestFolderFollowsMain(t *testing.T) {
 	merged("gone", "shared")
 	if _, err := os.Stat(gone); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// Protects: the code of a change does not run outside its border because GUI 2
+// uses Git, also in a project that keeps its hooks among its files.
+func TestNoHookOfAChangeRuns(t *testing.T) {
+	if merging.Apart(t) {
+		return
+	}
+	f := newFixture(t)
+	ran := filepath.Join(f.root, "ran")
+	f.git(f.workspace, "checkout", "-q", "--detach", "start")
+	f.must(os.Mkdir(filepath.Join(f.workspace, "hooks"), 0700))
+	for _, name := range []string{"post-merge", "post-checkout", "reference-transaction"} {
+		f.must(os.WriteFile(filepath.Join(f.workspace, "hooks", name), []byte(fmt.Sprintf("#!/bin/sh\necho %s >> '%s'\n", name, ran)), 0700))
+	}
+	f.git(f.workspace, "add", "hooks")
+	f.git(f.workspace, "commit", "-qm", "hooks")
+	change := f.git(f.workspace, "rev-parse", "HEAD")
+	f.git(f.workspace, "checkout", "-q", "main")
+	f.git(f.workspace, "config", "core.hooksPath", "hooks")
+	none := func(when string) {
+		t.Helper()
+		if names, err := os.ReadFile(ran); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("%s: hooks ran: %q %v", when, names, err)
+			f.must(os.RemoveAll(ran))
+		}
+	}
+
+	f.submit("hooks", change)
+	f.merge("")
+	if _, err := os.Stat(filepath.Join(f.workspace, "hooks", "post-merge")); err != nil {
+		t.Fatal("the folder did not follow:", err)
+	}
+	none("the folder follows")
+	p, err := project.Open(f.workspace)
+	f.must(err)
+	main := f.git(f.authority, "rev-parse", "main")
+	_, err = development.Checkout(p, filepath.Join(f.root, "ticket"), main)
+	f.must(err)
+	none("a worktree for an implementer")
+	_, err = development.ReviewCheckout(p, filepath.Join(f.root, "review"), main)
+	f.must(err)
+	none("a worktree for a reviewer")
+
+	f.git(f.workspace, "checkout", "-q", "--detach")
+	if _, err = os.Stat(ran); err != nil {
+		t.Fatal("a person's own Git runs no hooks any more:", err)
 	}
 }
 
