@@ -243,7 +243,7 @@ func (w *watcher) run(commits func() (int64, error)) (seen int64, err error) {
 			clear(w.tried)
 			w.again, asked = false, false
 			// A message that finds its conversation locked by tidy goes right after.
-			err = errors.Join(w.tidy(), w.resumeCut(), notifyAll(w.Project, w.s))
+			err = errors.Join(w.lostStarts(), w.tidy(), w.resumeCut(), notifyAll(w.Project, w.s))
 			// Main may pass by now, a pause may be over, or a merge was killed.
 			due, problem := merging.Waiting(w.s, w.dir)
 			if due && problem == nil {
@@ -303,6 +303,25 @@ func (w *watcher) startWorkers() error {
 		return err
 	}
 	return m.StartWorkers()
+}
+
+// lostStarts makes a role due again whose first start ended, as when the Mac
+// stops, before its conversation was recorded. A start has its lock from before
+// the reservation until its process and that of its agent have ended.
+func (w *watcher) lostStarts() error {
+	starts, problem := w.s.Unconfirmed()
+	for _, r := range starts {
+		lock, err := lockJob(initialLock(w.dir, r.Job), work.ErrOwned)
+		if err == nil {
+			err = w.s.NotStarted(r, "its process ended before its conversation was known")
+			lock.Close()
+		}
+		// Either it is under way, or its conversation was recorded meanwhile.
+		if !errors.Is(err, work.ErrOwned) && !errors.Is(err, work.ErrAttempt) {
+			problem = errors.Join(problem, err)
+		}
+	}
+	return problem
 }
 
 // tidy removes the worktrees of closed stages, except where an agent has its

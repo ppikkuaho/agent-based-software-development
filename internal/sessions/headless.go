@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
@@ -18,6 +19,9 @@ type Headless struct {
 	Binary, Home, Directory, Model, Effort string
 	Env                                    []string
 	Resume                                 *project.Session
+	// Freehand has it too, so it is free only when both have ended. The commands
+	// of the agent do not get it.
+	Held *os.File `json:"-"`
 }
 
 type Outcome struct {
@@ -105,6 +109,9 @@ func (h Headless) Start(task string, log io.Writer, authorize func() error, atta
 	cmd.Env = append(h.Env, "FREEHAND_HOME="+h.Home)
 	cmd.Stdin = strings.NewReader(task)
 	cmd.Stderr = log
+	if h.Held != nil {
+		cmd.ExtraFiles = []*os.File{h.Held}
+	}
 	pipe, err := cmd.StdoutPipe()
 	if err != nil {
 		return Outcome{}, err
