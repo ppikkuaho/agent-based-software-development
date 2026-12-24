@@ -10,7 +10,7 @@ import (
 
 func planning(f facts) Figure {
 	r := Figure{Number: 12, Name: "Planning",
-		Definition: "Hours of free places: allowed implementers less tickets at work, while production was not paused and planned work was open. " +
+		Definition: "Hours of free places: allowed implementers less tickets at work, while production was not paused; and how many of them while planned work was open. " +
 			"Expected against real size: lines that come plus lines that go in the merge, without tests."}
 	since := f.changes[0].When // Work writes the first with the table.
 	known := func([]row) float64 {
@@ -48,16 +48,24 @@ func planning(f facts) Figure {
 	if unexpected > 0 {
 		r.Missing = append(r.Missing, fmt.Sprintf("the expected size of %d merged tickets", unexpected))
 	}
+	free := func(s stretch) bool { return s.free > 0 }
 	r.values = []value{
-		{"hours of free places, a case is a time without a break", freePlaces(f), sumBy(known)},
+		{"hours of free places, a case is a time without a break", f.freePlaces(free), sumBy(known)},
+		{"of them while planned work was open", f.freePlaces(func(s stretch) bool { return free(s) && s.open > 0 }), sumBy(known)},
 		{"real size", sizes, middle("times the expected")},
 	}
 	return r
 }
 
-// freePlaces has the hours of each time in which there were any, those of
-// several places added up.
-func freePlaces(f facts) (free []row) {
+// stretch is a time in which nothing of this changed.
+type stretch struct {
+	from, to         time.Time
+	paused           bool
+	held, open, free int // tickets at work, planned ones, and places while not paused
+}
+
+// stretches are in order and without a gap, from the first record until now.
+func (f facts) stretches() (result []stretch) {
 	var held []work.Span
 	for _, t := range f.Tickets {
 		for _, a := range t.Attempts {
@@ -71,9 +79,8 @@ func freePlaces(f facts) (free []row) {
 	for _, s := range slices.Concat(held, f.open) {
 		times = append(times, s.From, s.To)
 	}
-	times = slices.DeleteFunc(times, func(t time.Time) bool { return t.Before(f.changes[0].When) || t.After(f.now) })
+	times = slices.DeleteFunc(times, func(t time.Time) bool { return t.IsZero() || t.After(f.now) })
 	slices.SortFunc(times, time.Time.Compare)
-	var last time.Time // when the latest row ended
 	for i := 1; i < len(times); i++ {
 		from, to := times[i-1], times[i]
 		at := func(spans []work.Span) (n int) {
@@ -90,18 +97,30 @@ func freePlaces(f facts) (free []row) {
 				now = c
 			}
 		}
-		places := -at(held)
-		if now.Slots != nil {
-			places += *now.Slots
+		s := stretch{from: from, to: to, paused: now.Paused, held: at(held), open: at(f.open)}
+		if now.Slots != nil && !now.Paused {
+			s.free = max(0, *now.Slots-s.held)
 		}
-		if now.Paused || places <= 0 || at(f.open) == 0 || from.Equal(to) {
+		if to.After(from) {
+			result = append(result, s)
+		}
+	}
+	return result
+}
+
+// freePlaces has the hours of each time in which it was so, those of several
+// places added up.
+func (f facts) freePlaces(so func(stretch) bool) (rows []row) {
+	var last time.Time // when the latest row ended
+	for _, s := range f.stretches() {
+		if !so(s) {
 			continue
 		}
-		if !from.Equal(last) {
-			free = append(free, row{})
+		if !s.from.Equal(last) {
+			rows = append(rows, row{})
 		}
-		free[len(free)-1].value += float64(places) * to.Sub(from).Hours()
-		last = to
+		rows[len(rows)-1].value += float64(s.free) * s.to.Sub(s.from).Hours()
+		last = s.to
 	}
-	return free
+	return rows
 }

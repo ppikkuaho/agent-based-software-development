@@ -10,8 +10,8 @@ import (
 	"gui2/internal/work"
 )
 
-// Protects: a place counts as empty only while somebody could have been put on
-// planned work, and what was not recorded is said and is not 0. A wrong number
+// Protects: a place counts as empty only while production was not paused, those
+// that planned work could have had are told apart, and what was not recorded is said and is not 0. A wrong number
 // here would look like bad planning.
 func TestPlanning(t *testing.T) {
 	at := func(h float64) time.Time {
@@ -48,8 +48,8 @@ func TestPlanning(t *testing.T) {
 	add("F", "", &ten, work.AttemptHistory{Started: at(9)})
 
 	r := planning(f)
-	// 2 to 3: 1 place, 3 to 4: 2, 5 to 7: 2, 8.5 to 9: 3.
-	want := []string{"hours of free places, a case is a time without a break: 8.50 (cases: 3)", "real size: the middle 3.0 times the expected (cases: 1)"}
+	// 2 to 3: 1 place, 3 to 4: 2, 5 to 8: 2, 8 to 9: 3. Nothing was planned from 7 to 8.5.
+	want := []string{"hours of free places, a case is a time without a break: 12.00 (cases: 2)", "of them while planned work was open: 8.50 (cases: 3)", "real size: the middle 3.0 times the expected (cases: 1)"}
 	if got := r.Values([]string{"kind"}); !slices.Equal(got, want) {
 		t.Errorf("%q", got)
 	}

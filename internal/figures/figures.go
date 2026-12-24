@@ -168,13 +168,31 @@ func divide(rows []row, by []string) []group {
 // if few, and leaves out what says something about a part of them if few.
 type together func(rows []row, few bool) string
 
+// fewest is how many cases a share needs, and a rate by time cases and hours.
+const fewest = 5
+
 // show is the one place that says how many cases a number rests on, and that
-// fewer than five have no share.
+// a few have no share.
 func show(put together, rows []row) string {
-	return strings.TrimSpace(fmt.Sprintf("%s (cases: %d)", put(rows, len(rows) < 5), len(rows)))
+	return strings.TrimSpace(fmt.Sprintf("%s (cases: %d)", put(rows, len(rows) < fewest), len(rows)))
+}
+
+// perHour is for every figure that divides by time. It says how long the clock
+// ran without a pause meanwhile, and gives no rate for a short time. by can be
+// longer than clock, as several implementers have an hour each.
+func perHour(by, clock time.Duration) together {
+	return func(rows []row, few bool) string {
+		// Cut and not rounded, so that no 5.0 stands without a rate.
+		over := fmt.Sprintf("over %.1f hours of the clock", clock.Truncate(6*time.Minute).Hours())
+		if few || clock < fewest*time.Hour {
+			return over
+		}
+		return sumBy(func([]row) float64 { return by.Hours() })(rows, few) + ", " + over
+	}
 }
 
 // sumBy divides the sum by a number, which can depend on the rows of a group.
+// If the number is a time, use perHour.
 func sumBy(number func([]row) float64) together {
 	return func(rows []row, _ bool) string {
 		by := number(rows)
