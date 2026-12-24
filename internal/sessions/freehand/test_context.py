@@ -18,6 +18,7 @@ from pathlib import Path
 from typing import Any
 from unittest.mock import Mock, patch
 
+import test_claude
 from freehand import cli, hooks, session, ui
 from freehand.runtime import compaction, gui2, providers
 from freehand.runtime.agent import Agent, Cancelled, StreamFailure
@@ -62,20 +63,18 @@ class ManagerContext(unittest.TestCase):
             with patch.object(Agent, "credentials", return_value=(None, "local")), patch.object(providers, "_post", send):
                 self.assertEqual(agent.submit("start")[0], "replied")
                 self.assertEqual(len(requests), 4)
-                self.assertEqual([any(t["name"] == "save_steering" for t in r["tools"]) for r in requests],
-                                 [False, True, True, True])
                 results = {i["call_id"]: i["output"] for i in requests[2]["input"] if i["type"] == "function_call_output"}
                 self.assertIn("Conflict", results["first"])
-                self.assertEqual(Path(results["first"].split("proposal at ")[1]).read_text(), "proposal")
+                self.assertEqual(Path(results["first"].split("proposal at ")[1].split(". This")[0]).read_text(), "proposal")
                 self.assertIn("withheld", results["blind"])
-                self.assertIn("outside edit\r\n", requests[2]["instructions"])
+                self.assertTrue(results["first"].endswith("\noutside edit\r\n"))
                 self.assertEqual(record("CurrentWork").read_bytes(), b"agreed edit\r\n")
                 self.assertEqual(record("Charter").read_text(), "updated charter")
                 agent.start()
                 self.assertEqual(agent.submit("resume")[0], "replied")
                 for request in requests[3:]:
-                    self.assertEqual(request["instructions"].count("agreed edit\r\n"), 1)
-                    self.assertEqual(request["instructions"].count("updated charter"), 1)
+                    self.assertEqual(json.dumps(request["input"]).count("agreed edit"), 1)     # in its own call
+                    self.assertEqual(json.dumps(request["input"]).count("updated charter"), 1)
 
     def test_outside_edit_is_told_once_while_the_conversation_has_it(self) -> None:
         # Told twice, a manager reads for nothing. Told of its own save, it looks for an editor who does not exist.
@@ -133,10 +132,10 @@ class ManagerContext(unittest.TestCase):
             path = agent.h / "transcript.json"
             edited = ("bash", {"command": f"printf ' ' >> {shlex.quote(str(path))}; {edit('three')[1]['command']}"})
             self.assertEqual(told(edited, providers.HTTPStatusError(400, "no")), [3, 4, 4])
-            # After a conflict the next request brings the file itself.
+            # A conflict brings the file itself.
             conflict = ("save_steering", {"file": "Charter", "replacement": "from an old version"})
             self.assertEqual(told(conflict), [4, 4])
-            self.assertEqual((charter.read_text(), requests[-1]["instructions"].count("three")), ("three", 1))
+            self.assertEqual((charter.read_text(), str(requests[-1]["input"]).count("it counts:\\nthree")), ("three", 1))
 
     def test_exact_resume_and_compaction(self) -> None:
         binary = str(Path(os.environ["GUI2_TEST_BIN"]).resolve(strict=True))
@@ -223,7 +222,7 @@ class ManagerContext(unittest.TestCase):
             seen: list[str] = []
 
             def send(_: Any, url: str, headers: Any, body: dict[str, Any], read: Any) -> dict[str, Any]:
-                seen.append(body["instructions"])
+                seen.append(body["instructions"] + "".join(gui2.said(i) for i in body["input"]))
                 if len(seen) == 1:
                     command = shlex.join([binary, "establish", str(workspace)])
                     return {"status": "completed", "output": [{
@@ -246,7 +245,7 @@ class ManagerContext(unittest.TestCase):
                 agent.start()  # Fresh runtime state, same conversation.
                 self.assertEqual(agent.submit("continue")[0], "replied")
                 self.assertIn("edited while away", seen[2])
-                self.assertNotIn("edited while away", seen[3])
+                self.assertGreater(seen[3].index("newer revision"), seen[3].index("edited while away"))
                 self.assertEqual(seen[3].count("newer revision\r\n"), 1)
                 for request in seen[1:]:
                     self.assertEqual(request.count(charter.read_text()), 1)
@@ -269,7 +268,7 @@ class ManagerContext(unittest.TestCase):
                     self.assertEqual(app.agent.submit("back to work")[0], "replied")
                     for text in (instruction, charter.read_text(), work.read_text()):
                         self.assertEqual(seen[-1].count(text), 1)
-                    self.assertNotIn("newer revision", seen[-1])
+                    self.assertGreater(seen[-1].index(work.read_text()), seen[-1].index("newer revision"))
                 with patch.object(hooks, "run_event", return_value=None) as events:
                     pwd = app.agent.tool_bash({"command": "pwd"}, 0).splitlines()[0]
                     self.assertTrue(Path(pwd).samefile(home))
@@ -412,6 +411,103 @@ class ManagerContext(unittest.TestCase):
                 self.assertEqual(pending == [], received)
                 self.assertEqual(agent.submit(text)[0], "replied")
                 self.assertEqual((pending, str(agent.items).count("hello")), ([], 1))
+
+
+class Front(unittest.TestCase):
+    """The manager through claude.py and the scripted Claude, which itself refuses a call with another front."""
+    setUp, agent = test_claude.ClaudeProgram.setUp, test_claude.ClaudeProgram.agent
+
+    def test_steering_changes_only_the_end_of_the_conversation(self) -> None:
+        # Protects the cache: a changed beginning is read anew with everything after it, and nothing shows it but the
+        # used up allowance. And it protects that the manager still works on the current files, whatever brought them.
+        binary = str(Path(os.environ["GUI2_TEST_BIN"]).resolve(strict=True))
+        workspace, agent = self.dir / "project", self.agent()
+        agent.gui2 = Manager(binary, "fixture", False)
+        agent.start()
+        files: dict[str, Path] = {}
+        versions = iter(range(1, 100))
+
+        def text(key: str) -> str:
+            return f"{key} version {next(versions)}\n" + "x" * 12_000
+
+        def save(key: str) -> dict[str, Any]:
+            step = test_claude.call("")
+            step["content"][0].update(name="mcp__freehand__save_steering", input={"file": key, "replacement": text(key)})
+            return step
+
+        def outside(key: str) -> dict[str, Any]:
+            return test_claude.call(f"printf %s {shlex.quote(text(key))} > {shlex.quote(str(files[key]))}")
+
+        def step(name: str, *answers: Any, front: bool = True, before: list[Any] | None = None, unread: str = "") -> str:
+            """One turn. Returns what it added to the conversation."""
+            kept, asked = json.loads(json.dumps(agent.items if before is None else before)), len(self.asked)
+            self.answers = [*answers]
+            with self.subTest(name):
+                self.assertEqual(agent.submit(name)[0], "replied")
+                if front:
+                    self.assertEqual(agent.items[:len(kept)], kept)
+                    for body in self.asked[asked:]:
+                        self.assertEqual((body["system"], body["tools"]), (self.asked[asked - 1]["system"], self.asked[asked - 1]["tools"]))
+                everything = self.asked[-1]["system"] + json.dumps(self.asked[-1]["messages"])
+                for key, file in files.items():
+                    current = file.read_text().split("\n")[0]
+                    last = everything.rfind(f"{key} version ")
+                    self.assertEqual(everything[last:].startswith(current + ("\n" if last < len(self.asked[-1]["system"]) else "\\n")),
+                                     key != unread, f"{key}: {current}, and last {everything[last:last + 40]}")
+            return json.dumps(agent.items[len(kept):] if front else agent.items)
+
+        agent.submit("an idea")
+        establish = step("establish", test_claude.call(shlex.join([binary, "establish", str(workspace)])))
+        self.assertEqual((establish.count("as it is now, Charter"), establish.count("as it is now, CurrentWork")), (1, 1))
+        self.assertNotIn("earlier text above", establish)
+        files |= {k: Path(v) for k, v in json.loads(subprocess.check_output([binary, "open", workspace]))["Records"].items()
+                  if k in gui2.FILES}
+        self.assertIn("beginning of your context", step("two saves", save("Charter"), save("CurrentWork"), save("CurrentWork")))
+        self.assertIn("edited at", step("an edit during work", outside("Charter"), unread="Charter"))
+        self.assertIn("it counts:", step("a conflict", save("Charter")))
+        self.assertIn("Saved Charter", step("a save after it", save("Charter")))
+
+        files["CurrentWork"].write_text(text("CurrentWork"))
+        agent.gui2.reset()                                          # as listen() does for a message and for a return
+        self.assertEqual(step("a wake").count("not the earlier text above"), 1)
+        self.assertNotIn("as it is now", step("nothing new"))
+        agent.gui2.reset()
+        self.assertNotIn("as it is now", step("a return"))
+
+        kept = len(agent.items)
+        step("a save to go back from", save("Charter"))
+        agent.items = agent.items[:kept]                            # as the terminal does when the person goes back
+        agent.save_transcript()
+        (self.dir / "anew").write_text("the person went back")
+        self.assertEqual(step("another way").count("as it is now, Charter"), 1)
+        (self.dir / "anew").unlink()
+
+        def process() -> Agent:
+            again = Agent(agent.h)
+            again.log_to_stderr = False
+            again.gui2 = Manager(binary, "fixture", True)
+            again.start()
+            return again
+        agent = process()
+        self.assertNotIn("as it is now", step("a new process"))
+        files["Charter"].write_text(text("Charter"))
+        agent = process()
+        self.assertEqual(step("a new process after an edit").count("as it is now, Charter"), 1)
+
+        # The usual compaction: only the finished request, with the front, does not fit. An edit came just before it.
+        step("history " * 20_000)
+        files["Charter"].write_text(text("Charter"))
+        agent.cfg["compaction"] = {"enabled": False, "keep_recent_tokens": 10}
+        agent.cfg["context_window"] = compaction.settings(agent.cfg)["reserve_tokens"] + compaction.context_tokens(agent) + 500
+        asked = len(self.asked)
+        after = step("a compaction", test_claude.say("the summary"), front=False)
+        self.assertEqual((len(self.asked) - asked, self.asked[asked]["tools"]), (2, []))
+        self.assertNotIn("edited at", after)
+        self.assertNotIn("as it is now", after)
+        for file in files.values():
+            self.assertEqual(self.asked[-1]["system"].count(file.read_text()), 1)
+        agent = process()
+        step("after it", save("Charter"))
 
 
 if __name__ == "__main__":

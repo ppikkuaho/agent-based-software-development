@@ -177,9 +177,9 @@ class Claude:
         before = json.loads(self.last.read_text()) if self.last.exists() else {**front, "ended": False}
         if not (HERE / "anew").exists() and not (HERE / "refused").exists():
             said = [b.get("text", "") for e in self.entries[-3:] if "message" in e for b in e["message"]["content"] if isinstance(b, dict)]
-            results = [i for i, t in enumerate(said) if t.startswith("[Tool result]: ")]
+            asked = max((i for i, t in enumerate(said) if t.startswith("[Assistant")), default=0)
             # More than the program passes on beside a tool result. Freehand has no other way yet.
-            long = bool(results) and sum(map(len, said[results[-1] + 1:])) > 10_000
+            long = sum(len(t) for t in said[asked + 1:] if not t.startswith("[Tool result]: ")) > 10_000
             changed = [k for k, v in front.items() if before[k] != v]
             if changed or before["ended"] and not long and said and said[0].startswith("This is our conversation so far"):
                 (HERE / "refused").write_text(f"{self.last}: " + (f"other {' and '.join(changed)} than in the call before"
