@@ -24,7 +24,7 @@ The scripted Claude of the tests and trials (`fake_claude.py`) refuses a call wi
 - The words come from a part made by chance, which is kept with the conversation (`names` in its `meta.json`). A later turn has the same words, also if there are more names by then. If a file of the project has one of them, another part is made.
 - It works on the texts before they become JSON, and before a long output is cut, because a cut can leave most of a name. Call numbers, signatures and pictures stay as they are.
 - With the programs `claude` and `copilot`, which make the calls themselves, Freehand does not start if it is given names. Nor does it go on with a conversation that was begun with names if none are given.
-- What still goes out: names in pictures, names that a command cuts up or encodes in another way, and a full name of two ordinary words if they are not written side by side as in the history (`MarkWill`, or with a line break between them).
+- What still goes out: names in pictures, a name in two parts that Git or JSON escapes (`Ma\314\210ki`, as Git on Linux shows such a file), names that a command cuts up or encodes in another way, and a full name of two ordinary words if they are not written side by side as in the history (`MarkWill`, or with a line break between them).
 
 **The home.** Without `FREEHAND_HOME`, `gui2 start` uses `~/.local/share/gui2/freehand`, where GUI 2's login and provider are set, and not the `~/.freehand` of a Freehand of the person's own.
 

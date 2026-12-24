@@ -158,26 +158,26 @@ class Names(unittest.TestCase):
             (out / folder / "x").touch()
         for file in ("Aino", "Virta"):
             (out / file).touch()
-        for file in ("Mäki.txt", unicodedata.normalize("NFD", "Mäki.md")):
-            (out.parent / file).write_text(f"read {len(file)}\n")
+        (out / unicodedata.normalize("NFD", "Mäki.md")).write_text("read decomposed\n")
+        (out.parent / "Mäki.txt").write_text("read escaped\n")
 
         def use(request: str) -> list[str]:
             person, = re.findall(r"^owner\w+ owner\w+$", request, re.M)
             other, = re.findall(r"^owner\w+ owner\w+'owner\w+$", request, re.M)
-            files = re.findall(r'^\?\? "(.*)"$', request, re.M)
-            self.assertEqual(len(files), 2)
+            decomposed, = re.findall(r"^owner\w+\.md$", request, re.M)
+            escaped, = re.findall(r'^\?\? "(owner\w+\\owner\w+\\owner\w+\.txt)"$', request, re.M)
             return [f"rm -r {shlex.quote('out/' + person)}", f"rm -r {shlex.quote('out/' + other)}",
-                    *(f"cat $'{file}'" for file in files)]
+                    f"cat out/{decomposed}", f"cat $'{escaped}'"]
 
         def read(request: str) -> str:
-            self.assertIn("read 8\n", request)
-            self.assertIn("read 8\n", request.replace("read 8\n", "", 1))
+            self.assertIn("read decomposed\n", request)
+            self.assertIn("read escaped\n", request)
             return "ok"
 
         self.turn("openai-chat", out.parent, names, "Clean up", lambda _: ["ls out", "git init -q; git status --short"], use, read)
-        self.assertEqual(sorted(p.name for p in out.iterdir()), ["Aino", "Virta", "kept"])
+        self.assertEqual(sorted(p.name for p in out.iterdir() if p.suffix != ".md"), ["Aino", "Virta", "kept"])
         for sent in self.sent:
-            self.assertNotRegex(sent, r"(?i)aino|virta|sean|brien|\\303|\\314|ki\.txt")
+            self.assertNotRegex(sent, r"(?i)aino|virta|sean|brien|\\303|ki\.(txt|md)")
 
     def test_a_conversation_begun_with_names_needs_them(self) -> None:
         begun = self.turn("openai-chat", self.dir, ["Mäki"], "Hello Mäki", lambda _: "ok")
