@@ -73,6 +73,7 @@ class Sources:
 
     def order(self, row):
         o = json.loads((LIVE / "revisions" / row["Order"]).read_text())
+        self.text = "\n".join(v for v in o.values() if isinstance(v, str))
         self.ticket, self.began = row["Ticket"], record("SELECT min(started) FROM attempts WHERE ticket=?", row["Ticket"])
         o["Reason"] = (o.get("Planned") or {}).get("Description") or o["Title"]
         for name in o.get("Files") or []:
@@ -120,7 +121,7 @@ class Sources:
         elif not root:
             self.say(f"{name} is not brought: it is not in one of the folders that are open for this")
         else:
-            files = sorted(f for f in real.rglob("*") if f.is_file() and not f.is_symlink()) if real.is_dir() else [real]
+            files = sorted(f for f in real.rglob("*") if f.is_file() and not f.is_symlink()) if real.is_dir() else [real, *self.beside(real)]
             if sum(f.stat().st_size for f in files) > LARGE:
                 self.say(f"{name} is not brought: it is larger than {LARGE} bytes")
                 return name
@@ -133,10 +134,13 @@ class Sources:
                 if record("SELECT julianday(?,'unixepoch')>julianday(?)", f.stat().st_mtime, self.began):
                     self.say(f"{f} has changed since the ticket began; it is brought as it is now")
                 there = self.keep(f"{root.name}/{f.relative_to(root)}", text)
-                if f == real:
-                    return there
-            return f"{SOURCES}/{root.name}/{real.relative_to(root)}"
+                name = there if f == real else name
+            return name if real.is_file() else f"{SOURCES}/{root.name}/{real.relative_to(root)}"
         return name
+
+    def beside(self, file):
+        """Orders say: the patch PATH, and its trial beside it, NAME."""
+        return [f for f in file.parent.iterdir() if f != file and f.is_file() and re.search(rf"(?<![\w./-]){re.escape(f.name)}(?![\w-])", self.text)]
 
     def keep(self, name, text):
         file = self.project / SOURCES / (name + ".txt" * name.endswith(".go"))      # Go would compile it
