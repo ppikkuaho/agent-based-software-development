@@ -50,11 +50,11 @@ func assess(args []string) error {
 	if err != nil {
 		return err
 	}
-	_, q, err := clients(p)
+	_, main, err := clients(p)
 	if err != nil {
 		return err
 	}
-	covered, err := q.Coverage(view, a.IntegratedVersion)
+	covered, err := main.Coverage(view, a.IntegratedVersion)
 	if err != nil {
 		return err
 	}

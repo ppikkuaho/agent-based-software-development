@@ -7,6 +7,7 @@ import (
 
 	"gui2/internal/project"
 	"gui2/internal/work"
+	"gui2/internal/work/worktest"
 )
 
 func TestCoordinatorChecksAllPlannedWork(t *testing.T) { checkAssessment(t, false) }
@@ -78,38 +79,15 @@ func checkAssessment(t *testing.T, earlyReview bool) {
 		if id == "T" && !earlyReview {
 			checkOpenContact(t, s, map[string]project.Session{"manager": p.Manager, "planner": planner, "coordinator": actor, "T/1": worker.Session})
 		}
-		_, err = s.Record(work.Submission{Attempt: a.Attempt, Revision: id, Run: "run"}, "notes")
-		must(err)
-		_, _, err = s.BeginLanding(a.Attempt)
-		must(err)
 		if id == "T" {
-			must(s.Observe(a.Attempt, work.Observation{Base: "base", QueueID: "rejected", Failure: "checks", Evidence: "failure"}))
+			change, err := s.Submit(work.Merge{Attempt: a.Attempt, Who: "worker", Revision: id})
+			must(err)
+			must(s.EndTry(*change, work.MergeAnswer{Outcome: work.NotMerged, Commit: id}))
 			if _, err = s.Take("E", dependent.Revision); !errors.Is(err, work.ErrDependency) {
-				t.Fatal("a refused landing released its dependent", err)
+				t.Fatal("a refused change released its dependent", err)
 			}
-			for _, wrong := range []project.Session{planner, {Home: t.TempDir(), ID: actor.ID}} {
-				if _, err = s.Correct(wrong, a.Attempt, "wrong actor"); !errors.Is(err, work.ErrAuthority) {
-					t.Fatal(err)
-				}
-			}
-			must(s.RecordCause(actor, a.Attempt, "missing final line"))
-			must(s.Pause(p.Manager, true))
-			if _, err = s.Correct(actor, a.Attempt, "missing final line"); !errors.Is(err, work.ErrPaused) {
-				t.Fatal(err)
-			}
-			must(s.Pause(p.Manager, false))
-			next, err := s.Correct(actor, a.Attempt, "missing final line")
-			must(err)
-			if next.Number != 2 || next.Session != worker.Session || next.Root != worker.Root {
-				t.Fatal(next)
-			}
-			a.Attempt = next.Attempt
-			_, err = s.Record(work.Submission{Attempt: a.Attempt, Revision: "fixed", Run: "new run"}, "notes")
-			must(err)
-			_, _, err = s.BeginLanding(a.Attempt)
-			must(err)
 		}
-		must(s.Observe(a.Attempt, work.Observation{Base: "base", QueueID: "queue-" + id, Combined: "published-" + id, Evidence: "check"}))
+		worktest.Land(t, s, a.Attempt, "published-"+id)
 	}
 	deliverReader := func(id string) {
 		r, err := s.Detail(planner, work.TicketDetail{Ticket: id, Plans: []string{owner.Revision}, Goal: "show note", Boundaries: "reader", Sources: "notes", Verification: "show original"})
@@ -121,7 +99,7 @@ func checkAssessment(t *testing.T, earlyReview bool) {
 	covered := work.Coverage{Version: "tip", Publications: map[string]string{"T": "published-T"}}
 	before, err := work.Stage(p, ref.Stage, ref.Revision)
 	must(err)
-	if len(before.Tickets) != 1 || before.Tickets[0].CompletedBy != "" || before.Tickets[0].CompletionEvidence != "on main at published-T" || before.Tickets[0].CompletedAt == "" || len(before.Tickets[0].Attempts) != 2 || before.Tickets[0].Attempts[0].Investigator != actor.ID {
+	if len(before.Tickets) != 1 || before.Tickets[0].CompletedBy != "" || before.Tickets[0].CompletionEvidence != "on main at published-T" || before.Tickets[0].CompletedAt == "" {
 		t.Fatal("wrong coordinator evidence", before)
 	}
 	if !slices.Equal(before.Unassigned, []string{"I"}) || before.Acceptance != nil || len(before.RequiredReviews) != 0 {

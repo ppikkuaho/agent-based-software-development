@@ -1,4 +1,4 @@
-// Package development owns checkout identity, pinned inputs and check evidence.
+// Package development owns the worktrees of tickets and reviews.
 package development
 
 import (

@@ -115,6 +115,12 @@ func (s *Store) Submit(m Merge) (*Merge, error) {
 
 func (s *Store) Merge(id int64) (*Merge, error) { return readMerge(s.db, `WHERE id=?`, id) }
 
+// MergedAs is the try that published this version of main, or 0.
+func (s *Store) MergedAs(version string) (id int64, err error) {
+	err = s.db.QueryRow(`SELECT coalesce(max(id),0) FROM merges WHERE joined=? AND outcome='merged'`, version).Scan(&id)
+	return id, err
+}
+
 // NextMerge is the oldest commit in line that nobody has looked at yet.
 func (s *Store) NextMerge() (*Merge, error) {
 	return readMerge(s.db, `WHERE outcome IS NULL AND result IS NULL ORDER BY id LIMIT 1`)

@@ -24,6 +24,7 @@ type History struct {
 	Reviews                       []ReviewHistory
 	Findings                      []FindingHistory
 	Rechecks                      []RecheckHistory
+	Merges                        []MergeHistory
 	Conversations                 []Conversation
 }
 
@@ -93,6 +94,14 @@ type RecheckHistory struct {
 	Merged, Recorded   time.Time `json:",omitzero"`
 }
 
+// MergeHistory is one try to get a commit to main, also a refused one.
+type MergeHistory struct {
+	Ticket           string    `json:",omitempty"` // none for a commit from outside
+	Attempt          int       `json:",omitempty"`
+	Submitted, Ended time.Time `json:",omitzero"`
+	MergeAnswer                // Outcome is empty while nobody has looked at it
+}
+
 // Conversation is one session and what it was for. A recheck is in its
 // reviewer's, every attempt in its implementer's.
 type Conversation struct {
@@ -155,7 +164,7 @@ func (s *Store) History() (h History, err error) {
 	if err != nil {
 		return h, err
 	}
-	for _, read := range []func(*sql.Tx, *History) error{s.pastDirection, s.pastTickets, s.pastReviews, s.conversations} {
+	for _, read := range []func(*sql.Tx, *History) error{s.pastDirection, s.pastTickets, s.pastReviews, pastMerges, s.conversations} {
 		if err = read(tx, &h); err != nil {
 			return h, err
 		}
@@ -361,6 +370,18 @@ func pastAttempts(tx *sql.Tx, ticket string) ([]AttemptHistory, error) {
 		return err
 	}, `SELECT attempt,a.started,coalesce(a.submitted,''),coalesce(json_extract(a.submission,'$.Run'),''),coalesce(l.started,''),coalesce(l.observed,''),coalesce(k.recorded,''),l.observation,coalesce(l.cause,''),x.home,x.session
  FROM attempts a LEFT JOIN landings l USING(ticket,attempt) LEFT JOIN targets x USING(ticket,attempt) LEFT JOIN taken k USING(ticket,attempt) WHERE a.ticket=? ORDER BY attempt`, ticket)
+}
+
+func pastMerges(tx *sql.Tx, h *History) (err error) {
+	h.Merges, err = list(tx, func(r *sql.Rows, m *MergeHistory) error {
+		var result string
+		err := r.Scan(&m.Ticket, &m.Attempt, moment{&m.Submitted}, moment{&m.Ended}, &result)
+		if err == nil {
+			err = json.Unmarshal([]byte(result), &m.MergeAnswer)
+		}
+		return err
+	}, `SELECT coalesce(ticket,''),coalesce(attempt,0),submitted,coalesce(ended,''),coalesce(result,json_object('Commit',revision)) FROM merges ORDER BY id`)
+	return err
 }
 
 // questions joins waits that overlap, so that no moment counts twice. A wait

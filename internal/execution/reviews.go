@@ -2,23 +2,24 @@ package execution
 
 import (
 	"gui2/internal/development"
+	"gui2/internal/merging"
 	"gui2/internal/project"
 	"gui2/internal/work"
 )
 
-// Mainline answers for a version on main. Integration does.
+// Mainline answers for a version on main. Merging does.
 type Mainline interface {
 	// Published refuses a version that is not on main. It returns the history
 	// up to it.
 	Published(version string) ([]string, error)
 	// MergeCheck is a fact for the reviewer. It never holds up a review.
-	MergeCheck(version string) development.MergeCheck
+	MergeCheck(s *work.Store, version string) merging.MergeCheck
 }
 
 type RecheckInput struct {
 	Decision, IntegratedVersion, Checkout string
 	Order                                 work.Order
-	MergeCheck                            development.MergeCheck
+	MergeCheck                            merging.MergeCheck
 }
 
 // RecheckInput gives the original reviewer the fix in a checkout of its own,
@@ -35,5 +36,5 @@ func (r Runner) RecheckInput(s *work.Store, reviewer project.Session, decision s
 	if err != nil {
 		return RecheckInput{}, err
 	}
-	return RecheckInput{decision, version, checkout.Root, order, main.MergeCheck(version)}, nil
+	return RecheckInput{decision, version, checkout.Root, order, main.MergeCheck(s, version)}, nil
 }

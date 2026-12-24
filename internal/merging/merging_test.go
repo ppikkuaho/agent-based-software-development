@@ -1,7 +1,6 @@
 package merging_test
 
 import (
-	"encoding/json"
 	"fmt"
 	"os"
 	"os/exec"
@@ -114,10 +113,11 @@ func newFixture(t *testing.T) fixture {
 	real, err := exec.LookPath("git")
 	f.must(err)
 	f.must(os.Mkdir(filepath.Join(root, "bin"), 0700))
+	// After the kill it must not answer: on a busy machine that is read first.
 	f.must(os.WriteFile(filepath.Join(root, "bin", "git"), []byte(fmt.Sprintf(`#!/bin/sh
 case "$KILL:$*" in
-noted:"ls-tree --name-only"*|checked:update-ref*) kill -9 $PPID; exit 1;;
-moved:update-ref*) %[1]s "$@"; kill -9 $PPID; exit 1;;
+noted:"ls-tree --name-only"*|checked:update-ref*) kill -9 $PPID; sleep 9;;
+moved:update-ref*) %[1]s "$@"; kill -9 $PPID; sleep 9;;
 esac
 exec %[1]s "$@"
 `, real)), 0700))
@@ -178,11 +178,18 @@ func TestKilledMergeIsFinishedByTheNext(t *testing.T) {
 		if tip := f.git(f.authority, "rev-parse", "main"); m.Answer.Main != tip || strings.Count(parents, m.Revision) != 1 {
 			t.Fatal(moment, "main", tip, "the answer", m.Answer.Main, "parents", parents)
 		}
-		l, err := f.s.Landing(m.Attempt)
+		r, err := f.s.Receipt(m.Attempt)
 		f.must(err)
-		if l.Report != m.Report || l.Observation == nil || l.Observation.Combined != m.Answer.Main || l.Observation.Failure != "" {
-			data, _ := json.Marshal(l)
-			t.Fatal(moment, string(data))
+		if r == nil || r.Report != m.Report {
+			t.Fatalf("%s: the report is lost: %+v", moment, r)
+		}
+		// What its reviewer is told, and what it is told of a version without a check.
+		merger := merging.Merger{Dir: filepath.Join(f.root, "merging")}
+		if c := merger.MergeCheck(f.s, m.Answer.Main); c.Outcome != "pass" || filepath.Base(c.Run) != fmt.Sprint(m.ID) {
+			t.Fatalf("%s: %+v", moment, c)
+		}
+		if c := merger.MergeCheck(f.s, m.Revision); c.Outcome != "missing" || c.Run != "" {
+			t.Fatalf("%s: %+v", moment, c)
 		}
 		if open, err := f.s.Unfinished(); err != nil || len(open) != 0 {
 			t.Fatal("the ticket is not complete", open, err)

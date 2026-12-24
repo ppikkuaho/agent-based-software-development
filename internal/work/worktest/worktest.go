@@ -49,6 +49,15 @@ func Offer(t testing.TB, p project.Project, s *work.Store, stages ...work.Functi
 	return o
 }
 
+// Land puts the attempt's commit on main, as version main.
+func Land(t testing.TB, s *work.Store, a work.Attempt, main string) {
+	t.Helper()
+	m, err := s.Submit(work.Merge{Attempt: a, Who: "worker", Revision: "commit-" + a.Ticket, Files: "notes"})
+	must(t, err)
+	must(t, s.NoteJoined(*m, main))
+	must(t, s.RecordMerge(*m, work.MergeAnswer{Outcome: work.Merged, Commit: m.Revision, Main: main}, "base", "evidence"))
+}
+
 // Production begins production with that many implementers and a planner. What
 // it returns orders a ticket without a design, the simplest work there is.
 func Production(t testing.TB, p project.Project, s *work.Store, slots int) func(ticket string) (revision string) {

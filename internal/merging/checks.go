@@ -175,6 +175,9 @@ func (m Merger) check(joined, main, output string, seconds map[string]float64, b
 		if r.mainFails != "" {
 			mains = append(mains, work.FailedCheck{Check: r.name, Output: r.mainFails, Last: tail(r.mainFails)})
 			reasons = append(reasons, fmt.Sprintf("Main at %s does not pass %s.", main, r.name))
+			if m.MainFails != nil {
+				err = errors.Join(err, m.MainFails(main, r.name, r.mainFails))
+			}
 		} else {
 			own = append(own, work.FailedCheck{Check: r.name, Output: r.output, Last: tail(r.output)})
 		}
