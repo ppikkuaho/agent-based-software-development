@@ -28,6 +28,14 @@ type ReviewStatus struct {
 	Reserved string         `json:",omitempty"`
 	Reviewer string         `json:",omitempty"`
 	Report   *ReviewReceipt `json:",omitempty"`
+	// Only for the QA that small stages of a design share. The job is that of
+	// the one accepted last.
+	Also   []string `json:",omitempty"` // the others it covers
+	ToCome []string `json:",omitempty"` // it does not begin before these are accepted
+}
+
+func (r ReviewStatus) covers(ref StageRef) bool {
+	return r.StageRef == ref || r.Revision == ref.Revision && slices.Contains(r.Also, ref.Stage)
 }
 
 type ReviewReceipt struct{ Job, Revision, Recorded string }
@@ -133,6 +141,12 @@ func reviewJobs(tx *sql.Tx) ([]ReviewStatus, error) {
 			status := ReviewStatus{ReviewJob: reviewJob(v, kind, accepted)}
 			if requested != "" {
 				status.Job = requested
+			} else if kind == FunctionalQA {
+				if own, err := shareQA(tx, &status); err != nil {
+					return nil, err
+				} else if !own {
+					continue
+				}
 			}
 			err = tx.QueryRow(`SELECT reserved,coalesce(session,'') FROM initial_launches WHERE job=? AND not_started IS NULL`, status.Job).Scan(&status.Reserved, &status.Reviewer)
 			if err != nil && !errors.Is(err, sql.ErrNoRows) {
@@ -150,26 +164,70 @@ func reviewJobs(tx *sql.Tx) ([]ReviewStatus, error) {
 	return result, rows.Err()
 }
 
-// A request cannot imply acceptance or authorize a different version.
-func checkReviewJob(tx *sql.Tx, job ReviewJob) error {
+// shareQA fills in what the QA of a small stage covers and waits for. It is
+// false if a small stage accepted later has the QA. One that has started keeps
+// what it covers, and a stage accepted after that begins the next.
+func shareQA(tx *sql.Tx, r *ReviewStatus) (bool, error) {
+	type stage struct {
+		name               string
+		accepted, launched bool
+	}
+	small, err := list(tx, func(r *sql.Rows, x *stage) error { return r.Scan(&x.name, &x.accepted, &x.launched) },
+		`SELECT j.value,a.stage IS NOT NULL,EXISTS(SELECT 1 FROM initial_launches WHERE job=?2||a.stage AND not_started IS NULL)
+ FROM (SELECT finished AS receipt FROM design_starts WHERE json_extract(finished,'$.Output')=?1 UNION ALL SELECT prior FROM design_returns WHERE output=?1) d
+ JOIN json_each(d.receipt,'$.Small') j LEFT JOIN acceptances a ON a.revision=?1 AND a.stage='design:'||?1||':'||j.value ORDER BY a.rowid NULLS LAST`, r.Revision, FunctionalQA+":")
+	i := slices.IndexFunc(small, func(x stage) bool { return x.name == r.Stage })
+	if err != nil || i < 0 {
+		return true, err
+	}
+	for _, x := range small[:i] {
+		if r.Also = append(r.Also, x.name); x.launched {
+			r.Also = nil
+		}
+	}
+	if own := small[i].launched || i == len(small)-1; own || small[i+1].accepted {
+		return own, nil
+	}
+	// Nothing more comes of a design that is not the current one.
+	start, err := planningSource(tx, DesignReview{Revision: r.Revision, Assignment: "planning-" + r.Revision})
+	if err == nil {
+		err = checkDesignRelease(tx, start)
+	}
+	if errors.Is(err, ErrStale) {
+		return true, nil
+	}
+	for _, x := range small[i+1:] {
+		r.ToCome = append(r.ToCome, x.name)
+	}
+	return true, err
+}
+
+// checkReviewJob returns the stages that the job covers, its own as the last. A
+// request cannot imply acceptance or authorize a different version.
+func checkReviewJob(tx *sql.Tx, job ReviewJob) ([]StageRef, error) {
 	if !slices.Contains(requiredReviews(), job.Kind) {
-		return ErrAuthority
+		return nil, ErrAuthority
 	}
 	if _, err := normalReview(tx, job.StageRef); err != nil {
-		return err
+		return nil, err
 	}
 	if job.Accepted == "" {
 		_, err := reviewRequest(tx, job)
-		return err
+		return []StageRef{job.StageRef}, err
 	}
-	a, err := acceptance(tx, StageRef{stageKey(job.StageRef), job.Revision})
+	reviews, err := reviewJobs(tx)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	if a == nil || job != reviewJob(StageVersion{job.StageRef, a.IntegratedVersion}, job.Kind, a.Accepted) {
-		return ErrStale
+	i := slices.IndexFunc(reviews, func(r ReviewStatus) bool { return r.ReviewJob == job && len(r.ToCome) == 0 })
+	if i < 0 {
+		return nil, ErrStale
 	}
-	return nil
+	var stages []StageRef
+	for _, name := range reviews[i].Also {
+		stages = append(stages, StageRef{name, job.Revision})
+	}
+	return append(stages, job.StageRef), nil
 }
 
 type ReviewInput struct {
@@ -199,11 +257,12 @@ func (s *Store) PrepareReview(job ReviewJob, mainline []string) (ReviewCall, err
 		return ReviewCall{}, ErrStale
 	}
 	var current direction
+	var stages []StageRef
 	if err := s.change(func(tx *sql.Tx) error {
-		if err := checkReviewJob(tx, job); err != nil {
+		var err error
+		if stages, err = checkReviewJob(tx, job); err != nil {
 			return err
 		}
-		var err error
 		if current, err = s.direction(tx, job.Revision); err != nil {
 			return err
 		}
@@ -266,9 +325,23 @@ func (s *Store) PrepareReview(job ReviewJob, mainline []string) (ReviewCall, err
 	if err != nil {
 		return ReviewCall{}, err
 	}
-	for _, ticket := range v.Tickets {
-		// A stage goes on while a review of an earlier version waits.
-		if !slices.ContainsFunc(ticket.Attempts, func(a AttemptEvidence) bool {
+	tickets := v.Tickets
+	if len(stages) > 1 {
+		var criteria []string
+		tickets = nil
+		for _, ref := range stages {
+			one, err := s.Stage(ref.Stage, ref.Revision)
+			if err != nil {
+				return ReviewCall{}, err
+			}
+			criteria = append(criteria, ref.Stage+": "+one.Acceptance.Criteria)
+			tickets = append(tickets, one.Tickets...)
+		}
+		in.Criteria = strings.Join(criteria, "\n")
+	}
+	for _, ticket := range tickets {
+		// A stage goes on while a review of an earlier version waits. Two stages can share a ticket.
+		if slices.Contains(in.Tickets, ticket.Order.Ticket) || !slices.ContainsFunc(ticket.Attempts, func(a AttemptEvidence) bool {
 			return a.Observation != nil && slices.Contains(mainline, a.Observation.Combined)
 		}) {
 			continue
@@ -277,11 +350,9 @@ func (s *Store) PrepareReview(job ReviewJob, mainline []string) (ReviewCall, err
 			in.Tickets = append(in.Tickets, ticket.Order.Ticket)
 			continue
 		}
-		stage, _, err := stageObligations(ticket.Order, job.StageRef)
-		if err != nil {
-			return ReviewCall{}, err
-		}
-		if !direct && stage.Architecture != architecture {
+		// The stages of one job are of one design, so any of them says it.
+		i := slices.IndexFunc(ticket.Order.Planned.Coverage, func(c OrderStage) bool { return slices.Contains(stages, c.StageRef) })
+		if i < 0 || !direct && ticket.Order.Planned.Coverage[i].Architecture != architecture {
 			return ReviewCall{}, ErrChanged
 		}
 		in.Tickets = append(in.Tickets, ticket.Order.Ticket)
@@ -315,7 +386,10 @@ func (s *Store) PrepareReview(job ReviewJob, mainline []string) (ReviewCall, err
 // TakeReview starts the review with the assignment its input was made from.
 func (s *Store) TakeReview(call ReviewCall, evidence string) (Reservation, error) {
 	job := call.input.ReviewJob
-	return s.reserveLaunch(job.Job, evidence, func(tx *sql.Tx) error { return checkReviewJob(tx, job) })
+	return s.reserveLaunch(job.Job, evidence, func(tx *sql.Tx) error {
+		_, err := checkReviewJob(tx, job)
+		return err
+	})
 }
 
 func reviewReceipt(q queryer, job string) (*ReviewReceipt, error) {
@@ -378,7 +452,8 @@ func (s *Store) RecordReview(actor project.Session, report ReviewReport) (Review
 	}
 	var result ReviewReceipt
 	err = s.change(func(tx *sql.Tx) error {
-		if err := checkReviewJob(tx, job); err != nil {
+		stages, err := checkReviewJob(tx, job)
+		if err != nil {
 			return err
 		}
 		launch, err := reviewer(tx, actor, job)
@@ -397,8 +472,13 @@ func (s *Store) RecordReview(actor project.Session, report ReviewReport) (Review
 			return nil
 		}
 		for i, f := range report.Findings {
-			if err := checkFromTicket(tx, f.FromTicket, job.StageRef); err != nil {
-				return fmt.Errorf("finding %d: %w", i+1, err)
+			var refused error
+			if !slices.ContainsFunc(stages, func(ref StageRef) bool {
+				err := checkFromTicket(tx, f.FromTicket, ref)
+				refused = errors.Join(refused, err)
+				return err == nil
+			}) {
+				return fmt.Errorf("finding %d: %w", i+1, refused)
 			}
 		}
 		result = ReviewReceipt{job.Job, revision, now()}

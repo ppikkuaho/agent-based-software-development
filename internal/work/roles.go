@@ -94,7 +94,9 @@ func (s *Store) FirstStarts() (due []FirstStart, problem error) {
 	}
 	reviews, err := reviewJobs(tx)
 	for _, r := range reviews {
-		add(FirstStart{Job: r.Job, Kind: r.Kind, Review: r.ReviewJob})
+		if len(r.ToCome) == 0 {
+			add(FirstStart{Job: r.Job, Kind: r.Kind, Review: r.ReviewJob})
+		}
 	}
 	return due, errors.Join(problem, err)
 }

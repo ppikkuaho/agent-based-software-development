@@ -95,6 +95,8 @@ type ReviewHistory struct {
 	Kind              string
 	Started, Reported time.Time `json:",omitzero"`
 	Findings          *int      `json:",omitempty"` // nil without a report
+
+	status ReviewStatus
 }
 
 type FindingHistory struct {
@@ -242,7 +244,7 @@ func (h *History) stageTimes() error {
 			p.Merged = time.Time{}
 		}
 		for _, r := range h.Reviews {
-			if r.Stage == p.StageRef {
+			if r.status.covers(p.StageRef) {
 				later(&last, r.Reported)
 			}
 		}
@@ -482,7 +484,7 @@ func (s *Store) pastReviews(tx *sql.Tx, h *History) error {
 		return err
 	}
 	for _, r := range reviews {
-		p := ReviewHistory{Stage: r.StageRef, Kind: r.Kind}
+		p := ReviewHistory{Stage: r.StageRef, Kind: r.Kind, status: r}
 		if err = (moment{&p.Started}).Scan(r.Reserved); err != nil {
 			return err
 		}
