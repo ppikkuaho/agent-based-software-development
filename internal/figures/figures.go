@@ -18,14 +18,15 @@ import (
 	"gui2/internal/work"
 )
 
-var all = []func(facts) Figure{throughput, planning}
+var all = []func(facts) Figure{throughput, components, planning}
 
 type facts struct {
 	work.History
 	changes []work.ProductionChange
 	open    []work.Span
-	changed func(version string) (lines int, err error) // see merging.Merger
+	changed func(version string, file func(name string, lines int)) error // with a version of main
 	now     time.Time
+	main    func(file func(name string, content []byte)) error // the newest version
 }
 
 type Figure struct {
@@ -53,10 +54,9 @@ func ofTicket(t work.TicketHistory, value float64) row {
 	return row{value: value, kind: t.Kind, lines: t.ExpectedLines}
 }
 
-// Read gives all figures of a project whose production has begun. Of m it needs
-// only the repository.
+// Read gives all figures of a project whose production has begun.
 func Read(p project.Project, m merging.Merger) ([]Figure, error) {
-	f := facts{now: time.Now(), changed: m.Changed} // before the snapshot, whose missing tables begin with it
+	f := facts{now: time.Now(), main: m.Files, changed: m.Changed} // the time before the snapshot, whose missing tables begin with it
 	s, err := work.Snapshot(p)
 	if err != nil {
 		return nil, err

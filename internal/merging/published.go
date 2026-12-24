@@ -1,8 +1,10 @@
 package merging
 
 import (
+	"archive/tar"
 	"errors"
 	"fmt"
+	"io"
 	"slices"
 	"strings"
 
@@ -17,6 +19,31 @@ func (m Merger) Base() (string, error) {
 		return "", err
 	}
 	return tip, m.fetch(tip)
+}
+
+// Files reads each file of the newest main from the repository and leaves
+// nothing anywhere. It needs only Authority.
+func (m Merger) Files(file func(name string, content []byte)) error {
+	out, err := m.git("--git-dir", m.Authority, "archive", "--format=tar", "refs/heads/main")
+	if err != nil {
+		return err
+	}
+	for files := tar.NewReader(strings.NewReader(out)); ; {
+		h, err := files.Next()
+		if err == io.EOF {
+			return nil
+		}
+		var content []byte
+		if err == nil {
+			content, err = io.ReadAll(files)
+		}
+		if err != nil {
+			return err
+		}
+		if h.Typeflag == tar.TypeReg {
+			file(h.Name, content)
+		}
+	}
 }
 
 func (m Merger) fetch(commit string) error {
@@ -51,21 +78,24 @@ func (m Merger) Published(version string) ([]string, error) {
 	return mainline, m.fetch(version)
 }
 
-// Changed is how many lines came and went with a version of main, together and
-// without those of tests: files named for a test, and folders of them.
-func (m Merger) Changed(version string) (lines int, err error) {
-	args := []string{"diff", "--numstat", version + "^1", version, "--", "."}
-	for _, tests := range []string{"*_test.*", "test_*", "test.*", "test/**", "tests/**", "*test/**", "testdata/**", "trials/**"} {
-		args = append(args, ":(exclude,glob)**/"+tests)
+// Changed names each file that a version of main changed, with the lines that
+// came and that went, together. A file that only moved has 0, and so has one that
+// is not text. It needs only Authority.
+func (m Merger) Changed(version string, file func(name string, lines int)) error {
+	out, err := m.git("diff", "--numstat", "-z", "-M", version+"^1", version)
+	if err != nil {
+		return err
 	}
-	out, err := m.git(args...)
-	for _, line := range strings.Split(out, "\n") {
+	for parts := strings.Split(out, "\x00"); len(parts) > 1; parts = parts[1:] {
 		var added, removed int
-		if n, _ := fmt.Sscan(line, &added, &removed); n == 2 { // A binary file has none.
-			lines += added + removed
+		_, _ = fmt.Sscan(parts[0], &added, &removed) // "-" if it is not text
+		name := strings.SplitN(parts[0], "\t", 3)[2]
+		if name == "" { // It moved: the old name and the new one follow.
+			name, parts = parts[2], parts[2:]
 		}
+		file(name, added+removed)
 	}
-	return lines, err
+	return nil
 }
 
 // MergeCheck is how a version of main was checked before it was published. Run

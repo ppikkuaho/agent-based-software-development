@@ -3,6 +3,7 @@ package merging_test
 import (
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -443,23 +444,30 @@ func TestFolderFollowsMain(t *testing.T) {
 	}
 }
 
-// Protects: the real size of a change is that of the merge, with lines that go,
-// and without tests, as the planner estimates it.
+// Protects: the real size of a change is that of the merge, with lines that go.
+// Of a moved file only what is different counts.
 func TestChangedLines(t *testing.T) {
 	f := newFixture(t)
-	f.must(os.WriteFile(filepath.Join(f.workspace, "old"), []byte("1\n2\n3\n"), 0600))
+	write := func(name, text string) {
+		f.must(os.WriteFile(filepath.Join(f.workspace, name), []byte(text), 0600))
+	}
+	write("old", "1\n2\n3\n")
+	write("here", "1\n2\n3\n4\n5\n6\n")
 	f.git(f.workspace, "add", ".")
 	f.git(f.workspace, "commit", "-qm", "before")
 	f.git(f.workspace, "checkout", "-qb", "side")
-	for name, text := range map[string]string{"old": "1\n4\n", "new": "1\n2\n", "bin": "\x00", "a_test.go": "1\n", "a/test_b.py": "1\n", "a/worktest/c": "1\n", "trials/d": "1\n"} {
-		f.must(os.MkdirAll(filepath.Dir(filepath.Join(f.workspace, name)), 0700))
-		f.must(os.WriteFile(filepath.Join(f.workspace, name), []byte(text), 0600))
-	}
+	f.git(f.workspace, "mv", "here", "moved")
+	write("moved", "1\n2\n3\n4\n5\n6\n7\n")
+	write("old", "1\n4\n")
+	write("new ü", "1\n2\n")
+	write("binary", "\x00")
 	f.git(f.workspace, "add", ".")
 	f.git(f.workspace, "commit", "-qm", "change")
 	f.git(f.workspace, "checkout", "-q", "-")
 	f.git(f.workspace, "merge", "-q", "--no-ff", "-m", "merge", "side")
-	if n, err := (merging.Merger{Authority: f.workspace}).Changed(f.git(f.workspace, "rev-parse", "HEAD")); err != nil || n != 5 {
-		t.Error(n, err)
+	got := map[string]int{}
+	f.must((merging.Merger{Authority: f.workspace}).Changed("HEAD", func(name string, lines int) { got[name] = lines }))
+	if want := map[string]int{"old": 3, "moved": 1, "new ü": 2, "binary": 0}; !maps.Equal(got, want) {
+		t.Error(got)
 	}
 }

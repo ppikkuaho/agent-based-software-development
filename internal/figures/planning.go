@@ -32,7 +32,12 @@ func planning(f facts) Figure {
 		case i < 0:
 			r.Missing = append(r.Missing, "the merge of "+t.Title)
 		default:
-			lines, err := f.changed(f.Merges[i].Main)
+			lines := 0
+			err := f.changed(f.Merges[i].Main, func(name string, changed int) {
+				if !notCounted.MatchString(name) { // as in the size of the components
+					lines += changed
+				}
+			})
 			if err != nil {
 				r.Missing = append(r.Missing, fmt.Sprintf("the real size of %s: %v", t.Title, err))
 				continue

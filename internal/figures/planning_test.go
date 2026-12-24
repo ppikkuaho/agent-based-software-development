@@ -20,11 +20,14 @@ func TestPlanning(t *testing.T) {
 	f := facts{now: at(10), changes: []work.ProductionChange{{When: at(2), Slots: 2}, {When: at(4), Slots: 2, Paused: true}, {When: at(5), Slots: 3}, {When: at(9), Slots: 1}},
 		// Planned until 7 and again from 8.5. Two at once are no more than one.
 		open: []work.Span{{From: at(0), To: at(7)}, {From: at(3), To: at(6)}, {From: at(8.5)}},
-		changed: func(version string) (int, error) {
+		changed: func(version string, file func(string, int)) error {
 			if version == "lost" {
-				return 0, errors.New("no such version")
+				return errors.New("no such version")
 			}
-			return 30, nil
+			file("a.go", 20)
+			file("b.py", 10)
+			file("a_test.go", 500)
+			return nil
 		}}
 	ten, none := uint(10), uint(0)
 	add := func(name, main string, expected *uint, attempts ...work.AttemptHistory) *work.TicketHistory {

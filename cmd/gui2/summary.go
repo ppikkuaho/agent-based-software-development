@@ -71,10 +71,10 @@ func printFigures(workspace string, by []string) error {
 		return err
 	}
 	set, err := execution.ReadSettings(p)
-	if err != nil && !errors.Is(err, os.ErrNotExist) { // Read says that production has not begun.
+	if err != nil && !errors.Is(err, os.ErrNotExist) { // without production there are none
 		return err
 	}
-	list, err := figures.Read(p, merging.Merger{Authority: set.Authority})
+	list, err := figures.Read(p, merging.Merger{Authority: set.Authority}) // New would record workers.
 	if err != nil {
 		return err
 	}
