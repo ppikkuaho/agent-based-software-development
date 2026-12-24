@@ -76,7 +76,7 @@ func (s *Store) Detail(actor project.Session, d TicketDetail) (DetailReceipt, er
 	if !completeRefs(d.Ticket, d.Goal, d.Boundaries, d.Sources, d.Verification) {
 		return DetailReceipt{}, errors.New("ticket, goal, boundaries, relevant sources and verification required")
 	}
-	if err := errors.Join(checkEffort(d.Effort), s.checkModel(d.Model), checkKind(d.Kind), checkFiles(d.Files)); err != nil {
+	if err := errors.Join(checkEffort(d.Effort), s.CheckModel(d.Model), checkKind(d.Kind), checkFiles(d.Files)); err != nil {
 		return DetailReceipt{}, err
 	}
 	d.Plans = slices.Sorted(slices.Values(d.Plans))

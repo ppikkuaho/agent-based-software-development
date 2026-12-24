@@ -226,7 +226,7 @@ func (r Runner) runRole(job string, role sessions.Role, prepare func(*work.Store
 		reservation, e = reserve(s, evidence)
 		return e
 	}, func(ref project.Session) error {
-		return errors.Join(s.AttachInitial(reservation, ref), remember(dir, initialLock(dir, job), role.Name, h, ref))
+		return errors.Join(s.AttachInitial(reservation, ref), remember(dir, initialLock(dir, job), role.Name, false, h, ref))
 	})
 	var failed *sessions.StartFailure
 	// The process has ended. The architect sees to a proposal that began.

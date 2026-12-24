@@ -54,7 +54,7 @@ func conversation(t *testing.T, dir, root, id, role, lock string) {
 		must(os.WriteFile(filepath.Join(session, name), []byte(text), 0600))
 	}
 	h := sessions.Headless{Home: root, Directory: root, Model: "m", Effort: "e"}
-	must(remember(dir, lock, role, h, project.Session{Home: root, ID: id}))
+	must(remember(dir, lock, role, false, h, project.Session{Home: root, ID: id}))
 }
 
 // A later turn is a process of its own and has to find its role's settings and
@@ -105,7 +105,7 @@ echo '{"type":"result","session":"'"$d"'","model":"m","status":"done"}'
 	turn("worker", "", "", messaging)                            // the same, and not known by name
 	turn("designer", "5m", "", designer)
 	worker := project.Session{Home: root, ID: "worker"}
-	must(remember(dir, filepath.Join(dir, "worker.lock"), "implementer", sessions.Headless{Home: root, Directory: root, Model: "m", Effort: "e"}, worker))
+	must(remember(dir, filepath.Join(dir, "worker.lock"), "implementer", false, sessions.Headless{Home: root, Directory: root, Model: "m", Effort: "e"}, worker))
 	turn("worker", "1h", "", Settings{}.Implementer().Instruction)
 	name, err := settingsPath(p)
 	must(err)

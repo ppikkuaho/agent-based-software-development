@@ -18,9 +18,11 @@ import (
 // another turn. The program and the environment in it are those of its first
 // turn. Only an earlier build reads them, if one is used again. Lock names the
 // job or ticket lock its runner holds. It is no additional lock. Role is the
-// name in the settings; a conversation from before it was noted has none.
+// name in the settings; a conversation from before it was noted has none. Listed
+// says that its model is the one that its order names, not the role's own.
 type recall struct {
 	Lock, Role string
+	Listed     bool `json:",omitempty"`
 	sessions.Headless
 }
 
@@ -36,11 +38,11 @@ func recalled(path string) (c recall, err error) {
 	return c, err
 }
 
-func remember(dir, lock, role string, h sessions.Headless, ref project.Session) error {
+func remember(dir, lock, role string, listed bool, h sessions.Headless, ref project.Session) error {
 	h.Resume = &ref
 	// A receiver can read this before it holds the lock.
 	name := recallPath(dir, ref.ID)
-	if err := saveJSON(dir, filepath.Base(name)+".new", recall{lock, role, h}); err != nil {
+	if err := saveJSON(dir, filepath.Base(name)+".new", recall{lock, role, listed, h}); err != nil {
 		return err
 	}
 	return os.Rename(name+".new", name)
@@ -157,6 +159,15 @@ func receive(p project.Project, s *work.Store, ref project.Session) error {
 	defer lock.Close()
 	if busy, err := sessions.HasProcess(ref); busy || err != nil {
 		return err // It outlived its runner. It takes the input, or the next regular look tries again.
+	}
+	if c.Listed { // A conversation cannot change its model.
+		var not work.NotAllowed
+		if err = s.CheckModel(c.Model); errors.As(err, &not) {
+			return errors.New(noLongerAllowed(c.Model))
+		}
+		if err != nil {
+			return err
+		}
 	}
 	log, err := os.OpenFile(filepath.Join(dir, "session-"+ref.ID+".log"), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0600)
 	if err != nil {
