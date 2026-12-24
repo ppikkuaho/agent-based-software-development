@@ -41,11 +41,16 @@ func (m Merger) runCheck(j job, output string, avoid int) (status, place int, er
 		return 0, nowhere, err
 	}
 	defer log.Close()
-	status, place, err = m.offer(j, log, avoid)
-	if err == nil && status == late {
-		_, err = fmt.Fprintf(log, "\nThe check did not end within %.0f seconds.\n", j.limit.Seconds())
+	return m.offer(j, log, avoid)
+}
+
+// ended says at the end of the output what the check itself cannot know.
+func (j job) ended(log io.Writer, status int, where string) (int, error) {
+	if status == late {
+		fmt.Fprintf(log, "\nThe check did not end within %.0f seconds.", j.limit.Seconds())
 	}
-	return status, place, err
+	_, err := fmt.Fprintf(log, "\nRan on %s.\n", where)
+	return status, err
 }
 
 func (m Merger) offer(j job, log *os.File, avoid int) (status, place int, err error) {
@@ -122,11 +127,13 @@ func (m Merger) here(j job, log *os.File) (int, error) {
 	case err != nil:
 		return 0, err
 	case !inTime:
-		return late, nil
+		status = late
 	case status != 0:
-		return failed, nil
+		status = failed
+	default:
+		status = passed
 	}
-	return passed, nil
+	return j.ended(log, status, "this Mac")
 }
 
 // execute runs a command to its end, the only one of its place, and ends what
@@ -210,8 +217,10 @@ func (m Merger) ask(i int, j job, log *os.File) (int, error) {
 	if err != nil || status < passed || status > late {
 		return 0, nil
 	}
-	_, err = log.Write(bytes.TrimLeft(text, "\n"))
-	return status, err
+	if _, err = log.Write(bytes.TrimLeft(text, "\n")); err != nil {
+		return 0, err
+	}
+	return j.ended(log, status, at[1])
 }
 
 // send writes what the worker needs. What it carries is the files, and the
