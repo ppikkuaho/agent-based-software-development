@@ -223,8 +223,9 @@ func (s *Store) Undelivered(to project.Session, reason string) error {
 }
 
 // Wait keeps the reminder away until the worker has taken a message from an
-// agent after its own. One that it took already leaves nothing to wait for.
-func (s *Store) Wait(t Target, message int64) (open bool, err error) {
+// agent after the one it sent last. If it sent none, or has taken one since,
+// there is nothing to wait for, and nothing is recorded.
+func (s *Store) Wait(t Target) (open bool, err error) {
 	err = s.change(func(tx *sql.Tx) error {
 		if actual, err := target(tx, t.Attempt); err != nil {
 			return err
@@ -236,15 +237,10 @@ func (s *Store) Wait(t Target, message int64) (open bool, err error) {
 		} else if r != nil {
 			return ErrAttempt
 		}
-		result, err := tx.Exec(`INSERT INTO waits(ticket,attempt,message,registered) SELECT ?,?,id,? FROM messages WHERE id=? AND sender_home=? AND sender=?
- ON CONFLICT DO UPDATE SET registered=registered`, t.Ticket, t.Number, now(), message, t.Session.Home, t.Session.ID)
-		if err != nil {
+		if _, err := tx.Exec(`INSERT INTO waits(ticket,attempt,message,registered) SELECT ?,?,message,?
+ FROM (SELECT max(id) AS message FROM messages WHERE sender_home=? AND sender=?) w WHERE message IS NOT NULL AND `+news+` IS NULL
+ ON CONFLICT DO NOTHING`, t.Ticket, t.Number, now(), t.Session.Home, t.Session.ID); err != nil {
 			return err
-		}
-		if n, err := result.RowsAffected(); err != nil {
-			return err
-		} else if n == 0 {
-			return fmt.Errorf("%w: message %d was not sent by this session", ErrAuthority, message)
 		}
 		id, err := waiting(tx, t.Attempt)
 		open = id != 0

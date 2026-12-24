@@ -381,7 +381,7 @@ func TestStageIsClosedOnlyWhenNothingOfItIsOpen(t *testing.T) {
 	ticket(work.Assigned, "")
 	question, err := f.s.Send(target.Session, "planner", 0, "which one?")
 	f.must(err)
-	_, err = f.s.Wait(target, question.ID)
+	_, err = f.s.Wait(target)
 	f.must(err)
 	if asked := ticket(work.Asking, ""); *asked.WaitsFor != (work.Party{Role: work.Planner}) {
 		t.Fatal(asked.WaitsFor)

@@ -111,7 +111,7 @@ func taken(l work.Lost) string {
 }
 
 func reminder(a work.Attempt) string {
-	return fmt.Sprintf("You stopped, and ticket %s is still assigned to you. It ends with dev submit. If you need an answer first, ask with gui2 message and run dev wait with the message number. If you cannot go on, tell the coordinator why.", a.Ticket)
+	return fmt.Sprintf("You stopped, and ticket %s is still assigned to you. It ends with dev submit. If you need an answer first, ask with gui2 message and run dev wait. If you cannot go on, tell the coordinator why.", a.Ticket)
 }
 
 func roleReminder(o work.Owed, workspace string) string {

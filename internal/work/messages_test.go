@@ -57,13 +57,13 @@ func TestNewsFromAnAgentEndsAWait(t *testing.T) {
 		must(s.Accept(to, want))
 	}
 	crossing := send(manager, "T/1", 0, "the fixture moved")
+	if open, err := s.Wait(worker); err != nil || open {
+		t.Fatal("waiting without a question", open, err)
+	}
 	question := send(worker.Session, "manager", 0, "which bound applies?")
 	must(s.MayRun(a.Attempt)) // Asking alone holds nothing.
 	accept(manager, question.ID)
-	if _, err = s.Wait(worker, question.ID+1); !errors.Is(err, work.ErrAuthority) {
-		t.Fatal("waited on a message it did not send", err)
-	}
-	if open, err := s.Wait(worker, question.ID); err != nil || !open {
+	if open, err := s.Wait(worker); err != nil || !open {
 		t.Fatal(open, err)
 	}
 	must(s.Pause(manager, true))
@@ -100,7 +100,7 @@ func TestNewsFromAnAgentEndsAWait(t *testing.T) {
 	waits(0)
 	time.Sleep(2 * time.Millisecond) // What it had before it asked again is no news.
 	second := send(worker.Session, "manager", 0, "and the upper one?")
-	_, err = s.Wait(worker, second.ID)
+	_, err = s.Wait(worker)
 	must(err)
 	waits(second.ID)
 	accept(manager, second.ID)
@@ -145,7 +145,7 @@ func TestNewsFromAnAgentEndsAWait(t *testing.T) {
 		t.Fatal("told during a pause", err)
 	}
 	must(s.Pause(manager, false))
-	if open, err := s.Wait(worker, question.ID); err != nil || open {
+	if open, err := s.Wait(worker); err != nil || open {
 		t.Fatal("waiting for an answer it has", open, err)
 	}
 	// The turn that took the answer ended before the model had read it to the end.
@@ -161,7 +161,7 @@ func TestNewsFromAnAgentEndsAWait(t *testing.T) {
 	late := send(manager, "implementer", 0, "why this bound?")
 	accept(worker.Session, late.ID)
 	send(worker.Session, "", late.ID, "the order names it")
-	if _, err = s.Wait(worker, question.ID); !errors.Is(err, work.ErrAttempt) {
+	if _, err = s.Wait(worker); !errors.Is(err, work.ErrAttempt) {
 		t.Fatal("late wait held submitted work", err)
 	}
 	if inv, err = work.Inspect(p); err != nil || len(inv.Attempts) != 1 || inv.Attempts[0].Receipt == nil || inv.Attempts[0].Number != 1 {
