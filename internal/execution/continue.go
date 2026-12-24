@@ -252,24 +252,25 @@ func (w *watcher) run(commits func() (int64, error)) (seen int64, err error) {
 		held, unread := w.s.PendingRecipients()
 		inLine, unasked := w.s.MergeDue()
 		untested, unknown := w.long()
-		unsure := errors.Join(unread, unasked, unknown, unseen)
+		next, unclear := w.s.InLine()
+		unsure := errors.Join(unread, unasked, unknown, unseen, unclear)
 		err = errors.Join(err, problem, unsure)
 		if (open || inLine) && !asked { // A long test needs no worker.
 			asked = true
 			err = errors.Join(err, w.startWorkers())
 		}
-		moves := inLine || untested || w.again
-		waits, quiet := false, !moves && len(w.running) == 0
+		// What is only to be tried again later keeps this process, but moves nothing.
+		waits, quiet := false, next == nil && len(w.running) == 0
 		if quiet && unsure == nil {
 			waits, problem = w.standing(held, busy)
 			err = errors.Join(err, problem)
-		} else if moves || busy || unsure != nil { // A start that fails once more changes nothing.
+		} else if busy || unsure != nil {
 			w.still = ""
 		}
 		if err != nil {
 			fmt.Fprintln(os.Stderr, time.Now().Format(time.RFC3339), err)
 		}
-		if quiet && !waits && !open && len(held) == 0 {
+		if quiet && !waits && !open && !inLine && !untested && !w.again && len(held) == 0 {
 			return seen, nil
 		}
 		for n := seen; n == seen; {
@@ -856,7 +857,7 @@ func (r Runner) Ticket(ticket string) error {
 		if work.Refused(err) || errors.Is(err, work.ErrAttempt) { // Or it was taken before its agent started.
 			return refused("ticket "+ticket, err)
 		}
-		return errors.Join(err, r.tellCoordinator(s, "unstarted "+ticket+" "+revision, notStarted("Ticket "+ticket, err, r.Project.Workspace)))
+		return errors.Join(err, r.tellCoordinator(s, "unstarted "+ticket+" "+revision, notStarted("Ticket "+ticket, err)))
 	}
 	Continue(r.Project)
 	return err

@@ -109,7 +109,7 @@ func TestAFailedLongTestIsToldOnceWithItsMerges(t *testing.T) {
 	stopped := func(version, obstacle string) {
 		t.Helper()
 		must(os.WriteFile(obstacle, nil, 0600))
-		want = append(want, notStarted("The round of long tests on "+version, &os.PathError{Op: "mkdir", Path: obstacle, Err: syscall.ENOTDIR}, repo))
+		want = append(want, notStarted("The round of long tests on "+version, &os.PathError{Op: "mkdir", Path: obstacle, Err: syscall.ENOTDIR}))
 		for range 2 {
 			if m.Long(s) == nil {
 				t.Fatal("the round ran")

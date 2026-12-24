@@ -147,8 +147,8 @@ func noLongerAllowed(model string) string {
 	return fmt.Sprintf(work.OffTheList+"%s. Give the ticket to another implementer with gui2 plan reassign, or allow the model again", model)
 }
 
-func notStarted(what string, err error, workspace string) string {
-	return fmt.Sprintf("%s could not be started: %v. Nothing is running for it. It is tried again every minute while other work goes on, and at once with gui2 continue %s.", what, err, workspace)
+func notStarted(what string, err error) string {
+	return fmt.Sprintf("%s could not be started: %v. Nothing is running for it. It is tried again every minute.", what, err)
 }
 
 // longFailed has the owner's words (2026-12-24). lastPass is empty if there is none.
