@@ -58,10 +58,10 @@ func TestCacheAndContext(t *testing.T) {
 	}
 
 	f := facts{lost: []string{"a journal"}, heard: []heard{
-		{work.Manager, []sessions.Event{first(hour), call(1, 100_000, 50_000, hour), call(2, 100_000, 100_000, nil)}},
-		{work.Implementer, []sessions.Event{first(hour), refresh(1), call(2, 50_000, 50_000, hour), failed, call(3, 100_000, 0, hour)}},
-		{work.Manager, []sessions.Event{call(0, 50_000, 0, nil), call(1, 200_000, 50_000, hour), {Kind: sessions.Called, Call: &sessions.Call{}}}},
-		{work.Planner, nil},
+		{role: work.Manager, events: []sessions.Event{first(hour), call(1, 100_000, 50_000, hour), call(2, 100_000, 100_000, nil)}},
+		{role: work.Implementer, events: []sessions.Event{first(hour), refresh(1), call(2, 50_000, 50_000, hour), failed, call(3, 100_000, 0, hour)}},
+		{role: work.Manager, events: []sessions.Event{call(0, 50_000, 0, nil), call(1, 200_000, 50_000, hour), {Kind: sessions.Called, Call: &sessions.Call{}}}},
+		{role: work.Planner, events: nil},
 	}}
 	unreported := "the tokens of 1 calls, which the service did not report"
 	for _, c := range []struct {
