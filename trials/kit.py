@@ -1,0 +1,245 @@
+"""A kit for trials of a complete build. A scenario is a program that gets the folder of a build (build.sh makes one):
+
+    import sys
+    from kit import trial
+
+    def architect(order):                   # one function per role; order is the JSON its agent started with
+        told = yield "pwd"                  # yields the agent's next command and is given what that said
+        told = yield                        # yields nothing: the turn ends. What it is given then began the next turn
+
+    with trial(sys.argv[1], {"architect": architect}) as t:
+        t.begin()
+        t.until("the architect has run pwd", lambda: t.said("architect", "pwd"))
+
+It runs in a home, a project and an authority.git of its own, all in one new folder, with the build's real Freehand and
+the scripted Claude of its tests. No model, pool or project in use is touched. It ends with 0 for a pass, 75 if it could
+not judge, anything else for a failure. `--keep` after the build ends the processes but leaves the folder to look at."""
+import contextlib
+import fcntl
+import http.server
+import json
+import os
+import re
+import shutil
+import signal
+import sqlite3
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+from pathlib import Path
+
+REPO = Path(__file__).resolve().parents[1]
+FAKE = REPO / "internal/sessions/freehand/fake_claude.py"
+MANAGER = "manager"
+# What only the order of this role has. The first that fits counts.
+ROLES = {"Kind": "reviewer", "CoordinatorAssignment": "coordinator", "Goal": "implementer", "Functional": "planner",
+         "Basis": "designer", "Assignment": "architect"}
+
+
+def cannot_judge(why):
+    print("could not judge:", why, file=sys.stderr)
+    raise SystemExit(75)
+
+
+def command(line, **body):
+    """A command with this JSON on its standard input."""
+    return f"{line} <<'END'\n{json.dumps(body)}\nEND"
+
+
+def answer(told):
+    """The JSON object that a command printed. Without one the command failed, and so does the scenario."""
+    start = re.search(r"^\{", told, re.M)
+    if not start:
+        raise ValueError("no answer in: " + told)
+    return json.JSONDecoder().raw_decode(told[start.start():])[0]
+
+
+def owned(folder):
+    """The processes that belong to the folder: they work in it, their program lies in it, or one of these began them."""
+    out = subprocess.run(["ps", "-axwwo", "pid=,ppid=,command="], capture_output=True, text=True, check=True).stdout
+    rows = [line.split(None, 2) for line in out.splitlines()]
+    pids = {int(pid) for pid, _, *run in rows if run and run[0].startswith(f"{folder}/")}
+    # It also fails for a process that has ended meanwhile, so its status says nothing.
+    out = subprocess.run(["lsof", "-w", "-u", str(os.getuid()), "-a", "-d", "cwd", "-Fpn"], capture_output=True, text=True).stdout
+    for line in out.splitlines():
+        if line[0] == "p":
+            pid = int(line[1:])
+        elif line[0] == "n" and f"{line[1:]}/".startswith(f"{folder}/"):
+            pids.add(pid)
+    while more := {int(pid) for pid, parent, *_ in rows if int(parent) in pids} - pids:
+        pids |= more
+    return pids - {os.getpid()}
+
+
+class Trial:
+    def __init__(self, build, roles, folder):
+        self.roles, self.folder, self.error = roles, folder, None
+        self.agents, self.ran, self.heard = {}, [], {}      # by first text; (role, command, what it said); conversations
+        self.bin, self.home, self.project = folder / "bin", folder / "home", folder / "home/project"
+        self.authority, self.freehand = folder / "authority.git", folder / "home/freehand"
+        shutil.copytree(build, self.bin, symlinks=True)
+        for d in (self.project, self.home / "chat", folder / "tmp", folder / "claude/config", self.freehand / "sessions/manager/.state"):
+            d.mkdir(parents=True)
+        self.env = {"HOME": str(self.home), "FREEHAND_HOME": str(self.freehand), "TMPDIR": str(folder / "tmp"), "TZ": "Europe/Helsinki",
+                    "LANG": "en_US.UTF-8", "PATH": f"{self.bin}:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin", "GUI2_PROJECT": str(self.project)}
+        (self.home / ".gitconfig").write_text("[user]\n name = trial\n email = trial@example.invalid\n[gc]\n auto = 0\n[maintenance]\n auto = false\n")
+        self.claude()
+        session = self.freehand / "sessions" / MANAGER
+        (session / "session.json").write_text(json.dumps({"id": MANAGER, "cwd": str(self.home / "chat"), "interactive": True}))
+        (session / "config.json").write_text(json.dumps({"workdir": str(self.home / "chat")}))
+        self.git("init", "-q", "-b", "main")
+        self.git("init", "-q", "--bare", "-b", "main", self.authority)
+        self.git("remote", "add", "origin", self.authority)
+        self.manager("gui2", "establish", self.project)
+        if not (self.bin / "gui2-gate").exists():
+            cannot_judge("the kit does not know this build's way to main")
+        import old_way                                      # the only place that knows of it
+        self.way = old_way.Way(self)
+
+    def claude(self):
+        """The installed program is the scripted one, and the model it asks is this process."""
+        place, trial = self.folder / "claude", self
+
+        class Model(http.server.BaseHTTPRequestHandler):
+            def log_message(self, *_):
+                pass
+
+            def do_POST(self):
+                asked = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+                try:
+                    say = trial.next(asked["messages"])
+                except Exception as exc:
+                    trial.error, say = trial.error or exc, None
+                content = ({"type": "tool_use", "id": f"toolu_{time.time_ns()}", "name": "mcp__freehand__bash", "input": {"command": say}}
+                           if say else {"type": "text", "text": "done"})
+                self.send_response(200)
+                self.end_headers()
+                self.wfile.write(json.dumps({"content": [content], "stop_reason": "tool_use" if say else "end_turn"}).encode())
+
+        server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Model)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        (place / "api").write_text(f"http://127.0.0.1:{server.server_port}/")
+        (place / "config/.credentials.json").touch()
+        (place / "claude").write_text(f"#!{sys.executable} -I\nimport runpy\nrunpy.run_path({str(FAKE)!r}, {{'PROGRAM': __file__}}, '__main__')\n")
+        (place / "claude").chmod(0o700)
+        (self.freehand / "config.json").write_text(json.dumps(
+            {"provider": "claude", "claude": {"program": str(place / "claude"), "config_dir": str(place / "config")}}))
+
+    def next(self, messages):
+        """The next command of the agent whose conversation this is, or None at the end of its turn."""
+        def text(m):
+            c = m["content"]
+            return c if isinstance(c, str) else "\n".join(b.get("text") or text(b) for b in c if "text" in b or "content" in b)
+        first = text(messages[0])                           # it has the job or the ticket, so no two agents share it
+        last = max((i for i, m in enumerate(messages) if m["role"] == "assistant"), default=-1)
+        told = "\n".join(text(m) for m in messages[last + 1:])
+        self.heard[first] = "\n".join(text(m) for m in messages if m["role"] != "assistant")
+        if first in self.agents:
+            role, script, before = self.agents[first]
+            if before:
+                self.ran.append((role, before, told))
+        else:
+            order, told = answer(first), None
+            role = next(r for mark, r in ROLES.items() if mark in order)
+            script = self.roles.get(role, idle)(order)
+        try:
+            say = script.send(told)
+        except StopIteration:                               # nothing more to do, whatever it is told from now on
+            say = None
+        self.agents[first] = role, script, say
+        return say
+
+    def run(self, *args, stdin="", cwd=None):
+        done = subprocess.run([str(a) for a in args], cwd=cwd or self.project, env=self.env, input=stdin, capture_output=True, text=True)
+        if done.returncode:
+            raise SystemExit(f"failed: {' '.join(map(str, args))}\n{stdin}\n{done.stdout}{done.stderr}")
+        return done.stdout.strip()
+
+    def git(self, *args, cwd=None):
+        return self.run("git", *args, cwd=cwd)
+
+    def manager(self, *args, text=None, **body):
+        """Run a command as the manager does during a turn, without its window. Returns the JSON it printed, if any."""
+        session = self.freehand / "sessions" / MANAGER
+        self.env["FREEHAND_SESSION"] = str(session)
+        with open(session / ".state/session.lock", "a") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            out = self.run(*args, stdin=text if text is not None else json.dumps(body), cwd=self.home / "chat")
+        return json.loads(out) if out[:1] in ("{", "[") and out else out
+
+    def told(self, start):
+        """Wait until the manager is told something that starts like this, and take it."""
+        number, body = self.until(f"the manager is told “{start}…”", lambda: self.sql(
+            "SELECT id,body FROM messages WHERE recipient=? AND accepted IS NULL AND substr(body,1,?)=?", MANAGER, len(start), start))[0]
+        self.manager("gui2", "session-input", text=f"[{number}]")
+        return body
+
+    def begin(self, implementers=2):
+        """The owner's go-ahead, as the manager records it."""
+        ref = self.manager("gui2", "production", "assignment", self.project, text="A trial.")["AssignmentRevision"]
+        self.manager("gui2", "production", "begin", self.project, AssignmentRevision=ref, VerificationRef="trial", AuthorizationRef="trial")
+        self.manager("gui2", "production", "allowance", self.project, Slots=implementers, Decision="trial")
+
+    def records(self):
+        """The folder with the project's records."""
+        return next((self.home / ".local/share/gui2/projects").glob("*/work.sqlite")).parent
+
+    def sql(self, query, *args):
+        with contextlib.closing(sqlite3.connect(f"file:{self.records()}/work.sqlite?mode=ro", uri=True, timeout=20)) as db:
+            return db.execute(query, args).fetchall()
+
+    def said(self, role, start):
+        """What the commands of this role that start like this have said, one text for each that has ended."""
+        return [said for r, line, said in self.ran if r == role and line.startswith(start)]
+
+    def until(self, event, happened, limit=300):
+        """Wait for an event, never for a time. Returns what happened() returns once that is true."""
+        end = time.monotonic() + limit
+        while True:
+            if self.error:
+                raise self.error
+            if found := happened():
+                return found
+            if time.monotonic() > end:
+                log, page = "", ""
+                with contextlib.suppress(StopIteration, OSError):
+                    log = (self.records() / "continue.log").read_text()[-3000:]
+                with contextlib.suppress(SystemExit):
+                    page = self.run("gui2", "status", self.project)
+                raise SystemExit(f"{page}\n\ncontinue.log ends with:\n{log}\n\nnot within {limit} s: {event}")
+            time.sleep(0.1)
+
+
+def idle(_):
+    """A role that the scenario does not play."""
+    yield
+
+
+def interrupted(number, _):
+    raise SystemExit(128 + number)
+
+
+@contextlib.contextmanager
+def trial(build, roles):
+    build = Path(build).resolve()
+    if not (build / "commit").is_file():
+        cannot_judge(f"{build} is no complete build")
+    for number in (signal.SIGTERM, signal.SIGHUP):
+        signal.signal(number, interrupted)
+    began, load = time.monotonic(), os.getloadavg()[0]
+    folder = Path(tempfile.mkdtemp(prefix="gui2-trial-")).resolve()
+    print(f"build {(build / 'commit').read_text()[:12]} in {folder}", flush=True)
+    try:
+        yield Trial(build, roles, folder)
+        print(f"pass in {time.monotonic() - began:.0f} s; load {load:.0f} at the start, {os.getloadavg()[0]:.0f} at the end", flush=True)
+    finally:
+        for number in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
+            signal.signal(number, signal.SIG_IGN)           # a second Ctrl-C must not leave half of it
+        while pids := owned(folder):                        # one can have begun another meanwhile
+            for pid in pids:
+                with contextlib.suppress(ProcessLookupError):
+                    os.kill(pid, signal.SIGKILL)
+        if "--keep" not in sys.argv:
+            shutil.rmtree(folder)
