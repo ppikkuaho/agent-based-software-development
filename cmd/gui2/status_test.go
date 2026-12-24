@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"gui2/internal/project"
+	"gui2/internal/standing"
 	"gui2/internal/work"
 	"gui2/internal/work/worktest"
 )
@@ -38,9 +39,9 @@ func contents(t *testing.T, root string) string {
 // quick takes away the pause between two looks. Nothing changes a project here
 // while a page is made, so a second look sees the same.
 func quick(t *testing.T) {
-	was := pause
-	pause = 0
-	t.Cleanup(func() { pause = was })
+	was := standing.Pause
+	standing.Pause = 0
+	t.Cleanup(func() { standing.Pause = was })
 }
 
 // People look at a project while another build runs it, and believe what they
@@ -64,9 +65,9 @@ func TestStatusOnlyReadsAndNamesWhatItCannotRead(t *testing.T) {
 	page := func(want, never string) {
 		t.Helper()
 		before := contents(t, home)
-		v, err := settled(p)
+		v, err := standing.Of(p)
 		must(err)
-		text := strings.Join(strings.Fields(v.page(time.Now())), " ")
+		text := strings.Join(strings.Fields(view{v}.page(time.Now())), " ")
 		if !strings.Contains(text, want) || strings.Contains(text, never) {
 			t.Fatalf("want %q and not %q in\n%s", want, never, text)
 		}
@@ -95,12 +96,12 @@ func TestStatusOnlyReadsAndNamesWhatItCannotRead(t *testing.T) {
 	page("Architect Starts when production continues", "could not be read")
 
 	must(os.WriteFile(filepath.Join(dir, "work.sqlite"), []byte(strings.Repeat("not a database ", 100)), 0600))
-	if v, err := settled(p); err == nil {
-		t.Fatal("a page without records:", v.page(time.Now()))
+	if v, err := standing.Of(p); err == nil {
+		t.Fatal("a page without records:", view{v}.page(time.Now()))
 	}
 	must(os.Remove(filepath.Join(dir, "work.sqlite")))
-	if v, err := settled(p); err == nil {
-		t.Fatal("lost records look like a project before production:", v.page(time.Now()))
+	if v, err := standing.Of(p); err == nil {
+		t.Fatal("lost records look like a project before production:", view{v}.page(time.Now()))
 	}
 }
 
@@ -127,9 +128,9 @@ func TestFirstLineIsRightWhileWorkingAfterACrashAndAtTheEnd(t *testing.T) {
 	defer s.Close()
 	page := func(want ...string) {
 		t.Helper()
-		v, err := settled(p)
+		v, err := standing.Of(p)
 		must(err)
-		text := strings.Join(strings.Fields(v.page(time.Now())), " ")
+		text := strings.Join(strings.Fields(view{v}.page(time.Now())), " ")
 		for _, w := range want {
 			if !strings.Contains(text, w) {
 				t.Fatalf("want %q in\n%s", w, text)
