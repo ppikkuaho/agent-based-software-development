@@ -94,7 +94,7 @@ restore() { # DATE
 	rsync -rlpt --ignore-existing "$NEW/freehand/sessions/" "$G/freehand/sessions/"
 	test ! -d "$NEW/setup" || rsync -rlpt --ignore-existing "$NEW/setup/" "$G/setup/"
 	for f in "$NEW"/projects/.*.json; do
-		w=$(value Workspace "$f"); r=$G/projects/$(sum "$w")
+		w=$(value Workspace "$f"); r=$G/projects/$(sum "$w"); set -- "$@" "$w"
 		mv "$NEW/projects/${r##*/}" "$r" # first: the private repository can have its place in it
 		if test -e "$r/authority.bundle"; then
 			a=$(value Authority "$r/settings.json")
@@ -113,7 +113,8 @@ restore() { # DATE
 		mv "$f" "$G/projects/" # the last step: from here on keeper.sh finds the project
 	done
 	rm -rf "$NEW"
-	echo "Everything of $1 is where it was. README.md says what else this Mac needs."
+	day=$1; shift
+	for w; do echo "Everything from $day is back. Sign in to Claude again, then open the project with gui2 resume $w."; done
 }
 stop() {
 	launchctl bootout "$DOMAIN/$JOB" 2> /dev/null || : # there may be none

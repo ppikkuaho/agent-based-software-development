@@ -49,6 +49,15 @@ go_on() { # HELPER, and for each project FOLDER WHY-NOT
 	done > "$G/keeper.new"
 	mv -f "$G/keeper.new" "$G/keeper.txt"
 }
+tell() { # what keeper.txt means for the person. It has no line for a project whose folder is gone.
+	all=yes
+	for f in "$G"/projects/.*.json; do
+		p=$(workspace "$f" 2> /dev/null) && grep -qF "$p: " "$G/keeper.txt" && ! grep -qxF "$p: can be read" "$G/keeper.txt" || continue
+		all=
+		echo "GUI 2's helper runs. It cannot read $p, so that project goes on only when you open it with gui2 resume $p."
+	done
+	test -z "$all" || echo "GUI 2's helper runs and can read all projects."
+}
 stop() {
 	launchctl bootout "$DOMAIN/$JOB" 2> /dev/null || : # there may be none
 	while launchctl print "$DOMAIN/$JOB" > /dev/null 2>&1; do sleep 1; done # it can end a little later
@@ -63,12 +72,13 @@ install)
 	cd "$(dirname "$0")"; mkdir -p "$(dirname "$PLIST")"; cp "$JOB.plist" "$PLIST"
 	test -e "$G/gui2-helper" || cp "$A/current/gui2-helper" "$G/" # another one would have to be allowed anew
 	stop; cp keeper.sh "$G/"
+	echo "macOS may now ask whether gui2-helper may use files in your Documents folder. If you allow it, projects there go on by themselves after a restart, and the agents started then can use that folder. If not, those projects go on only when you open them. Everything else works either way."
 	launchctl bootstrap "$DOMAIN" "$PLIST"
 	n=0; until test -e "$G/keeper.txt"; do
 		test $((n += 1)) -le 180 || { echo "The first run has not ended in three minutes. $G/keeper.txt will say what it found." >&2; exit 1; }
 		sleep 1
 	done
-	cat "$G/keeper.txt";;
+	tell;;
 remove)
 	stop; rm -f "$PLIST" "$G/keeper.sh" "$G/keeper.new" "$G/keeper.log"
 	grep -qs "$G/gui2-helper" "$HOME"/Library/LaunchAgents/local.gui2.*.plist || rm -f "$G/gui2-helper";; # the copy has it too

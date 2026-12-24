@@ -205,10 +205,23 @@ func TestFirstLineIsRightWhileWorkingAfterACrashAndAtTheEnd(t *testing.T) {
 	}
 
 	one, two := begin("T"), begin("U")
-	lock, err := os.Create(filepath.Join(dir, "ticket-T.lock"))
-	must(err)
-	defer lock.Close()
-	must(syscall.Flock(int(lock.Fd()), syscall.LOCK_EX))
+	turn := func(ticket string) *os.File {
+		t.Helper()
+		lock, err := os.Create(filepath.Join(dir, "ticket-"+ticket+".lock"))
+		must(err)
+		t.Cleanup(func() { lock.Close() })
+		must(syscall.Flock(int(lock.Fd()), syscall.LOCK_EX))
+		return lock
+	}
+	must(s.Pause(manager, true))
+	const paused = "Nothing new starts, is merged or is told until the manager resumes it. "
+	page(paused + "Nobody is working. To talk to the manager:")
+	lock := turn("T")
+	page(paused + "Running agents finish their turn and still take messages. Still working: 1 agent. To talk")
+	other := turn("U")
+	page(paused + "Running agents finish their turn and still take messages. Still working: 2 agents. To talk")
+	must(other.Close())
+	must(s.Pause(manager, false))
 	change, err := s.Submit(work.Merge{Attempt: two, Who: "worker-U", Revision: "commit"})
 	must(err)
 	page("Production is running. Implementer places taken", "An implementer is working on it since", "Title U Submitted by its implementer at")

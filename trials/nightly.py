@@ -186,7 +186,8 @@ echo Filesystem 1024-blocks Used Available Capacity Mounted; echo "/dev/x 1 1 $(
     for gone in (share / "projects", share / "setup", t.freehand / "sessions", t.project, authority):
         shutil.rmtree(gone, ignore_errors=gone == authority)   # it can be in one of the others
     done = copy("2026-01-10 12:00", "restore", "2026-01-09")
-    assert done.returncode == 0, done
+    assert done.returncode == 0 and done.stdout.splitlines()[-1] == (
+        f"Everything from 2026-01-09 is back. Sign in to Claude again, then open the project with gui2 resume {t.project}."), done
     after = state()
     assert not differ(before, after), differ(before, after)
     assert t.git("rev-parse", "HEAD") == t.git("rev-parse", "main", cwd=t.authority)
