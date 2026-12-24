@@ -93,7 +93,10 @@ func (s *Store) Detail(actor project.Session, d TicketDetail) (DetailReceipt, er
 	if err != nil {
 		return DetailReceipt{}, err
 	}
-	data, err = marshalOrder(order, d.Previous)
+	data, err = json.Marshal(struct {
+		Order
+		Previous string `json:",omitempty"`
+	}{order, d.Previous})
 	if err != nil {
 		return DetailReceipt{}, err
 	}
@@ -379,11 +382,4 @@ func details(tx *sql.Tx) ([]DetailReceipt, error) {
 		records = append(records, r)
 	}
 	return records, rows.Err()
-}
-
-func marshalOrder(order Order, previous string) ([]byte, error) {
-	return json.Marshal(struct {
-		Order
-		Previous string `json:",omitempty"`
-	}{order, previous})
 }
