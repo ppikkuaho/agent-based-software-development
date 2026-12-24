@@ -7,12 +7,12 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"syscall"
 
 	"gui2/internal/project"
 )
 
-// Current runs inside the interactive agent's shell, during a locked turn.
+// Current runs inside the interactive agent's shell, from any folder and also
+// after the turn that started the command.
 // This verifies the inherited reference, not the user's decision to bind it.
 func Current() (project.Session, error) { return current(true) }
 
@@ -49,41 +49,6 @@ func current(interactive bool) (project.Session, error) {
 	}
 	if meta.ID != ref.ID || meta.Interactive == nil || *meta.Interactive != interactive || !filepath.IsAbs(meta.Cwd) {
 		return project.Session{}, fmt.Errorf("not the expected Freehand session %s", ref.ID)
-	}
-	var cfg struct{ Workdir string }
-	if err := readJSON(filepath.Join(actual, "config.json"), &cfg); err != nil {
-		return project.Session{}, err
-	}
-	wd, err := os.Getwd()
-	if err != nil {
-		return project.Session{}, err
-	}
-	if !filepath.IsAbs(cfg.Workdir) {
-		return project.Session{}, errors.New("missing absolute Freehand workdir")
-	}
-	launch, err := filepath.EvalSymlinks(cfg.Workdir)
-	if err != nil {
-		return project.Session{}, err
-	}
-	shell, err := filepath.EvalSymlinks(wd)
-	if err != nil {
-		return project.Session{}, err
-	}
-	if launch != shell {
-		return project.Session{}, fmt.Errorf("run the command from Freehand's shell directory %s, not %s", launch, shell)
-	}
-	// Freehand 0.1.5 holds .state/session.lock only while running a turn.
-	lock, err := os.Open(filepath.Join(actual, ".state", "session.lock"))
-	if err != nil {
-		return project.Session{}, err
-	}
-	defer lock.Close()
-	err = syscall.Flock(int(lock.Fd()), syscall.LOCK_SH|syscall.LOCK_NB)
-	if err == nil {
-		return project.Session{}, errors.New("Freehand session has no active turn")
-	}
-	if !errors.Is(err, syscall.EWOULDBLOCK) {
-		return project.Session{}, err
 	}
 	return ref, nil
 }

@@ -37,7 +37,7 @@ func producing(t *testing.T) production {
 	f.must(s.AttachInitial(first, f.planner))
 	inv, err := work.Inspect(p)
 	f.must(err)
-	role, err := s.ReserveInitial(*inv.Entry, inv.Entry.CoordinatorJob, t.TempDir())
+	role, err := s.ReserveInitial(inv.Entry.CoordinatorJob, t.TempDir())
 	f.must(err)
 	f.must(s.AttachInitial(role, f.coordinator))
 	return f

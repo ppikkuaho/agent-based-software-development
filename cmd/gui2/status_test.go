@@ -143,7 +143,7 @@ func TestFirstLineIsRightWhileWorkingAfterACrashAndAtTheEnd(t *testing.T) {
 	entry, err := s.Begin(manager, work.Production{AssignmentRevision: brief, VerificationRef: "x", AuthorizationRef: "y"})
 	must(err)
 	for id, job := range map[string]string{"architect": entry.ArchitectureJob, "coordinator": entry.CoordinatorJob} {
-		r, err := s.ReserveInitial(entry, job, t.TempDir())
+		r, err := s.ReserveInitial(job, t.TempDir())
 		must(err)
 		must(s.AttachInitial(r, agent(id)))
 	}

@@ -26,7 +26,7 @@ func checkAssessment(t *testing.T, earlyReview bool) {
 	inv, err := work.Inspect(p)
 	must(err)
 	entry := *inv.Entry
-	start, err := s.ReserveInitial(entry, entry.CoordinatorJob, t.TempDir())
+	start, err := s.ReserveInitial(entry.CoordinatorJob, t.TempDir())
 	must(err)
 	must(s.AttachInitial(start, actor))
 	must(s.SetAllowance(p.Manager, "fixture allowance", 1))
