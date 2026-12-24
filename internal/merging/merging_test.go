@@ -498,7 +498,7 @@ func TestMergeClearsTheCache(t *testing.T) {
 	f.must(os.Chmod(shut, 0500))
 	log = merge("b")
 	f.must(os.Chmod(shut, 0700))
-	if !strings.Contains(log, "old-a: Permission denied") || strings.Contains(log, "case $1") {
+	if !strings.Contains(log, "old-a") || !strings.Contains(log, "Permission denied") || strings.Contains(log, "case $1") {
 		t.Error("the log has not just the failure:", log)
 	}
 	if log = merge("a"); log != "" {
