@@ -110,7 +110,7 @@ func TestEachPlannerOrdersForItsOwnDesign(t *testing.T) {
 	// An order that its own plan has left out is still its planner's to take back.
 	record(b.planner, detail("C"))
 	plan.Previous, plan.Tickets = second.Revision, plan.Tickets[:1]
-	_, err = s.RecordPlan(b.planner, plan)
+	third, err := s.RecordPlan(b.planner, plan)
 	a.must(err)
 	a.must(back(b.planner, "C")())
 
@@ -118,7 +118,16 @@ func TestEachPlannerOrdersForItsOwnDesign(t *testing.T) {
 	if _, err = s.Detail(b.planner, direct("D")); !errors.Is(err, work.ErrAuthority) || !strings.Contains(err.Error(), "is planned by planner") {
 		t.Fatal("does not say whom to ask:", err)
 	}
-	a.start("D", record(a.planner, direct("D")))
+	if _, err = s.Detail(b.planner, detail("D")); !errors.Is(err, work.ErrAuthority) || !strings.Contains(err.Error(), "no plan in force has ticket D") {
+		t.Fatal("does not say that the name is in no plan:", err)
+	}
+	waiting := record(a.planner, direct("D"))
+	plan.Previous = third.Revision
+	plan.Tickets = append(plan.Tickets, work.PlannedTicket{Ticket: "D", Stage: "edit", Title: "Title D", Description: "D", Size: "small"})
+	if _, err = s.RecordPlan(b.planner, plan); !errors.Is(err, work.ErrChanged) {
+		t.Fatal("a plan took the name of an order without a design:", err)
+	}
+	a.start("D", waiting)
 	architects := a.start("H", record(agent("architect"), direct("H")))
 	a.start("O", record(agent("architect"), direct("O")))
 

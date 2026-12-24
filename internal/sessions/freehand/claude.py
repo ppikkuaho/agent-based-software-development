@@ -459,7 +459,7 @@ class Run:
 
     def refusals(self, blocks: list[dict[str, Any]]) -> None:
         if unknown := [b for b in blocks if b.get("type") != "tool_result" or not b.get("is_error")]:
-            raise not_ours("after", unknown)
+            raise not_ours("after" if self.open or self.items else "after the request but before", unknown)
         said = {b["tool_use_id"]: compaction.text(b["content"]) for b in blocks}
         self.refused |= said
         if bad := {i: t for i, t in said.items() if "tool_use_error" in t}:    # the others are run by Freehand
