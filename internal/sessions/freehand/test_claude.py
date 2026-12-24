@@ -8,6 +8,7 @@ import contextlib
 import http.server
 import json
 import os
+import pwd
 import signal
 import subprocess
 import sys
@@ -74,7 +75,7 @@ class ClaudeProgram(unittest.TestCase):
         self.addCleanup(server.shutdown)
         (self.dir / "api").write_text(f"http://127.0.0.1:{server.server_port}/")
         outside = patch.dict(os.environ, {
-            "HOME": str(self.home), "FREEHAND_HOME": str(self.home / "freehand"), "USER": "local", "LOGNAME": "local",
+            "HOME": str(self.home), "FREEHAND_HOME": str(self.home / "freehand"), "USER": "no/account", "LOGNAME": "no/account",
             "ANTHROPIC_API_KEY": "secret-key", "ANTHROPIC_AUTH_TOKEN": "secret-token", "ANTHROPIC_BASE_URL": "http://elsewhere",
             "CLAUDE_CODE_OAUTH_TOKEN": "secret-login", "CLAUDE_CODE_EFFORT_LEVEL": "low", "CLAUDECODE": "1",
             "OPENAI_API_KEY": "secret-other", "MAX_THINKING_TOKENS": "1"})
@@ -136,7 +137,8 @@ class ClaudeProgram(unittest.TestCase):
             allowed = {"HOME", "PATH", "TMPDIR", "LANG", "LC_ALL", "LC_CTYPE", "TZ", "USER", "LOGNAME", "CLAUDE_CONFIG_DIR",
                        "__CF_USER_TEXT_ENCODING", "SHLVL", "PWD", "_", *claude.SETTINGS}
             self.assertEqual(set(run["env"]) - allowed, set())
-            self.assertNotEqual(run["env"]["USER"], "local")        # the login in the Keychain is under the account's name
+            # The login in the Keychain is under the account's name, not under the one that our agents' environment has.
+            self.assertEqual(run["env"]["USER"], pwd.getpwuid(os.getuid()).pw_name)
         self.assertEqual(list(agent.state_dir.glob("claude-*")), [])
 
     def test_changed_prompt_counts_at_once(self) -> None:

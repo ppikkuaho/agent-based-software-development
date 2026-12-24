@@ -1,0 +1,7 @@
+{
+  "go": {},
+  "freehand": {
+    "run": ["sh", "internal/sessions/freehand/check.sh"],
+    "inputs": ["FreeHand-5415e45.zip", "freehand-python.tar.gz"]
+  }
+}
