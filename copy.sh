@@ -32,7 +32,8 @@ ls -d ????-??-?? 2>/dev/null | tail -n 1
 END
 }
 unmerged() { # as refspecs: the commit of each worktree, by the name under which GUI 2 makes it again, and what waits for main
-	git -C "$w" worktree list --porcelain | while read -r key value; do
+	trees=$(git -C "$w" worktree list --porcelain)
+	echo "$trees" | while read -r key value; do
 		case $key in worktree) root=$value;; HEAD) case $root in "$from"/*) echo "+$value:refs/gui2/worktrees/$(sum "$root")";; esac;; esac
 	done
 	sqlite3 "$to/work.sqlite" "SELECT DISTINCT '+' || revision || ':refs/gui2/submitted/' || revision FROM merges WHERE outcome IS NULL"
@@ -48,7 +49,11 @@ gather() { # The database first: what it names is there by then, and what comes 
 			a=$(value Authority "$from/settings.json")
 			if test -d "$a"; then
 				git clone -q --mirror --shared "$a" "$NEW/all.git"
-				git --git-dir="$NEW/all.git" fetch -q "$w" '+refs/gui2/*:refs/gui2/*' $(unmerged) || without="$without, without what $w has that is not on main"
+				if ls "$w" > /dev/null 2>&1; then
+					git --git-dir="$NEW/all.git" fetch -q "$w" '+refs/gui2/*:refs/gui2/*'
+					now=$(unmerged) # a fetch of its own: a worktree can have such a ref already, and what it has now counts
+					test -z "$now" || git --git-dir="$NEW/all.git" fetch -q "$w" $now
+				else without="$without, without what $w has that is not on main"; fi
 				git --git-dir="$NEW/all.git" bundle create -q "$to/authority.bundle" --all
 				rm -rf "$NEW/all.git"
 			else without="$without, without $a"; fi
