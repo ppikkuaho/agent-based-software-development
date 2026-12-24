@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -219,21 +220,28 @@ func (s *Store) change(apply func(*sql.Tx) error) (err error) {
 	return tx.Commit()
 }
 
-// nameFullDisk puts a full disk before what SQLite says of it, which can be that
-// there is no such file. A broken constraint has nothing to do with space, and
-// what is not SQLite's is a refusal or says itself that no space is left.
+// nameFullDisk puts a full disk before the reason that SQLite or the system
+// gives, which can be that there is no such file. Any other error is a refusal.
+// Only writing shows it: a full APFS volume still reports free space, the more
+// the larger it is.
 func nameFullDisk(p project.Project, err error) error {
-	var failed sqlite3.Error
-	if !errors.As(err, &failed) || failed.Code == sqlite3.ErrConstraint {
+	var records sqlite3.Error
+	var system syscall.Errno
+	if !errors.As(err, &records) && !errors.As(err, &system) {
 		return err
 	}
 	dir, unknown := p.ExistingOperations()
-	var disk syscall.Statfs_t
-	if unknown != nil || syscall.Statfs(dir, &disk) != nil {
+	if unknown != nil {
 		return err
 	}
-	if left := disk.Bavail * uint64(disk.Bsize) / 1e6; left < 5 {
-		return fmt.Errorf("the disk is full, %d MB are left where the records are: %w", left, err)
+	f, tried := os.CreateTemp(dir, "space-")
+	if tried == nil {
+		defer os.Remove(f.Name())
+		_, tried = f.Write(make([]byte, 64<<10))
+		tried = errors.Join(tried, f.Sync(), f.Close()) // The space may be assigned only here.
+	}
+	if errors.Is(tried, syscall.ENOSPC) {
+		return fmt.Errorf("the disk is full: %w", err)
 	}
 	return err
 }

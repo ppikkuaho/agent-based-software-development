@@ -36,7 +36,7 @@ def fill():
 
 def names_it(said):
     print("said on the full disk:", said, flush=True)
-    assert re.search(r"^(gui2|dev): the disk is full, [0-4] MB are left where the records are: .", said, re.M), "a full disk is not named"
+    assert re.search(r"^(gui2|dev): the disk is full: .", said, re.M), "a full disk is not named"
 
 
 def on_main(ticket):
