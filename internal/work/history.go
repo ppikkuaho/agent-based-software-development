@@ -59,6 +59,7 @@ type TicketHistory struct {
 	Why                string    // it was withdrawn
 	Attempts           []AttemptHistory
 	Questions          []Question
+	ExpectedLines      *uint `json:"-"` // of its order, once it was started; for the key figures
 }
 
 type AttemptHistory struct {
@@ -316,9 +317,9 @@ func (s *Store) pastDirection(tx *sql.Tx, h *History) (err error) {
 
 func (s *Store) pastTickets(tx *sql.Tx, h *History) (err error) {
 	h.Tickets, err = list(tx, func(r *sql.Rows, t *TicketHistory) error {
-		return r.Scan(&t.Ticket, moment{&t.Ordered}, &t.Correction, &t.Merged, moment{&t.Completed}, moment{&t.Withdrawn}, &t.Why)
+		return r.Scan(&t.Ticket, moment{&t.Ordered}, &t.Correction, &t.Merged, moment{&t.Completed}, moment{&t.Withdrawn}, &t.Why, &t.ExpectedLines)
 	}, `SELECT t.ticket,coalesce(f.ordered,(SELECT d.recorded FROM normal_claims c JOIN ticket_details d ON d.revision=c.detail WHERE c.ticket=t.ticket),''),f.ticket IS NOT NULL,
- t.completed IS NOT NULL,coalesce(c.recorded,''),coalesce(w.recorded,''),coalesce(w.reason,'')
+ t.completed IS NOT NULL,coalesce(c.recorded,''),coalesce(w.recorded,''),coalesce(w.reason,''),json_extract(t.details,'$.ExpectedLines')
  FROM tickets t LEFT JOIN finding_fixes f USING(ticket) LEFT JOIN completions c USING(ticket) LEFT JOIN started_decisions w ON w.ticket=t.ticket AND w.decision='withdraw'
  WHERE t.ticket NOT IN `+superseded+` ORDER BY coalesce((SELECT min(rowid) FROM attempts WHERE ticket=t.ticket),1e18),t.rowid`)
 	if err != nil {

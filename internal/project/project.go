@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"iter"
 	"os"
 	"path/filepath"
 	"strings"
@@ -126,28 +127,48 @@ func registry() (string, error) {
 }
 
 func lookup(dir, workspace string, manager Session) (Binding, error) {
-	entries, err := os.ReadDir(dir)
-	if err != nil {
-		return Binding{}, err
-	}
-	for _, entry := range entries {
-		if !strings.HasSuffix(entry.Name(), ".json") {
-			continue
-		}
-		file := filepath.Join(dir, entry.Name())
-		data, err := os.ReadFile(file)
-		if err != nil {
-			return Binding{}, fmt.Errorf("read binding %s: %v", file, err)
-		}
-		var b Binding
-		if err := json.Unmarshal(data, &b); err != nil || b.Name == "" || !filepath.IsAbs(b.Workspace) || !filepath.IsAbs(b.Manager.Home) || b.Manager.ID == "" {
-			return Binding{}, fmt.Errorf("invalid binding: %s", file)
-		}
-		if b.Workspace == workspace || b.Manager == manager {
-			return b, nil
+	for b, err := range bindings(dir) {
+		if err != nil || b.Workspace == workspace || b.Manager == manager {
+			return b, err
 		}
 	}
 	return Binding{}, fs.ErrNotExist
+}
+
+// All is the list of projects. One that cannot be read there has an error in
+// its place, which names its file.
+func All() iter.Seq2[Binding, error] {
+	dir, err := registry()
+	if err != nil {
+		return func(yield func(Binding, error) bool) { yield(Binding{}, err) }
+	}
+	return bindings(dir)
+}
+
+func bindings(dir string) iter.Seq2[Binding, error] {
+	return func(yield func(Binding, error) bool) {
+		entries, err := os.ReadDir(dir)
+		if err != nil {
+			yield(Binding{}, err)
+			return
+		}
+		for _, entry := range entries {
+			if strings.HasSuffix(entry.Name(), ".json") && !yield(binding(filepath.Join(dir, entry.Name()))) {
+				return
+			}
+		}
+	}
+}
+
+func binding(file string) (b Binding, err error) {
+	data, err := os.ReadFile(file)
+	if err != nil {
+		return b, fmt.Errorf("read binding %s: %v", file, err)
+	}
+	if err := json.Unmarshal(data, &b); err != nil || b.Name == "" || !filepath.IsAbs(b.Workspace) || !filepath.IsAbs(b.Manager.Home) || b.Manager.ID == "" {
+		return Binding{}, fmt.Errorf("invalid binding: %s", file)
+	}
+	return b, nil
 }
 
 func exclusive(dir string) (*os.File, error) {

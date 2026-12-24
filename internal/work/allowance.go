@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 
 	"gui2/internal/project"
 )
@@ -53,6 +54,23 @@ func (s *Store) SetAllowance(manager project.Session, decision string, slots int
  ON CONFLICT DO UPDATE SET decision=?1,slots=?2 WHERE decision<>?1 OR slots<>?2`, decision, slots)
 		return err
 	})
+}
+
+// ProductionChange is one change of the pause. What held before the first one
+// is not known.
+type ProductionChange struct {
+	When   time.Time
+	Paused bool
+}
+
+func (s *Store) ProductionChanges() ([]ProductionChange, error) {
+	tx, err := s.db.Begin()
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback()
+	return list(tx, func(r *sql.Rows, c *ProductionChange) error { return r.Scan(moment{&c.When}, &c.Paused) },
+		`SELECT recorded,paused FROM production_changes ORDER BY rowid`)
 }
 
 func productionRoom(tx *sql.Tx) (int, error) {
