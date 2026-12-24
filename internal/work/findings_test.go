@@ -3,6 +3,7 @@ package work_test
 import (
 	"errors"
 	"slices"
+	"strings"
 	"testing"
 
 	"gui2/internal/project"
@@ -23,10 +24,8 @@ func checkFindingDecisions(t *testing.T, p project.Project, s *work.Store, recei
 		t.Fatal("correction without closing condition")
 	}
 	first.ClosingCondition = "index exposes the last line even without terminator"
-	for _, actor := range []project.Session{p.Manager, {Home: p.Manager.Home, ID: "code"}} {
-		if _, err := s.DecideFinding(actor, first); !errors.Is(err, work.ErrAuthority) {
-			t.Fatal(err)
-		}
+	if _, err := s.DecideFinding(project.Session{Home: p.Manager.Home, ID: "code"}, first); !errors.Is(err, work.ErrAuthority) {
+		t.Fatal(err)
 	}
 	second := work.FindingDecision{FindingRef: work.FindingRef{Report: receipt.Revision, Number: 2}, Disposition: "refer", Reason: "possible design departure"}
 	referral, err := s.DecideFinding(coordinator, second)
@@ -35,9 +34,6 @@ func checkFindingDecisions(t *testing.T, p project.Project, s *work.Store, recei
 	follow.Previous = referral.Revision
 	follow.Disposition = "investigate"
 	follow.Reason = "compare original examples"
-	if _, err = s.DecideFinding(coordinator, follow); !errors.Is(err, work.ErrAuthority) {
-		t.Fatal(err)
-	}
 	next, err := s.DecideFinding(p.Manager, follow)
 	must(err)
 	if next.Previous != referral.Revision || next.DecidedBy != p.Manager.ID {
@@ -55,8 +51,8 @@ func checkFindingDecisions(t *testing.T, p project.Project, s *work.Store, recei
 	}
 	wrong = first
 	wrong.Previous = next.Revision
-	if _, err = s.DecideFinding(coordinator, wrong); !errors.Is(err, work.ErrStale) {
-		t.Fatal(err)
+	if _, err = s.DecideFinding(coordinator, wrong); err == nil {
+		t.Fatal("followed the decision on another finding")
 	}
 	correction, err := s.DecideFinding(coordinator, first)
 	must(err)
@@ -66,8 +62,8 @@ func checkFindingDecisions(t *testing.T, p project.Project, s *work.Store, recei
 		t.Fatal(again)
 	}
 	first.ClosingCondition = "weaker condition"
-	if _, err = s.DecideFinding(coordinator, first); !errors.Is(err, work.ErrStale) {
-		t.Fatal(err)
+	if _, err = s.DecideFinding(coordinator, first); err == nil {
+		t.Fatal("replaced a decision without naming it")
 	}
 	inv, err := work.Inspect(p)
 	must(err)
@@ -109,10 +105,6 @@ func checkFindingDecisions(t *testing.T, p project.Project, s *work.Store, recei
 	}
 	a, err := s.Take("F", order.Revision)
 	must(err)
-	first.Previous = correction.Revision
-	if _, err = s.DecideFinding(coordinator, first); !errors.Is(err, work.ErrOwned) {
-		t.Fatal("displaced an active correction", err)
-	}
 	must(s.MayRun(a.Attempt))
 	if a.Number != 1 || a.Order.PostAcceptance == nil {
 		t.Fatal(a)
@@ -186,9 +178,6 @@ func checkFindingDecisions(t *testing.T, p project.Project, s *work.Store, recei
 		t.Fatal(told)
 	}
 	judgment.Previous, judgment.Disposition, judgment.Reason = referred.Revision, "close", "matches the original navigation example"
-	if _, err = s.DecideFinding(coordinator, judgment); !errors.Is(err, work.ErrAuthority) {
-		t.Fatal("coordinator decided a referred issue", err)
-	}
 	decision, err := s.DecideFinding(p.Manager, judgment)
 	must(err)
 	if decision.DecidedBy != p.Manager.ID || decision.Previous != referred.Revision {
@@ -225,8 +214,8 @@ func checkFindingDecisions(t *testing.T, p project.Project, s *work.Store, recei
 		t.Fatal("obsolete correction admitted", err)
 	}
 
-	// Once referred, a finding is the manager's. Only the coordinator can order
-	// the correction, so each of the two must hear what the other cannot do.
+	// Only the coordinator can order a correction, so it must hear of one that
+	// the manager decided.
 	decide := func(disposition, condition string) work.FindingReceipt {
 		t.Helper()
 		all, err := work.Inspect(p)
@@ -237,9 +226,6 @@ func checkFindingDecisions(t *testing.T, p project.Project, s *work.Store, recei
 			}
 		}
 		follow.Disposition, follow.ClosingCondition, follow.Reason = disposition, condition, "after "+follow.Previous
-		if _, err = s.DecideFinding(coordinator, follow); !errors.Is(err, work.ErrAuthority) {
-			t.Fatal("coordinator decided a referred issue", err)
-		}
 		r, err := s.DecideFinding(p.Manager, follow)
 		must(err)
 		return r
@@ -272,7 +258,7 @@ func checkFindingDecisions(t *testing.T, p project.Project, s *work.Store, recei
 	_, err = s.RecordRecheck(reviewer, work.Recheck{Decision: r.Revision, IntegratedVersion: "published-H", Result: "unresolved", ConditionEvidence: "still lost", AffectedBehavior: "none"})
 	must(err)
 	if told := judged(t, s, work.Unresolved); len(told) != 1 || told[0].To != "manager" {
-		t.Fatal("told someone who may not decide", told)
+		t.Fatal("a referred finding waits for the manager", told)
 	}
 	// The reviewer may never come back. The decision does not wait for it.
 	r, attempt = correctAgain("J")
@@ -336,12 +322,83 @@ func checkWithdrawnFix(t *testing.T, p project.Project, s *work.Store, design wo
 	must(err)
 	must(s.Attach(work.Target{Attempt: a.Attempt, Root: t.TempDir(), Base: "tip", Session: project.Session{Home: p.Manager.Home, ID: "worker-K"}}))
 	d.Previous, d.Disposition, d.ClosingCondition = r.Revision, "dismiss", ""
-	if _, err = s.DecideFinding(decider, d); !errors.Is(err, work.ErrOwned) {
-		t.Fatal("displaced a started correction", err)
-	}
 	must(s.End(decider, work.Ended{Ticket: "K", Reason: "the wrong way"}, false))
 	_, err = s.DecideFinding(decider, d)
 	must(err)
+}
+
+// Neither who decided before, nor a pause, nor a correction that is under way
+// keeps the manager or the coordinator from deciding about a finding.
+func TestBothDecideAboutAnyFinding(t *testing.T) {
+	f := producing(t)
+	f.must(f.s.SetAllowance(f.p.Manager, "fixture", 2))
+	f.land(f.start("T", f.order(f.plan(f.read, "read", "", "T", "U"), "T")).Attempt)
+	job, err := f.s.RequestCode(f.p.Manager, work.CodeRequest{StageVersion: work.StageVersion{StageRef: work.StageRef{Stage: "read", Revision: f.read.Output}, IntegratedVersion: "main-T"}, Key: "k", Assignment: "look"}, []string{"main-T"})
+	f.must(err)
+	finding := work.Finding{Condition: "last line", Evidence: "lost", Consequence: "missing"}
+	report := f.report(job, "code", finding, finding)
+	latest := map[int]string{}
+	// Each has a closing condition, which only a correction needs.
+	decide := func(who project.Session, number int, disposition string) string {
+		t.Helper()
+		r, err := f.s.DecideFinding(who, work.FindingDecision{FindingRef: work.FindingRef{Report: report, Number: number}, Previous: latest[number], Disposition: disposition, Reason: "r", ClosingCondition: "it is there"})
+		f.must(err)
+		latest[number] = r.Revision
+		return r.Revision
+	}
+	told := func(numbers ...int) {
+		t.Helper()
+		var got []int
+		for _, j := range judged(t, f.s, work.ToCorrect) {
+			got = append(got, j.Number)
+		}
+		if !slices.Equal(got, numbers) {
+			t.Fatal("the coordinator is told to correct", got, "want", numbers)
+		}
+	}
+	fix := func(number int, ticket string) string {
+		t.Helper()
+		o, err := f.s.IssueFix(f.coordinator, work.FixRequest{Decision: latest[number], Ticket: ticket, Title: "Title " + ticket, Goal: "g", Boundaries: "b", Sources: "s", Verification: "v"})
+		f.must(err)
+		return o.Revision
+	}
+
+	f.must(f.s.Pause(f.p.Manager, true))
+	decide(f.p.Manager, 1, "investigate") // nobody referred it
+	decide(f.coordinator, 2, "refer")
+	decide(f.coordinator, 2, "investigate")
+	decisions(t, f.p, "manager: under investigation read", "coordinator: under investigation read")
+	decide(f.coordinator, 2, "correct")
+	told()
+	first := decide(f.p.Manager, 1, "correct")
+	told(1)
+	_, err = f.s.DecideFinding(f.coordinator, work.FindingDecision{FindingRef: work.FindingRef{Report: report, Number: 1}, Disposition: "dismiss", Reason: "crossed"})
+	if err == nil || !strings.Contains(err.Error(), first) {
+		t.Fatal("a decision that crossed the latest:", err)
+	}
+	started, waits := fix(1, "F"), fix(2, "G")
+	told()
+	if _, err = f.s.Take("F", started); !errors.Is(err, work.ErrPaused) {
+		t.Fatal("started during the pause", err)
+	}
+	f.must(f.s.Pause(f.p.Manager, false))
+
+	f.start("F", started)
+	decide(f.coordinator, 1, "dismiss")
+	decide(f.p.Manager, 2, "dismiss")
+	if _, err = f.s.Take("G", waits); !errors.Is(err, work.ErrStale) {
+		t.Fatal("a correction started after its decision was replaced", err)
+	}
+	f.must(f.s.End(f.coordinator, work.Ended{Ticket: "F", Reason: "stuck"}, true))
+	a, err := f.s.Take("F", "")
+	f.must(err)
+	f.must(f.s.Attach(work.Target{Attempt: a.Attempt, Root: t.TempDir(), Base: "main", Session: project.Session{Home: f.p.Manager.Home, ID: "second"}}))
+	f.must(f.s.MayRun(a.Attempt))
+	f.must(f.s.MayMerge(work.Merge{Attempt: a.Attempt}))
+	f.land(a.Attempt)
+	if open := ask(t, f.p, (*work.Store).OpenFindings); len(open) != 0 {
+		t.Fatal("dismissed and still open", open)
+	}
 }
 
 func starting(t *testing.T, s *work.Store, kinds ...string) (found []work.FirstStart) {

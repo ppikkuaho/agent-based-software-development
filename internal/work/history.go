@@ -460,7 +460,7 @@ func (s *Store) pastReviews(tx *sql.Tx, h *History) error {
 }
 
 func (s *Store) pastFinding(tx *sql.Tx, p FindingProgress) (f FindingHistory, err error) {
-	if err = findingState(tx, &p); err != nil {
+	if err = s.findingState(tx, &p); err != nil {
 		return f, err
 	}
 	_, text, err := s.finding(p.FindingRef)

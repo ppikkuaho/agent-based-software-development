@@ -80,9 +80,6 @@ func run(args []string) error {
 		}
 		return out.Encode(struct{ Waiting bool }{open})
 	case args[0] == "run" && len(args) > 2 && args[1] == "--":
-		if err = store.MayRun(a); err != nil {
-			return err
-		}
 		set, err := execution.ReadSettings(p)
 		if err != nil {
 			return err

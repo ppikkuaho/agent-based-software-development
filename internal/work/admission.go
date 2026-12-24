@@ -80,9 +80,9 @@ func take(tx *sql.Tx, normal *normalOrder, ticket, revision string) (Assignment,
 			return a, err
 		}
 		var details string
-		var taken bool
+		var taken, replaced bool
 		var before int
-		err = tx.QueryRow(`SELECT details,EXISTS(SELECT 1 FROM attempts a WHERE ticket=?1 AND attempt=(SELECT max(attempt) FROM attempts WHERE ticket=?1) AND `+notTaken+`),(SELECT count(*) FROM attempts WHERE ticket=?1) FROM tickets WHERE ticket=?1`, ticket).Scan(&details, &taken, &before)
+		err = tx.QueryRow(`SELECT details,EXISTS(SELECT 1 FROM attempts a WHERE ticket=?1 AND attempt=(SELECT max(attempt) FROM attempts WHERE ticket=?1) AND `+notTaken+`),(SELECT count(*) FROM attempts WHERE ticket=?1),ticket IN `+superseded+` FROM tickets WHERE ticket=?1`, ticket).Scan(&details, &taken, &before, &replaced)
 		if errors.Is(err, sql.ErrNoRows) {
 			return a, ErrAuthority // Nobody ordered it.
 		}
@@ -99,7 +99,7 @@ func take(tx *sql.Tx, normal *normalOrder, ticket, revision string) (Assignment,
 			a.Number = before
 			a.Earlier, err = list(tx, func(r *sql.Rows, e *Earlier) error { return r.Scan(&e.Worktree, &e.Reason) },
 				`SELECT coalesce(root,''),reason FROM taken LEFT JOIN targets USING(ticket,attempt) WHERE ticket=? ORDER BY attempt`, ticket)
-		} else if revision != a.Order.Revision {
+		} else if replaced || revision != a.Order.Revision {
 			err = ErrStale
 		}
 		if err != nil {

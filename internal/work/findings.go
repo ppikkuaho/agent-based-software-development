@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strings"
 
 	"gui2/internal/project"
@@ -22,8 +23,8 @@ type FindingDecision struct {
 }
 
 // What each outcome means for its finding is said here only: where the finding
-// is from then on, empty if that ends it, and whether it is the manager's from
-// then on, whatever is decided later. One that is not here is an error.
+// is from then on, empty if that ends it, and whether it waits for the manager
+// from then on when it needs a decision. One that is not here is an error.
 var outcomes = map[string]struct {
 	state    string
 	managers bool
@@ -38,7 +39,8 @@ const untilMet = "open until the recheck meets the condition"
 
 var errOutcome = errors.New("unknown finding disposition")
 
-// managersFinding is true, in a query, if the finding of decision d is the manager's.
+// managersFinding is true, in a query, if the finding of decision d waits for
+// the manager when it needs a decision. Both can decide about it all the same.
 var managersFinding = func() string {
 	var theirs []string
 	for name, o := range outcomes {
@@ -114,8 +116,8 @@ func findingDecisions(tx *sql.Tx) ([]FindingStatus, error) {
 	return receipts, rows.Err()
 }
 
-// Routine decisions belong to the attached coordinator. A referral hands
-// this finding, not the whole review, to the bound manager. No disposition
+// The manager and the coordinator can both decide about any finding, also during
+// a pause. A correction that has started goes on all the same. No disposition
 // changes an acceptance, grants scope or replaces the reviewer's evidence.
 func (s *Store) DecideFinding(actor project.Session, d FindingDecision) (FindingReceipt, error) {
 	manager := actor == s.project.Manager
@@ -135,7 +137,7 @@ func (s *Store) DecideFinding(actor project.Session, d FindingDecision) (Finding
 		if !completeRefs(d.ClosingCondition) {
 			return FindingReceipt{}, errors.New("correction requires a closing condition")
 		}
-	case d.ClosingCondition != "" || manager && outcome.managers:
+	case manager && outcome.managers:
 		return FindingReceipt{}, ErrChanged
 	}
 	data, err := json.Marshal(struct {
@@ -181,31 +183,7 @@ func (s *Store) DecideFinding(actor project.Session, d FindingDecision) (Finding
 			return err
 		}
 		if d.Previous != previous.Revision {
-			return ErrStale
-		}
-		if previous.Disposition == "correct" {
-			fix, err := fixStatus(tx, previous.Revision)
-			if err != nil {
-				return err
-			}
-			// Superseding a live correction would invalidate its worker's
-			// assignment. Once it is on main, or the manager has withdrawn it,
-			// the decision belongs to the agents, even if no recheck comes.
-			if fix != nil && fix.Started && fix.IntegratedVersion == "" {
-				if gone, err := isWithdrawn(tx, fix.Ticket); err != nil || !gone {
-					return errors.Join(ErrOwned, err)
-				}
-			}
-		}
-		var referred bool
-		if err = tx.QueryRow(`SELECT `+managersFinding+` FROM (SELECT ? AS report,? AS number) d`, d.Report, d.Number).Scan(&referred); err != nil {
-			return err
-		}
-		if manager != referred {
-			return ErrAuthority
-		}
-		if _, err = productionRoom(tx); err != nil {
-			return err
+			return fmt.Errorf("Previous has to name the latest decision on this finding (empty if there is none), which is %q: %s", previous.Revision, previous.Disposition)
 		}
 		result = FindingReceipt{FindingRef: d.FindingRef, Revision: ref, Previous: d.Previous, Disposition: d.Disposition, DecidedBy: actor.ID, Recorded: now()}
 		_, err = tx.Exec(`INSERT INTO finding_decisions(revision,report,number,previous,disposition,decided_by,recorded) VALUES(?,?,?,?,?,?,?)`, ref, d.Report, d.Number, d.Previous, d.Disposition, actor.ID, result.Recorded)
