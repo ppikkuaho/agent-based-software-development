@@ -21,7 +21,9 @@ import (
 // A model that a project no longer allows must get nothing more, and no ticket
 // may get stuck by that: a start falls back in silence, and of a conversation
 // that can have no further turn the coordinator hears, also when it waited for
-// an answer. No other test changes the list after the order.
+// an answer. If the model is allowed again, the conversation takes its messages.
+// Once the ticket is taken from it or merged, they ask nobody for anything and
+// are not tried again. No other test changes the list after the order.
 func TestTheListIsAskedAtEachStartAndTurn(t *testing.T) {
 	must := func(err error) {
 		t.Helper()
@@ -172,11 +174,59 @@ echo '{"type":"result","session":"'"$d"'","model":"'"$2"'","status":"done"}'
 				t.Fatalf("the coordinator heard %+v", got)
 			}
 
+			// Allowed again, it takes what waited.
+			refused := func() {
+				t.Helper()
+				if err := Receive(p, worker.ID); err == nil || err.Error() != noLongerAllowed("small") {
+					t.Fatal(err)
+				}
+			}
+			set(listed, "other")
+			turn(small)
+			waited, err := s.Pending(worker)
+			must(err)
+			for _, m := range waited {
+				must(s.Accept(worker, []int64{m.ID}))
+			}
+			set(c.list, "other")
+			older, err := s.Send(p.Manager, worker.ID, 0, "older")
+			must(err)
+			refused()
+			if held, err := s.Wakes(worker); err != nil || len(held) != 1 {
+				t.Fatal("its ticket is still its own", held, err)
+			}
+
+			// Its ticket is not its own any more.
+			if c.waits {
+				must(s.End(p.Manager, work.Ended{Ticket: "AGAIN", Reason: "model"}, true))
+			} else {
+				worktest.Land(t, s, small.Attempt, "main")
+			}
+			_, err = s.Send(p.Manager, worker.ID, 0, "it is not yours any more")
+			must(err)
+			refused()
+			must(Receive(p, worker.ID)) // Nothing is tried again.
+			must(w.attend("turn "+worker.ID, "the work", &worker, "", "", false))
+			held, err := s.PendingRecipients()
+			must(err)
+			untaken, err := s.Untaken()
+			must(err)
+			if slices.ContainsFunc(held, func(m work.Message) bool { return m.Recipient() == worker }) ||
+				slices.ContainsFunc(untaken, func(u work.Untaken) bool { return strings.HasPrefix(u.Problem, work.OffTheList) }) {
+				t.Fatalf("still waits: %+v %+v", held, untaken)
+			}
+			if m, err := s.Read(p.Manager, older.ID); err != nil || m.Accepted != "" || m.Problem == "" {
+				t.Fatalf("the record says %+v, %v", m, err)
+			}
+			set(listed, "other")
+			turn(small) // It can still be written to if it can have a turn.
+			set(c.list, "other")
+
 			// Neither a start nor the turns of the role's own model depend on the list.
 			fallen := start("LATE", late)
 			turn(fallen)
 			turn(usual)
-			models("usual", "small", "small", "small", "other", "other", "usual")
+			models("usual", "small", "small", "small", "small", "small", "other", "other", "usual")
 			if got := told(); len(got) != 1 {
 				t.Fatalf("the coordinator heard %+v", got)
 			}

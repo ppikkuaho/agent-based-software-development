@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 
 	"gui2/internal/development"
 	"gui2/internal/project"
@@ -232,7 +233,7 @@ func inputTurn(s *work.Store, h sessions.Headless, log *os.File) (*sessions.Outc
 		err = failed(out) // Its exit status says less.
 	}
 	if err == nil {
-		if held, err = s.Pending(*h.Resume); err == nil && len(held) != 0 && held[0].ID == m.ID {
+		if held, err = s.Pending(*h.Resume); err == nil && slices.ContainsFunc(held, func(h work.Message) bool { return h.ID == m.ID }) {
 			err = fmt.Errorf("session ended its turn without taking message %d", m.ID)
 		}
 	}
