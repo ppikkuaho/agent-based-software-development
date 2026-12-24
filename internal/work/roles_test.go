@@ -10,9 +10,10 @@ import (
 	"gui2/internal/work"
 )
 
-// The software hands released designs to the planner without anyone choosing.
-// It must give it one at a time, not again after a new release, and not ask for
-// orders it cannot get.
+// The software hands released designs to planners without anyone choosing. The
+// oldest goes to the planner that every project has, and each other one to its
+// own. A planner must get one at a time, not again after a new release, and not
+// be asked for orders it cannot get. This one has two, as from an earlier build.
 func TestPlannerGetsOneDesignAtATime(t *testing.T) {
 	p, s, read, edit := planningPair(t)
 	must := func(err error) {
@@ -25,16 +26,21 @@ func TestPlannerGetsOneDesignAtATime(t *testing.T) {
 		t.Helper()
 		_, err := s.Assign() // Nobody is there to be given one.
 		must(err)
-		if due := starting(t, s, work.Planning); len(due) != 1 || due[0].Planning != read {
-			t.Fatal("the planner starts with the oldest release", due)
+		if due := starting(t, s, work.Planning); len(due) != 2 || due[0].Job != work.Planner || due[0].Planning != read ||
+			!strings.HasPrefix(due[1].Job, "planner-") || due[1].Planning != edit {
+			t.Fatal("not a planner for each, with the oldest release for the first", due)
 		}
 	}
-	assign := func() {
+	assign := func(want ...work.PlanningRequest) {
 		t.Helper()
-		due, err := s.Assign()
+		_, err := s.Assign()
 		must(err)
-		if slices.ContainsFunc(due, func(f work.FirstStart) bool { return f.Kind == work.Planning }) {
-			t.Fatal("a second planner", due)
+		var got []work.PlanningRequest
+		for _, f := range starting(t, s, work.Planning) {
+			got = append(got, f.Planning)
+		}
+		if !slices.Equal(got, want) {
+			t.Fatal("to start", got, "want", want)
 		}
 	}
 	owes := func(want ...work.Owed) {
@@ -65,9 +71,9 @@ func TestPlannerGetsOneDesignAtATime(t *testing.T) {
 	launch, err = s.TakeFirstPlanning(work.Planner, read, t.TempDir())
 	must(err)
 	must(s.AttachInitial(launch, planner))
-	assign()
+	assign(edit)
 	owes(work.Owed{Subject: read.Output}) // Its first prompt had this one.
-	if err = s.AssignPlanning(edit); !errors.Is(err, work.ErrReserved) {
+	if err = s.AssignPlanning(work.Planner, edit); !errors.Is(err, work.ErrReserved) {
 		t.Fatal("second design before the first plan", err)
 	}
 	reader := work.ImplementationPlan{PlanningRequest: read, Sequence: "read", Parallel: "none", Verification: "show text", Alignment: "checked", Tickets: []work.PlannedTicket{{Ticket: "T", Stage: "read", Title: "Load", Description: "Read text", Size: "small"}}}
@@ -75,7 +81,7 @@ func TestPlannerGetsOneDesignAtATime(t *testing.T) {
 	must(err)
 	owes()
 	must(s.Pause(p.Manager, true))
-	if err = s.AssignPlanning(edit); !errors.Is(err, work.ErrPaused) {
+	if err = s.AssignPlanning(work.Planner, edit); !errors.Is(err, work.ErrPaused) {
 		t.Fatal(err)
 	}
 	must(s.Pause(p.Manager, false))
@@ -83,8 +89,10 @@ func TestPlannerGetsOneDesignAtATime(t *testing.T) {
 	if _, err = s.RecordPlan(planner, editor); !errors.Is(err, work.ErrAuthority) {
 		t.Fatal("plan for an unassigned design", err)
 	}
+	assign(edit)
+	must(s.AssignPlanning(work.Planner, edit))
 	assign()
-	if err = s.AssignPlanning(edit); !errors.Is(err, work.ErrReserved) {
+	if err = s.AssignPlanning(work.Planner, edit); !errors.Is(err, work.ErrReserved) {
 		t.Fatal("assigned twice", err)
 	}
 	owes(work.Owed{Subject: edit.Output, Decision: edit.Release})
@@ -96,7 +104,7 @@ func TestPlannerGetsOneDesignAtATime(t *testing.T) {
 	must(err)
 	assign()
 	owes()
-	if err = s.AssignPlanning(read); !errors.Is(err, work.ErrStale) {
+	if err = s.AssignPlanning(work.Planner, read); !errors.Is(err, work.ErrStale) {
 		t.Fatal("assigned a held design", err)
 	}
 	again, err := s.ReviewPlanning(p.Manager, work.Comparison{Revision: read.Output, Assignment: read.Job, Previous: hold.Ref, Decision: "release", Reason: "resolved", Evidence: "CRLF"})

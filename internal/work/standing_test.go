@@ -267,7 +267,7 @@ func TestAMissingFolderIsNoFullDisk(t *testing.T) {
 func TestAnOrderWaitsForWhatItsClaimSays(t *testing.T) {
 	f := producing(t)
 	reader := f.plan(f.read, "read", "", "T", "V T", "W")
-	f.must(f.s.AssignPlanning(f.edit))
+	f.must(f.s.AssignPlanning(work.Planner, f.edit))
 	editor := f.plan(f.edit, "edit", "", "E")
 	one, two := f.order(reader, "T"), f.order(reader, "V")
 	three := f.order(editor, "E", work.StageRef{Stage: "read", Revision: f.read.Output})

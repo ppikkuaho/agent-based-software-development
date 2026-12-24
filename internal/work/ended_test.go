@@ -111,7 +111,7 @@ func TestOnlyAHoldStopsStartedWork(t *testing.T) {
 	f.must(err)
 	quiet := func() {
 		t.Helper()
-		if due, err := f.s.Assign(); err != nil || slices.ContainsFunc(due, func(d work.FirstStart) bool { return d.Kind == work.Planning }) {
+		if due, err := f.s.Assign(); err != nil || slices.ContainsFunc(due, func(d work.FirstStart) bool { return d.Planning.Output == f.read.Output }) {
 			t.Fatal(due, err)
 		}
 		owed, err := f.s.Owed()
@@ -164,7 +164,7 @@ func TestOrderStartsWhenWhatItNeedsIsOnMain(t *testing.T) {
 	f := producing(t)
 	f.must(f.s.SetAllowance(f.p.Manager, "fixture", 1))
 	reader := f.plan(f.read, "read", "", "T", "I")
-	f.must(f.s.AssignPlanning(f.edit))
+	f.must(f.s.AssignPlanning(work.Planner, f.edit))
 	plan, ref := f.plan(f.edit, "edit", "", "E", "G"), work.StageRef{Stage: "read", Revision: f.read.Output}
 	before := f.order(plan, "E", ref)
 	f.waits("E", before, work.NeedsTicket, "Title T", work.ErrDependency)
@@ -187,7 +187,7 @@ func TestOrderStartsWhenWhatItNeedsIsOnMain(t *testing.T) {
 	f.must(err)
 	replacing := work.PlanningRequest{Job: next.PlanningJob, Output: next.Output}
 	replacing.Release = f.review(replacing, "", "release")
-	f.must(f.s.AssignPlanning(replacing))
+	f.must(f.s.AssignPlanning(work.Planner, replacing))
 	f.plan(replacing, "read", "", "N")
 	f.start("G", f.order(plan, "G", ref))
 }

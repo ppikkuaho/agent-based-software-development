@@ -1209,3 +1209,88 @@ func TestAPlannerAtWorkIsNotAskedAndKeepsItsShare(t *testing.T) {
 	asks(work.Planner, "3 more orders are wanted. 0 are ready, for 5 slots. Planned tickets without a current order: A.")
 	asks("planner-b", "3 more")
 }
+
+// Protects: planners work side by side, each on its own design. One that stops
+// without its plan is reminded of that design, and the others hear nothing. A
+// start that was lost is made again with the same design, also while the others
+// are at work; otherwise its design is never planned, or planned by two.
+func TestEachPlannerIsStartedAndRemindedForItsDesign(t *testing.T) {
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	must(err)
+	t.Setenv("HOME", root)
+	must(os.MkdirAll(filepath.Join(root, "project"), 0700))
+	p, err := project.Establish(project.Session{Home: root, ID: "manager"}, "test", filepath.Join(root, "project"))
+	must(err)
+	s, err := work.Open(p)
+	must(err)
+	defer s.Close()
+	o := worktest.Offer(t, p, s, work.FunctionalStage{Stage: "a", Criteria: "a"})
+	designs := []work.PlanningRequest{worktest.Released(t, p, s, o.Output)}
+	for _, id := range []string{"b", "c"} {
+		designs = append(designs, o.Another(t, p, s, id, work.FunctionalStage{Stage: id, Criteria: id}))
+	}
+	coordinator := func() string {
+		inv, err := work.Inspect(p)
+		must(err)
+		return inv.Entry.CoordinatorJob
+	}()
+	// planners are the starts that are due, by design.
+	planners := func() map[string]string {
+		t.Helper()
+		due, err := s.FirstStarts()
+		must(err)
+		jobs := map[string]string{}
+		for _, f := range due {
+			if f.Kind == work.Planning {
+				jobs[f.Planning.Output] = f.Job
+			}
+		}
+		return jobs
+	}
+	jobs := planners()
+	a, b, c := jobs[designs[0].Output], jobs[designs[1].Output], jobs[designs[2].Output]
+	if len(jobs) != 3 || a != work.Planner || !strings.HasPrefix(b, "planner-") || !strings.HasPrefix(c, "planner-") || b == c {
+		t.Fatal(jobs)
+	}
+	starts := oneLook(t, p, s)
+	starts("job "+coordinator, "job "+a, "job "+b, "job "+c)
+
+	// The Mac stops when nothing is known of the conversations of a and c.
+	worktest.Plan(t, p, s, b, designs[1])
+	for i, job := range map[int]string{0: a, 2: c} {
+		_, err = s.TakeFirstPlanning(job, designs[i], t.TempDir())
+		must(err)
+	}
+	starts("job "+coordinator, "job "+a, "job "+c)
+	if again := planners(); len(again) != 2 || again[designs[0].Output] != a || again[designs[2].Output] != c {
+		t.Fatal("not the same designs", again)
+	}
+
+	// The start of a goes through, and it is at work. b has stopped.
+	worktest.Plan(t, p, s, a, designs[0])
+	dir, err := p.Operations()
+	must(err)
+	turn, err := lockJob(initialLock(dir, a), work.ErrOwned)
+	must(err)
+	defer turn.Close()
+	starts("job "+coordinator, "job "+c)
+	hears := func(job string, want int) []work.Message {
+		t.Helper()
+		got, err := s.Pending(project.Session{Home: root, ID: job})
+		must(err)
+		if len(got) != want {
+			t.Fatalf("%s heard %v", job, got)
+		}
+		return got
+	}
+	hears(a, 0)
+	if text := hears(b, 1)[0].Text; !strings.Contains(text, "the plan for design "+designs[1].Output) || strings.Contains(text, designs[0].Output) || strings.Contains(text, designs[2].Output) {
+		t.Fatal(text)
+	}
+}

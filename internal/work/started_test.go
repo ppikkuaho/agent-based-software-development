@@ -74,7 +74,7 @@ func TestSharedTicketCountsForEachDesignAlone(t *testing.T) {
 	must(s.AttachInitial(role, coordinator))
 	one, err := s.RecordPlan(planner, work.ImplementationPlan{PlanningRequest: read, Sequence: "read", Verification: "show", Tickets: []work.PlannedTicket{{Ticket: "T", Stage: "read", Title: "Both", Description: "Read and edit", Size: "small"}}})
 	must(err)
-	must(s.AssignPlanning(edit))
+	must(s.AssignPlanning(work.Planner, edit))
 	two, err := s.RecordPlan(planner, work.ImplementationPlan{PlanningRequest: edit, Sequence: "with T", Verification: "edit", Shared: []work.SharedCoverage{{Stage: "edit", Ticket: "T", Plan: one.Revision}}})
 	must(err)
 	order, err := s.Detail(planner, work.TicketDetail{Ticket: "T", Plans: []string{one.Revision, two.Revision}, Goal: "test", Boundaries: "fixture", Sources: "notes", Verification: "verify"})

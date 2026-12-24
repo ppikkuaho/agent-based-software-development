@@ -113,7 +113,7 @@ func TestPlanNeedNotRepeatWhatIsOnMain(t *testing.T) {
 	}
 	next.Release = f.review(next, "", "release")
 	f.must(f.s.MayRun(kept.Attempt))
-	f.must(f.s.AssignPlanning(next))
+	f.must(f.s.AssignPlanning(work.Planner, next))
 	for _, id := range []string{"done", "kept"} {
 		reused := work.ImplementationPlan{PlanningRequest: next, Sequence: "again", Verification: "show", Tickets: []work.PlannedTicket{{Ticket: id, Stage: "read", Title: id, Description: id, Size: "small"}}}
 		if _, err = f.s.RecordPlan(f.planner, reused); err == nil {

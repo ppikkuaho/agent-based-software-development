@@ -24,7 +24,7 @@ func TestPlannedOrderAdmission(t *testing.T) {
 	reader := work.ImplementationPlan{PlanningRequest: read, Sequence: "read", Parallel: "none", Verification: "show text", Alignment: "checked", Tickets: []work.PlannedTicket{{Ticket: "T", Stage: "read", Title: "Load", Description: "Read text", Size: "small"}, {Ticket: "I", Stage: "read", Title: "Index", Description: "Index text", Size: "small"}}}
 	owner, err := s.RecordPlan(planner, reader)
 	must(err)
-	must(s.AssignPlanning(edit))
+	must(s.AssignPlanning(work.Planner, edit))
 	editor := work.ImplementationPlan{PlanningRequest: edit, Sequence: "same delivery", Parallel: "none", Verification: "verify edit", Alignment: "checked editor", Shared: []work.SharedCoverage{{Stage: "edit", Ticket: "T", Plan: owner.Revision}}}
 	shared, err := s.RecordPlan(planner, editor)
 	must(err)
