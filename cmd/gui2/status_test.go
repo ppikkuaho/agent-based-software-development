@@ -276,3 +276,76 @@ func TestFirstLineIsRightWhileWorkingAfterACrashAndAtTheEnd(t *testing.T) {
 	judge(judge(request.Release, "hold"), "release")
 	page(decide, `Release the part "editor"`)
 }
+
+// A plan can leave out a stage, and nobody is reminded of it. If only that is
+// left, gui2 continue can do nothing, and this page alone says what helps.
+func TestFirstLineNamesTheStageThatNoPlanHas(t *testing.T) {
+	quick(t)
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	home, err := filepath.EvalSymlinks(t.TempDir())
+	must(err)
+	t.Setenv("HOME", home)
+	agent := func(id string) project.Session { return project.Session{Home: home, ID: id} }
+	p, err := project.Establish(agent("manager"), "", filepath.Join(home, "pace"))
+	must(err)
+	s, err := work.Open(p)
+	must(err)
+	defer s.Close()
+	page := func(want string) {
+		t.Helper()
+		v, err := standing.Of(p)
+		must(err)
+		if text := strings.Join(strings.Fields(view{v}.page(time.Now())), " "); !strings.Contains(text, want) {
+			t.Fatalf("want %q in\n%s", want, text)
+		}
+	}
+	o := worktest.Offer(t, p, s, work.FunctionalStage{Stage: "read", Criteria: "c"}, work.FunctionalStage{Stage: "write", Criteria: "c"}, work.FunctionalStage{Stage: "export", Criteria: "c"})
+	inv, err := work.Inspect(p)
+	must(err)
+	launch, err := s.ReserveInitial(inv.Entry.CoordinatorJob, t.TempDir())
+	must(err)
+	must(s.AttachInitial(launch, agent("coordinator")))
+	release, err := s.ReviewPlanning(p.Manager, work.Comparison{Revision: o.Output.Output, Assignment: o.Output.PlanningJob, Decision: "release", Reason: "r", Evidence: "e"})
+	must(err)
+	request := work.PlanningRequest{Job: o.Output.PlanningJob, Output: o.Output.Output, Release: release.Ref}
+	launch, err = s.TakeFirstPlanning(request, t.TempDir())
+	must(err)
+	must(s.AttachInitial(launch, agent("planner")))
+	plan, err := s.RecordPlan(agent("planner"), work.ImplementationPlan{PlanningRequest: request, Sequence: "any", Verification: "v", Tickets: []work.PlannedTicket{
+		{Ticket: "T", Stage: "read", Title: "Title T", Description: "d", Size: "small"}}})
+	must(err)
+	must(s.SetAllowance(p.Manager, "one", 1))
+	dir, err := p.ExistingOperations()
+	must(err)
+	must(os.WriteFile(filepath.Join(dir, "settings.json"), []byte("{}"), 0600))
+	order, err := s.Detail(agent("planner"), work.TicketDetail{Ticket: "T", Plans: []string{plan.Revision}, Goal: "g", Boundaries: "b", Sources: "s", Verification: "v"})
+	must(err)
+	a, err := s.Take("T", order.Revision)
+	must(err)
+	must(s.Attach(work.Target{Attempt: a.Attempt, Root: filepath.Join(home, "T"), Base: "main", Session: agent("worker")}))
+	page("Production has stopped with unfinished work, and nothing is continuing it. To continue: gui2 continue")
+
+	worktest.Land(t, s, a.Attempt, "main-T")
+	_, err = s.Assess(agent("coordinator"), work.StageAssessment{StageRef: work.StageRef{Stage: "read", Revision: o.Output.Output}, IntegratedVersion: "main-T", Evidence: "e"}, []string{"main-T"})
+	must(err)
+	inv, err = work.Inspect(p)
+	must(err)
+	for _, r := range inv.Reviews {
+		call, err := s.PrepareReview(r.ReviewJob, []string{"main-T"})
+		must(err)
+		launch, err = s.TakeReview(call, t.TempDir())
+		must(err)
+		must(s.AttachInitial(launch, agent(r.Kind)))
+		_, err = s.RecordReview(agent(r.Kind), work.ReviewReport{ReviewJob: r.ReviewJob, Evidence: "looked"})
+		must(err)
+	}
+	page("Production has stopped with unfinished work. The planner has to plan the stage write first. If the manager has questions")
+	_, err = s.Tell(p.Manager, "planner", "Plan the rest.")
+	must(err)
+	page("nothing is continuing it. To continue: gui2 continue") // It delivers the message.
+}

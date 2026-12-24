@@ -101,6 +101,8 @@ func (v view) headline(w *writer) {
 	case !v.Moves() && len(v.Decisions) > 0:
 		w.text(0, idle+"Production goes on once somebody has decided what is listed next.")
 		w.text(0, "To look for work that can go on: "+v.command("continue")) // Whoever has to decide may not know yet.
+	case v.Unplanned() != "":
+		w.text(0, "Production has stopped with unfinished work. The planner has to plan the stage "+v.Unplanned()+" first.")
 	default:
 		w.text(0, "Production has stopped with unfinished work, and nothing is continuing it.")
 		w.text(0, "To continue: "+v.command("continue"))

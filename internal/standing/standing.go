@@ -175,6 +175,23 @@ func (v *View) Stages() (closed, all int) {
 	return closed, all
 }
 
+// Unplanned names the first stage that no plan has, if such stages are all that
+// is left. Only a plan helps then. It is empty as long as anything else is open.
+func (v *View) Unplanned() string {
+	var names []string
+	for _, a := range v.Progress {
+		for _, s := range a.Stages {
+			if a.State == work.Planned && s.State != work.Closed && !s.Replaced && s.Tickets == 0 {
+				names = append(names, s.Stage)
+			}
+		}
+	}
+	if len(names) == 0 || len(names) != len(v.Open) || !v.Quiet() { // Open has each of them once, and all that moves.
+		return ""
+	}
+	return names[0]
+}
+
 // Conclusion is how the project stands, in a word or two.
 type Conclusion string
 
