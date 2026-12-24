@@ -16,7 +16,7 @@ var (
 	goModule = regexp.MustCompile(`(?m)^module\s+"?([^\s"]+)`)
 	// Tests, what others wrote, hidden files, and documents and data. Every other
 	// text counts, so a language that is unknown here is not left out in silence.
-	notCounted = regexp.MustCompile(`(^|/)((tests?|testdata|__tests__|vendor|node_modules)/|test[_.][^/]*$|\.)|[._](test|spec)\.\w+$|` +
+	notCounted = regexp.MustCompile(`(^|/)((tests?|trials|testdata|__tests__|vendor|node_modules)/|test[_.][^/]*$|\.)|[._](test|spec)\.\w+$|` +
 		`\.(md|rst|adoc|txt|jsonl?|ya?ml|toml|xml|plist|csv|tsv|svg|lock|sum|mod)$`)
 )
 

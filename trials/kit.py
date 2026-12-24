@@ -32,7 +32,7 @@ import time
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
-FAKE = REPO / "internal/sessions/freehand/fake_claude.py"
+FAKE = REPO / "internal/sessions/freehand/tests/fake_claude.py"
 MANAGER = "manager"
 LIMIT = 300                                             # seconds for one wait or one command, generous on a busy machine
 HERE = '"$GUI2_PROJECT"'
