@@ -2,7 +2,9 @@ package figures
 
 import (
 	"fmt"
+	"maps"
 	"slices"
+	"strings"
 	"time"
 
 	"gui2/internal/project"
@@ -14,12 +16,13 @@ func init() { add(11, independence) }
 
 func independence(f facts) Figure {
 	r := Figure{Name: "Independence",
-		Definition: "Commits put on main from outside; texts that somebody typed to the manager; hours in which work was open, no pause was on and no agent had a turn.",
+		Definition: "Commits put on main from outside; changes on main that came from no ticket, and by whom; texts that somebody typed to the manager; hours in which work was open, no pause was on and no agent had a turn.",
 		Missing: []string{
 			"whether somebody had to step in or wanted to",
 			"changes made by hand to files outside GUI 2, which leave no trace",
 		}}
 	outside, unclear, recorded := 0, 0, map[string]bool{}
+	by := map[string]int{}           // the changes without a ticket, of each role and from outside
 	told, last := false, time.Time{} // An agent in who shows that its build told agents from outsiders.
 	for _, m := range f.Merges {
 		told = told || m.Ticket == "" && m.Who != work.Outside
@@ -27,8 +30,15 @@ func independence(f facts) Figure {
 			recorded[m.Ticket] = true
 			if m.Ticket == "" && m.Who == work.Outside && told {
 				outside++
+				by[work.Outside]++
 			} else if m.Ticket == "" && m.Who == work.Outside {
 				unclear, last = unclear+1, m.Submitted
+			} else if m.Ticket == "" {
+				role := "a role that is " + notKnown
+				if i := slices.IndexFunc(f.heard, func(h heard) bool { return h.session == m.Who }); i >= 0 {
+					role = f.heard[i].role
+				}
+				by[role]++
 			}
 		}
 	}
@@ -55,14 +65,22 @@ func independence(f facts) Figure {
 	}
 
 	idle, open := f.idle()
-	count := func([]row, bool) string { return "" } // show adds the number of cases
-	r.values = []value{
-		{"commits put on main from outside", make([]row, outside), func([]row, bool) string {
+	without, whose := 0, []string(nil)
+	for _, who := range slices.Sorted(maps.Keys(by)) {
+		without, whose = without+by[who], append(whose, fmt.Sprintf("%d from %s", by[who], who))
+	}
+	ifTold := func(text string) together {
+		return func([]row, bool) string {
 			if !told && unclear > 0 {
 				return notKnown
 			}
-			return ""
-		}},
+			return text
+		}
+	}
+	count := func([]row, bool) string { return "" } // show adds the number of cases
+	r.values = []value{
+		{"commits put on main from outside", make([]row, outside), ifTold("")},
+		{"changes on main that came from no ticket, and by whom", make([]row, without), ifTold(strings.Join(whose, ", "))},
 		{"texts typed to the manager", make([]row, f.typed), count},
 		{"hours in which no agent had a turn, a case is a time without a break", idle, func(rows []row, _ bool) string {
 			if open == 0 {

@@ -48,12 +48,13 @@ func TestIndependence(t *testing.T) {
 				conversation("i", work.Implementer, user(4.25, "An order"), line(5, "model_call", `,"model":"m"`), // cut off
 					user(7, "Go on"), line(7.5, "finish", "")),
 				conversation("r", work.CodeReview, user(13.5, "An order"), line(13.75, "model_call", `,"model":"m"`)), // goes on
+				conversation("e", work.TestEngineer),
 				{Party: work.Party{Role: work.Implementer}}},
 			Tickets: []work.TicketHistory{{Ticket: "early", Merged: true}, {Ticket: "a", Merged: true},
 				{Ticket: "b", Attempts: []work.AttemptHistory{{Started: at(11), Taken: at(12)}}}},
 			Merges: []work.MergeHistory{
 				{Who: work.Outside, Submitted: at(6), MergeAnswer: work.MergeAnswer{Outcome: work.Merged}}, // by whomever, in an earlier build
-				{Who: "test engineer", Submitted: at(7), MergeAnswer: work.MergeAnswer{Outcome: work.Merged}},
+				{Who: "e", Submitted: at(7), MergeAnswer: work.MergeAnswer{Outcome: work.Merged}},
 				{Who: work.Outside, Submitted: at(8), MergeAnswer: work.MergeAnswer{Outcome: work.Merged}},
 				{Ticket: "a", MergeAnswer: work.MergeAnswer{Outcome: work.Merged}},
 				{Who: work.Outside, MergeAnswer: work.MergeAnswer{Outcome: work.NotMerged}},
@@ -71,7 +72,8 @@ func TestIndependence(t *testing.T) {
 
 	r := independence(f)
 	// 3 to 4, 5 to 7, 7.5 to 8, 9 to 12, 13 to 13.5; of 2 to 8, 9 to 12 and 13 to 14.
-	want := []string{"commits put on main from outside: (cases: 1)", "texts typed to the manager: (cases: 1)",
+	want := []string{"commits put on main from outside: (cases: 1)",
+		"changes on main that came from no ticket, and by whom: 1 from outside, 1 from test-engineer (cases: 2)", "texts typed to the manager: (cases: 1)",
 		"hours in which no agent had a turn, a case is a time without a break: 7.00, of 10.00 in which work was open and no pause was on (cases: 5)"}
 	if got := r.Values([]string{"kind"}); !slices.Equal(got, want) {
 		t.Errorf("%q", got)
@@ -83,11 +85,11 @@ func TestIndependence(t *testing.T) {
 		}
 	}
 	f.Merges = f.Merges[:1] // Only an earlier build has submitted.
-	if got := independence(f).Values(nil)[0]; !strings.Contains(got, notKnown) {
+	if got := independence(f).Values(nil); !strings.Contains(got[0], notKnown) || !strings.Contains(got[1], notKnown) {
 		t.Error(got)
 	}
 	f.now = at(1) // The records are from a build that kept no pauses.
-	if got := independence(f).Values(nil)[2]; !strings.Contains(got, notKnown) {
+	if got := independence(f).Values(nil)[3]; !strings.Contains(got, notKnown) {
 		t.Error(got)
 	}
 }
