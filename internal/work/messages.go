@@ -4,6 +4,8 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"slices"
+	"strings"
 	"unicode/utf8"
 
 	"gui2/internal/project"
@@ -63,9 +65,17 @@ func (s *Store) peers(q interface {
 }
 
 // Peers lists the other conversations of the project. Implementers whose ticket
-// is merged or withdrawn are there only with all.
+// is merged or withdrawn are there only with all, as are designers and
+// reviewers who owe nothing.
 func (s *Store) Peers(actor project.Session, all bool) ([]Peer, error) {
-	return s.peers(s.db, actor, "", all)
+	peers, err := s.peers(s.db, actor, "", all)
+	if err != nil || all {
+		return peers, err
+	}
+	owed, err := s.Owed()
+	return slices.DeleteFunc(peers, func(p Peer) bool {
+		return (strings.HasPrefix(p.Role, designJob("")) || strings.HasPrefix(p.Role, FunctionalQA+":") || strings.HasPrefix(p.Role, CodeReview+":")) && !slices.ContainsFunc(owed, func(o Owed) bool { return o.Job == p.Role })
+	}), err
 }
 
 type Message struct {
