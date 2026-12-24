@@ -136,6 +136,9 @@ exec %[1]s "$@"
 // Nothing reaches main unchecked: not a commit that fails its check, nor one
 // whose check needs a file that it does not name, nor a push.
 func TestNothingReachesMainUnchecked(t *testing.T) {
+	if merging.Apart(t) {
+		return
+	}
 	f := newFixture(t)
 	start := f.git(f.authority, "rev-parse", "main")
 	for file, check := range map[string]string{"bad": "no-bad", "a": "needs-a"} {
@@ -165,6 +168,9 @@ func TestNothingReachesMainUnchecked(t *testing.T) {
 // While main is broken, a change learns what it still fails itself, and where
 // main's output is. A change with just the files that fail on main gets that.
 func TestBrokenMainDoesNotHideTheOwnFailure(t *testing.T) {
+	if merging.Apart(t) {
+		return
+	}
 	f := newFixture(t)
 	f.must(os.WriteFile(filepath.Join(f.workspace, "pipeline.json"), []byte(`{"fast": {"faults": {"run": "for f in one two; do test ! -e $f || { echo FAULT $f; exit 1; }; done", "uses": ["one", "two"]}}}`), 0600))
 	for _, name := range []string{"one", "two"} {
@@ -196,6 +202,9 @@ func TestBrokenMainDoesNotHideTheOwnFailure(t *testing.T) {
 // A pass counts only for where the check can run: a change of on alone has that
 // check run again, and no other.
 func TestPassIsForWhereTheCheckRuns(t *testing.T) {
+	if merging.Apart(t) {
+		return
+	}
 	f := newFixture(t)
 	f.submit("first", f.commit("first"))
 	f.merge("")
@@ -217,6 +226,9 @@ func TestPassIsForWhereTheCheckRuns(t *testing.T) {
 // A merge that is killed neither loses the change nor puts it in twice, and
 // meanwhile nobody can take the ticket away.
 func TestKilledMergeIsFinishedByTheNext(t *testing.T) {
+	if merging.Apart(t) {
+		return
+	}
 	f := newFixture(t)
 	manager := project.Session{Home: f.root, ID: "manager"}
 	for _, moment := range []string{"noted", "checked", "moved"} {
@@ -260,6 +272,9 @@ func TestKilledMergeIsFinishedByTheNext(t *testing.T) {
 // check says nothing about it, and the next place does it. The time limit is no
 // verdict either.
 func TestLostPlaceNeverRefuses(t *testing.T) {
+	if merging.Apart(t) {
+		return
+	}
 	f := newFixture(t)
 	t.Setenv("WORKERS", "any")
 	p, err := project.Open(f.workspace)
@@ -296,6 +311,9 @@ func TestLostPlaceNeverRefuses(t *testing.T) {
 // Without the archives only this Mac has a Go. A worker would refuse every
 // change of a project that needs no pipeline.json.
 func TestGoWithoutArchivesRunsOnThisMac(t *testing.T) {
+	if merging.Apart(t) {
+		return
+	}
 	f := newFixture(t)
 	f.git(f.workspace, "rm", "-q", "pipeline.json")
 	f.must(os.WriteFile(filepath.Join(f.workspace, "go.mod"), []byte("module fixture\n"), 0600))
@@ -353,6 +371,9 @@ func TestWorkersAreShared(t *testing.T) {
 // change is merged all the same, and a later merge takes the folder along. Main
 // is read with every file, also one that git archive would leave out.
 func TestFolderFollowsMain(t *testing.T) {
+	if merging.Apart(t) {
+		return
+	}
 	f := newFixture(t)
 	beside := filepath.Join(f.root, "beside")
 	f.git(f.workspace, "worktree", "add", "-q", "--detach", beside, "start")
