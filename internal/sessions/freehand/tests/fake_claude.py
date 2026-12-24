@@ -64,6 +64,7 @@ class Claude:
         self.last = Path(o.system_prompt_file or "/").parent.parent / "scripted-claude.json"
         self.session = o.resume or o.session_id or str(uuid.uuid4())
         self.entries: list[dict[str, Any]] = []
+        self.cut = False
         self.left = False                       # a call that waits in the session, behind the point to resume at
         self.file = self.config / "projects" / re.sub(r"[^a-zA-Z0-9]", "-", os.getcwd()) / f"{self.session}.jsonl"
         if o.resume:
@@ -243,7 +244,7 @@ class Claude:
 
     def end(self, shape: Any, code: int = 0, **changes: Any) -> None:
         self.emit(shape, **changes)
-        if not code:
+        if not code and not self.cut:
             self.ended()
         sys.exit(code)
 
@@ -343,6 +344,7 @@ class Claude:
                 self.failed(a["failed"], a.get("words"), a.get("ending"), **a.get("more", {}))
             calls, waiting = self.answer(a)
             if a["stop_reason"] == "max_tokens":                                # recorded: it asks for the rest itself
+                self.cut = True                 # Freehand asks anew, also if it ends this program only after the rest
                 more = [{"type": "text", "text": "Output token limit hit. Resume directly."}]
                 self.say("user", more, self.emit("user", message={"role": "user", "content": more}))
                 continue
