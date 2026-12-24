@@ -112,7 +112,7 @@ func wakes(f facts) Figure {
 	for _, h := range f.heard {
 		for _, t := range turns(h.events, f.records[h.session]) {
 			kind := notice(t.began)
-			if kind == "" {
+			if kind == "" || !f.in(t.from) {
 				continue
 			}
 			if !t.ended {

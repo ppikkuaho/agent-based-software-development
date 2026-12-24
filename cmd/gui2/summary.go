@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -9,6 +10,7 @@ import (
 	"os"
 	"slices"
 	"strings"
+	"time"
 
 	"gui2/internal/execution"
 	"gui2/internal/figures"
@@ -18,13 +20,14 @@ import (
 	"gui2/internal/work"
 )
 
-const summaryUsage = "usage: gui2 summary WORKSPACE|--all [--by kind,size,model], or gui2 summary WORKSPACE --records"
+const summaryUsage = "usage: gui2 summary WORKSPACE|--all [--by kind,size,model] [--since TIME [--until TIME]], or gui2 summary WORKSPACE --records"
 
 // summary only reads.
 func summary(args []string) error {
 	flags := flag.NewFlagSet("summary", flag.ContinueOnError)
 	flags.SetOutput(io.Discard) // The error says it, with the usage.
 	all, raw, division := flags.Bool("all", false, ""), flags.Bool("records", false, ""), flags.String("by", "", "")
+	since, until := flags.String("since", "", ""), flags.String("until", "", "")
 	var workspaces []string
 	for {
 		if err := flags.Parse(args); err != nil {
@@ -39,7 +42,7 @@ func summary(args []string) error {
 	if *division != "" {
 		by = strings.Split(*division, ",")
 	}
-	if *all == (len(workspaces) == 1) || len(workspaces) > 1 || *raw && (*all || by != nil) {
+	if *all == (len(workspaces) == 1) || len(workspaces) > 1 || *raw && (*all || by != nil || *since != "") || *since == "" && *until != "" {
 		return errors.New(summaryUsage)
 	}
 	for i, b := range by {
@@ -50,17 +53,24 @@ func summary(args []string) error {
 	if *raw {
 		return printRecords(workspaces[0])
 	}
+	from, to, err := span(*since, *until)
+	if err != nil {
+		return err
+	}
+	if !from.IsZero() {
+		fmt.Printf("From %s until %s\n\n", from.Format(timeForm), to.Format(timeForm))
+	}
 	if !*all {
 		p, err := project.Open(workspaces[0])
 		if err != nil {
 			return err
 		}
-		return printFigures(p, by)
+		return printFigures(p, by, from, to)
 	}
 	for p, err := range project.All() {
 		if err == nil {
 			fmt.Printf("%s, %s\n\n", p.Name, p.Workspace)
-			err = printFigures(p, by)
+			err = printFigures(p, by, from, to)
 		}
 		if err != nil {
 			fmt.Printf("Cannot be read: %v\n\n", err)
@@ -69,12 +79,49 @@ func summary(args []string) error {
 	return nil
 }
 
-func printFigures(p project.Project, by []string) error {
+// span ends now without until, or if that is still to come. It is zero without since.
+func span(since, until string) (from, to time.Time, err error) {
+	if since == "" {
+		return from, to, nil
+	}
+	to = time.Now()
+	if from, err = moment("--since", since); err != nil {
+		return from, to, err
+	}
+	if until != "" {
+		end, err := moment("--until", until)
+		if err != nil {
+			return from, to, err
+		}
+		if end.Before(to) {
+			to = end
+		}
+	}
+	if !from.Before(to) {
+		return from, to, fmt.Errorf("the span has to begin before it ends, and before now: --since %s, until %s. %s", since, cmp.Or(until, "now"), timeHelp)
+	}
+	return from, to, nil
+}
+
+const (
+	timeForm = "2006-01-02 15:04"
+	timeHelp = `Write a time as "2026-12-24 15:04", in local time`
+)
+
+func moment(name, text string) (time.Time, error) {
+	t, err := time.ParseInLocation(timeForm, text, time.Local)
+	if err != nil {
+		err = fmt.Errorf("%s %q cannot be read. %s", name, text, timeHelp)
+	}
+	return t, err
+}
+
+func printFigures(p project.Project, by []string, from, to time.Time) error {
 	set, err := execution.ReadSettings(p)
 	if err != nil && !errors.Is(err, os.ErrNotExist) { // without production there are none
 		return err
 	}
-	list, err := figures.Read(p, merging.Merger{Authority: set.Authority}) // New would record workers.
+	list, err := figures.Read(p, merging.Merger{Authority: set.Authority}, from, to) // New would record workers.
 	if err != nil {
 		return err
 	}
