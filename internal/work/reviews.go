@@ -178,12 +178,11 @@ type ReviewInput struct {
 	Tickets                                     []string
 	Architecture                                string `json:",omitempty"`
 	Request                                     string `json:",omitempty"`
-	// Only if the assignment changed after the stage's design was released.
-	AssignmentWhenDesigned *DesignedUnder     `json:",omitempty"`
+	// Only if the assignment changed after the stage's design was released:
+	// the revision of the one it was released under.
+	AssignmentWhenDesigned string             `json:",omitempty"`
 	ChangesSinceDesigned   []AssignmentChange `json:",omitempty"`
 }
-
-type DesignedUnder struct{ AssignmentRevision, Assignment string }
 
 // Like a proposal call, the runner receives the verified input and the
 // reservation uses the same job, not a reconstruction of its materials.
@@ -290,11 +289,7 @@ func (s *Store) PrepareReview(job ReviewJob, mainline []string) (ReviewCall, err
 		return ReviewCall{}, fmt.Errorf("review project assignment: %w", err)
 	}
 	if len(current.since) != 0 {
-		under := DesignedUnder{AssignmentRevision: current.since[0].Previous}
-		if under.Assignment, err = s.project.Revision(under.AssignmentRevision); err != nil {
-			return ReviewCall{}, fmt.Errorf("assignment when designed: %w", err)
-		}
-		in.AssignmentWhenDesigned, in.ChangesSinceDesigned = &under, current.since
+		in.AssignmentWhenDesigned, in.ChangesSinceDesigned = current.since[0].Previous, current.since
 	}
 	if !direct {
 		if in.DesignBasis, err = s.project.Revision(basis); err != nil {

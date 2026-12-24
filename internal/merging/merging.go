@@ -139,6 +139,7 @@ func (m Merger) line(s *work.Store) (problem error) {
 			answer = waits(fmt.Sprintf("The merge could not be done, and is tried again every minute: %v", err))
 		}
 		if answer.Outcome == work.Merged {
+			m.follow()
 			err = s.RetryMerges() // It may be what the others waited for.
 		} else {
 			answer.Commit = next.Revision
@@ -147,6 +148,30 @@ func (m Merger) line(s *work.Store) (problem error) {
 		if err != nil && !errors.Is(err, work.ErrReplaced) {
 			return errors.Join(problem, err)
 		}
+	}
+}
+
+// follow moves main in the project's folder to the newest one, with the files if
+// main is checked out there. Git refuses where that would touch what somebody
+// changed, or commits of the folder's own; a later merge tries again. The merge
+// is recorded by now, so a failure only goes to the log.
+func (m Merger) follow() {
+	folder := func(args ...string) (string, error) {
+		cmd := m.command("git", args...)
+		cmd.Dir = m.Workspace
+		return run(cmd)
+	}
+	main, err := m.git("rev-parse", "--verify", "refs/heads/main")
+	if on, _ := folder("symbolic-ref", "-q", "HEAD"); err == nil && on == "refs/heads/main" {
+		_, err = folder("fetch", "-q", "--no-tags", "--no-write-fetch-head", m.Authority, main)
+		if err == nil { // By itself Git overwrites ignored files, and may be set to stash.
+			_, err = folder("merge", "-q", "--ff-only", "--no-autostash", "--no-overwrite-ignore", main)
+		}
+	} else if err == nil {
+		_, err = folder("fetch", "-q", "--no-tags", "--no-write-fetch-head", m.Authority, "refs/heads/main:refs/heads/main")
+	}
+	if err != nil {
+		fmt.Fprintln(os.Stderr, time.Now().Format(time.RFC3339), "the project's folder stays behind main:", err)
 	}
 }
 

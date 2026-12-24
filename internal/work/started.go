@@ -122,6 +122,14 @@ var ErrHalted = fmt.Errorf("%w: held or returned", ErrStale)
 // the one that replaces it, is released.
 type halt struct{ design, decision, since string }
 
+// designsOf are the assignments behind these outputs.
+func designsOf(outputs string) string {
+	return `(SELECT d.assignment FROM planning_reviews p JOIN design_reviews d ON d.ref=p.source WHERE p.output IN (` + outputs + `))`
+}
+
+// ticketOutputs are those behind the ticket ?1.
+const ticketOutputs = `SELECT revision FROM tickets WHERE ticket=?1 UNION SELECT revision FROM normal_coverage WHERE ticket=?1`
+
 // halted looks at the decisions under the name of the design. A replacement
 // that nobody has decided about leaves the earlier decision in force.
 func halted(tx *sql.Tx, ticket string) (*halt, error) {
@@ -131,12 +139,32 @@ func halted(tx *sql.Tx, ticket string) (*halt, error) {
   FROM planning_reviews p JOIN design_reviews d ON d.ref=p.source
  UNION ALL SELECT assignment,decision,reviewed,row_number() OVER (PARTITION BY assignment
   ORDER BY ref IN (SELECT review FROM `+currentOffer+` JOIN design_state USING(revision)) DESC,rowid DESC) FROM design_reviews)
- WHERE n=1 AND decision IN ('hold','return') AND assignment IN (SELECT d.assignment FROM planning_reviews p JOIN design_reviews d ON d.ref=p.source
-  WHERE p.output IN (SELECT revision FROM tickets WHERE ticket=?1 UNION SELECT revision FROM normal_coverage WHERE ticket=?1)) LIMIT 1`, ticket).Scan(&h.design, &h.decision, &h.since)
+ WHERE n=1 AND decision IN ('hold','return') AND assignment IN `+designsOf(ticketOutputs)+` LIMIT 1`, ticket).Scan(&h.design, &h.decision, &h.since)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
 	return &h, err
+}
+
+// anew gives a notice another name for each hold or return of its design since
+// it was first told, so that it is told again after the release. Without one
+// the name stays, also that of a notice from an earlier build.
+func anew(q queryer, about, outputs, of string) (string, error) {
+	var holds int
+	err := q.QueryRow(`SELECT count(*) FROM (
+ SELECT d.assignment,p.decision,p.reviewed FROM planning_reviews p JOIN design_reviews d ON d.ref=p.source
+ UNION ALL SELECT assignment,decision,reviewed FROM design_reviews)
+ WHERE decision IN ('hold','return') AND assignment IN `+designsOf(outputs)+`
+ AND julianday(reviewed)>=(SELECT min(julianday(sent)) FROM messages WHERE about=?2)`, of, about).Scan(&holds)
+	if holds != 0 {
+		about += fmt.Sprintf(" hold %d", holds)
+	}
+	return about, err
+}
+
+// Anew is the name of a notice about a ticket, a new one after a hold.
+func (s *Store) Anew(about, ticket string) (string, error) {
+	return anew(s.db, about, ticketOutputs, ticket)
 }
 
 func mayGoOn(tx *sql.Tx, ticket string) error {
