@@ -4,6 +4,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"sync"
 	"testing"
@@ -220,10 +221,23 @@ done`
 	}
 	const machine, mac = 0, 1
 	end := worker("one")
+	// Protects: a dev run, which has no inputs, goes to each machine that has the Go and the modules of the project, and to
+	// no other. It does not pass for the first run of a check, which would then never be made.
+	devRun := func(when string, place int) {
+		t.Helper()
+		j.limited, j.Inputs, j.sums = true, nil, nil
+		check(when, "", "true", passed, place)
+		j.limited = false
+	}
+	devRun("a dev run before Go is there", mac)
 	input("a")
 	check("before a first run", "", "true", passed, mac)
 	check("no other place", "linux", "exit 1", failed, machine)
 	check("after a first run that failed", "", "true", passed, machine)
+	devRun("a dev run where a check with inputs has run", machine)
+	check("a check without inputs after a dev run", "", "true", passed, mac)
+	check("its first run", "linux", "true", passed, machine)
+	check("after its first run", "", "true", passed, machine)
 	input("b")
 	check("another input", "", "true", passed, mac)
 	end()
@@ -293,6 +307,107 @@ done`
 		_, ran := os.Stat(filepath.Join(dir, "ran"))
 		if err != nil || status != c.status || (ran == nil) != (status == passed) {
 			t.Fatalf("closed, bwrap %q: status %d, %v, ran: %v\n%s", c.bwrap, status, err, ran == nil, tail(log.Name()))
+		}
+	}
+}
+
+// Protects: changes go to main however many dev runs there are. These take every
+// place but the first worker, which is left for checks, unless it is the only one.
+func TestDevRunsLeaveAPlaceToChecks(t *testing.T) {
+	if Apart(t) {
+		return
+	}
+	dir := t.TempDir()
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	m := Merger{Dir: dir, Pool: dir, Path: os.Getenv("PATH"), Workers: []string{"any", "any"}}
+	// A worker does one command at a time. Dev runs last until the file "end" is there.
+	must(os.WriteFile(filepath.Join(dir, "ssh"), []byte(`#!/bin/sh
+while [ "$1" = -o ]; do shift 2; done
+cd '`+dir+`' && mkdir "busy-$1" 2>/dev/null || exit 1
+echo; cat >/dev/null
+while [ "$4" = run ] && [ ! -e end ]; do sleep 0.05; done
+rmdir "busy-$1"; exit 41
+`), 0700))
+	t.Setenv("PATH", dir+":"+os.Getenv("PATH"))
+	for i, name := range []string{"one", "two"} {
+		must(os.WriteFile(m.worker(i), []byte("worker: "+name+" /job /kept\n"), 0600))
+	}
+	do := func(name, on, run string, limited bool) (place int) {
+		at := filepath.Join(dir, name)
+		j := job{definition: definition{Run: run, On: on}, files: filepath.Join(at, "sent", "files"), home: filepath.Join(at, "home"), limit: time.Minute, limited: limited}
+		if err := os.MkdirAll(j.files, 0700); err != nil {
+			t.Error(err)
+		}
+		status, place, err := m.runCheck(j, filepath.Join(at, "output"), nowhere)
+		if err != nil || status != passed {
+			t.Errorf("%s: status %d, %v", name, status, err)
+		}
+		return place
+	}
+	here := max(1, runtime.NumCPU()/4)
+	places := make(chan int, here+2)
+	for n := range cap(places) { // One more than there are places.
+		go func() {
+			places <- do("run-"+strconv.Itoa(n), "", "touch ../../began; while [ ! -e '"+dir+"/end' ]; do sleep 0.05; done", true)
+		}()
+	}
+	taken := func() int {
+		began, _ := filepath.Glob(filepath.Join(dir, "run-*", "began"))
+		busy, _ := filepath.Glob(filepath.Join(dir, "busy-two"))
+		return len(began) + len(busy)
+	}
+	for began := time.Now(); taken() < here+1; time.Sleep(20 * time.Millisecond) {
+		if time.Since(began) > 20*time.Second {
+			t.Fatal("the dev runs do not have every place:", taken())
+		}
+	}
+	if at := do("check", "", "true", false); at != 0 {
+		t.Error("a check ran in place", at)
+	}
+	if at := do("linux", "linux", "true", false); at != 0 {
+		t.Error("a check for linux ran in place", at)
+	}
+	must(os.Mkdir(filepath.Join(dir, "busy-one"), 0700))
+	if at := do("second", "", "true", false); at != 2 {
+		t.Error("a check beside another ran in place", at)
+	}
+	must(os.Remove(filepath.Join(dir, "busy-one")))
+	if len(places) != 0 {
+		t.Error("the checks waited for a dev run")
+	}
+	must(os.WriteFile(filepath.Join(dir, "end"), nil, 0600))
+	for range cap(places) {
+		if <-places == 0 {
+			t.Error("a dev run took the place for checks")
+		}
+	}
+	m.Workers = m.Workers[:1]
+	if at := do("only", "", "true", true); at != 0 {
+		t.Error("with one worker a dev run ran in place", at)
+	}
+}
+
+// Protects: whoever made a dev run that took too long knows where to run it. A
+// check does not say it: Unjudged and the key figures read the end of its output.
+func TestLateDevRunSaysWhereToRunIt(t *testing.T) {
+	const end = "begun\n\nThe check did not end within 1 seconds."
+	for name, want := range map[string]string{
+		"check":   end + "\nRan on this Mac.\n",
+		"dev run": end + "\nRun it in your own shell: dev run ends everything after that time.\nRan on this Mac.\n",
+	} {
+		dir := t.TempDir()
+		m := Merger{Dir: dir, Pool: dir, Path: os.Getenv("PATH")}
+		j := job{definition: definition{Run: "echo begun; exec sleep 30"}, files: dir, home: filepath.Join(dir, "home"), limit: time.Second, limited: name == "dev run"}
+		output := filepath.Join(dir, "output")
+		status, _, err := m.runCheck(j, output, nowhere)
+		text, _ := os.ReadFile(output)
+		if err != nil || status != late || string(text) != want {
+			t.Errorf("%s: status %d, %v, %q", name, status, err, text)
 		}
 	}
 }
