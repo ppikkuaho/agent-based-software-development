@@ -2,11 +2,11 @@
   "fast": {
     "go": {
       "run": "go vet ./... && go test -count=1 ./...",
-      "uses": ["cmd", "internal", "go.mod", "go.sum"]
+      "uses": ["cmd", "internal", "docs/principles.go", "docs/principles.md", "go.mod", "go.sum"]
     },
     "freehand": {
       "run": "sh internal/sessions/freehand/tests/check.sh",
-      "uses": ["cmd", "internal", "go.mod", "go.sum", "build.sh"],
+      "uses": ["cmd", "internal", "docs/principles.go", "docs/principles.md", "go.mod", "go.sum", "build.sh"],
       "inputs": ["FreeHand-5415e45.zip", "freehand-python.tar.gz"]
     },
     "use": {
