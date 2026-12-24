@@ -1,6 +1,7 @@
 package development
 
 import (
+	"context"
 	"crypto/sha256"
 	_ "embed"
 	"encoding/json"
@@ -8,9 +9,7 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"os/exec"
 	"path/filepath"
-	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -26,7 +25,11 @@ var checkScript string
 type GoCheck struct{ SDK, Modules, Runs string }
 
 type Result struct {
-	// Of a typed command only. The Go check has none of them.
+	// Several checks are one run with parts, each a run of its own.
+	Parts []Part `json:",omitempty"`
+	// Of a command only. The Go check has none of them, and only a command
+	// that the project names has a name.
+	Check     string   `json:",omitempty"`
 	Command   *Command `json:",omitempty"`
 	Exit      *int     `json:",omitempty"`
 	LastLines []string `json:",omitempty"`
@@ -40,6 +43,8 @@ type Result struct {
 	Outcome                                                  string
 	Passed, Failed                                           int
 	Failures                                                 []string
+
+	waits bool // unfinished, and for a machine
 }
 
 func digest(path string) (string, error) {
@@ -53,92 +58,6 @@ func digest(path string) (string, error) {
 		return "", err
 	}
 	return fmt.Sprintf("%x", h.Sum(nil)), nil
-}
-
-// Run always obtains an independent check for a train candidate.
-func (c GoCheck) Run(w Workspace) (Result, error) { return c.start(w, nil, false) }
-
-// Check is the worker operation. A shell timeout can leave the original
-// job on the pool; collect that operation before considering a new launch.
-// The zero Command is the Go check.
-func (c GoCheck) Check(w Workspace, what Command) (Result, error) {
-	if what.On == "" && len(what.Inputs)+len(what.Run) == 0 {
-		return c.start(w, nil, true)
-	}
-	var once []string
-	for _, name := range what.Inputs {
-		if !slices.Contains(once, name) {
-			once = append(once, name)
-		}
-	}
-	what.Inputs = once
-	return c.start(w, &what, true)
-}
-
-func (c GoCheck) start(w Workspace, what *Command, worker bool) (Result, error) {
-	revision, err := w.Pin()
-	if err != nil {
-		return Result{}, err
-	}
-	if !filepath.IsAbs(c.Runs) {
-		return Result{}, errors.New("absolute evidence directory required")
-	}
-	if what != nil {
-		if _, err = c.inputs(what); err != nil {
-			return Result{}, err
-		}
-	}
-	if err = os.MkdirAll(c.Runs, 0700); err != nil {
-		return Result{}, err
-	}
-	r := &request{Result: Result{Revision: revision, Command: what, Operation: "Linux Go build, vet and test ./...", Outcome: "unavailable"}}
-	if what != nil {
-		r.Operation = "command on any Linux machine"
-		if what.On != "" {
-			r.Operation = "command on " + what.On
-		}
-	}
-	key := "gate"
-	if worker {
-		subject := []byte(w.Root + "\x00" + revision)
-		if what != nil {
-			data, err := json.Marshal(what)
-			if err != nil {
-				return Result{}, err
-			}
-			subject = append(append(subject, 0), data...)
-		}
-		key = fmt.Sprintf("check-%x", sha256.Sum256(subject))
-		lock, err := lockCheck(filepath.Join(c.Runs, key+".lock"))
-		if err != nil {
-			return c.followed(key, revision, err)
-		}
-		defer lock.Close()
-		prior, err := c.pending(key, revision)
-		if err != nil {
-			return Result{}, err
-		}
-		if prior != nil && prior.Stage != "" {
-			if result, collected, err := c.resume(prior); collected || err != nil {
-				return result, err
-			}
-		} else if prior != nil {
-			r = prior // recorded, but cut off before anything was sent
-		}
-	}
-	if r.Run == "" {
-		dir, err := os.MkdirTemp(c.Runs, "run-")
-		if err != nil {
-			return Result{}, err
-		}
-		r.Run, r.Started = filepath.Base(dir), time.Now()
-		if err = r.save(dir, key); err != nil {
-			return Result{}, err
-		}
-	}
-	dir := filepath.Join(c.Runs, r.Run)
-	err = c.launch(w, dir, r, key, worker)
-	return finish(dir, r.Result, err)
 }
 
 func finish(dir string, r Result, err error) (Result, error) {
@@ -203,11 +122,10 @@ func (c GoCheck) Result(run string) (Result, error) {
 	return r, nil
 }
 
-// PublishedPass corroborates an already published result against the inputs
-// returned by the pool, not the SDK now installed. It cannot authorize reuse.
-func (c GoCheck) PublishedPass(r Result, tree string) error {
-	if r.Outcome != "pass" || r.Command != nil || r.Tree != tree || r.Inputs == "" {
-		return errors.New("no passing gate for the published tree")
+// returned checks a pass against the receipts the pool gave back.
+func (c GoCheck) returned(r Result, tree string) error {
+	if r.Tree != tree || r.Inputs == "" {
+		return errors.New("not a check of the published tree")
 	}
 	job, _, ok := strings.Cut(r.Environment, "\n")
 	if !ok || !strings.HasPrefix(job, "dir-stage-") || filepath.Base(job) != job {
@@ -221,22 +139,6 @@ func (c GoCheck) PublishedPass(r Result, tree string) error {
 		return errors.New("gate inputs differ from the pool receipt")
 	}
 	return nil
-}
-
-// Passing requires the original run, the same source commit, the same check
-// definition and the same additional inputs. Landing still checks its own tip.
-func (c GoCheck) Passing(run, revision string) error {
-	r, err := c.Result(run)
-	if err != nil {
-		return err
-	}
-	if r.Outcome != "pass" || r.Revision != revision {
-		return fmt.Errorf("%s: %s for %s, expected a pass for %s", run, r.Outcome, r.Revision, revision)
-	}
-	if r.Command != nil {
-		return fmt.Errorf("%s: a typed command, not the check that is required; run dev check", run)
-	}
-	return c.sameInputs(r)
 }
 
 var errChanged = errors.New("changed since the check was sent")
@@ -327,7 +229,7 @@ func (c GoCheck) directNames() []string {
 	return []string{sdk, modules}
 }
 
-func (c GoCheck) launch(w Workspace, dir string, r *request, key string, worker bool) (err error) {
+func (c GoCheck) launch(ctx context.Context, w Workspace, dir string, r *request, key string, worker bool) (err error) {
 	r.Format, err = git(w.Root, "rev-parse", "--show-object-format")
 	if err != nil {
 		return err
@@ -429,11 +331,11 @@ func (c GoCheck) launch(w Workspace, dir string, r *request, key string, worker 
 	r.Log = log.Name()
 	// The client holds this lock itself. If this process is killed, the client
 	// can live on, and only the lock shows when its last word is in the log.
-	client, err := lockCheck(filepath.Join(dir, "client.lock"))
+	held, err := lockCheck(filepath.Join(dir, "client.lock"))
 	if err != nil {
 		return err
 	}
-	defer client.Close()
+	defer held.Close()
 	var args []string
 	if r.Command != nil && r.Command.On != "" {
 		args = append(args, r.Command.On)
@@ -446,8 +348,11 @@ func (c GoCheck) launch(w Workspace, dir string, r *request, key string, worker 
 		args = append(args, "-i", in.path)
 	}
 	args = append(args, "--")
-	cmd := exec.Command("offload", append(args, r.args(r.script())...)...)
-	cmd.Dir, cmd.Stdout, cmd.Stderr, cmd.ExtraFiles = r.Stage, log, log, []*os.File{client}
+	if ctx.Err() != nil {
+		return fmt.Errorf("not sent: %w", context.Cause(ctx))
+	}
+	cmd := client(ctx, append(args, r.args(r.script())...)...)
+	cmd.Dir, cmd.Stdout, cmd.Stderr, cmd.ExtraFiles = r.Stage, log, log, []*os.File{held}
 	if err = r.save(dir, key); err != nil {
 		return err
 	}
@@ -455,7 +360,7 @@ func (c GoCheck) launch(w Workspace, dir string, r *request, key string, worker 
 		return err
 	}
 	disposable = false
-	client.Close()
+	held.Close()
 	err = cmd.Wait()
 	// Exit 0 and 1 follow a delivery. The job's own files say what they mean.
 	if code := cmd.ProcessState.ExitCode(); code == 0 || code == 1 {
@@ -463,7 +368,20 @@ func (c GoCheck) launch(w Workspace, dir string, r *request, key string, worker 
 	} else {
 		err = fmt.Errorf("offload: %w: %s", err, r.transport())
 	}
-	err = r.receive(err)
+	if !worker && ctx.Err() == nil {
+		// A lost connection does not end the job. A worker repeats its command,
+		// but nobody repeats this one, so go on with the job here.
+		err = nil
+	}
+	err = r.receive(ctx, err)
+	if err != nil && !worker && !errors.Is(err, errPoolExit) {
+		// Nobody will collect this job. It must not hold a machine, and its
+		// input must not stay on the pool's server.
+		if ctx.Err() != nil {
+			err = context.Cause(ctx)
+		}
+		err = r.stop(err)
+	}
 	disposable = err == nil || errors.Is(err, errPoolExit)
 	return err
 }

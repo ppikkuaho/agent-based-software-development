@@ -81,7 +81,7 @@ func (q Queue) verify(row queueResult) (work.Observation, error) {
 		if row.Merge != row.Tested || len(row.Failures) != 0 {
 			return blank, errors.New("published tip differs from checked merge")
 		}
-		if err = q.Checks.PublishedPass(check, ids[3]); err != nil {
+		if err = q.Checks.Published(q.Authority, check); err != nil {
 			return blank, err
 		}
 		if _, err = output(q.Authority, "git", "merge-base", "--is-ancestor", row.Merge, "refs/heads/main"); err != nil {
@@ -91,7 +91,7 @@ func (q Queue) verify(row queueResult) (work.Observation, error) {
 		if row.Merge != "" || check.Outcome != "fail" || len(row.Failures) != 1 || row.Failures[0] != "gui2-go" {
 			return blank, ErrPending
 		}
-		o.Failure = "combined-check"
+		o.Failure, o.Evidence = "combined-check", check.FailedRun()
 	default:
 		return blank, ErrPending
 	}

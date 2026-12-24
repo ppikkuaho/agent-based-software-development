@@ -27,7 +27,8 @@ const architectureUsage = `gui2 architecture ACTION WORKSPACE [REVISION | KEY]
           Returns the recorded decision. Replays return the original receipt, not current eligibility.
   show    current or specified architecture revision, review references and current impacts
   read    exact retained text for the specified revision, assignment basis, trace, rationale or review reference
-Every ticket is checked with go build, vet and test ./... on Linux, and nothing else.`
+Before a merge, every ticket passes each check that the project names in checks.json: go build, vet and test ./...
+on Linux, or any command on Linux or the pool's Mac. Without that file it is the Go check alone. dev --help has its form.`
 
 func architecture(args []string) error {
 	if len(args) == 0 || args[0] == "--help" {

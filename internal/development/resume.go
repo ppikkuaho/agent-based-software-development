@@ -1,6 +1,7 @@
 package development
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -87,27 +88,61 @@ func (c GoCheck) pending(key, revision string) (*request, error) {
 
 // resume collects a request that was sent. It reports false if the request
 // had to be given up, and a new one may be sent.
-func (c GoCheck) resume(r *request) (Result, bool, error) {
+func (c GoCheck) resume(ctx context.Context, r *request) (Result, bool, error) {
 	dir := filepath.Dir(r.Stage)
 	err := c.sameInputs(r.Result)
 	if errors.Is(err, errChanged) {
-		// Sent by an earlier build, or with other inputs. It can no longer
-		// become a pass of what is asked now, and must not stand in its way.
-		if id, e := r.job(); e == nil {
-			exec.Command("offload", "stop", id).Run() // else it ends by itself
-		}
-		r.Outcome = "unavailable"
-		r.Failures = append(r.Failures, "given up: "+err.Error())
-		r.Duration = time.Since(r.Started)
-		return Result{}, false, record(dir, r.Result)
+		return Result{}, false, c.giveUp(r, err)
 	}
-	if err = r.receive(err); err != nil && !errors.Is(err, errPoolExit) {
+	if err = r.receive(ctx, err); err != nil && !errors.Is(err, errPoolExit) {
 		r.Outcome = "unavailable"
 		return r.Result, true, fmt.Errorf("inspect interrupted %s: %w", r.Run, err)
 	}
 	r.Recovered = true
 	result, err := finish(dir, r.Result, err)
 	return result, true, err
+}
+
+// giveUp ends a request that was sent by an earlier build, or with other
+// inputs. It can no longer become a pass of what is asked now, and must not
+// stand in its way.
+func (c GoCheck) giveUp(r *request, reason error) error {
+	if r.Stage != "" {
+		if id, err := r.find(); err == nil {
+			exec.Command("offload", "stop", id).Run() // else it ends by itself
+		}
+	}
+	r.Outcome = "unavailable"
+	r.Failures = append(r.Failures, "given up: "+reason.Error())
+	r.Duration = time.Since(r.Started)
+	return record(filepath.Join(c.Runs, r.Run), r.Result)
+}
+
+// stop ends the job of a request that nobody goes on with.
+func (r *request) stop(reason error) error {
+	id, err := r.find()
+	if errors.Is(err, errPoolExit) {
+		return fmt.Errorf("%w: %w; the pool has no job of this run", errPoolExit, reason)
+	}
+	if err == nil {
+		var said []byte
+		if said, err = exec.Command("offload", "stop", id).CombinedOutput(); err != nil {
+			err = fmt.Errorf("offload stop %s: %w: %s", id, err, strings.TrimSpace(string(said)))
+		}
+	}
+	if err != nil {
+		return fmt.Errorf("%w; its job may still run: %w", reason, err)
+	}
+	return fmt.Errorf("%w: %w; %s was stopped", errPoolExit, reason, id)
+}
+
+// client is the pool's client. At the end of ctx it is asked to end, as from
+// a shell: it then leaves its job to the pool and says so.
+func client(ctx context.Context, args ...string) *exec.Cmd {
+	cmd := exec.CommandContext(ctx, "offload", args...)
+	cmd.Cancel = func() error { return cmd.Process.Signal(syscall.SIGTERM) }
+	cmd.WaitDelay = 30 * time.Second
+	return cmd
 }
 
 // followed answers a repeat while another process holds the request's lock.
@@ -123,53 +158,64 @@ func (c GoCheck) followed(key, revision string, locked error) (Result, error) {
 	return result, fmt.Errorf("%s is already followed by another process; see dev result %s", r.Run, r.Run)
 }
 
-// unfinished says how far a run without a result is.
-func (c GoCheck) unfinished(run string) (Result, error) {
+// request reads what was recorded when the run began, and under which key.
+func (c GoCheck) request(run string) (*request, string, error) {
 	dir := filepath.Join(c.Runs, run)
-	names, err := filepath.Glob(filepath.Join(dir, "check-*"))
+	found, err := filepath.Glob(filepath.Join(dir, "check-*"))
 	if err != nil {
-		return Result{}, err
+		return nil, "", err
 	}
 	name := filepath.Join(dir, "gate")
-	if len(names) == 1 {
-		name = names[0]
+	if len(found) == 1 {
+		name = found[0]
 	}
 	data, err := os.ReadFile(name)
 	if err != nil {
-		return Result{}, err
+		return nil, "", err
 	}
 	var r request
 	if err = json.Unmarshal(data, &r); err != nil {
-		return Result{}, err
+		return nil, "", err
 	}
 	if r.Run != run {
-		return Result{}, errors.New("run identity mismatch")
+		return nil, "", errors.New("run identity mismatch")
+	}
+	return &r, filepath.Base(name), nil
+}
+
+// unfinished says how far a run without a result is.
+func (c GoCheck) unfinished(run string) (Result, error) {
+	r, _, err := c.request(run)
+	if err != nil {
+		return Result{}, err
+	}
+	if len(r.Parts) > 0 {
+		return c.unfinishedSet(r.Result)
 	}
 	r.Outcome, r.Duration = "unfinished", time.Since(r.Started)
-	r.State = r.progress()
+	r.State, r.waits = r.progress()
 	return r.Result, nil
 }
 
 var jobStart = regexp.MustCompile(`(?m)^offload: start ([0-9T:+-]+) on (.+)$`)
 
-func (r *request) progress() string {
+// progress says how far a request is, and whether it waits for a machine. The
+// pool reports a paused job on the Mac as running, so that may be a wait too.
+func (r *request) progress() (string, bool) {
 	if r.Stage == "" {
-		return "not sent yet"
+		return "not sent yet", false
 	}
 	if _, err := os.Stat(filepath.Dir(r.Stage)); err != nil {
-		return err.Error()
+		return err.Error(), false
 	}
 	id, ok := r.acknowledged()
 	if !ok {
-		return "not sent yet, or not confirmed by the pool: " + r.transport()
+		return "not sent yet, or not confirmed by the pool: " + r.transport(), false
 	}
+	place := r.Command.place()
 	state, err := poolState(id)
 	if err != nil {
-		return fmt.Sprintf("sent as %s; its state is unknown: %v", id, err)
-	}
-	place := "any Linux machine"
-	if r.Command != nil && r.Command.On != "" {
-		place = r.Command.On
+		return fmt.Sprintf("sent to %s as %s; the pool does not answer: %v", place, id, err), true
 	}
 	if strings.HasPrefix(state, "running") {
 		log, _ := os.ReadFile(r.Log)
@@ -179,14 +225,14 @@ func (r *request) progress() string {
 			starts = jobStart.FindAllSubmatch(log, -1)
 		}
 		if starts == nil {
-			return "starting on a machine: " + state
+			return "starting on a machine: " + state, place == "mac"
 		}
 		last := starts[len(starts)-1]
 		state = fmt.Sprintf("running since %s on %s", last[1], last[2])
 		if place == "mac" {
-			state += ", unless the pool has paused it while the Mac is in use"
+			return state + ", unless the pool has paused it while the Mac is in use", true
 		}
-		return state
+		return state, false
 	}
 	if strings.HasPrefix(state, "queued") || strings.HasPrefix(state, "held (") {
 		free := []string{"free"}
@@ -194,9 +240,9 @@ func (r *request) progress() string {
 			free = append(free, place)
 		}
 		room, _ := exec.Command("offload", free...).Output()
-		return strings.TrimSuffix(fmt.Sprintf("waiting for %s: %s; %s", place, state, strings.Join(lastLines(string(room), 4), "; ")), "; ")
+		return strings.TrimSuffix(fmt.Sprintf("waiting for %s: %s; %s", place, state, strings.Join(lastLines(string(room), 4), "; ")), "; "), true
 	}
-	return "ended in the pool (" + state + "), not collected yet; repeat the same command"
+	return "ended in the pool (" + state + "), not collected yet; if nothing follows it, repeat the same command", false
 }
 
 // poolState is the pool's own word for the job, for example "queued".
@@ -244,7 +290,17 @@ func (r *request) transport() string {
 // killed before it could print the ID, leaves none in the log. The ID begins
 // with the name of the stage, which is this run's alone, so the pool's own
 // list settles whether there is a job. The client must have ended.
-func (r *request) job() (string, error) {
+func (r *request) job(ctx context.Context) (string, error) {
+	id, err := r.find()
+	if _, ok := r.acknowledged(); err == nil && !ok && ctx.Err() == nil {
+		// Staged but perhaps not submitted. This lets offload finish that; it
+		// never submits a job twice.
+		_, err = poolState(id)
+	}
+	return id, err
+}
+
+func (r *request) find() (string, error) {
 	if id, ok := r.acknowledged(); ok {
 		return id, nil
 	}
@@ -262,10 +318,7 @@ func (r *request) job() (string, error) {
 	case 0:
 		return "", fmt.Errorf("%w: the pool has no job of this run, so nothing runs: %s", errPoolExit, r.transport())
 	case 1:
-		// Staged but perhaps not submitted. This lets offload finish that; it
-		// never submits a job twice.
-		_, err = poolState(found[0])
-		return found[0], err
+		return found[0], nil
 	}
 	return "", errors.New("several pool jobs for one run; inspect them")
 }
@@ -273,16 +326,16 @@ func (r *request) job() (string, error) {
 // A fetched exit is a pool fact even when the SDK has since changed. Only
 // reconnect or reuse a product verdict with the original inputs. Never turn
 // the collecting client's own exit into evidence that the remote job ended.
-func (r *request) receive(blocked error) error {
-	client, err := os.OpenFile(filepath.Join(filepath.Dir(r.Stage), "client.lock"), os.O_CREATE|os.O_RDWR, 0600)
+func (r *request) receive(ctx context.Context, blocked error) error {
+	held, err := os.OpenFile(filepath.Join(filepath.Dir(r.Stage), "client.lock"), os.O_CREATE|os.O_RDWR, 0600)
 	if err != nil {
 		return err
 	}
-	defer client.Close()
-	if err = syscall.Flock(int(client.Fd()), syscall.LOCK_EX); err != nil {
+	defer held.Close()
+	if err = syscall.Flock(int(held.Fd()), syscall.LOCK_EX); err != nil {
 		return err
 	}
-	id, err := r.job()
+	id, err := r.job(ctx)
 	if err != nil {
 		return err
 	}
@@ -295,7 +348,7 @@ func (r *request) receive(blocked error) error {
 	case blocked != nil:
 		return blocked
 	default:
-		if err = r.follow(id, job); err != nil {
+		if err = r.follow(ctx, id, job); err != nil {
 			if state, e := poolState(id); e == nil && strings.HasPrefix(state, "absent") {
 				return fmt.Errorf("%w: the pool has lost %s: %s", errPoolExit, id, state)
 			}
@@ -416,7 +469,7 @@ func (r *request) ending(id string) string {
 	return "no reason given"
 }
 
-func (r *request) follow(id, job string) error {
+func (r *request) follow(ctx context.Context, id, job string) error {
 	dir := filepath.Dir(job)
 	var f *os.File
 	for _, args := range [][]string{{"log", id, "-f"}, {"fetch", id, "--output", job}} {
@@ -437,7 +490,7 @@ func (r *request) follow(id, job string) error {
 			}
 			defer f.Close()
 		}
-		cmd := exec.Command("offload", args...)
+		cmd := client(ctx, args...)
 		cmd.Dir = dir
 		cmd.Stdout = f
 		cmd.Stderr = f

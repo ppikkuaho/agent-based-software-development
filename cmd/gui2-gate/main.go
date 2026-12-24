@@ -3,11 +3,14 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
+	"os/signal"
 	"path/filepath"
+	"syscall"
 
 	"gui2/internal/development"
 	"gui2/internal/integration"
@@ -31,7 +34,11 @@ func check() int {
 		return 2
 	}
 	checks := development.GoCheck{SDK: os.Args[1], Modules: os.Args[2], Runs: os.Args[3]}
-	r, err := checks.Run(development.Workspace{Root: root, Base: base})
+	// To end a gate, the queue asks its whole process group to end. Its jobs are
+	// on other machines, so stop them before going.
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, os.Interrupt)
+	defer stop()
+	r, err := checks.Gate(ctx, development.Workspace{Root: root, Base: base}, os.Getenv("LANDING_WAITING"), os.Stdout)
 	json.NewEncoder(os.Stdout).Encode(r)
 	// The link identifies the check even when collection failed. It does
 	// not prove a verdict. A failure before allocation has no run to link.
@@ -43,6 +50,10 @@ func check() int {
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		return 2
+	}
+	// The queue gives the end of this output as its reason.
+	for _, reason := range r.Failures {
+		fmt.Fprintln(os.Stderr, reason)
 	}
 	switch r.Outcome {
 	case "pass":

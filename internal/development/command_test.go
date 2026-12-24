@@ -32,7 +32,7 @@ func TestMain(m *testing.M) {
 		if err := json.Unmarshal([]byte(os.Args[1]), &a); err != nil {
 			panic(err)
 		}
-		_, err := a.C.Check(a.W, Command{Run: a.R})
+		_, err := a.C.Check(a.W, What{Command: &Command{Run: a.R}})
 		fmt.Println(err)
 		os.Exit(0)
 	}
@@ -43,6 +43,7 @@ func TestMain(m *testing.M) {
 // that outlives the client, and delivered only to a client that waits.
 // GUI2_TEST_POOL holds its jobs and a file "fault".
 func standIn(args []string) int {
+	syscall.CloseOnExec(3) // the client's lock is not the machine's
 	pool := os.Getenv("GUI2_TEST_POOL")
 	fault, _ := os.ReadFile(filepath.Join(pool, "fault"))
 	job := func(id string) string { return filepath.Join(pool, "jobs", id) }
@@ -88,7 +89,11 @@ func standIn(args []string) int {
 		if string(fault) == "lost" {
 			fmt.Println(args[1], "absent (no folder)")
 		} else {
-			fmt.Println(args[1], "running")
+			state, err := os.ReadFile(filepath.Join(pool, "state"))
+			if err != nil {
+				state = []byte("running")
+			}
+			fmt.Println(args[1], string(state))
 		}
 		return 0
 	case "log":
@@ -102,7 +107,10 @@ func standIn(args []string) int {
 	case "fetch":
 		fetch(args[1], args[3])
 		return 0
-	case "free", "stop":
+	case "free":
+		return 0
+	case "stop":
+		check(os.WriteFile(filepath.Join(job(args[1]), "stopped"), nil, 0600))
 		return 0
 	}
 	if string(fault) == "refused" {
@@ -234,7 +242,7 @@ func TestCommandOutcomes(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			f.fault(tc.fault)
-			r, err := f.Check(f.w, Command{Inputs: []string{"data.bin", "data.bin"}, Run: tc.run})
+			r, err := f.Check(f.w, What{Command: &Command{Inputs: []string{"data.bin", "data.bin"}, Run: tc.run}})
 			exit := -1
 			if r.Exit != nil {
 				exit = *r.Exit
@@ -246,7 +254,7 @@ func TestCommandOutcomes(t *testing.T) {
 			if saved, err := f.Result(r.Run); err != nil || saved.Outcome != tc.outcome {
 				t.Fatal("not kept", saved, err)
 			}
-			if err = f.Passing(r.Run, f.w.Base); err == nil {
+			if err = f.Passing(f.w.Root, r.Run, f.w.Base); err == nil {
 				t.Fatal("a typed command counts for dev submit")
 			}
 		})
@@ -257,7 +265,7 @@ func TestCommandOutcomes(t *testing.T) {
 	check(os.Symlink(f.SDK, filepath.Join(folder, "link")))
 	check(os.Mkdir(filepath.Join(folder, "folder"), 0700))
 	for _, name := range []string{"link", "folder", "absent", "", "..", "../inputs/data.bin", filepath.Join(folder, "data.bin")} {
-		if r, err := f.Check(f.w, Command{Inputs: []string{name}, Run: []string{"true"}}); err == nil || r.Run != "" {
+		if r, err := f.Check(f.w, What{Command: &Command{Inputs: []string{name}, Run: []string{"true"}}}); err == nil || r.Run != "" {
 			t.Fatalf("sent %q: %+v", name, r)
 		}
 	}
@@ -277,11 +285,11 @@ func TestNothingIsStartedTwice(t *testing.T) {
 			if tc == "reply lost" || tc == "lost" {
 				f.fault(tc)
 				check(os.WriteFile(gate, nil, 0600))
-				first, err := f.Check(f.w, Command{Run: run})
+				first, err := f.Check(f.w, What{Command: &Command{Run: run}})
 				if tc == "reply lost" && (err != nil && !errors.Is(err, errUncollected) || first.Run == "") {
 					t.Fatal(first, err)
 				}
-				r, err := f.Check(f.w, Command{Run: run})
+				r, err := f.Check(f.w, What{Command: &Command{Run: run}})
 				want := map[string]string{"reply lost": "pass", "lost": "unavailable"}[tc]
 				if r.Run != first.Run || r.Outcome != want || f.jobs() != 1 {
 					t.Fatal(first, r, err, f.jobs())
@@ -303,7 +311,7 @@ func TestNothingIsStartedTwice(t *testing.T) {
 				}
 				time.Sleep(20 * time.Millisecond)
 				if names, _ := filepath.Glob(filepath.Join(f.Runs, "run-*", "check-*")); len(names) == 1 {
-					if again, err = f.Check(f.w, Command{Run: run}); err == nil || again.Outcome != "unfinished" {
+					if again, err = f.Check(f.w, What{Command: &Command{Run: run}}); err == nil || again.Outcome != "unfinished" {
 						t.Fatal("a followed check was repeated", again, err)
 					}
 				}
@@ -315,14 +323,26 @@ func TestNothingIsStartedTwice(t *testing.T) {
 			check(syscall.Kill(victim, syscall.SIGKILL))
 			dev.Wait()
 			go func() { time.Sleep(200 * time.Millisecond); os.WriteFile(gate, nil, 0600) }()
-			r, err := f.Check(f.w, Command{Run: run})
+			r, err := f.Check(f.w, What{Command: &Command{Run: run}})
 			if err != nil || r.Run != again.Run || r.Outcome != "pass" || !r.Recovered || f.jobs() != 1 {
 				t.Fatal(r, err, f.jobs())
 			}
-			if r, err = f.Check(f.w, Command{Run: run}); err != nil || r.Run == again.Run || f.jobs() != 2 {
+			if r, err = f.Check(f.w, What{Command: &Command{Run: run}}); err != nil || r.Run == again.Run || f.jobs() != 2 {
 				t.Fatal("an ended request was not run anew", r, err)
 			}
 		})
+	}
+}
+
+// The parts of a set are found through the set alone.
+func TestCutOffSetGoesOnWithItsJobs(t *testing.T) {
+	f := newFixture(t)
+	f.names(`{"one": {"run": ["true"]}, "two": {"run": ["true"]}}`)
+	f.fault("reply lost")
+	first, _ := f.Check(f.w, What{})
+	r, err := f.Check(f.w, What{})
+	if err != nil || r.Run != first.Run || r.Outcome != "pass" || f.jobs() != 2 {
+		t.Fatal(first, r, err, f.jobs())
 	}
 }
 

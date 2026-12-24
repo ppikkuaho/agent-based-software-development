@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strconv"
+	"strings"
 
 	"gui2/internal/development"
 	"gui2/internal/execution"
@@ -20,15 +21,20 @@ import (
 	"gui2/internal/work"
 )
 
-const usage = `dev check | dev check [--on mac] [--input NAME]... -- COMMAND... | dev result RUN
+const usage = `dev check [NAME] | dev check [--on mac] [--input NAME]... -- COMMAND... | dev result RUN
 dev submit REVISION RUN (full commit ID, not HEAD)
-dev check          go build, vet and test ./... on Linux, for the commit; the same check runs again before it is merged
+dev check          every check that checks.json names at the commit, side by side; dev submit requires a pass of all of
+                   them, and all run again before the commit is merged. Without that file: go build, vet and test ./...
+                   on Linux. One request is one run; with several checks it lists the parts, each with a run of its own
+dev check NAME     one of them; it counts for dev submit only if the project names no other
 dev check -- COMMAND...
                    any command at the commit, on Linux or with --on mac on the pool's Mac; it does not count for dev submit
                    it starts without a shell in a clean checkout (one commit, no history), with an empty home, Go and the
                    project's modules but no download, and one CPU; what needs over 2 GiB of memory (Mac: 4) is unavailable
                    --input NAME sends a file of the folder that holds the Go SDK; the command finds it in $OFFLOAD_INPUTS
                    exit 0 is a pass, any other a failure; killed, a full disk or no machine is unavailable, neither of them
+checks.json        {"go": {}, "NAME": {"run": ["COMMAND", "ARGUMENT"], "on": "mac", "inputs": ["NAME"]}}
+                   {} is the Go check; on and inputs can be left out; every check named is required; a wrong file fails
 A check can wait long for a free machine; after a timeout, the same command goes on with that check.
 dev result RUN     the result, or how far the check is
 dev wait MESSAGE    keep this assignment until a message you sent is answered, then end the turn
@@ -95,7 +101,7 @@ func run(args []string) error {
 		}
 		return out.Encode(struct{ Waiting bool }{open})
 	case args[0] == "check":
-		what, err := command(args[1:])
+		what, err := asked(args[1:])
 		if err != nil {
 			return err
 		}
@@ -141,34 +147,37 @@ func run(args []string) error {
 	}
 }
 
-// command reads [--on PLACE] [--input NAME]... -- COMMAND..., or nothing for
-// the check that is required.
-func command(args []string) (c development.Command, err error) {
-	for len(args) > 0 {
-		if args[0] == "--" && len(args) > 1 {
-			c.Run = args[1:]
-			return c, nil
-		}
-		if len(args) < 2 {
-			break
-		}
+// asked reads nothing for every check the project names, the NAME of one, or
+// [--on PLACE] [--input NAME]... -- COMMAND...
+func asked(args []string) (development.What, error) {
+	var what development.What
+	if len(args) == 0 {
+		return what, nil
+	}
+	if len(args) == 1 && args[0] != "" && !strings.HasPrefix(args[0], "-") {
+		what.Name = args[0]
+		return what, nil
+	}
+	var c development.Command
+	for len(args) > 1 {
 		switch args[0] {
+		case "--":
+			c.Run = args[1:]
+			what.Command = &c
+			return what, nil
 		case "--on":
 			if c.On != "" || args[1] != "mac" {
-				return c, fmt.Errorf("unknown place %q: --on mac, or leave it out for any Linux machine", args[1])
+				return what, fmt.Errorf("unknown place %q: --on mac, or leave it out for any Linux machine", args[1])
 			}
 			c.On = args[1]
 		case "--input":
 			c.Inputs = append(c.Inputs, args[1])
 		default:
-			return c, errors.New(usage)
+			return what, errors.New(usage)
 		}
 		args = args[2:]
 	}
-	if len(args) > 0 || c.On != "" || c.Inputs != nil {
-		return c, errors.New("give the command after --\n" + usage)
-	}
-	return c, nil
+	return what, errors.New("give the command after --\n" + usage)
 }
 
 // report refuses a key it does not know. A submission is final, so the text
