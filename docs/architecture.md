@@ -160,7 +160,7 @@ With `--records` the command gives what the figures rest on, for one project, as
 | Fact | Owner |
 |---|---|
 | What was accepted and when, the steps and attempts, waits, decisions, findings, and which conversation did what | Work, `History`, asked of a snapshot |
-| The tokens of a conversation | Sessions, `ReadUsage`, from Freehand's journal. `ReadJournal` gives each call and what stands between them |
+| The tokens of a conversation | Sessions, `ReadUsage`, from Freehand's journal. `ReadJournal` gives each call, what stands between them, what began a turn, and the commands in it |
 | Each try to get a commit to main, also a refused one, with its outcome and the seconds of each check that ran | Work, `History`, from the table `merges`. What the merge queue and `dev check` of earlier builds recorded is not read |
 
 - *Missing is not zero.* A time or number that is not known is left out or has the reason beside it (`Missing`), never 0 or a made-up date. A time is also left out if it has not come yet. Freehand writes 0 input tokens if the service reported no usage: `Unmeasured` counts those answers, and `Unreadable` the lines of the journal that cannot be read. With either, the tokens are only a minimum.
