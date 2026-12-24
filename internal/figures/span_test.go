@@ -20,7 +20,7 @@ func TestSpan(t *testing.T) {
 	}
 	price := 2.0
 	f := facts{now: at(30), changes: []work.ProductionChange{{When: at(0)}}, open: []work.Span{{From: at(0)}}, typed: []time.Time{at(9), at(11)}}
-	f.changed = func(_ string, file func(string, int)) error { file("a.go", 10); return nil }
+	f.changed = func(_, _ string, file func(string, int)) error { file("a.go", 10); return nil }
 	f.main = func(func(string, []byte)) error { t.Error("the present state was asked for"); return nil }
 	f.turns = []work.Span{{From: at(5), To: at(12)}, {From: at(19), To: at(25)}} // The first goes on into the span, the second out of it.
 

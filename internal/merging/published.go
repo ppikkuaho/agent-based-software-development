@@ -54,14 +54,20 @@ func (m Merger) fetch(commit string) error {
 	return err
 }
 
+// mainline has the versions of main that were checked, the newest first.
+func (m Merger) mainline() ([]string, error) {
+	history, err := m.git("rev-list", "--first-parent", "--invert-grep", "--fixed-strings", "--grep="+unchecked, "refs/heads/main")
+	return strings.Fields(history), err
+}
+
 // MainlineAt is the published history up to that version. A commit of a side
-// branch is refused: nobody ever got that version.
+// branch is refused, and one that was checked only together with later ones:
+// nobody ever got that version.
 func (m Merger) MainlineAt(version string) ([]string, error) {
-	history, err := m.git("rev-list", "--first-parent", "refs/heads/main")
+	mainline, err := m.mainline()
 	if err != nil {
 		return nil, err
 	}
-	mainline := strings.Fields(history)
 	at := slices.Index(mainline, version)
 	if at < 0 {
 		return nil, errors.New("assessment must name a published mainline commit")
@@ -79,10 +85,20 @@ func (m Merger) Published(version string) ([]string, error) {
 	return mainline, m.fetch(version)
 }
 
-// Changed names each file that a version of main changed, with the lines that
+// Changed names each file that a commit changed on main, with the lines that
 // came and that went, together. A file that only moved has 0, and so has one that
-// is not text. It needs only Authority.
-func (m Merger) Changed(version string, file func(name string, lines int)) error {
+// is not text. version is the one the commit is recorded with; its own merge can
+// be before that. It needs only Authority.
+func (m Merger) Changed(version, commit string, file func(name string, lines int)) error {
+	merges, err := m.git("rev-list", "--first-parent", "--parents", version)
+	if err != nil {
+		return err
+	}
+	before, _, own := strings.Cut(merges+"\n", " "+commit+"\n")
+	if !own {
+		return errors.New("it came to main with another change")
+	}
+	version = strings.Fields(before[strings.LastIndex(before, "\n")+1:])[0]
 	out, err := m.git("diff", "--numstat", "-z", "-M", version+"^1", version)
 	if err != nil {
 		return err

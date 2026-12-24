@@ -48,7 +48,7 @@ type facts struct {
 	cutOff  []time.Time // the last sign of each turn of which the end is not known
 	typed   []time.Time // texts to the manager
 	trials  []trial
-	changed func(version string, file func(name string, lines int)) error // with a version of main
+	changed func(version, commit string, file func(name string, lines int)) error // by a commit that this version of main has
 }
 
 type Figure struct {

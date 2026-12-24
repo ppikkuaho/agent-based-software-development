@@ -6,17 +6,19 @@ Part of the [technical architecture](../../docs/architecture.md). Its index name
 
 Main has one way in: `dev submit`, for a ticket, and `gui2 submit WORKSPACE REVISION`, for a commit without one. Both put a row into the table `merges`, start `gui2 merge WORKSPACE` and wait for the outcome. The project needs no file for it but `pipeline.json`, and not even that if it has a `go.mod`.
 
-`gui2 merge` is one short process per project. It holds `merging.lock`, takes the commits in line one after the other, oldest first, and ends when none is left that it has not looked at, or hands over to another build between two of them (R):
+`gui2 merge` is one short process per project. It holds `merging.lock`, merges the commits in line together, and ends when none is left that it has not looked at, or hands over to another build between two rounds (R). A round has a group: the oldest commit in line and every later one that joins cleanly on top of it. A later one that does not is left for the next round.
 
 | Step | If it is stopped here |
 |---|---|
-| 1. Is the commit in main already? Then record it, step 6 | |
-| 2. Join it with main, in the repository of main. A conflict refuses it with the file names | Nothing has happened |
-| 3. Ask Work, and note the joined commit in the row. From here until the try ends, the ticket cannot be withdrawn or reassigned | It is not in main, so it starts again |
-| 4. Run the checks of the joined commit | Starts again; what has passed counts |
-| 5. Ask Work again, then move main, only from where it was read | Step 1 finds it in main |
-| 6. Record the submission, the landing and the completed ticket in one transaction | Step 1 finds it in main |
+| 1. Which commits in line are in main already? Record them, step 6 | |
+| 2. Join the others with main, in the repository of main, one merge commit after the other. The first is joined with main alone, so only it can be refused for a conflict, with the file names | Nothing has happened |
+| 3. Ask Work for each, and note the last joined commit in each row. From here until its try ends, the ticket cannot be withdrawn or reassigned | They are not in main, so they start again |
+| 4. Run the checks of the last joined commit, and of no other | Starts again; what has passed counts |
+| 5. Ask Work again for each, then move main to that commit in one step, only from where it was read | Step 1 finds them in main |
+| 6. For each, record the submission, the landing and the completed ticket in one transaction | Step 1 finds the rest in main |
 
+- *Not all of a group.* If Work says no to one, main does not move: that one gets its answer, and the others go again from step 2. If the checks fail, or cannot be run, the first half goes again alone, down to one commit; only that one is refused, and only for it main's own check is asked. The rest is in line for the next round. So one commit that fails among many costs several checks.
+- *The versions between.* Each commit is recorded with the last commit of its group, the version that was checked, and the output of the checks is in the folder of the last row, which alone has their seconds. The merge commits between are on main, so that one change can be taken back alone, and say in their message that they were checked only together with the ones after them. `mainline` in `internal/merging/published.go` leaves them out, so no record names one, and a review or an acceptance that does is refused. The real size of a ticket is what its own merge commit changes.
 - *Refused* is a conflict, a failed check that main passes, a wrong `pipeline.json`, or a ticket that was taken away. The attempt stays open, and the implementer submits again. Nobody else has to act. After a conflict or a failed check, `Main` in the answer is the commit of main it was tried with. It is in the repository of the project's folder by then, so `git merge` can take it in the worktree also if the folder stays behind.
 - *Waiting* is a pause, a hold or return of the design, a main that does not pass the check either, or a merge that could not be done for a reason outside the change. A pause does not hold back a commit without a ticket. The watcher's regular look has everything in line looked at again, and so does each merge. An implementer whose change is in line is not reminded, and keeps its place.
 - *The same commit again* goes on with its row, or is a new try after a refusal. Another commit takes the place of one that waits, but not of one that is being merged.

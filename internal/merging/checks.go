@@ -141,9 +141,10 @@ type outcome struct {
 }
 
 // check runs the checks of the joined commit side by side. An answer without
-// an outcome means that all have passed. broken has, by the name of a pass,
+// an outcome means that all have passed. Only a change that is alone has main's
+// own check asked, and keeps the output of what failed. broken has, by the name of a pass,
 // the output of what this process has seen fail on main alone.
-func (m Merger) check(joined, main, output string, seconds map[string]float64, broken map[string]string) (work.MergeAnswer, error) {
+func (m Merger) check(joined, main, output string, seconds map[string]float64, broken map[string]string, alone bool) (work.MergeAnswer, error) {
 	var none work.MergeAnswer
 	checks, wrong, err := m.checks(joined)
 	if err != nil {
@@ -152,9 +153,11 @@ func (m Merger) check(joined, main, output string, seconds map[string]float64, b
 	if wrong != nil {
 		return refused(wrong.Error()), nil
 	}
-	onMain, _, err := m.checks(main)
-	if err != nil {
-		return none, err
+	var onMain pipeline
+	if alone {
+		if onMain, _, err = m.checks(main); err != nil {
+			return none, err
+		}
 	}
 	names := slices.Sorted(maps.Keys(checks.Fast))
 	results := make([]outcome, len(names))
@@ -192,6 +195,9 @@ func (m Merger) check(joined, main, output string, seconds map[string]float64, b
 			r.seconds = time.Since(began).Seconds()
 			if r.passed = status == passed; r.passed && err == nil {
 				err = errors.Join(os.MkdirAll(filepath.Dir(m.pass(j.key)), 0700), os.WriteFile(m.pass(j.key), nil, 0600))
+			}
+			if !alone && !r.passed {
+				_ = os.Remove(r.output) // The last change can pass later without another run, and has this folder.
 			}
 			d, has := onMain.Fast[name]
 			if r.err = err; err != nil || status != failed || !has {

@@ -13,7 +13,7 @@ func init() { add(12, planning) }
 func planning(f facts) Figure {
 	r := Figure{Name: "Planning",
 		Definition: "Hours of free places: allowed implementers less tickets at work, while production was not paused; and how many of them while planned work was open. " +
-			"Expected against real size: lines that come plus lines that go in the merge, without tests."}
+			"Expected against real size: lines that come plus lines that go in its own merge, without tests."}
 	since := f.changes[0].When // Work writes the first with the table.
 	known := func([]row) float64 {
 		if f.now.After(since) {
@@ -37,7 +37,7 @@ func planning(f facts) Figure {
 			r.Missing = append(r.Missing, "the merge of "+t.Title)
 		default:
 			lines := 0
-			err := f.changed(merges[i].Main, func(name string, changed int) {
+			err := f.changed(merges[i].Main, merges[i].Commit, func(name string, changed int) {
 				if !tests.MatchString(name) {
 					lines += changed
 				}
