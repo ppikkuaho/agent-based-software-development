@@ -103,8 +103,7 @@ class Manager:
 
     def known(self, agent: Agent, key: str) -> str | None:
         """The revision of this file that the conversation has last, or else the front."""
-        ours = re.compile(rf"(?:Saved|Conflict: {key} changed\..* This is the file now,|{re.escape(HEADER)}"
-                          rf"This is the whole file as it is now,) {key} revision (\w+)")
+        ours = re.compile(rf"(?:Saved|Conflict:|{re.escape(HEADER)}).*\b{key} revision (\w+)")     # in the first line of ours
         for item in reversed(agent.items):
             if item.get("role") != "assistant" and (found := ours.match(said(item))):
                 return found[1]
