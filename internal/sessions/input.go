@@ -39,6 +39,10 @@ func inputPipe(ref project.Session) string {
 // SignalReturn tells an open window that a person came back to it.
 func SignalReturn(ref project.Session) error { return signal(ref, 'r') }
 
+// signalEnd asks an open window to end if its manager has nothing to do and
+// nothing is typed. Any signal after it, such as a return, takes it back.
+func signalEnd(ref project.Session) error { return signal(ref, 'e') }
+
 // SignalInput tells an open window that its conversation has input. The signal
 // carries nothing; what is pending stays in Work. It fails when nobody is
 // listening. A full pipe already says enough.
