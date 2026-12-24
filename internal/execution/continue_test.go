@@ -233,12 +233,20 @@ func TestRefusedStartIsTriedAgainInAQuietProject(t *testing.T) {
 				_, err := w.run(commits)
 				done <- err
 			}()
-			select {
-			case err := <-done:
-				must(err)
-			case <-time.After(5 * regular):
-				t.Fatal(c.name, "still watching")
+			for range int(5 * regular / cadence) {
+				select {
+				case err := <-done:
+					must(err)
+					return
+				case <-time.After(cadence): // The manager takes what it is told.
+					held, err := s.Pending(manager)
+					must(err)
+					for _, m := range held {
+						must(s.Accept(manager, []int64{m.ID}))
+					}
+				}
 			}
+			t.Fatal(c.name, "still watching")
 		})
 		data, err := os.ReadFile(calls)
 		must(err)
@@ -624,4 +632,100 @@ func TestReturningManagerHearsOfAChangeOnlyIfItCanGoOn(t *testing.T) {
 			t.Fatal(decision, told)
 		}
 	}
+}
+
+// If work stands still and nobody hears of it, it does so until a person looks.
+// If somebody hears the same again and again, each time costs a turn. The tests of
+// one agent that stopped do not see that everything stands.
+func TestStandstillIsToldToTheCoordinatorThenTheManager(t *testing.T) {
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	must(err)
+	p, s, a, _ := planned(t, root)
+	dir, err := p.Operations()
+	must(err)
+	self, err := os.Executable()
+	must(err)
+	command := filepath.Join(filepath.Dir(self), "gui2") // The next turn does nothing here.
+	t.Cleanup(func() { os.Remove(command) })
+	must(os.WriteFile(command, []byte("#!/bin/sh\n"), 0700))
+	inv, err := work.Inspect(p)
+	must(err)
+	coordinator := project.Session{Home: root, ID: "coordinator"}
+	if to, err := s.Coordinator(); err != nil {
+		t.Fatal(err)
+	} else if to != nil {
+		coordinator = *to
+	} else {
+		launch, err := s.ReserveInitial(inv.Entry.CoordinatorJob, t.TempDir())
+		must(err)
+		must(s.AttachInitial(launch, coordinator))
+	}
+	must(os.WriteFile(lockPath(dir, root), nil, 0600))
+	must(remember(dir, lockPath(dir, root), "implementer", sessions.Headless{Home: root, Directory: root}, a.Target.Session))
+	commits, err := s.Commits()
+	must(err)
+	// look is what two looks a minute apart tell, and says whether a third is needed.
+	look := func(name string, waits bool, want map[project.Session]string) {
+		t.Helper()
+		w := &watcher{Runner: Runner{Project: p}, dir: dir, s: s}
+		var more bool
+		synctest.Test(t, func(t *testing.T) {
+			for range 2 {
+				seen, err := commits()
+				must(err)
+				held, err := s.PendingRecipients()
+				must(err)
+				more, err = w.standing(seen, held)
+				must(err)
+				time.Sleep(regular)
+			}
+		})
+		if more != waits {
+			t.Fatal(name, "waits", more)
+		}
+		for _, to := range []project.Session{coordinator, p.Manager} {
+			held, err := s.Pending(to)
+			must(err)
+			got := ""
+			for _, m := range held {
+				got += m.Text
+				must(s.Accept(to, []int64{m.ID}))
+			}
+			if got != want[to] {
+				t.Fatalf("%s: %s was told %q, want %q", name, to.ID, got, want[to])
+			}
+		}
+	}
+	open, err := s.Open()
+	must(err)
+	first := map[project.Session]string{coordinator: standsStill(open, p.Workspace, false)}
+	busy, err := lockJob(lockPath(dir, root), work.ErrOwned)
+	must(err)
+	look("an agent works", false, nil)
+	must(busy.Close())
+	must(s.Pause(p.Manager, true))
+	look("a pause", false, nil)
+	must(s.Pause(p.Manager, false))
+	_, err = s.Tell(a.Target.Session, "a notice", "text")
+	must(err)
+	must(s.Undelivered(a.Target.Session, sessions.Unanswered))
+	look("Claude answers nobody", false, nil)
+	must(s.Undelivered(a.Target.Session, sessions.Gone))
+	look("the coordinator", true, first)
+	look("the manager", true, map[project.Session]string{p.Manager: standsStill(open, p.Workspace, true)})
+	look("nobody", false, nil)
+	_, err = s.Submit(work.Merge{Attempt: a.Attempt, Who: "worker", Revision: "commit"}) // It is no other matter.
+	must(err)
+	look("the same", false, nil)
+	must(s.End(p.Manager, work.Ended{Ticket: a.Ticket, Reason: "not needed"}, false))
+	if open, err = s.Open(); err != nil || len(open) == 0 {
+		t.Fatal(open, err)
+	}
+	look("something else", true, map[project.Session]string{coordinator: standsStill(open, p.Workspace, false)})
 }
