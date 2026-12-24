@@ -13,7 +13,7 @@ import (
 // attempt on the published ticket. Scope and closure come from the finding.
 type FixRequest struct {
 	Decision, Ticket, Title, Goal, Size, Boundaries, Sources, Verification string
-	Effort                                                                 string
+	Effort, Model                                                          string
 	Files                                                                  []string // what the implementer has in full from the start
 }
 
@@ -32,7 +32,7 @@ func (s *Store) IssueFix(actor project.Session, req FixRequest) (Order, error) {
 	if !completeRefs(req.Decision, req.Ticket, req.Title, req.Goal, req.Boundaries, req.Sources, req.Verification) {
 		return Order{}, errors.New("complete corrective order required")
 	}
-	if err := errors.Join(checkEffort(req.Effort), checkFiles(req.Files)); err != nil {
+	if err := errors.Join(checkEffort(req.Effort), s.checkModel(req.Model), checkFiles(req.Files)); err != nil {
 		return Order{}, err
 	}
 	raw, err := s.project.Revision(req.Decision)
@@ -65,7 +65,7 @@ func (s *Store) IssueFix(actor project.Session, req FixRequest) (Order, error) {
 		if err != nil {
 			return err
 		}
-		order = Order{Effort: req.Effort, Files: req.Files, Ticket: req.Ticket, Stage: report.Stage, Revision: report.Revision, Title: req.Title, Goal: req.Goal, Size: req.Size, Boundaries: req.Boundaries,
+		order = Order{Effort: req.Effort, Model: req.Model, Files: req.Files, Ticket: req.Ticket, Stage: report.Stage, Revision: report.Revision, Title: req.Title, Goal: req.Goal, Size: req.Size, Boundaries: req.Boundaries,
 			Sources: req.Sources + "\n" + finding.Condition + "\n" + finding.Evidence + "\n" + finding.Consequence, Acceptance: d.ClosingCondition, Verification: req.Verification,
 			PostAcceptance: &Correction{Finding: fmt.Sprintf("%s#%d", d.Report, d.Number), Reviewer: reviewer, ClosingCondition: d.ClosingCondition}}
 		if finding.FromTicket != "" { // It has started, so its order stays as it is.

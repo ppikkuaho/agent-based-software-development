@@ -94,8 +94,18 @@ func checkFindingDecisions(t *testing.T, p project.Project, s *work.Store, recei
 		t.Fatal(err)
 	}
 	req.Files = []string{"docs/page.md"}
+	// Nor can a correction go around the list of models.
+	req.Model = "small"
+	allow(t, p, `{}`)
+	if _, err = s.IssueFix(coordinator, req); err == nil || !strings.Contains(err.Error(), "allows []") {
+		t.Fatal(err)
+	}
+	allow(t, p, `{"Models":["small"]}`)
 	order, err := s.IssueFix(coordinator, req)
 	must(err)
+	if order.Model != "small" {
+		t.Fatal(order)
+	}
 	replay, err := s.IssueFix(coordinator, req)
 	must(err)
 	if order.PostAcceptance == nil || order.PostAcceptance.Reviewer != "code" || *order.PostAcceptance != *replay.PostAcceptance || order.PostAcceptance.Finding != receipt.Revision+"#1" || order.Acceptance != order.PostAcceptance.ClosingCondition {

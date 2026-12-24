@@ -32,7 +32,8 @@ const (
 // Settings are the project's production paths and what can be tuned while it
 // runs. They are recorded once when production begins, so that any agent's
 // command can set off the next step, in the same environment and not in that
-// agent's own. The file can be edited; the next start reads it.
+// agent's own. The file can be edited; the next start reads it. It can also have
+// Models, the models that an order can name, which only Work reads (checkModel).
 type Settings struct {
 	Home, SDK, Modules, Authority, Path string
 

@@ -2,8 +2,11 @@ package work
 
 import (
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 
@@ -60,6 +63,7 @@ type Order struct {
 	BeforeAcceptance                                                 *Correction `json:",omitempty"`
 	PostAcceptance                                                   *Correction `json:",omitempty"`
 	Effort                                                           string      `json:",omitempty"` // empty for the role's own
+	Model                                                            string      `json:",omitempty"` // of the first implementer; empty for the role's own
 	Files                                                            []string    `json:",omitempty"` // paths from the root of the repository
 	FromTicket                                                       string      `json:",omitempty"` // the ticket that one without a design corrects
 }
@@ -80,6 +84,31 @@ func checkFiles(paths []string) error {
 		if path == "" || strings.HasPrefix(path, "/") || slices.Contains(strings.Split(path, "/"), "..") {
 			return fmt.Errorf("file %q: use a path from the root of the repository, without ..", path)
 		}
+	}
+	return nil
+}
+
+// checkModel asks the project's settings, where Models lists what its charter
+// allows an order to name.
+func (s *Store) checkModel(name string) error {
+	if name == "" {
+		return nil
+	}
+	dir, err := s.project.ExistingOperations()
+	if err != nil {
+		return err
+	}
+	file := filepath.Join(dir, "settings.json")
+	data, err := os.ReadFile(file)
+	if err != nil {
+		return err
+	}
+	var set struct{ Models []string }
+	if err = json.Unmarshal(data, &set); err != nil {
+		return fmt.Errorf("%s: %w", file, err)
+	}
+	if !slices.Contains(set.Models, name) {
+		return fmt.Errorf("model %q: Models in %s allows %q; use one of these, or leave it out", name, file, set.Models)
 	}
 	return nil
 }
