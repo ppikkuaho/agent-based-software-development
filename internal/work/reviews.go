@@ -290,10 +290,8 @@ func (s *Store) PrepareReview(job ReviewJob, mainline []string) (ReviewCall, err
 		return ReviewCall{}, fmt.Errorf("review project assignment: %w", err)
 	}
 	if len(current.since) != 0 {
-		under := DesignedUnder{AssignmentRevision: current.since[0].Previous}
-		if under.Assignment, err = s.project.Revision(under.AssignmentRevision); err != nil {
-			return ReviewCall{}, fmt.Errorf("assignment when designed: %w", err)
-		}
+		earlier := current.since[0].Previous
+		under := DesignedUnder{earlier, fmt.Sprintf("gui2 architecture read %s %s prints it.", s.project.Workspace, earlier)}
 		in.AssignmentWhenDesigned, in.ChangesSinceDesigned = &under, current.since
 	}
 	if !direct {

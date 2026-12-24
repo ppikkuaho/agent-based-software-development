@@ -68,8 +68,9 @@ func TestReviewGetsTheAssignmentInForce(t *testing.T) {
 			}
 		}
 		if len(since) != 0 {
-			if text, err = p.Revision(since[0].Previous); err != nil || *in.AssignmentWhenDesigned != (work.DesignedUnder{AssignmentRevision: since[0].Previous, Assignment: text}) {
-				t.Fatal(in.AssignmentWhenDesigned, err)
+			earlier := since[0].Previous
+			if *in.AssignmentWhenDesigned != (work.DesignedUnder{AssignmentRevision: earlier, Assignment: "gui2 architecture read " + p.Workspace + " " + earlier + " prints it."}) {
+				t.Fatal(in.AssignmentWhenDesigned)
 			}
 		}
 		return call
