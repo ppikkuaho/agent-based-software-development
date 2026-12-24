@@ -5,12 +5,14 @@ implementer, and more if it wants:
 
     SANDBOX = True                                      # before the import of kit
     with trial(sys.argv[1], {"implementer": mine}) as t:
-        tickets = practice(t, "trials/practice.json", 10, places=10)
+        with practice(t, "trials/practice.json", 10, places=10) as tickets:
+            t.until("the first is merged", lambda: t.complete(tickets[0]["Ticket"]), 3600)
 
 LIST is {"Base": COMMIT, "Tickets": [{"Ticket", "Order", "Merged", "Kind", "Lines", "Sensitive", "Meets"}]}. Our repository and
 our records are only read. What an order points to outside the repository lies in the folder SOURCES of the practice one."""
 import argparse
 import contextlib
+import fcntl
 import hashlib
 import json
 import re
@@ -28,6 +30,8 @@ SHARE = Path.home() / ".local/share"
 # Only from here a file is brought. Beside it are logins and the records of other projects, and a model of another maker may read this.
 OPEN = [Path.home() / "Documents/artifacts", Path.home() / ".claude/skills", SHARE / "gui2-foundation", SHARE / "gui2-reference",
         SHARE / "gui2/setup", SHARE / "gui2/freehand/sessions", Path("/private/tmp")]
+NOTE = (" Here the records and journals of GUI 2's own project, other machines and the pool are not there. Where this order asks for one of them, "
+        "leave that part out and say so in the report.")
 LARGE = 1_000_000                                       # bytes of one file or folder
 
 
@@ -83,6 +87,7 @@ class Sources:
             if name not in self.files:
                 self.say(f"{name}, one of its Files, is not in the repository at Base")
         texts = {k: POINTS.sub(self.point, o[k]) for k in ("Goal", "Boundaries", "Sources", "Verification", "Acceptance", "Reason")}
+        texts["Verification"] += NOTE
         return texts | {k: o[k] for k in ("Ticket", "Title", "Kind", "ExpectedLines", "Sensitive", "Files") if o.get(k) is not None}
 
     def say(self, what):
@@ -152,8 +157,22 @@ class Sources:
         return str(file.relative_to(self.project))
 
 
+@contextlib.contextmanager
 def practice(t, file, which, places=2):
-    """Makes the project in this trial and begins production. Returns the tickets, once all their orders are in line."""
+    """Makes the project in this trial and begins production. Gives the tickets, once all their orders are in line. At the
+    end it waits for the checks that run, a minute or two on a busy Mac: they have folders of their own in /tmp, which
+    only they can remove. Another Ctrl-C ends them at once and can leave these."""
+    try:
+        yield begin(t, file, which, places)
+    finally:
+        with contextlib.suppress(StopIteration):        # there are no records yet
+            with open(t.records() / "merging.lock", "a") as lock:
+                t.manager("gui2", "prepared", "pause", t.project)
+                print("waiting for the checks that still run", flush=True)
+                fcntl.flock(lock, fcntl.LOCK_EX)
+
+
+def begin(t, file, which, places):
     base, tickets = chosen(file, which)
     t.git("fetch", "-q", "--no-tags", "--no-write-fetch-head", WORK, base)
     t.git("reset", "-q", "--hard", base)                # the kit's own first commit goes
@@ -224,6 +243,7 @@ def our_change(t, tickets):
         row = rows[order["Ticket"]]
         root = Path(re.search(r"^/.*", (yield "pwd"), re.M)[0])
         earlier = [n for n in list(rows)[:list(rows).index(row["Ticket"])] if n in row["Meets"]]
+        failed = 0
         while True:
             join(row, root)
             yield f"git add -A && git commit -qm 'Our own change of {row['Ticket']}'"
@@ -235,9 +255,12 @@ def our_change(t, tickets):
             told = answer(told)
             if told["Outcome"] == "merged":
                 return
-            if not told.get("Conflicts"):
+            if told.get("Failed") and (failed := failed + 1) < 3:       # it has passed once: a check that fails now and then on a busy Mac
+                print(f"{row['Ticket']}: tried again after {', '.join(f['Check'] for f in told['Failed'])} failed", flush=True)
+            elif not told.get("Conflicts"):
                 raise SystemExit(f"{row['Ticket']} is not merged: {json.dumps(told, indent=1)}")
-            print(f"{row['Ticket']}: conflict in {', '.join(told['Conflicts'])}", flush=True)
+            else:
+                print(f"{row['Ticket']}: conflict in {', '.join(told['Conflicts'])}", flush=True)
             yield f"git reset -q --hard {told['Main']}"
 
     return implementer
@@ -271,11 +294,11 @@ def main():
     with trial(a.build, {}) as t:
         t.roles["implementer"] = our_change(t, tickets)
         try:
-            practice(t, a.list, a.which, a.places)
-            for row in tickets:
-                t.until(f"{row['Ticket']} is merged", lambda: t.complete(row["Ticket"]), 1800)
-                print(f"{row['Ticket']} is merged", flush=True)
-            t.until("every change is reviewed", lambda: t.sql("SELECT count(*) FROM review_reports")[0][0] == len(tickets))
+            with practice(t, a.list, a.which, a.places):
+                for row in tickets:
+                    t.until(f"{row['Ticket']} is merged", lambda: t.complete(row["Ticket"]), 1800)
+                    print(f"{row['Ticket']} is merged", flush=True)
+                t.until("every change is reviewed", lambda: t.sql("SELECT count(*) FROM review_reports")[0][0] == len(tickets))
         finally:
             if a.copy and list(t.home.glob(".local/share/gui2/projects/*/settings.json")):
                 copy(t, a.copy)
