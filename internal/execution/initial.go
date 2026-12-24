@@ -247,7 +247,7 @@ func (r Runner) runRole(job string, role sessions.Role, prepare func(*work.Store
 	}
 	defer log.Close()
 	var reservation work.Reservation
-	h := r.headless(role, role.Effort, directory)
+	h := r.headless(role.Model, role.Effort, directory, initialLock(dir, job))
 	out, err = start(h, task, log, func() error {
 		var e error
 		reservation, e = reserve(s, evidence)
