@@ -1,6 +1,6 @@
 #!/bin/sh
 # test.sh BUILD [TEST...]: the tests of our changes to Freehand, against a complete build made by build.sh from this
-# checkout. The check on Linux does not run them.
+# checkout. check.sh runs it on Linux, at dev check and before every merge.
 here=$(cd "$(dirname "$0")" && pwd); build=$(cd "$1" && pwd) || exit 2; shift
 test "$(cat "$build/commit")" = "$(git -C "$here" rev-parse HEAD)" || { echo 'this build is from another commit' >&2; exit 2; }
 python=$(sed -n '1s/^#!\([^ ]*\).*/\1/p' "$build/gui2-freehand"); home=$(mktemp -d); status=0
