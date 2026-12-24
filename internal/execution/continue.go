@@ -49,7 +49,9 @@ type Settings struct {
 
 // Merger is what puts commits on main with these settings.
 func (set Settings) Merger(p project.Project) (merging.Merger, error) {
-	return merging.New(p, set.Authority, set.Modules, set.SDK, set.Path, set.Workers)
+	m, err := merging.New(p, set.Authority, set.Modules, set.SDK, set.Path, set.Workers)
+	m.Replaced, m.HandOver = replaced, func() error { return Merge(p) }
+	return m, err
 }
 
 func settingsPath(p project.Project) (string, error) {
@@ -113,9 +115,25 @@ func Merge(p project.Project) error {
 	return err
 }
 
-// detach starts another gui2 command that outlives this one.
+// replaced says that a process started now would be of another build. If that
+// cannot be told, starting one fails too, and gives the reason.
+func replaced() bool {
+	own, err := sessions.OwnFolder()
+	if err != nil {
+		return true
+	}
+	folder, err := sessions.StartFolder(own)
+	return err != nil || folder != own
+}
+
+// detach starts another gui2 command that outlives this one, from the build that
+// is in use now.
 func detach(p project.Project, args ...string) (*exec.Cmd, error) {
-	bin, err := os.Executable()
+	own, err := sessions.OwnFolder()
+	if err != nil {
+		return nil, err
+	}
+	folder, err := sessions.StartFolder(own)
 	if err != nil {
 		return nil, err
 	}
@@ -132,7 +150,7 @@ func detach(p project.Project, args ...string) (*exec.Cmd, error) {
 	if set, err := ReadSettings(p); err == nil {
 		path = set.Path
 	}
-	cmd := exec.Command(filepath.Join(filepath.Dir(bin), "gui2"), args...)
+	cmd := exec.Command(filepath.Join(folder, "gui2"), args...)
 	cmd.Dir, cmd.Stderr = p.Workspace, log
 	cmd.Env = []string{"HOME=" + os.Getenv("HOME"), "PATH=" + path, "TZ=Europe/Helsinki"}
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
@@ -175,6 +193,10 @@ func (r Runner) Watch() error {
 		seen, err := w.run(commits)
 		lock.Close()
 		if err != nil {
+			return err
+		}
+		if replaced() { // After the lock, or the new one would end at once.
+			_, err = detach(r.Project, "watch", r.Project.Workspace)
 			return err
 		}
 		// A change recorded since the last look found the lock held.
@@ -240,6 +262,9 @@ func (w *watcher) run(commits func() (int64, error)) (seen int64, err error) {
 				n = seen - 1
 				continue
 			case <-time.After(cadence):
+			}
+			if replaced() {
+				return seen, nil
 			}
 			if time.Since(w.checked) >= regular {
 				break

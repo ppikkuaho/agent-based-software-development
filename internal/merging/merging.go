@@ -27,6 +27,11 @@ type Merger struct {
 	// MainFails, if set, hears of each check that main itself does not pass, at
 	// every try of a change that waits for that.
 	MainFails func(commit, check, output string) error
+
+	// Replaced, if set, is asked between two changes. Once it says yes, HandOver
+	// has another process do the rest of the line.
+	Replaced func() bool
+	HandOver func() error
 }
 
 func New(p project.Project, authority, modules, sdk, path string, workers []string) (Merger, error) {
@@ -99,14 +104,19 @@ func (m Merger) Run(s *work.Store) error {
 		if next, err := s.NextMerge(); err != nil || next == nil {
 			return err
 		}
+		if m.replaced() {
+			return m.HandOver()
+		}
 	}
 }
+
+func (m Merger) replaced() bool { return m.Replaced != nil && m.Replaced() }
 
 func (m Merger) line(s *work.Store) (problem error) {
 	broken := map[string]string{}
 	for {
 		next, err := s.NextMerge()
-		if err != nil || next == nil {
+		if err != nil || next == nil || m.replaced() {
 			return errors.Join(problem, err)
 		}
 		answer, err := m.try(s, *next, broken)

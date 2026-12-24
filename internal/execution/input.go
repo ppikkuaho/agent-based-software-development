@@ -13,9 +13,10 @@ import (
 	"gui2/internal/work"
 )
 
-// recall is how a headless session was last started, so that it can have
-// another turn in the same place and with the same tools. Lock names the job
-// or ticket lock its runner holds. It is no additional lock.
+// recall says where a headless session is and how it is set, so that it can have
+// another turn. The program and the environment in it are those of its first
+// turn. Only an earlier build reads them, if one is used again. Lock names the
+// job or ticket lock its runner holds. It is no additional lock.
 type recall struct {
 	Lock string
 	sessions.Headless
@@ -66,8 +67,8 @@ func lookAgain(p project.Project, s *work.Store, ref project.Session) {
 	}
 }
 
-// Receive gives a quiet headless conversation ordinary turns until it has
-// taken its input, and records why if it cannot.
+// Receive gives a quiet headless conversation one ordinary turn with its input,
+// and records why if it cannot.
 func Receive(p project.Project, session string) error {
 	s, err := work.Open(p)
 	if err != nil {
@@ -101,6 +102,17 @@ func receive(p project.Project, s *work.Store, ref project.Session) error {
 	if c.Resume == nil || *c.Resume != ref {
 		return work.ErrAttempt
 	}
+	set, err := ReadSettings(p)
+	if err != nil {
+		return err
+	}
+	own, err := sessions.OwnFolder()
+	if err != nil {
+		return err
+	}
+	set.Home = c.Home
+	h := Runner{Project: p, Bin: own, Settings: set}.headless(c.Model, c.Effort, c.Directory, c.Lock)
+	h.Resume = c.Resume
 	lock, err := lockJob(c.Lock, work.ErrOwned)
 	if errors.Is(err, work.ErrOwned) {
 		return nil // Its runner takes the input, or looks again on release.
@@ -117,28 +129,22 @@ func receive(p project.Project, s *work.Store, ref project.Session) error {
 	if err = development.Restore(p, c.Directory); err != nil {
 		return err
 	}
-	for {
-		out, err := inputTurn(s, c.Headless, log)
-		if err != nil {
-			return err
-		}
-		if out == nil {
-			break
-		}
+	if err = inputTurn(s, h, log); err != nil {
+		return err
 	}
 	lock.Close()
-	lookAgain(p, s, ref)
+	lookAgain(p, s, ref) // More input gets a process of its own, of the build in use then.
 	Continue(p) // An agent has stopped.
 	return nil
 }
 
 // inputTurn resumes the session with its oldest pending message as the prompt,
 // as if it had been typed. The session takes any others itself at its next
-// model request. The outcome is nil when there was nothing to deliver.
-func inputTurn(s *work.Store, h sessions.Headless, log *os.File) (*sessions.Outcome, error) {
+// model request.
+func inputTurn(s *work.Store, h sessions.Headless, log *os.File) error {
 	held, err := s.Pending(*h.Resume)
 	if err != nil || len(held) == 0 {
-		return nil, err
+		return err
 	}
 	activity, err := sessions.Inspect(*h.Resume, h.Directory)
 	if err == nil && activity.Busy {
@@ -152,7 +158,7 @@ func inputTurn(s *work.Store, h sessions.Headless, log *os.File) (*sessions.Outc
 		}
 	}
 	if err != nil {
-		return nil, err
+		return err
 	}
 	m := held[0]
 	out, err := start(h, sessions.Attributed(m.From, m.ID, m.ReplyTo, m.Text), log, func() error {
@@ -169,7 +175,7 @@ func inputTurn(s *work.Store, h sessions.Headless, log *os.File) (*sessions.Outc
 		return nil
 	})
 	if errors.Is(err, work.ErrPaused) {
-		return nil, nil
+		return nil
 	}
 	if err == nil && out.Status != "done" && out.Status != "replied" {
 		err = fmt.Errorf("conversation turn ended with status %q", out.Status)
@@ -179,7 +185,7 @@ func inputTurn(s *work.Store, h sessions.Headless, log *os.File) (*sessions.Outc
 			err = fmt.Errorf("session ended its turn without taking message %d", m.ID)
 		}
 	}
-	return &out, err
+	return err
 }
 
 // Resume lifts the pause, tells the conversations that have held input and

@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"path/filepath"
 
 	"gui2/internal/execution"
 	"gui2/internal/project"
@@ -124,7 +123,7 @@ func delegate(p project.Project) error {
 	if err = input(&req); err != nil {
 		return err
 	}
-	bin, err := os.Executable()
+	own, err := sessions.OwnFolder()
 	if err != nil {
 		return err
 	}
@@ -141,7 +140,7 @@ func delegate(p project.Project) error {
 	if err != nil {
 		return err
 	}
-	r := execution.Runner{Project: p, Bin: filepath.Dir(bin), Settings: set}
+	r := execution.Runner{Project: p, Bin: own, Settings: set}
 	err = r.Delegate(actor, pair)
 	return errors.Join(err, showProposals(p, req.Key))
 }
