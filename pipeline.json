@@ -15,7 +15,7 @@
       "on": "mac"
     }
   },
-  "build": "FREEHAND=$OFFLOAD_INPUTS/FreeHand-5415e45.zip PYTHON=$OFFLOAD_INPUTS/python/bin/python ./build.sh \"$GUI2_BUILD\"",
+  "build": "FREEHAND=$GUI2_INPUTS/FreeHand-5415e45.zip PYTHON=$GUI2_INPUTS/python/bin/python ./build.sh \"$GUI2_BUILD\"",
   "budget": 60,
   "long": {"start": {"run": "python3 trials/start.py \"$GUI2_BUILD\"", "every": "merge", "use": true},
            "story": {"run": "python3 trials/story.py \"$GUI2_BUILD\"", "every": "merge", "use": true},
