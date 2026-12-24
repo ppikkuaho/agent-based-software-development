@@ -191,7 +191,7 @@ func (s *Store) Detail(actor project.Session, d TicketDetail) (DetailReceipt, er
 		if err = checkFromTicket(tx, d.FromTicket, StageRef{}); err != nil {
 			return err
 		}
-		if err = checkRequired(tx, d.RequiresTickets); err != nil {
+		if err = checkRequired(tx, d.Ticket, d.RequiresTickets); err != nil {
 			return err
 		}
 		var current string
@@ -259,12 +259,15 @@ func (s *Store) TakeBack(actor project.Session, e Ended) error {
 }
 
 // checkRequired refuses a name that would keep an order waiting for nothing.
-func checkRequired(tx *sql.Tx, tickets []string) error {
+func checkRequired(tx *sql.Tx, own string, tickets []string) error {
 	for _, ticket := range tickets {
 		var refusal string
-		err := tx.QueryRow(`SELECT CASE WHEN ?1 IN (SELECT ticket FROM withdrawn) THEN 'was withdrawn'
+		err := tx.QueryRow(`SELECT CASE WHEN ?1=?2 THEN 'is the ticket of this order'
+ WHEN ?1 IN (SELECT ticket FROM withdrawn) THEN 'was withdrawn'
+ WHEN ?1 IN `+superseded+` THEN 'is a correction that a new decision stopped'
  WHEN ?1 IN (SELECT ticket FROM taken_back) THEN 'has no order in line; the last one was taken back'
- WHEN ?1 NOT IN (SELECT ticket FROM tickets UNION SELECT ticket FROM ticket_details) THEN 'has no order' ELSE '' END`, ticket).Scan(&refusal)
+ WHEN ?1 NOT IN (SELECT ticket FROM tickets UNION SELECT ticket FROM ticket_details) THEN 'has no order'
+ WHEN ?1 NOT IN (SELECT ticket FROM tickets UNION SELECT ticket FROM `+orderedStillPlanned+`) THEN 'is in no current plan' ELSE '' END`, ticket, own).Scan(&refusal)
 		if err != nil {
 			return err
 		}
