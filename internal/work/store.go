@@ -22,6 +22,7 @@ import (
 type Store struct {
 	db      *sql.DB
 	project project.Project
+	copied  bool // It is a snapshot, which nobody else asks.
 }
 
 const schema = `
@@ -90,7 +91,7 @@ func ownStore(p project.Project, db *sql.DB) (*Store, error) {
 		db.Close()
 		return nil, err
 	}
-	return &Store{db, p}, nil
+	return &Store{db: db, project: p}, nil
 }
 
 const definitions = schema + mergeSchema + trialSchema + messageSchema + acceptanceSchema + entrySchema + directionSchema + launchSchema + architectureSchema + proposalSchema + planningSchema + designReturnSchema + plannerSchema + planSchema + sharedSchema + detailSchema + waitSchema + allowanceSchema + productionChangeSchema + normalSchema + startedSchema + firstSchema + reviewSchema + findingSchema + fixSchema + recheckSchema + designStartsSchema
@@ -205,6 +206,22 @@ func columnDefinition(table, column string) string {
 }
 
 func (s *Store) Close() error { return s.db.Close() }
+
+// asking begins a question that goes through many records. On the records
+// themselves each transaction takes the one place of who records, also if it only
+// asks, and some questions need half a second: everybody else waits, and after
+// five seconds is refused. So it is asked of a copy, which goes with the transaction.
+func (s *Store) asking() (*sql.Tx, error) {
+	if s.copied {
+		return s.db.Begin()
+	}
+	c, err := Snapshot(s.project)
+	if err != nil {
+		return nil, err
+	}
+	defer c.Close() // The transaction keeps the one connection it has, and with it the copy.
+	return c.db.Begin()
+}
 
 func (s *Store) change(apply func(*sql.Tx) error) (err error) {
 	defer func() { err = nameFullDisk(s.project, err) }()
