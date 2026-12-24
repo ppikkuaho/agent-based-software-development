@@ -1,0 +1,179 @@
+"""What use.sh and keeper.sh do, with stand-ins for gui2, in a home of its own: python3 trials/use.py. Needs macOS and cc."""
+import hashlib
+import os
+import shutil
+import subprocess
+import tempfile
+import time
+from pathlib import Path
+
+REPO = Path(__file__).resolve().parents[1]
+folder = Path(tempfile.mkdtemp(prefix="gui2-use-")).resolve()
+share = folder / "home/.local/share/gui2"               # never the real one: both scripts work on $HOME
+app, projects = share / "app", [folder / "one", folder / "two"]
+env = {"HOME": str(folder / "home"), "PATH": "/usr/bin:/bin:/usr/sbin:/sbin"}
+keeper = folder / "keeper.sh"
+started = []
+
+
+def name(version):
+    return hashlib.sha1(version.encode()).hexdigest()[:12]
+
+
+def build(version, gui2="exit 0"):
+    """A stand-in. gui2 is what its gui2 does; $2 is the project. None: there is no gui2."""
+    b = folder / "builds" / version
+    b.mkdir(parents=True)
+    (b / "commit").write_text(hashlib.sha1(version.encode()).hexdigest() + "\n")
+    if gui2 is not None:
+        (b / "gui2").write_text(f"#!/bin/sh\n{gui2}\n")
+        (b / "gui2").chmod(0o755)
+    return b
+
+
+def use(b, **more):
+    return subprocess.run(["sh", REPO / "use.sh", b], env=env | more, capture_output=True, text=True)
+
+
+def keep():
+    said = subprocess.run(["sh", keeper], env=env, capture_output=True, text=True)
+    assert not said.stdout + said.stderr, said
+
+
+def current():
+    return os.readlink(app / "current")
+
+
+def trying():
+    return (app / "trying").read_text().strip() if (app / "trying").exists() else None
+
+
+def starting(age):
+    """As the build in use writes it before it starts Freehand, so many seconds ago."""
+    (folder / "start.log").write_text("no module named freehand\n")
+    (app / "starting").write_text(f"{folder}/start.log\n")
+    os.utime(app / "starting", (time.time() - age,) * 2)
+
+
+def proved():
+    """As the build in use does when Freehand has reported the conversation."""
+    for f in ("starting", "trying"):
+        (app / f).unlink(missing_ok=True)
+
+
+def turned_back(version, to, why):
+    assert (current(), trying()) == (name(to), None), (current(), trying())
+    assert not (app / "starting").exists()
+    assert why in (app / f"bad-{name(version)}").read_text()
+    again = use(folder / "builds" / version)
+    assert again.returncode and why in again.stderr and current() == name(to), again
+
+
+def scenario():
+    for p in projects:
+        p.mkdir()
+        (share / "projects").mkdir(parents=True, exist_ok=True)
+        (share / f"projects/.{p.name}.json").write_text(f'{{"Workspace": "{p}"}}')
+    text = (REPO / "keeper.sh").read_text()
+    assert "alarm 30" in text
+    keeper.write_text(text.replace("alarm 30", "alarm 2"))
+    app.mkdir()
+    shutil.copytree(build("good"), app / name("good"))
+    (app / "current").symlink_to(name("good"))
+
+    a = build("a")
+    assert use(a).returncode == 0
+    shutil.rmtree(a)                                    # the folder of builds keeps only the newest
+    assert (current(), trying()) == (name("a"), name("good")) and (app / "current/gui2").exists()
+    starting(300)
+    assert use(build("b")).returncode == 0
+    keep()                                              # what a left behind says nothing about b
+    assert (current(), trying()) == (name("b"), name("good"))
+    print("a copy; trying names the last proved build, also after a second version")
+
+    starting(60)
+    keep()
+    assert current() == name("b")
+    starting(200)
+    keep()
+    turned_back("b", "good", "no module named freehand")
+    print("a start older than two minutes turns back, and the marked build is refused")
+
+    faults = {"records": 'case $2 in */two) echo cannot open the records; exit 1;; esac', "missing": None,
+              "hangs": "echo it hangs; trap '' ALRM; sleep 60"}         # a Go program ignores this signal too
+    for version, gui2 in faults.items():
+        assert use(build(version, gui2)).returncode == 0
+        keep()
+        turned_back(version, "good", f"gui2 status {projects[1 if version == 'records' else 0]} failed.")
+    print("a gui2 that cannot open one project, is missing or hangs turns back")
+
+    # This one gets its successor while the keeper is asking it.
+    use(build("late", f"sh {REPO}/use.sh {build('next')}; exit 1"))
+    keep()
+    assert (current(), trying()) == (name("next"), name("good")) and (app / f"bad-{name('late')}").exists()
+    print("a build that is replaced while it is asked is marked, and its successor stays")
+
+    proved()
+    broken = "test ! -e $2/broken"
+    use(build("old", broken))
+    proved()
+    use(build("new", broken))
+    (projects[0] / "broken").touch()
+    keep()
+    assert (current(), trying()) == (name("new"), name("old")) and not (app / f"bad-{name('new')}").exists()
+    print("a project that fails with both builds turns nothing back")
+
+    use(app / name("old"))                              # by hand, before new was proved
+    starting(200)
+    keep()
+    assert current() == name("old") and not (app / f"bad-{name('old')}").exists()
+    print("after going back by hand to the build in trying, there is nothing to turn back to")
+    proved()
+
+    shim = folder / "shim"
+    shim.mkdir()
+    (shim / "mv").write_text('#!/bin/sh\nfor to; do :; done\ncase $to-$WHEN in */current-before) kill -9 $PPID; exit;; esac\n'
+                             '/bin/mv "$@"\ncase $to-$WHEN in */current-after) kill -9 $PPID;; esac\n')
+    (shim / "mv").chmod(0o755)
+    for when, there in (("before", "old"), ("after", "after")):
+        b = build(when)
+        starting(200)                                   # by the build before
+        assert use(b, WHEN=when, PATH=f"{shim}:{env['PATH']}").returncode == -9
+        keep()                                          # and nothing counts against the new one
+        assert current() == name(there) and (app / "current/gui2").exists() and trying() == name("old")
+        assert use(b).returncode == 0 and (current(), trying()) == (name(when), name("old"))
+        starting(200)
+        keep()
+        turned_back(when, "old", "An agent did not start.")
+    print("killed before and after the link: a complete build is in use, and running it again finishes the work")
+
+    for n in range(1, 11):
+        b = build(f"v{n}")
+        if n == 3:                                      # a program: ps shows it with the path of the link
+            subprocess.run(["cc", "-x", "c", "-o", b / "program", "-"], input="#include <unistd.h>\nint main(void){pause();}", text=True, check=True)
+        assert use(b).returncode == 0
+        if n == 2:
+            (app / name("v2") / "script").write_text("read x\n")
+            started.append(subprocess.Popen(["sh", app / name("v2") / "script"], stdin=subprocess.PIPE))
+        if n == 3:
+            started.append(subprocess.Popen([app / "current/program"]))
+        if n <= 4:
+            proved()
+    left = {d.name for d in app.iterdir() if d.is_dir() and not d.is_symlink()}
+    kept = {name(f"v{n}") for n in (10, 4, 9, 8, 7, 6, 2, 3)}   # in use, trying, the next four, two that run
+    assert left == kept, (left - kept, kept - left)
+    print("old folders are gone, except the one in use, the one in trying, the next four and two that a process runs from")
+
+    began = time.monotonic()
+    assert use(app / name("v6")).returncode == 0 and current() == name("v6")
+    print(f"going back by hand took {time.monotonic() - began:.1f} s")
+
+
+try:
+    scenario()
+    print("pass")
+finally:
+    for process in started:
+        process.kill()
+        process.wait()
+    shutil.rmtree(folder)
