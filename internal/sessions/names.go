@@ -66,18 +66,22 @@ func Names(repository string) ([]string, error) {
 			add(name)
 		}
 	}
-	people = append(people, me.Name+"\x00"+me.Username)
+	people = append(people, me.Name+"\x00"+me.Username+"\x00"+me.HomeDir)
 	for _, person := range people {
-		_, account, _ := strings.Cut(person, "\x00")
-		names = append(names, "/Users/"+account)
+		names = append(names, "/Users/"+strings.Split(person, "\x00")[1])
 	}
 	for _, author := range append(strings.Split(string(authors), "\n"), people...) {
-		name, address, _ := strings.Cut(author, "\x00")
+		name, rest, _ := strings.Cut(author, "\x00")
+		address, home, account := strings.Cut(rest, "\x00")
 		if author == "GUI 2\x00gui2@localhost" || author == "Implementer\x00implementer@localhost" { // both ours
 			continue
 		}
+		add(name, address)
+		if account && !strings.HasPrefix(home, "/Users/") || strings.Contains(author, "[bot]") {
+			continue // A service or a program, whose words, such as jobs and github, stand in code.
+		}
 		local, _, _ := strings.Cut(address, "@")
-		all := append([]string{name, address, local}, strings.Split(local, "+")...) // GitHub's own: NUMBER+ACCOUNT@…
+		all := append([]string{local}, strings.Split(local, "+")...) // GitHub's own: NUMBER+ACCOUNT@…
 		all = append(all, strings.FieldsFunc(name, func(r rune) bool { return !unicode.In(r, unicode.L, unicode.M, unicode.N) })...)
 		add(all...)
 	}
@@ -85,8 +89,8 @@ func Names(repository string) ([]string, error) {
 	return slices.Compact(names), nil
 }
 
-// accounts are the full and the short name of each person with an account on
-// this Mac. Any command can see them. Those of macOS itself have other numbers.
+// accounts are the full name, the short name and the home of each account on this
+// Mac that is a person's or a service's. Any command can see them. Those of macOS itself have other numbers.
 func accounts() (people []string, err error) {
 	list, err := system("/usr/bin/dscacheutil", "-q", "user")
 	if err != nil {
@@ -99,7 +103,7 @@ func accounts() (people []string, err error) {
 			has[field] = strings.TrimSpace(value)
 		}
 		if id, err := strconv.Atoi(has["uid"]); err == nil && id >= 500 && id <= 59999 && has["name"] != "" {
-			people = append(people, has["gecos"]+"\x00"+has["name"])
+			people = append(people, has["gecos"]+"\x00"+has["name"]+"\x00"+has["dir"])
 		}
 	}
 	return people, nil

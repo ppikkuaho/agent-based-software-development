@@ -28,7 +28,7 @@ func TestNamesHasEveryAuthorAndTheAccount(t *testing.T) {
 	called := map[string]string{"ComputerName": "Rose's MacBook Pro", "LocalHostName": "Roses-MacBook-Pro"}
 	system = func(_ string, args ...string) (string, error) {
 		if args[0] == "-q" {
-			return "name: _www\nuid: 70\ngecos: World Wide Web Server\n\nname: anna\npassword: ********\nuid: 502\ngid: 20\ngecos: Anna Virtanen\n\nname: nobody\nuid: -2\ngecos: Unprivileged User\n", nil
+			return "name: _www\nuid: 70\ngecos: World Wide Web Server\n\nname: anna\npassword: ********\nuid: 502\ngid: 20\ndir: /Users/anna\ngecos: Anna Virtanen\n\nname: webpool\nuid: 650\ndir: /var/webpool\ngecos: Webbot pool jobs\n\nname: nobody\nuid: -2\ngecos: Unprivileged User\n", nil
 		}
 		if name := called[args[1]]; name != "" {
 			return name, nil
@@ -43,7 +43,8 @@ func TestNamesHasEveryAuthorAndTheAccount(t *testing.T) {
 		}
 	}
 	git("init", "-q")
-	for _, author := range []string{"GUI 2 <gui2@localhost>", "Mark J. Will <will@example.org>", "Anna-Liisa Mäki <12+alm@users.noreply.github.com>", "Implementer <implementer@localhost>"} {
+	for _, author := range []string{"GUI 2 <gui2@localhost>", "Mark J. Will <will@example.org>", "Anna-Liisa Mäki <12+alm@users.noreply.github.com>", "Implementer <implementer@localhost>",
+		"github-actions[bot] <41+github-actions[bot]@users.noreply.github.com>", "Renovate <renovate[bot]@example.org>"} {
 		git("-c", "user.name=GUI 2", "-c", "user.email=gui2@localhost", "commit", "-q", "--allow-empty", "-m", "x", "--author", author)
 	}
 	names, err := Names(dir)
@@ -53,13 +54,15 @@ func TestNamesHasEveryAuthorAndTheAccount(t *testing.T) {
 	account := strings.TrimSpace(string(id))
 	for _, want := range []string{account, "/Users/" + account, "Mark J. Will", "will@example.org",
 		"Anna-Liisa Mäki", "Anna", "Mäki", "12+alm@users.noreply.github.com", "12+alm", "alm",
-		"Rose's MacBook Pro", "Roses-MacBook-Pro", "anna", "/Users/anna", "Anna Virtanen", "Virtanen"} {
+		"Rose's MacBook Pro", "Roses-MacBook-Pro", "anna", "/Users/anna", "Anna Virtanen", "Virtanen",
+		"webpool", "Webbot pool jobs", "github-actions[bot]", "41+github-actions[bot]@users.noreply.github.com", "renovate[bot]@example.org"} {
 		if !slices.Contains(names, want) {
 			t.Errorf("%q is missing in %q", want, names)
 		}
 	}
 	for _, not := range []string{"Mark", "Will", "will", "Liisa", "J", "12", "2", "GUI", "GUI 2", "gui2", "nobody-here", "/Users/nobody-here", "Implementer", "implementer",
-		"MacBook", "Pro", "Rose", "Roses", "_www", "World Wide Web Server", "nobody"} {
+		"MacBook", "Pro", "Rose", "Roses", "_www", "World Wide Web Server", "nobody",
+		"Webbot", "pool", "jobs", "github", "actions", "bot", "renovate"} {
 		if slices.Contains(names, not) {
 			t.Errorf("%q is in %q", not, names)
 		}

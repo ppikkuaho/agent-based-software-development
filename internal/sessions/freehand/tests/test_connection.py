@@ -12,9 +12,10 @@ import unittest
 from pathlib import Path
 from typing import Any
 
-from freehand.runtime import auth
+from freehand.runtime import auth, providers
 
 KEY, OTHER = f"sk-{secrets.token_hex(16)}", "sk-another-key"
+NOWHERE = [(kind, how) for kind in ("openai-chat", "openai-responses", "anthropic") for how in ("api_key", "none", "google")]
 
 
 class Connection(unittest.TestCase):
@@ -81,7 +82,11 @@ class Connection(unittest.TestCase):
                 "c9": {"name": "plan", "config": {"provider": "openai-responses", "auth": "chatgpt"}},
                 "c10": {"name": "elsewhere", "config": login("this", None, auth="chatgpt")},
                 "c11": {"name": "google", "config": login("this", None, auth="google")},
-                "c12": {"name": "on-this-mac", "config": login("this", None, auth="none")}}}))
+                "c12": {"name": "on-this-mac", "config": login("this", None, auth="none")},
+                "c13": {"name": "mistyped", "config": login("this", "THE_KEY", auth="api_key", provider="openai_chat")},
+                # Not one of these may ever begin: Freehand would ask a real service.
+                **{f"at-{kind}-{how}": {"name": f"{kind} {how}", "config": {"provider": kind, "auth": how, "api_key_env": "THE_KEY", "model": "its-own"}}
+                   for kind, how in NOWHERE}}}))
         (self.home / "models.json").write_text(json.dumps({"efforts": {"127.0.0.1": {"simple": "low max"}}}))
 
     def freehand(self, text: str, *args: str, **env: str) -> subprocess.CompletedProcess[str]:
@@ -128,6 +133,8 @@ class Connection(unittest.TestCase):
                              **{n: f"The login {n} is not signed in." for n in ("plan", "elsewhere", "google")},
                              "twice": "There are 2 logins with the name 'twice'.",
                              **{n: f"The login {n} does not say whether it is a sign-in or a key." for n in ("unsaid", "auto", "gateway", "claude")},
+                             "mistyped": "unknown provider 'openai_chat'; choose one of " + ", ".join(providers.PROVIDERS),
+                             **{f"{kind} {how}": f"The login {kind} {how} does not say to which address it belongs." for kind, how in NOWHERE},
                              }.items():
             with self.subTest(name):
                 said = self.freehand("begin", "--connection", name)

@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"gui2/internal/development"
 	"gui2/internal/execution"
@@ -60,12 +61,17 @@ func (f closed) agent(script string) string {
 }
 
 // moveMain puts a commit on main that no agent of the ticket has made.
-func (f closed) moveMain(text string) string {
+func (f closed) moveMain(text string, more ...string) string {
 	f.Helper()
 	dir := f.TempDir()
 	f.git(dir, "clone", "-q", f.authority, "other")
 	dir = filepath.Join(dir, "other")
 	f.must(os.WriteFile(filepath.Join(dir, "a"), []byte(text), 0600))
+	for _, script := range more {
+		if out, err := f.command(dir, "/bin/bash", "-ec", script); err != nil {
+			f.Fatal(script, err, out)
+		}
+	}
 	f.git(dir, "commit", "-qam", text)
 	f.git(f.authority, "fetch", "-q", dir, "HEAD")
 	head := f.git(dir, "rev-parse", "HEAD")
@@ -121,6 +127,12 @@ func newClosed(t *testing.T) closed {
 	f.must(os.Rename(filepath.Join(f.bin, "gui2"), filepath.Join(f.bin, "gui2-real")))
 	f.must(os.WriteFile(filepath.Join(f.bin, "gui2"), []byte("#!/bin/sh\ntest \"$1\" != merge || exec \"${0%/*}/gui2-real\" \"$@\"\n"), 0700))
 
+	t.Cleanup(func() { // gui2 merge still tidies up after its answer, in the folder that is removed next.
+		for exec.Command("pgrep", "-f", f.bin+"/").Run() == nil {
+			time.Sleep(100 * time.Millisecond)
+		}
+	})
+
 	t.Setenv("HOME", home)
 	f.must(os.WriteFile(filepath.Join(home, ".gitconfig"), []byte("[user]\n\tname = Olga Owner\n\temail = olga@owner.example\n"), 0600))
 	workspace := filepath.Join(home, "project")
@@ -152,6 +164,7 @@ func newClosed(t *testing.T) closed {
 	session := filepath.Join(home, "sessions", "agent")
 	f.must(os.MkdirAll(session, 0700))
 	f.must(os.WriteFile(filepath.Join(session, "session.json"), []byte(`{"id":"agent","cwd":"`+f.root+`","interactive":false}`), 0600))
+	f.must(os.WriteFile(filepath.Join(dir, "session-agent.json"), []byte(`{}`), 0600))
 	t.Setenv("FREEHAND_HOME", home)
 	t.Setenv("FREEHAND_SESSION", session)
 	t.Setenv("GUI2_PROJECT", workspace)
@@ -240,6 +253,52 @@ func TestChangeFromARepositoryOfItsOwn(t *testing.T) {
 	if err != nil || files != "M\x00a\x00A\x00c\x00" || f.git(f.p.Workspace, "show", revision+":c") != "more" {
 		t.Fatalf("it cannot go on: %q %v", files, err)
 	}
+}
+
+// Protects: the project's own papers do not reach another maker if somebody
+// commits them during its ticket. They could not be taken back, and only the
+// start of a ticket was tested for it.
+func TestPapersOnANewerMainStayOutside(t *testing.T) {
+	f := newClosed(t)
+	dir, err := f.p.Operations()
+	f.must(err)
+	f.must(os.WriteFile(filepath.Join(dir, "session-agent.json"), []byte(`{"Connection":"scripted"}`), 0600))
+	withheld := func(a work.MergeAnswer) {
+		t.Helper()
+		if a.Main != "" || !strings.HasPrefix(a.Reason, "The project's own papers (.gui2) are committed on main and would go to scripted. ") {
+			t.Errorf("the answer: %+v", a)
+		}
+		if all := f.agent(`git cat-file --batch-all-objects --batch`); strings.Contains(all, "charter") {
+			t.Error("the papers are in the folder's repository")
+		}
+	}
+	f.agent("echo x > bad; git add bad; git commit -qm bad")
+	f.moveMain("one\nand two\n", "mkdir .gui2; echo 'the charter' > .gui2/charter.md; git add -f .gui2")
+	a := f.submit(work.NotMerged)
+	if withheld(a); len(a.Failed) != 1 {
+		t.Errorf("no failed check: %+v", a)
+	}
+	f.agent("git rm -q bad; echo mine > a; git commit -qam mine")
+	a = f.submit(work.NotMerged)
+	if withheld(a); len(a.Conflicts) != 1 {
+		t.Errorf("no conflict: %+v", a)
+	}
+	s, err := work.Open(f.p)
+	f.must(err)
+	defer s.Close()
+	held, err := s.PendingRecipients()
+	f.must(err)
+	if len(held) != 1 || held[0].Text != a.Reason { // once for this version of main
+		t.Errorf("the coordinator hears %+v", held)
+	}
+
+	f.moveMain("theirs\n", "git rm -rq .gui2")
+	a = f.submit(work.NotMerged) // the same commit
+	if a.Main == "" || a.Reason != "" {
+		t.Fatalf("it does not go on: %+v", a)
+	}
+	f.agent("! git merge -q " + a.Main + " || exit 1; echo both > a; git commit -qam both")
+	f.submit(work.Merged)
 }
 
 // Protects: whatever the agent puts into its repository starts nothing outside
