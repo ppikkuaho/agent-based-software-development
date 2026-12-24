@@ -9,7 +9,9 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -102,7 +104,8 @@ func TestStatusOnlyReadsAndNamesWhatItCannotRead(t *testing.T) {
 // A person sees that a check is under way and since when, also while the pool
 // is slow. The page once asked for one check after the other and then dropped
 // all of them, and it took the time of the request for that of the start,
-// because the pool writes +0200. No other test has a check on the page.
+// because the pool writes +0200. And questions that outlived their page once
+// overloaded the pool. No other test has a check on the page.
 func TestStatusShowsAChecksRealStart(t *testing.T) {
 	must := func(err error) {
 		t.Helper()
@@ -122,8 +125,8 @@ func TestStatusShowsAChecksRealStart(t *testing.T) {
 	client := `#!/bin/sh
 cd "$(dirname "$0")" || exit 2
 case $1 in
-status) while test -e slow && ! test -e over; do sleep 0.05; done; echo "$2 running";;
-free|list|log|fetch|stop) exit 2;;
+status) echo $$ >> asked; while test -e slow && ! test -e over; do sleep 0.05; done; echo "$2 running";;
+free|list|log|fetch|stop) echo $$ >> asked; exit 2;;
 *)	echo "offload: dir-$(basename "$OLDPWD")-abcd-gui2-check-261224-010203-abcd on any Linux host: 1 CPUs"
 	echo "offload: start ` + started.Format("2006-01-02T15:04:05-0700") + ` on srv1"
 	touch sent
@@ -168,7 +171,19 @@ esac
 			a := work.Attempt{Ticket: name, Number: 1}
 			v.tickets = append(v.tickets, work.TicketProgress{Attempt: a, Title: name, State: work.Assigned, Target: &work.Target{Attempt: a, Root: root}})
 		}
-		v.outside()
+		must(os.RemoveAll(filepath.Join(bin, "asked")))
+		must(v.outside())
+		asked, err := os.ReadFile(filepath.Join(bin, "asked"))
+		must(err)
+		pids := strings.Fields(string(asked))
+		if len(pids) != len(v.tickets) {
+			t.Fatalf("%d questions for %d checks", len(pids), len(v.tickets))
+		}
+		for _, text := range pids {
+			if pid, err := strconv.Atoi(text); err != nil || syscall.Kill(pid, 0) == nil {
+				t.Fatal("a question outlives its page", text, err)
+			}
+		}
 		if text := strings.Join(strings.Fields(v.page(now)), " "); strings.Count(text, want) != 2 {
 			t.Fatalf("not twice %q in\n%s", want, text)
 		}

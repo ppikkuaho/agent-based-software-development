@@ -206,7 +206,7 @@ func (c GoCheck) unfinished(run string) (Result, error) {
 // check waits for a machine. The pool reports a paused job on the Mac as
 // running, so that may be a wait too.
 func (r *request) progress() (string, bool) {
-	o, place := r.reading(context.Background()), r.Command.place()
+	o, place := r.reading(NewPool(context.Background())), r.Command.place()
 	since := ""
 	if !o.Started.IsZero() {
 		since = fmt.Sprintf(" since %s on %s", o.Started.Format(time.RFC3339), o.Machine)
@@ -242,8 +242,8 @@ func (r *request) progress() (string, bool) {
 }
 
 // poolState is the pool's own word for the job, for example "queued".
-func poolState(id string) (string, error) {
-	out, err := exec.Command("offload", "status", id).Output()
+func poolState(ctx context.Context, id string) (string, error) {
+	out, err := ask(ctx, "status", id)
 	if err != nil {
 		if exit, ok := err.(*exec.ExitError); ok {
 			err = fmt.Errorf("%w: %s", err, strings.TrimSpace(string(exit.Stderr)))
@@ -291,7 +291,7 @@ func (r *request) job(ctx context.Context) (string, error) {
 	if _, ok := r.acknowledged(); err == nil && !ok && ctx.Err() == nil {
 		// Staged but perhaps not submitted. This lets offload finish that; it
 		// never submits a job twice.
-		_, err = poolState(id)
+		_, err = poolState(context.Background(), id)
 	}
 	return id, err
 }
@@ -300,13 +300,13 @@ func (r *request) find() (string, error) {
 	if id, ok := r.acknowledged(); ok {
 		return id, nil
 	}
-	id, _, err := r.listed()
+	id, _, err := r.listed(context.Background())
 	return id, err
 }
 
 // listed finds the job in the pool's own list, with its state.
-func (r *request) listed() (id, state string, err error) {
-	out, err := exec.Command("offload", "list").Output()
+func (r *request) listed(ctx context.Context) (id, state string, err error) {
+	out, err := ask(ctx, "list")
 	if err != nil {
 		return "", "", fmt.Errorf("no unique pool job acknowledgement, and the pool's list cannot be read: %w", err)
 	}
@@ -351,7 +351,7 @@ func (r *request) receive(ctx context.Context, blocked error) error {
 		return blocked
 	default:
 		if err = r.follow(ctx, id, job); err != nil {
-			if state, e := poolState(id); e == nil && strings.HasPrefix(state, "absent") {
+			if state, e := poolState(context.Background(), id); e == nil && strings.HasPrefix(state, "absent") {
 				return fmt.Errorf("%w: the pool has lost %s: %s", errPoolExit, id, state)
 			}
 			return err

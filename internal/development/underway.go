@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"gui2/internal/project"
@@ -45,8 +46,8 @@ type Open struct {
 
 // Worktree lists the checks under way that were asked for in a worktree. Those
 // begun in the background during this attempt count also while nobody follows
-// them. At the end of ctx it goes without what the pool has not answered.
-func (c GoCheck) Worktree(ctx context.Context, root string, attempt int) ([]Open, error) {
+// them.
+func (c GoCheck) Worktree(pool *Pool, root string, attempt int) ([]Open, error) {
 	noted := map[string]bool{}
 	begun, err := c.Background(root, attempt)
 	if err != nil {
@@ -55,7 +56,7 @@ func (c GoCheck) Worktree(ctx context.Context, root string, attempt int) ([]Open
 	for _, b := range begun {
 		noted[b.Run] = b.Outcome == ""
 	}
-	return c.open(ctx, noted, func(r *request, key string) (bool, error) {
+	return c.open(pool, noted, func(r *request, key string) (bool, error) {
 		if key == "gate" || key == "check-part" {
 			return false, nil
 		}
@@ -79,15 +80,15 @@ func (c GoCheck) Worktree(ctx context.Context, root string, attempt int) ([]Open
 }
 
 // Merged lists the checks under way that the merge queue asked for at a commit.
-func (c GoCheck) Merged(ctx context.Context, revision string) ([]Open, error) {
-	return c.open(ctx, nil, func(r *request, key string) (bool, error) { return key == "gate" && r.Revision == revision, nil })
+func (c GoCheck) Merged(pool *Pool, revision string) ([]Open, error) {
+	return c.open(pool, nil, func(r *request, key string) (bool, error) { return key == "gate" && r.Revision == revision, nil })
 }
 
 // open goes over the runs without a result. One that was cut off stays without
 // one for ever, so a run counts only while a process holds its lock: the one
 // that asked, or the pool's client, which can outlive it. One that is noted is
 // picked up again, so it counts without.
-func (c GoCheck) open(ctx context.Context, noted map[string]bool, wanted func(*request, string) (bool, error)) ([]Open, error) {
+func (c GoCheck) open(pool *Pool, noted map[string]bool, wanted func(*request, string) (bool, error)) ([]Open, error) {
 	entries, err := os.ReadDir(c.Runs)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil, nil // nothing was ever checked
@@ -154,7 +155,7 @@ func (c GoCheck) open(ctx context.Context, noted map[string]bool, wanted func(*r
 		wait.Add(1)
 		go func() {
 			defer wait.Done()
-			found[i] = r.reading(ctx)
+			found[i] = r.reading(pool)
 		}()
 	}
 	wait.Wait()
@@ -178,32 +179,43 @@ func (c GoCheck) locked(name string) (bool, error) {
 
 var errLate = errors.New("no answer in time")
 
-// begin puts a question to the pool, and the function it returns waits for the
-// answer until the end of ctx. A client that is late is left to end by itself:
-// even one that only asks tidies up on the pool.
-func begin[T any](ctx context.Context, question func() (T, error)) func() (T, error) {
-	var value T
-	var err error
-	answered := make(chan struct{})
-	go func() {
-		defer close(answered)
-		value, err = question()
-	}()
-	return func() (T, error) {
-		select {
-		case <-answered:
-			return value, err
-		case <-ctx.Done():
-			var none T
-			return none, errLate
-		}
+// ask puts a question to the pool. At the end of ctx it ends the client with
+// everything the client started, and only then returns. Without an end it
+// stays in the caller's group, and goes when a shell ends that.
+func ask(ctx context.Context, args ...string) ([]byte, error) {
+	if ctx.Err() != nil {
+		return nil, errLate
 	}
+	cmd := exec.CommandContext(ctx, "offload", args...)
+	if ctx.Done() != nil {
+		cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+		cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGTERM) }
+		cmd.WaitDelay = 500 * time.Millisecond
+	}
+	out, err := cmd.Output()
+	if err != nil && ctx.Err() != nil {
+		err = errLate
+	}
+	return out, err
+}
+
+// Pool answers for one look at any number of checks: what is free is asked at
+// most once for each place, and nothing after the end of ctx.
+type Pool struct {
+	ctx        context.Context
+	linux, mac func() ([]byte, error)
+}
+
+func NewPool(ctx context.Context) *Pool {
+	return &Pool{ctx,
+		sync.OnceValues(func() ([]byte, error) { return ask(ctx, "free") }),
+		sync.OnceValues(func() ([]byte, error) { return ask(ctx, "free", "mac") })}
 }
 
 // reading says how far a request without a result is, for the page and for dev
-// result alike. It begins with what is known here, and at the end of ctx goes
-// without what the pool has not answered.
-func (r *request) reading(ctx context.Context) Open {
+// result alike. It begins with what is known here, and goes without what the pool does
+// not answer in time.
+func (r *request) reading(pool *Pool) Open {
 	o := Open{Check: r.Check, Typed: r.Command != nil && r.Check == "", State: Unsent, Asked: r.Started}
 	if r.Command != nil {
 		o.On = r.Command.On
@@ -216,33 +228,14 @@ func (r *request) reading(ctx context.Context) Open {
 		log, _ := os.ReadFile(name)
 		o.starts(log)
 	}
-	free := func() func() (string, error) {
-		return begin(ctx, func() (string, error) {
-			args := []string{"free"}
-			if o.On != "" {
-				args = append(args, o.On)
-			}
-			out, err := exec.Command("offload", args...).Output()
-			return string(out), err
-		})
-	}
-	var room func() (string, error)
-	if o.Started.IsZero() {
-		room = free() // It probably waits, and a slow pool leaves no time for a second question.
-	}
 	var err error
 	id, ok := r.acknowledged()
 	switch {
 	case ok:
 		o.job = id
-		o.pool, err = begin(ctx, func() (string, error) { return poolState(id) })()
+		o.pool, err = poolState(pool.ctx, id)
 	case len(logs) > 0: // Its first client never named the job, and a later one found it.
-		var row [2]string
-		row, err = begin(ctx, func() ([2]string, error) {
-			id, state, err := r.listed()
-			return [2]string{id, state}, err
-		})()
-		o.job, o.pool = row[0], row[1]
+		o.job, o.pool, err = r.listed(pool.ctx)
 	default:
 		o.State, o.said = Sending, r.transport()
 		return o
@@ -262,17 +255,19 @@ func (r *request) reading(ctx context.Context) Open {
 	case strings.HasPrefix(o.pool, "running"):
 		o.State = Running
 		if o.Started.IsZero() { // The client that wrote the log has gone, or it has just begun.
-			log, err := begin(ctx, func() ([]byte, error) { return exec.Command("offload", "log", o.job).Output() })()
+			log, err := ask(pool.ctx, "log", o.job)
 			if o.starts(log); err == nil && o.Started.IsZero() {
 				o.State = Starting
 			}
 		}
 	case strings.HasPrefix(o.pool, "queued"), strings.HasPrefix(o.pool, "held ("):
 		o.State = Waiting
-		if room == nil {
-			room = free() // The pool has taken it off its machine again.
+		free := pool.linux
+		if o.On != "" {
+			free = pool.mac
 		}
-		if o.said, err = room(); errors.Is(err, errLate) {
+		said, err := free()
+		if o.said = string(said); errors.Is(err, errLate) {
 			o.Why = "the pool of machines did not say in time why"
 		} else if err == nil {
 			o.Why = r.room(o.said)
