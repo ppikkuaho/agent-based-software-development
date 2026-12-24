@@ -72,9 +72,12 @@ func plannerFor(q queryer, actor project.Session, request PlanningRequest) error
 }
 
 func (p ImplementationPlan) validate(design FunctionalDesign) error {
-	covered := make(map[string]bool)
+	if len(p.Tickets)+len(p.Shared) == 0 {
+		return errors.New("a plan needs at least one ticket")
+	}
+	known := make(map[string]bool)
 	for _, stage := range design.Stages {
-		covered[stage.Stage] = false
+		known[stage.Stage] = true
 	}
 	seen := make(map[string]bool)
 	for _, t := range p.Tickets {
@@ -84,11 +87,10 @@ func (p ImplementationPlan) validate(design FunctionalDesign) error {
 		seen[t.Ticket] = true
 		stages := map[string]bool{}
 		for _, stage := range append([]string{t.Stage}, t.Also...) {
-			if _, ok := covered[stage]; !ok || stages[stage] {
+			if !known[stage] || stages[stage] {
 				return fmt.Errorf("unknown or repeated stage: %s", stage)
 			}
 			stages[stage] = true
-			covered[stage] = true
 		}
 		for _, dep := range t.Requires {
 			if !completeRefs(dep) || dep == t.Ticket {
@@ -99,16 +101,10 @@ func (p ImplementationPlan) validate(design FunctionalDesign) error {
 	shared := map[[2]string]bool{}
 	for _, link := range p.Shared {
 		key := [2]string{link.Stage, link.Ticket}
-		if _, ok := covered[link.Stage]; !ok || !completeRefs(link.Ticket, link.Plan) || seen[link.Ticket] || shared[key] {
+		if !known[link.Stage] || !completeRefs(link.Ticket, link.Plan) || seen[link.Ticket] || shared[key] {
 			return errors.New("shared coverage must name a distinct existing ticket, its plan and a local stage")
 		}
 		shared[key] = true
-		covered[link.Stage] = true
-	}
-	for _, stage := range design.Stages {
-		if !covered[stage.Stage] {
-			return fmt.Errorf("uncovered stage: %s", stage.Stage)
-		}
 	}
 	return nil
 }

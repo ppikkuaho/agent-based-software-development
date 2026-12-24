@@ -84,9 +84,6 @@ func (s *Store) Assess(actor project.Session, a StageAssessment, covered Coverag
 		if materialErr != nil {
 			return materialErr
 		}
-		if _, err = productionRoom(tx); err != nil {
-			return err
-		}
 		if covered.Version != a.IntegratedVersion {
 			return errors.New("different assessment version")
 		}
@@ -113,10 +110,10 @@ func (s *Store) Assess(actor project.Session, a StageAssessment, covered Coverag
 	return result, nil
 }
 
-// Start from the complete planned set, not just the attempts that happened
-// to finish. Shared work remains one ticket with distinct stage judgments.
+// Start from everything the stage consists of, not just the attempts that
+// happened to finish. A withdrawn ticket is for the coordinator to judge. Shared work remains one ticket with distinct stage judgments.
 func stageReady(tx *sql.Tx, ref StageRef) (string, error) {
-	rows, err := tx.Query(`SELECT w.ticket,t.details FROM plan_waits w JOIN effective_plans p ON p.revision=w.plan
+	rows, err := tx.Query(`SELECT w.ticket,t.details FROM stage_work w
  LEFT JOIN normal_coverage c ON c.stage=w.stage AND c.revision=w.output AND c.ticket=w.ticket
  LEFT JOIN tickets t ON t.ticket=c.ticket WHERE w.stage=? AND w.output=?`, ref.Stage, ref.Revision)
 	if err != nil {
@@ -136,7 +133,7 @@ func stageReady(tx *sql.Tx, ref StageRef) (string, error) {
 		if gone, err := isWithdrawn(tx, ticket); err != nil {
 			return "", err
 		} else if gone {
-			return "", fmt.Errorf("%w: ticket %s was withdrawn", ErrDependency, ticket)
+			continue
 		}
 		var o Order
 		if err = json.Unmarshal([]byte(raw.String), &o); err != nil {
@@ -204,7 +201,7 @@ func released(tx *sql.Tx, output string) error {
 }
 
 // stageOnMain says whether work that needs this stage can start: every ticket
-// that the current plan has for it is on main. An accepted stage stays accepted,
+// that it consists of is on main. An accepted stage stays accepted,
 // whatever becomes of its design, which may have no current plan any more.
 func stageOnMain(tx *sql.Tx, ref StageRef) error {
 	prior, err := acceptance(tx, StageRef{stageKey(ref), ref.Revision})
@@ -213,10 +210,13 @@ func stageOnMain(tx *sql.Tx, ref StageRef) error {
 	}
 	var ticket string
 	var done bool
-	err = tx.QueryRow(`SELECT w.ticket,t.completed IS NOT NULL AS done FROM plan_waits w JOIN effective_plans p ON p.revision=w.plan
- LEFT JOIN tickets t ON t.ticket=w.ticket WHERE w.stage=? AND w.output=? ORDER BY done,w.rowid LIMIT 1`, ref.Stage, ref.Revision).Scan(&ticket, &done)
+	err = tx.QueryRow(`SELECT w.ticket,t.completed IS NOT NULL AS done FROM stage_work w
+ LEFT JOIN tickets t ON t.ticket=w.ticket WHERE w.stage=? AND w.output=? ORDER BY done,w.position NULLS LAST LIMIT 1`, ref.Stage, ref.Revision).Scan(&ticket, &done)
 	if errors.Is(err, sql.ErrNoRows) {
-		return ErrStale
+		if err = released(tx, ref.Revision); err == nil {
+			err = fmt.Errorf("%w: stage %s has no ticket yet", ErrDependency, ref.Stage)
+		}
+		return err
 	}
 	if err == nil && !done {
 		err = unmet{NeedsTicket, ticket, ticket}

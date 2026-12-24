@@ -217,10 +217,9 @@ func activeTicket(tx *sql.Tx, ticket string) (int, error) {
 	return slots, mayGoOn(tx, ticket)
 }
 
-// A plan may continue to evolve around started work. Its ticket content and
-// complete set of stage obligations cannot change under an implementer. The
-// plan can leave it out, and it goes on. Work that was ordered for something else
-// never fills a new stage, so its name cannot be planned again.
+// A plan may continue to evolve around started work. It can word a ticket
+// differently or leave it out, and the order stays. Work that was ordered for
+// something else never fills a new stage, so its name cannot be planned again.
 func preserveClaims(tx *sql.Tx, p ImplementationPlan) error {
 	names := map[string]bool{}
 	for _, t := range p.Tickets {
@@ -236,33 +235,18 @@ func preserveClaims(tx *sql.Tx, p ImplementationPlan) error {
 			return fmt.Errorf("ticket %s was withdrawn; plan what is still needed under a new name", ticket)
 		}
 	}
-	const planned = `WITH coverage AS (
-  SELECT w.ticket,w.stage,w.output FROM plan_waits w JOIN effective_plans p ON p.revision=w.plan
-  JOIN normal_claims n ON n.ticket=w.ticket
- ) `
-	added, err := strs(tx, planned+`SELECT DISTINCT ticket FROM (SELECT * FROM coverage EXCEPT SELECT ticket,stage,revision FROM normal_coverage)`)
+	added, err := strs(tx, `SELECT DISTINCT ticket FROM (SELECT w.ticket,w.stage,w.output FROM plan_waits w JOIN effective_plans p ON p.revision=w.plan
+  JOIN normal_claims n ON n.ticket=w.ticket EXCEPT SELECT ticket,stage,revision FROM normal_coverage)`)
 	if err != nil {
 		return err
 	}
 	if len(added) != 0 {
 		return fmt.Errorf("already ordered without this stage: %s; plan what is still needed under a new name", strings.Join(added, ", "))
 	}
-	const open = `completed IS NULL AND ticket NOT IN (SELECT ticket FROM withdrawn)`
-	changed, err := strs(tx, planned+`, touched AS (
- SELECT w.ticket FROM plan_waits w JOIN effective_plans p ON p.revision=w.plan
- JOIN normal_coverage c ON c.stage=w.stage AND c.revision=w.output
- JOIN acceptances a ON a.stage=c.release_key AND a.revision=c.revision
- WHERE NOT EXISTS(SELECT 1 FROM normal_coverage prior WHERE prior.ticket=w.ticket AND prior.stage=w.stage AND prior.revision=w.output)
- UNION ALL SELECT n.ticket FROM normal_claims n JOIN json_each(n.inputs,'$.Plans') source
- JOIN ticket_versions pinned ON pinned.ticket=n.ticket AND pinned.revision=source.value
- WHERE n.ticket IN (SELECT ticket FROM coverage) AND NOT EXISTS(SELECT 1 FROM ticket_versions v JOIN effective_plans p USING(revision)
- WHERE v.ticket=n.ticket AND v.basis=pinned.basis))
- SELECT DISTINCT ticket FROM touched LEFT JOIN tickets USING(ticket) WHERE `+open)
-	if err != nil {
-		return err
+	late, err := strs(tx, `SELECT DISTINCT w.ticket FROM plan_waits w JOIN effective_plans p ON p.revision=w.plan
+ JOIN acceptances a ON a.stage='design:'||w.output||':'||w.stage WHERE w.ticket NOT IN (SELECT ticket FROM normal_claims)`)
+	if err == nil && len(late) != 0 {
+		err = fmt.Errorf("new for a stage that is accepted: %s", strings.Join(late, ", "))
 	}
-	if len(changed) != 0 {
-		return fmt.Errorf("%w: review impact on started ticket %s", ErrOwned, strings.Join(changed, ", "))
-	}
-	return nil
+	return err
 }

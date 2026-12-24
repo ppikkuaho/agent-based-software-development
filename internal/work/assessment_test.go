@@ -117,8 +117,8 @@ func checkAssessment(t *testing.T, earlyReview bool) {
 		}
 		unrelated := early
 		unrelated.IntegratedVersion = "unrelated"
-		if _, err = s.RequestCode(p.Manager, unrelated, []string{"unrelated"}); !errors.Is(err, work.ErrDependency) {
-			t.Fatal("wrong stage publication", err)
+		if _, err = s.RequestCode(p.Manager, unrelated, []string{"published-T"}); !errors.Is(err, work.ErrStale) {
+			t.Fatal("review of a version that is not on main", err)
 		}
 		job, err := s.RequestCode(p.Manager, early, []string{"published-T"})
 		must(err)
@@ -201,11 +201,6 @@ func checkAssessment(t *testing.T, earlyReview bool) {
 	if _, err = s.Assess(p.Manager, assessment, covered); !errors.Is(err, work.ErrAuthority) {
 		t.Fatal(err)
 	}
-	must(s.Pause(p.Manager, true))
-	if _, err = s.Assess(actor, assessment, covered); !errors.Is(err, work.ErrPaused) {
-		t.Fatal(err)
-	}
-	must(s.Pause(p.Manager, false))
 	unproven, elsewhere := assessment, work.Coverage{Version: "tip", Publications: map[string]string{"T": "published-T", "I": "another"}}
 	unproven.Evidence = ""
 	if _, err = s.Assess(actor, unproven, covered); err == nil {
@@ -214,8 +209,16 @@ func checkAssessment(t *testing.T, earlyReview bool) {
 	if _, err = s.Assess(actor, assessment, elsewhere); err == nil {
 		t.Fatal("accepted another publication")
 	}
+	// The pause holds back the reviews, not the judgment.
+	must(s.Pause(p.Manager, true))
 	receipt, err := s.Assess(actor, assessment, covered)
 	must(err)
+	for _, due := range starting(t, s, work.FunctionalQA, work.CodeReview) {
+		if _, err = s.PrepareReview(due.Review, []string{"tip", "published-I", "published-T"}); !errors.Is(err, work.ErrPaused) {
+			t.Fatal("review started during the pause", err)
+		}
+	}
+	must(s.Pause(p.Manager, false))
 	if due := starting(t, s, work.FunctionalQA, work.CodeReview); len(due) != 2 || len(judged(t, s, work.Assessable)) != 0 || len(judged(t, s, work.Accepted)) != 1 {
 		t.Fatal(due)
 	}

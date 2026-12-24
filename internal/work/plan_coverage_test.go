@@ -9,7 +9,7 @@ func TestOneTicketCoversRelatedStages(t *testing.T) {
 	if err := p.validate(design); err != nil {
 		t.Fatal(err)
 	}
-	for _, also := range [][]string{nil, {"missing"}, {"open", "read"}, {"read", "read"}} {
+	for _, also := range [][]string{{"missing"}, {"open", "read"}, {"read", "read"}} {
 		p.Tickets[0].Also = also
 		if err := p.validate(design); err == nil {
 			t.Fatal(also)

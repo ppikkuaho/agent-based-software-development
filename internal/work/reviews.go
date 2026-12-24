@@ -79,11 +79,10 @@ func (s *Store) RequestCode(manager project.Session, request CodeRequest, mainli
 		if _, err := normalReview(tx, job.StageRef); err != nil {
 			return err
 		}
-		publication, err := reviewPublication(tx, job.StageVersion, mainline)
-		if err != nil {
-			return err
+		if len(mainline) == 0 || mainline[0] != job.IntegratedVersion {
+			return ErrStale
 		}
-		_, err = tx.Exec(`INSERT INTO code_requests(job,stage,revision,integrated,publication,assignment,requested) VALUES(?,?,?,?,?,?,?) ON CONFLICT(job) DO NOTHING`, job.Job, job.Stage, job.Revision, job.IntegratedVersion, publication, ref, now())
+		_, err := tx.Exec(`INSERT INTO code_requests(job,stage,revision,integrated,publication,assignment,requested) VALUES(?,?,?,?,?,?,?) ON CONFLICT(job) DO NOTHING`, job.Job, job.Stage, job.Revision, job.IntegratedVersion, job.IntegratedVersion, ref, now())
 		if err != nil {
 			return err
 		}
@@ -97,33 +96,6 @@ func (s *Store) RequestCode(manager project.Session, request CodeRequest, mainli
 		return ReviewJob{}, err
 	}
 	return job, nil
-}
-
-// Unlike acceptance, a requested review needs only some published work
-// of this stage on the verified mainline at the version under review.
-func reviewPublication(tx *sql.Tx, v StageVersion, mainline []string) (string, error) {
-	if len(mainline) == 0 || mainline[0] != v.IntegratedVersion {
-		return "", ErrStale
-	}
-	rows, err := tx.Query(`SELECT json_extract(l.observation,'$.Combined') FROM normal_coverage c JOIN landings l USING(ticket)
- WHERE c.stage=? AND c.revision=? AND json_extract(l.observation,'$.Failure')='' ORDER BY l.rowid`, v.Stage, v.Revision)
-	if err != nil {
-		return "", err
-	}
-	defer rows.Close()
-	for rows.Next() {
-		var version string
-		if err = rows.Scan(&version); err != nil {
-			return "", err
-		}
-		if slices.Contains(mainline, version) {
-			return version, nil
-		}
-	}
-	if err = rows.Err(); err != nil {
-		return "", err
-	}
-	return "", fmt.Errorf("%w: no publication of this stage in requested version", ErrDependency)
 }
 
 func reviewRequest(q queryer, job ReviewJob) (string, error) {

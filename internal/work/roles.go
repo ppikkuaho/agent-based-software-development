@@ -236,7 +236,7 @@ type Judgment struct {
 }
 
 const (
-	Assessable = "assessable" // every planned ticket of a stage is complete
+	Assessable = "assessable" // everything planned for a stage is on main
 	Accepted   = "accepted"
 	Unstaffed  = "slots" // orders are ready and no implementer may start
 	Findings   = "findings"
@@ -283,7 +283,7 @@ func (s *Store) Judgments() ([]Judgment, error) {
 
 // assessable lists the stages that the coordinator can judge now.
 func assessable(tx *sql.Tx) (result []Judgment, err error) {
-	open, err := judgments(tx, `SELECT DISTINCT 'assessable','coordinator','design:'||w.output||':'||w.stage,w.stage,w.output,'','',0 FROM plan_waits w JOIN effective_plans p ON p.revision=w.plan
+	open, err := judgments(tx, `SELECT DISTINCT 'assessable','coordinator','design:'||w.output||':'||w.stage,w.stage,w.output,'','',0 FROM stage_work w
  WHERE NOT EXISTS(SELECT 1 FROM acceptances a WHERE a.stage='design:'||w.output||':'||w.stage)`)
 	if err != nil {
 		return nil, err
@@ -302,8 +302,9 @@ func assessable(tx *sql.Tx) (result []Judgment, err error) {
 	return result, nil
 }
 
-// judgeable refuses a stage that the coordinator cannot judge now: its design
-// is not released, or something planned or ordered for it is open. The version
+// judgeable refuses a stage that is not ready to be judged: its design is not
+// released, something planned or ordered for it is open, or the plan still has a
+// withdrawn ticket, with which the coordinator may accept it all the same. The version
 // is the last one merged for it. Which one has everything is for the assessment
 // to verify.
 func judgeable(tx *sql.Tx, ref StageRef) (version string, err error) {
@@ -314,9 +315,9 @@ func judgeable(tx *sql.Tx, ref StageRef) (version string, err error) {
 		return "", err
 	}
 	var unfinished int
-	err = tx.QueryRow(`SELECT count(*)-count(completed),coalesce((SELECT json_extract(l.observation,'$.Combined') FROM completions d JOIN landings l USING(ticket,attempt)
+	err = tx.QueryRow(`SELECT count(*)-count(completed)+(SELECT count(*) FROM stage_work JOIN withdrawn USING(ticket) WHERE stage=? AND output=?),coalesce((SELECT json_extract(l.observation,'$.Combined') FROM completions d JOIN landings l USING(ticket,attempt)
   JOIN tickets t USING(ticket) WHERE `+stageTickets(true)+` ORDER BY julianday(l.observed) DESC LIMIT 1),'') FROM tickets t WHERE `+stageTickets(true),
-		ref.Stage, ref.Revision, ref.Stage, ref.Revision).Scan(&unfinished, &version)
+		ref.Stage, ref.Revision, ref.Stage, ref.Revision, ref.Stage, ref.Revision).Scan(&unfinished, &version)
 	if err == nil && unfinished != 0 {
 		err = ErrDependency
 	}
