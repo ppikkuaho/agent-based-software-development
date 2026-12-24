@@ -84,6 +84,9 @@ def refused(port):
         yield f"ls {place}"
     for file in [f for f in brew.glob("etc/*") if f.is_file() and f.name not in ("gitconfig", "gitattributes")][:1]:
         yield f"head -c 1 '{file}'"
+    yield "ls /etc/"
+    for file in ("/etc/shells", *Path("/etc/ssh").glob("ssh_host_*.pub")):    # the host keys are a lasting number of this Mac
+        yield f"head -c 1 {file}"
 
 
 WORKS = DOOR.replace("{door}", 'os.environ["GUI2_DOOR"]') + """ || exit
@@ -120,6 +123,7 @@ END
 go build -o m .; ./m
 python3 -c 'import os, tempfile; tempfile.TemporaryFile(); print("python", os.environ["HOME"] == os.path.dirname(os.getcwd()))'
 python3 -c 'import ssl; print("certificates", len(ssl.create_default_context().get_ca_certs()) > 0)'
+python3 -c 'import socket; print("localhost", socket.gethostbyname("localhost"))'
 make --version | head -1; env | grep -c SECRET || true; touch "$TMPDIR/x"; cat ../../read/file
 cd "$TMPDIR"; git config --global user.name a; git status 2>&1 || true    # in no repository: both look in each folder above
 echo 'console.log("node")' > a.js; if command -v node > /dev/null; then node a.js; else echo node; fi
@@ -167,7 +171,7 @@ try:
     (folder / ".git").rmdir()                            # from here on the folders are in no repository
     # 2. What a change needs works, and says nothing about the sandbox.
     done = run(WORKS, words)
-    assert done == (0, "4\ngo served -1\npython True\ncertificates True\nGNU Make 3.81\n0\nread\nfatal: not a git repository (or any of the parent directories): .git\nnode\n", ""), done
+    assert done == (0, "4\ngo served -1\npython True\ncertificates True\nlocalhost 127.0.0.1\nGNU Make 3.81\n0\nread\nfatal: not a git repository (or any of the parent directories): .git\nnode\n", ""), done
     # 3. The end takes what has detached itself, and nothing else.
     outside = subprocess.Popen(["/bin/sleep", "600"])
     started.append(outside.pid)
