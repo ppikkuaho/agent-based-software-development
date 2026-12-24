@@ -10,11 +10,9 @@ import (
 )
 
 // Planner is the job of the planner that a project always has. It also has the
-// tickets without a design. A planner of one design only is called after the
-// release of the design assignment, like the designer.
+// tickets without a design. A planner of one design only has the job
+// planner-REF, where REF is that of the designer's job.
 const Planner = "planner"
-
-func plannerJob(review string) string { return Planner + "-" + review }
 
 const plannerSchema = `
 CREATE TABLE IF NOT EXISTS planner_assignments (
