@@ -217,7 +217,7 @@ type watcher struct {
 	ended          chan ended
 	again          bool      // what ended in order may have been refused and still be due
 	checked        time.Time // the last regular check
-	still          int64     // what was recorded when everything first stood still, or 0
+	still          string    // what was open when everything first stood still, or ""
 	since          time.Time // when that was
 }
 
@@ -240,9 +240,7 @@ func (w *watcher) run(commits func() (int64, error)) (seen int64, err error) {
 			w.again, asked = false, false
 			// A message that finds its conversation locked by tidy goes right after.
 			err = errors.Join(w.lostStarts(), w.tidy(), w.resumeCut(), notifyAll(w.Project, w.s))
-			if now, failed := commits(); failed != nil || now != w.still { // Else the second look has to find the same.
-				clear(w.tried)
-			}
+			clear(w.tried)
 			// Main may pass by now, a pause may be over, or a merge was killed.
 			due, problem := merging.Waiting(w.s, w.dir)
 			if due && problem == nil {
@@ -260,12 +258,13 @@ func (w *watcher) run(commits func() (int64, error)) (seen int64, err error) {
 			asked = true
 			err = errors.Join(err, w.startWorkers())
 		}
-		waits, quiet := false, !inLine && !untested && !w.again && len(w.running) == 0
+		moves := inLine || untested || w.again
+		waits, quiet := false, !moves && len(w.running) == 0
 		if quiet && unsure == nil {
-			waits, problem = w.standing(seen, held, busy)
+			waits, problem = w.standing(held, busy)
 			err = errors.Join(err, problem)
-		} else {
-			w.still = 0
+		} else if moves || busy || unsure != nil { // A start that fails once more changes nothing.
+			w.still = ""
 		}
 		if err != nil {
 			fmt.Fprintln(os.Stderr, time.Now().Format(time.RFC3339), err)
@@ -300,12 +299,12 @@ func (w *watcher) run(commits func() (int64, error)) (seen int64, err error) {
 }
 
 // standing tells the next who has to hear it that everything stands still, or
-// is finished, if that was so a minute ago too and nothing was recorded since. It
+// is finished, if that was so a minute ago too and the same is still open. It
 // says whether somebody is still to hear it, or can be when who is at work ends:
 // not every turn sets off a look at its end.
-func (w *watcher) standing(seen int64, held []work.Message, busy bool) (waits bool, err error) {
+func (w *watcher) standing(held []work.Message, busy bool) (waits bool, err error) {
 	first := w.still
-	w.still = 0
+	w.still = ""
 	paused, err := w.s.Paused()
 	if err != nil || paused || slices.ContainsFunc(held, func(m work.Message) bool { return arrives(w.Project, m) }) {
 		return false, err
@@ -320,14 +319,14 @@ func (w *watcher) standing(seen int64, held []work.Message, busy bool) (waits bo
 		} else if told {
 			continue
 		}
-		if first != seen {
+		if first != n.about {
 			w.since = time.Now()
 		} else if time.Since(w.since) >= regular {
 			text, _ := n.text()
 			_, err = tell(w.Project, w.s, n.to, n.about, text)
 			return true, err
 		}
-		w.still = seen
+		w.still = n.about
 		return true, nil
 	}
 	return false, err

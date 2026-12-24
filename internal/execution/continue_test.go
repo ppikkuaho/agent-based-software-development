@@ -4,6 +4,7 @@ package execution
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -41,6 +42,17 @@ func working(t *testing.T, root string) (project.Project, *work.Store, work.Outs
 	target := work.Target{Attempt: a.Attempt, Session: project.Session{Home: root, ID: "worker"}, Root: root, Base: "base"}
 	must(s.Attach(target))
 	return p, s, work.Outstanding{Attempt: a.Attempt, Target: &target}
+}
+
+// repository makes one with a first commit. Without a main that can be read
+// the watcher is not sure that everything stands still.
+func repository(t *testing.T, folder string) {
+	t.Helper()
+	for _, args := range [][]string{{"init", "-q", "-b", "main"}, {"-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "first"}} {
+		if out, err := exec.Command("git", append([]string{"-C", folder}, args...)...).CombinedOutput(); err != nil {
+			t.Fatal(err, string(out))
+		}
+	}
 }
 
 // planned is the same with a ticket of a design, which the manager decides on.
@@ -210,6 +222,7 @@ func TestRefusedStartIsTriedAgainInAQuietProject(t *testing.T) {
 	// A claim that comes too late is a refusal, and ends its process in order.
 	must(Runner{Project: p}.Job("no longer due"))
 
+	repository(t, p.Workspace)
 	// The watcher runs the gui2 beside its own program. This one starts nothing.
 	self, err := os.Executable()
 	must(err)
@@ -221,7 +234,7 @@ func TestRefusedStartIsTriedAgainInAQuietProject(t *testing.T) {
 		name, script string
 		starts       int // of the architect and the coordinator
 	}{
-		{"refused, then failed", `grep -q "$3" "$HOME/calls"; again=$?; echo "$3" >> "$HOME/calls"; test $again != 0`, 4},
+		{"refused, then failed", `grep -q "$3" "$HOME/calls"; again=$?; echo "$3" >> "$HOME/calls"; test $again != 0`, 6}, // the failed ones again at the second look
 		{"failed", `echo "$3" >> "$HOME/calls"; exit 1`, 2},
 	} {
 		must(os.WriteFile(command, []byte("#!/bin/sh\n"+c.script+"\n"), 0700))
@@ -229,7 +242,7 @@ func TestRefusedStartIsTriedAgainInAQuietProject(t *testing.T) {
 		// In this bubble the clock jumps ahead whenever everybody only waits for
 		// a time. While a gui2 it started runs, it stands still.
 		synctest.Test(t, func(t *testing.T) {
-			w := &watcher{Runner: Runner{Project: p}, dir: dir, s: s, running: map[string]bool{}, tried: map[string]bool{}, ended: make(chan ended)}
+			w := &watcher{Runner: Runner{Project: p, Settings: Settings{Authority: p.Workspace}}, dir: dir, s: s, running: map[string]bool{}, tried: map[string]bool{}, ended: make(chan ended)}
 			done := make(chan error, 1)
 			go func() {
 				_, err := w.run(commits)
@@ -870,8 +883,6 @@ func TestStandstillIsToldToTheCoordinatorThenTheManager(t *testing.T) {
 	must(s.AttachInitial(launch, coordinator))
 	must(os.WriteFile(lockPath(dir, root), nil, 0600))
 	must(remember(dir, lockPath(dir, root), "implementer", false, sessions.Headless{Home: root, Directory: root}, a.Target.Session))
-	commits, err := s.Commits()
-	must(err)
 	// look is what two looks a minute apart tell, and says whether a third is needed.
 	look := func(name string, waits bool, want map[project.Session]string) {
 		t.Helper()
@@ -879,13 +890,11 @@ func TestStandstillIsToldToTheCoordinatorThenTheManager(t *testing.T) {
 		var more bool
 		synctest.Test(t, func(t *testing.T) {
 			for range 2 {
-				seen, err := commits()
-				must(err)
 				held, err := s.PendingRecipients()
 				must(err)
 				busy, err := w.anybody()
 				must(err)
-				more, err = w.standing(seen, held, busy)
+				more, err = w.standing(held, busy)
 				must(err)
 				time.Sleep(regular)
 			}
@@ -949,4 +958,83 @@ func TestStandstillIsToldToTheCoordinatorThenTheManager(t *testing.T) {
 	must(err)
 	must(s.Undelivered(coordinator, "conversation turn ended with status error"))
 	look("the coordinator's turns fail", true, map[project.Session]string{coordinator: "not taken", p.Manager: standsStill(open, p.Workspace, true)})
+}
+
+// A start whose reason to fail is gone has to go on by itself, also if nothing
+// else is under way, and tries that fail must not keep anybody from hearing that
+// everything stands still. The test above gives the looks itself and starts nothing.
+func TestAFailedStartIsTriedAgainWhileEverythingStandsStill(t *testing.T) {
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	self, err := os.Executable()
+	must(err)
+	command := filepath.Join(filepath.Dir(self), "gui2")
+	t.Cleanup(func() { os.Remove(command) })
+	must(os.WriteFile(command, []byte("#!/bin/sh\ntest \"$1\" = ticket || exit 0\necho >> \"$HOME/tries\"\ntest -e \"$HOME/repaired\"\n"), 0700))
+	for _, c := range []struct {
+		name     string
+		repaired time.Duration
+		want     string // who hears that everything stands still, and the end, each with its minute
+	}{
+		{"repaired after 90 seconds", 90 * time.Second, "coordinator 1, started 2, tries 3"},
+		{"never repaired", time.Hour, "coordinator 1, manager 3, ended 3, tries 4"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			root, err := filepath.EvalSymlinks(t.TempDir())
+			must(err)
+			p, s, a, _ := planned(t, root)
+			must(s.End(p.Manager, work.Ended{Ticket: a.Ticket, Reason: "another one"}, true)) // So it is due again.
+			coordinator := project.Session{Home: root, ID: "coordinator"}
+			inv, err := work.Inspect(p)
+			must(err)
+			launch, err := s.ReserveInitial(inv.Entry.CoordinatorJob, t.TempDir())
+			must(err)
+			must(s.AttachInitial(launch, coordinator))
+			dir, err := p.Operations()
+			must(err)
+			repository(t, p.Workspace)
+			commits, err := s.Commits()
+			must(err)
+			got, started := "", errors.New("started")
+			synctest.Test(t, func(t *testing.T) { // The clock jumps, as above.
+				began := time.Now()
+				note := func(what string) { got += fmt.Sprintf("%s %d, ", what, time.Since(began)/time.Minute) }
+				w := &watcher{Runner: Runner{Project: p, Settings: Settings{Authority: p.Workspace}}, dir: dir, s: s, running: map[string]bool{}, tried: map[string]bool{}, ended: make(chan ended)}
+				_, err := w.run(func() (int64, error) { // Meanwhile everybody takes what it is told.
+					for _, to := range []project.Session{coordinator, p.Manager, a.Target.Session} {
+						held, err := s.Pending(to)
+						must(err)
+						for _, m := range held {
+							if strings.Contains(m.Text, "nothing can start by itself") {
+								note(to.ID)
+							}
+							must(s.Accept(to, []int64{m.ID}))
+						}
+					}
+					if time.Since(began) >= c.repaired {
+						must(os.WriteFile(filepath.Join(root, "repaired"), nil, 0600))
+					}
+					if w.again {
+						return 0, started
+					}
+					return commits()
+				})
+				if errors.Is(err, started) {
+					note("started")
+				} else {
+					must(err)
+					note("ended")
+				}
+			})
+			tries, err := os.ReadFile(filepath.Join(root, "tries"))
+			must(err)
+			if got += fmt.Sprint("tries ", len(tries)); got != c.want {
+				t.Fatalf("%s, want %s", got, c.want)
+			}
+		})
+	}
 }
