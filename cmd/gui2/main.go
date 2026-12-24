@@ -28,6 +28,7 @@ func run(args []string) error {
        gui2 stop [--] WORKSPACE        stop that manager until you resume it; production is unaffected
        gui2 establish [--] WORKSPACE   bind this Freehand conversation and prepare drafts
        gui2 open [--] WORKSPACE        show the association and record paths without starting a session
+       gui2 status [--] WORKSPACE      one page for a person: progress, what is under way, what waits and why
        gui2 prepared --help             pause, resume and inspect production
        gui2 production --help           bound manager assignment and authorized entry
        gui2 continue WORKSPACE          look again for work to start or land; every recorded change does this too
@@ -150,8 +151,11 @@ func run(args []string) error {
 			return e
 		}
 		p, err = project.Establish(current, "", workspace)
-	case "open", "resume", "stop":
+	case "open", "resume", "stop", "status":
 		p, err = project.Open(workspace)
+		if err == nil && args[0] == "status" {
+			return status(p)
+		}
 		if err == nil && args[0] == "resume" {
 			if err = execution.Unattended(p); err != nil {
 				fmt.Fprintln(os.Stderr, "gui2: could not check for open assignments:", err)

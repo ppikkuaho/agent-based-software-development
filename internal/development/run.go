@@ -89,18 +89,26 @@ func (c GoCheck) begin(r *request, key string) error {
 	return r.save(dir, key)
 }
 
-// worker runs a request, or goes on with the same one. A shell timeout can
-// leave the original jobs on the pool; collect them before considering new ones.
-func (c GoCheck) worker(w Workspace, revision string, checks []named) (Result, error) {
-	subject := []byte(w.Root + "\x00" + revision)
+// requestKey names a request, so that a repeat of it in the same worktree finds it.
+func requestKey(root, revision string, checks []named) (string, error) {
+	subject := []byte(root + "\x00" + revision)
 	if len(checks) > 1 || checks[0].Command != nil {
 		data, err := json.Marshal(checks)
 		if err != nil {
-			return Result{}, err
+			return "", err
 		}
 		subject = append(append(subject, 0), data...)
 	}
-	key := fmt.Sprintf("check-%x", sha256.Sum256(subject))
+	return fmt.Sprintf("check-%x", sha256.Sum256(subject)), nil
+}
+
+// worker runs a request, or goes on with the same one. A shell timeout can
+// leave the original jobs on the pool; collect them before considering new ones.
+func (c GoCheck) worker(w Workspace, revision string, checks []named) (Result, error) {
+	key, err := requestKey(w.Root, revision, checks)
+	if err != nil {
+		return Result{}, err
+	}
 	if !filepath.IsAbs(c.Runs) {
 		return Result{}, errors.New("absolute evidence directory required")
 	}
