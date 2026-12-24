@@ -43,3 +43,17 @@ func (r Runner) failure(s *work.Store, t work.Trial) (string, error) {
 	merges, err := m.Between(passed.Version, t.Version)
 	return longFailed(t, passed.Version, merges), err
 }
+
+// slow is what is to be told about the time that merges take, if anything is.
+func (set Settings) slow(p project.Project, s *work.Store) (about, text string, err error) {
+	m, err := set.Merger(p)
+	if err != nil {
+		return "", "", err
+	}
+	budget, err := m.Budget()
+	if err != nil {
+		return "", "", err
+	}
+	about, middle, err := s.Slow(budget)
+	return about, overBudget(middle, budget), err
+}
