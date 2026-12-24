@@ -314,8 +314,7 @@ func (s *Store) pastTickets(tx *sql.Tx, h *History) (err error) {
 		return err
 	}
 	waiting, err := list(tx, func(r *sql.Rows, t *TicketHistory) error { return r.Scan(&t.Ticket, moment{&t.Ordered}) },
-		`SELECT d.ticket,d.recorded FROM ticket_details d WHERE d.ticket NOT IN (SELECT ticket FROM tickets) AND NOT EXISTS(SELECT 1 FROM ticket_details n WHERE n.ticket=d.ticket AND n.previous=d.revision)
- AND d.ticket IN (SELECT w.ticket FROM plan_waits w JOIN effective_plans p ON p.revision=w.plan) ORDER BY d.rowid`)
+		`SELECT ticket,recorded FROM `+orderedStillPlanned+` ORDER BY position`)
 	if err != nil {
 		return err
 	}

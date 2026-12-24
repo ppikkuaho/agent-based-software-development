@@ -9,11 +9,13 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strings"
 	"syscall"
 	"time"
 
 	"gui2/internal/development"
 	"gui2/internal/project"
+	"gui2/internal/sessions"
 	"gui2/internal/work"
 )
 
@@ -253,13 +255,13 @@ func (w *watcher) look() (open, landing bool, problem error) {
 	undecided := map[string]bool{}
 	for _, a := range changed {
 		undecided[a.Ticket] = true
-		_, err = tell(w.Project, w.s, w.Project.Manager, "changed "+a.Ticket+" "+a.Basis, designChanged(a, w.Project.Workspace))
+		_, err = tell(w.Project, w.s, w.Project.Manager, aboutChanged(a), designChanged(a, w.Project.Workspace))
 		problem = errors.Join(problem, err)
 	}
 	decided, err := w.s.StartedDecisions()
 	problem = errors.Join(problem, err)
 	for worker, d := range decided {
-		_, err = tell(w.Project, w.s, worker, "decided "+d.Ticket+" "+d.Basis, startedDecision(d))
+		_, err = tell(w.Project, w.s, worker, aboutDecided(d), startedDecision(d))
 		problem = errors.Join(problem, err)
 	}
 	for _, a := range unfinished {
@@ -272,7 +274,7 @@ func (w *watcher) look() (open, landing bool, problem error) {
 			open = true
 			err = w.attendTicket(a)
 		case a.Observation != nil:
-			err = w.tellCoordinator("refused "+name(a.Attempt), notMerged(a.Attempt, a.Observation.Failure, evidence(w.dir, *a.Observation)))
+			err = w.tellCoordinator(aboutRefused(a.Attempt), notMerged(a.Attempt, a.Observation.Failure, evidence(w.dir, *a.Observation)))
 		default:
 			key := "landing " + name(a.Attempt)
 			if w.tried[key] {
@@ -352,17 +354,112 @@ func (w *watcher) start(kind, id, key string) error {
 
 // replenish asks the planner for more orders, once until it answers.
 func (w *watcher) replenish(ready work.Supply) error {
-	set, err := ReadSettings(w.Project)
-	if err != nil {
-		return err
-	}
-	ahead := cmp.Or(set.OrdersAhead, reserve)
-	d, err := w.s.Demand(ready, ahead)
+	d, ahead, err := demand(w.Project, w.s, ready)
 	if d == nil || err != nil {
 		return err
 	}
-	_, err = tell(w.Project, w.s, d.Planner, "orders "+d.Fact, wanted(*d, ahead, w.Project.Workspace))
+	_, err = tell(w.Project, w.s, d.Planner, aboutOrders(d), wanted(*d, ahead, w.Project.Workspace))
 	return err
+}
+
+func demand(p project.Project, s *work.Store, ready work.Supply) (d *work.Demand, ahead int, err error) {
+	set, err := ReadSettings(p)
+	if err != nil {
+		return nil, 0, err
+	}
+	ahead = cmp.Or(set.OrdersAhead, reserve)
+	d, err = s.Demand(ready, ahead)
+	return d, ahead, err
+}
+
+// What a notice is about, so that a look and Untold mean the same one.
+func aboutChanged(a work.Affected) string        { return "changed " + a.Ticket + " " + a.Basis }
+func aboutDecided(d work.StartedDecision) string { return "decided " + d.Ticket + " " + d.Basis }
+func aboutRefused(a work.Attempt) string         { return "refused " + name(a) }
+func aboutOrders(d *work.Demand) string          { return "orders " + d.Fact }
+
+// Untold says whether a look would tell somebody something new, bring a waiting
+// message or give a role its next assignment. It asks a snapshot, and last: it
+// tells and assigns there, by the rules of the real look, and nobody hears of
+// it. What a look does about work that is already under way is not asked here.
+func Untold(p project.Project, s *work.Store) (bool, error) {
+	held, err := s.PendingRecipients()
+	if err != nil {
+		return false, err
+	}
+	for _, m := range held {
+		// Only the user starts the manager, and nothing reaches a deleted session.
+		if m.Recipient() != p.Manager && !strings.HasPrefix(m.Problem, sessions.Gone) {
+			return true, nil
+		}
+	}
+	coordinator, err := s.Coordinator()
+	if err != nil {
+		return false, err
+	}
+	if coordinator == nil {
+		coordinator = &p.Manager
+	}
+	type notice struct {
+		to    project.Session
+		about string
+	}
+	var due []notice
+	changed, err := s.Affected()
+	if err != nil {
+		return false, err
+	}
+	undecided := map[string]bool{}
+	for _, a := range changed {
+		undecided[a.Ticket] = true
+		due = append(due, notice{p.Manager, aboutChanged(a)})
+	}
+	decided, err := s.StartedDecisions()
+	if err != nil {
+		return false, err
+	}
+	for worker, d := range decided {
+		due = append(due, notice{worker, aboutDecided(d)})
+	}
+	unfinished, err := s.Unfinished()
+	if err != nil {
+		return false, err
+	}
+	for _, a := range unfinished {
+		if a.Observation != nil && !undecided[a.Ticket] {
+			due = append(due, notice{*coordinator, aboutRefused(a.Attempt)})
+		}
+	}
+	judged, err := s.Judgments()
+	if err != nil {
+		return false, err
+	}
+	for _, j := range judged {
+		to := *coordinator
+		if j.To == work.Manager {
+			to = p.Manager
+		}
+		due = append(due, notice{to, j.Fact})
+	}
+	for _, n := range due {
+		if told, err := s.Tell(n.to, n.about, ""); told || err != nil {
+			return told, err
+		}
+	}
+	starts, problem := s.Assign()
+	owed, err := s.Owed()
+	if len(starts)+len(owed) > 0 || problem != nil || err != nil {
+		return len(starts)+len(owed) > 0, errors.Join(problem, err)
+	}
+	ready, err := s.Ready(nil)
+	if err != nil {
+		return false, nil // As in a look: the page has the reason beside the order.
+	}
+	d, _, err := demand(p, s, ready)
+	if d == nil || err != nil {
+		return false, nil // The page names settings that cannot be read.
+	}
+	return s.Tell(d.Planner, aboutOrders(d), "")
 }
 
 func name(a work.Attempt) string { return fmt.Sprintf("%s/%d", a.Ticket, a.Number) }
