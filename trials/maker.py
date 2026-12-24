@@ -142,6 +142,7 @@ with trial(sys.argv[1], ROLES | {"planner": planner, "implementer": implementer}
     # Only with the trial's HOME, as t.run has it, and never locked: a read would open a window on the owner's screen.
     keychain().parent.mkdir(parents=True)
     t.run("/usr/bin/security", "create-keychain", "-p", "", keychain())
+    t.search(keychain())
     t.run("/usr/bin/security", "set-keychain-settings", keychain())     # without options it does not lock itself
     t.run("/usr/bin/security", "add-generic-password", "-a", "gui2", "-s", "THE_KEY", "-w", KEY, keychain())
     assert t.run("sh", "-c", ask_keychain()) == KEY
