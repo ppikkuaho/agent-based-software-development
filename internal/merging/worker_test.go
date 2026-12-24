@@ -4,6 +4,8 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
+	"sync"
 	"testing"
 	"time"
 
@@ -76,6 +78,43 @@ func TestFailedCheckNamesItsPlace(t *testing.T) {
 		if last := tail(output); status != failed || last != "broken\nRan on "+where+"." {
 			t.Errorf("on %s: %d %q", on, status, last)
 		}
+	}
+}
+
+// Protects: checks that begin together on this Mac, as a merge and a dev run do,
+// share the modules and both run, also the first two of a project.
+func TestChecksBeginTogether(t *testing.T) {
+	dir := t.TempDir()
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	must(os.Mkdir(filepath.Join(dir, "modules"), 0700))
+	for n := range 300 {
+		must(os.WriteFile(filepath.Join(dir, "modules", strconv.Itoa(n)), nil, 0600))
+	}
+	m := Merger{Dir: filepath.Join(dir, "merging"), Modules: filepath.Join(dir, "modules.tar.gz"), Path: os.Getenv("PATH")}
+	must(exec.Command("tar", "-czf", m.Modules, "-C", dir, "modules").Run())
+	var both sync.WaitGroup
+	for _, name := range []string{"merge", "run"} {
+		place := filepath.Join(dir, name)
+		must(os.MkdirAll(filepath.Join(place, "files"), 0700))
+		j := job{definition: definition{Run: `test $(ls "${GOPROXY#file://}" | wc -l) = 300`}, inputs: filepath.Join(place, "files"),
+			files: filepath.Join(place, "files"), home: filepath.Join(place, "home"), limit: time.Minute}
+		both.Add(1)
+		go func() {
+			defer both.Done()
+			output := filepath.Join(place, "output")
+			if status, _, err := m.runCheck(j, output, nowhere); err != nil || status != passed {
+				t.Errorf("%s: status %d, %v\n%s", name, status, err, tail(output))
+			}
+		}()
+	}
+	both.Wait()
+	if left, err := os.ReadDir(filepath.Join(m.Dir, "modules")); err != nil || len(left) != 1 {
+		t.Error("not one folder of modules:", left, err)
 	}
 }
 
