@@ -1,4 +1,4 @@
-"""nightly.py BUILD: copy.sh copies a project with an accepted stage, a ticket at work and a merge under way. Everything is
+"""nightly.py BUILD: copy.sh copies a project with an accepted stage, a ticket and a review at work and a merge under way. Everything is
 deleted and restored: code and records are the same, and production goes on to its end. ssh is a stand-in that works on
 a folder in place of srv1; df and date say what the scenario wants. Nothing is installed."""
 import hashlib
@@ -7,23 +7,32 @@ import shutil
 import sqlite3
 import subprocess
 import sys
+import time
 
 from kit import HERE, REPO, answer, command, kill, planning, trial
 
 STAGES = [{"Stage": "one", "Criteria": "c"}, {"Stage": "two", "Criteria": "c", "Requires": ["one"]}]
 TICKETS = [{"Ticket": f"ticket-{n}", "Stage": s, "Title": f"Ticket {n}", "Description": "d", "Size": "small"}
            for n, s in (("done", "one"), ("at-work", "two"), ("merging", "two"))]
-reassigned = []
 
 
 def implementer(order):
     ticket = order["Ticket"]
+    yield f"echo fine > {ticket}.txt; git add .; git commit -qm '{ticket} is made'"
     if ticket == "ticket-at-work":
         yield f"touch '{t.folder}/working'; until test -e '{t.folder}/go-on'; do sleep 0.1; done"
     if ticket == "ticket-merging":                      # its check waits
         yield f"touch '{t.folder}/hold'"
-    yield f"echo fine > {ticket}.txt; git add .; git commit -qm '{ticket} is made'"
-    assert (yield from t.way.hand_in()), "refused"
+    told = ""
+    while '"merged"' not in told:                       # cut off, an agent asks again
+        told = yield command("dev submit", Changes="c", Verification="v")
+
+
+def reviewer(order):
+    job = {k: order[k] for k in ("Job", "Kind", "Accepted", "Stage", "Revision", "IntegratedVersion")}
+    if order["Kind"] == "code-review":
+        yield f"until test -e '{t.folder}/go-on'; do sleep 0.1; done"
+    answer((yield command(f"gui2 review record {HERE}", **job, Evidence="looked")))
 
 
 def coordinator(order):
@@ -31,9 +40,7 @@ def coordinator(order):
         told = yield
         for stage, design, version in re.findall(r"Everything planned for stage (\S+) of design (\w+) is on main, the last of it at (\w+)", told):
             answer((yield command(f"gui2 assess {HERE}", Stage=stage, Revision=design, IntegratedVersion=version, Evidence="seen")))
-        for ticket in re.findall(r"^Still assigned: .*?\b(ticket-[a-z-]*[a-z]).* could not be reached", told, re.M):
-            reassigned.append(ticket)
-            answer((yield command(f"gui2 plan reassign {HERE}", Ticket=ticket, Reason="its worktree was lost")))
+        assert "could not be reached" not in told, told
 
 
 def stand_in(name, text):
@@ -88,7 +95,13 @@ def differ(a, b):
     return [k for k in a if a[k] != b[k]]
 
 
-with trial(sys.argv[1], planning(STAGES, TICKETS) | {"implementer": implementer, "coordinator": coordinator}) as t:
+def quiet():
+    before = state()
+    time.sleep(5)                                       # agents may still be ending their turns
+    return not differ(before, state()) and before
+
+
+with trial(sys.argv[1], planning(STAGES, TICKETS) | {"implementer": implementer, "coordinator": coordinator, "reviewer": reviewer}) as t:
     assert t.env["HOME"].startswith(f"{t.folder}/")     # copy.sh works on it
     share, tools = t.home / ".local/share/gui2", t.folder / "tools"
     srv1 = t.folder / "srv1"
@@ -114,7 +127,7 @@ echo Filesystem 1024-blocks Used Available Capacity Mounted; echo "/dev/x 1 1 $(
     t.until("a ticket is at work", (t.folder / "working").exists)
     t.until("a merge is under way", lambda: t.sql("SELECT 1 FROM merges WHERE ticket='ticket-merging' AND joined<>''"))
 
-    before = t.until("nothing changes", lambda: (s := state()) and not differ(s, state()) and s)
+    before = t.until("nothing changes", quiet)
     assert copy("2026-01-01 02:59").returncode == 0 and not (share / "copy.txt").exists() and not nightly.exists()
     (t.folder / "away").touch()
     fails("2026-01-01", "ssh: connect to host srv1 port 22: Operation timed out", "none")
@@ -168,6 +181,7 @@ echo Filesystem 1024-blocks Used Available Capacity Mounted; echo "/dev/x 1 1 $(
     for ticket in TICKETS:
         t.until(f"{ticket['Ticket']} is complete", lambda: t.complete(ticket["Ticket"]))
     t.until("stage two is accepted", lambda: t.sql("SELECT 1 FROM acceptances WHERE stage=?", f"design:{design}:two"))
+    t.until("all reviews are recorded", lambda: len(t.sql("SELECT 1 FROM review_reports")) == 4)
     subjects = t.git("log", "--format=%s", "main", cwd=t.authority).splitlines()
     assert all(subjects.count(f"{ticket['Ticket']} is made") == 1 for ticket in TICKETS), subjects
-    print("production went on to its end; given out again:", *reassigned)
+    print("each agent went on where its last commit was, and production came to its end")

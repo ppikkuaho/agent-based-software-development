@@ -8,7 +8,7 @@ G=$HOME/.local/share/gui2; NEW=$G/copy.new; NIGHTLY=backups/gui2/nightly
 JOB=local.gui2.copy; PLIST=$HOME/Library/LaunchAgents/$JOB.plist; DOMAIN=gui/$(id -u)
 SSH='ssh -o BatchMode=yes -o ConnectTimeout=20 -o ServerAliveInterval=20'
 value() { plutil -extract "$1" raw -o - "$2"; }
-records() { printf %s "$1" | shasum -a 256 | cut -c1-64; } # the name of the folder with this project's records
+sum() { printf %s "$1" | shasum -a 256 | cut -c1-64; } # of a project's folder: the name of the folder with its records
 take() { # FILE... FOLDER: clones, so they need no space. A file can go while it is read: agents are at work.
 	ls -d "$@" > /dev/null
 	why=$(cp -cRp "$@" 2>&1) || ! echo "$why" | grep -v 'No such file or directory$'
@@ -31,16 +31,26 @@ mkdir "$1.part"
 ls -d ????-??-?? 2>/dev/null | tail -n 1
 END
 }
+unmerged() { # as refspecs: the commit of each worktree, by the name under which GUI 2 makes it again, and what waits for main
+	git -C "$w" worktree list --porcelain | while read -r key value; do
+		case $key in worktree) root=$value;; HEAD) case $root in "$from"/*) echo "+$value:refs/gui2/worktrees/$(sum "$root")";; esac;; esac
+	done
+	sqlite3 "$to/work.sqlite" "SELECT DISTINCT '+' || revision || ':refs/gui2/submitted/' || revision FROM merges WHERE outcome IS NULL"
+}
 gather() { # The database first: what it names is there by then, and what comes after it is taken up as after a crash.
 	rm -rf "$NEW"; mkdir -p "$NEW/projects" "$NEW/freehand"
 	for f in "$G"/projects/.*.json; do
 		test -e "$f" || continue # there is no project yet
-		w=$(value Workspace "$f"); r=$(records "$w"); from=$G/projects/$r; to=$NEW/projects/$r
+		w=$(value Workspace "$f"); r=$(sum "$w"); from=$G/projects/$r; to=$NEW/projects/$r
 		mkdir "$to"
 		if test -e "$from/settings.json"; then # production has begun
 			sqlite3 -cmd '.timeout 60000' "file:$from/work.sqlite?mode=rw" "VACUUM INTO '$to/work.sqlite'"
 			a=$(value Authority "$from/settings.json")
-			if test -d "$a"; then git --git-dir="$a" bundle create -q "$to/authority.bundle" --all
+			if test -d "$a"; then
+				git clone -q --mirror --shared "$a" "$NEW/all.git"
+				git --git-dir="$NEW/all.git" fetch -q "$w" '+refs/gui2/*:refs/gui2/*' $(unmerged) || without="$without, without what $w has that is not on main"
+				git --git-dir="$NEW/all.git" bundle create -q "$to/authority.bundle" --all
+				rm -rf "$NEW/all.git"
 			else without="$without, without $a"; fi
 			take "$from/settings.json" "$from/revisions" "$to"
 			for s in "$from"/session-*.json; do test ! -e "$s" || take "$s" "$to"; done
@@ -68,19 +78,20 @@ restore() { # DATE
 	rsync -rlpt -e "$SSH" "srv1:$NIGHTLY/$1/" "$NEW/"
 	here=$(for f in "$G"/projects/.*.json; do test ! -e "$f" || value Workspace "$f"; done)
 	for f in "$NEW"/projects/.*.json; do
-		w=$(value Workspace "$f"); r=$(records "$w"); a=
+		w=$(value Workspace "$f"); r=$(sum "$w"); a=
 		test ! -e "$NEW/projects/$r/authority.bundle" || a=$(value Authority "$NEW/projects/$r/settings.json")
 		if echo "$here" | grep -qxF "$w" || test -e "$G/projects/$r" || test -n "$a" -a -e "$a"; then
 			echo "$w is there already. Nothing was restored." >&2; rm -rf "$NEW"; exit 1
 		fi
 	done
 	for f in "$NEW"/projects/.*.json; do
-		w=$(value Workspace "$f"); r=$(records "$w"); from=$NEW/projects/$r
+		w=$(value Workspace "$f"); r=$(sum "$w"); from=$NEW/projects/$r
 		if test -e "$from/authority.bundle"; then
 			a=$(value Authority "$from/settings.json")
 			git init -q --bare -b main "$a"
-			git --git-dir="$a" fetch -q "$from/authority.bundle" '+refs/*:refs/*'
+			git --git-dir="$a" fetch -q "$from/authority.bundle" '+refs/*:refs/*' '^refs/gui2/*'
 			test -e "$w" || git clone -q "$a" "$w"
+			git -C "$w" fetch -q "$from/authority.bundle" '+refs/gui2/*:refs/gui2/*'
 			rm "$from/authority.bundle"
 		fi
 		if test -d "$from/.gui2"; then
@@ -88,7 +99,9 @@ restore() { # DATE
 			test -e "$w/.gui2" || cp -Rp "$from/.gui2" "$w/"
 			rm -rf "$from/.gui2"
 		fi
-		mv "$from" "$f" "$G/projects/"
+		mv "$from" "$G/projects/"
+		for s in "$G/projects/$r"/session-*.json; do test ! -e "$s" || : >> "$(value Lock "$s")"; done # it has to be there to be free
+		mv "$f" "$G/projects/"
 	done
 	rsync -rlpt --ignore-existing "$NEW/freehand/sessions/" "$G/freehand/sessions/"
 	test ! -d "$NEW/setup" || rsync -rlpt --ignore-existing "$NEW/setup/" "$G/setup/"
