@@ -40,12 +40,24 @@ func (f production) open(r work.PlanningRequest, stage string) (qa bool) {
 	return slices.ContainsFunc(f.stage(r, stage).Open, func(o work.OpenMatter) bool { return o.Kind == work.OpenReview && o.Name == work.FunctionalQA })
 }
 
+// qaAfter checks what the manager is told that the QA of an accepted stage waits for.
+func (f production) qaAfter(stage string, want ...string) {
+	f.t.Helper()
+	for _, j := range judged(f.t, f.s, work.Accepted) {
+		if j.Subject == stage && slices.Equal(j.ToCome, want) {
+			return
+		}
+	}
+	f.t.Fatal("not told that the QA of", stage, "waits for", want)
+}
+
 // Protects: small stages are tried together, once, and none of them counts as
-// closed before that. The tests of the reviews know only a QA for each stage.
+// closed before that, and the manager is not told of a QA that has yet to wait. The tests of the reviews know only a QA for each stage.
 func TestSmallStagesShareOneQA(t *testing.T) {
 	f, r := small(t)
 	f.must(f.accept(r, "a", "A"))
 	f.qa()
+	f.qaAfter("a", "b")
 	if len(starting(t, f.s, work.CodeReview)) != 1 || !f.open(r, "a") {
 		t.Fatal("the code review waits too, or nothing says that the QA is to come")
 	}
@@ -62,6 +74,8 @@ func TestSmallStagesShareOneQA(t *testing.T) {
 	f.qa("c")
 	f.must(f.accept(r, "b", "B"))
 	job := f.qa("b", "c")[0].Review
+	f.qaAfter("b")
+	f.qaAfter("c")
 
 	call, err := f.s.PrepareReview(job, []string{"tip", "main-A", "main-B", "main-C"})
 	f.must(err)
