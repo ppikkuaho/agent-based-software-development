@@ -8,7 +8,9 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -479,7 +481,9 @@ func (r Runner) notices(s *work.Store) (due []notice, problem error) {
 
 // copyMissing reads what copy.sh wrote: the day of the last good copy, or of the
 // first failure if there was none, if that was more than three days ago, and why
-// the last attempt failed. It is empty without a day or a failure: the words need both.
+// the last attempt failed, if one is noted. It is empty while this Mac has been
+// awake for less than an hour: macOS starts copy.sh every ten minutes, so a
+// first run may still bring the copy.
 func (r Runner) copyMissing() (made, said string, err error) {
 	dir, err := r.Project.ExistingOperations()
 	if err != nil {
@@ -492,16 +496,28 @@ func (r Runner) copyMissing() (made, said string, err error) {
 	good, failed, _ := strings.Cut(strings.TrimSpace(string(text)), "\n")
 	made, _, _ = strings.Cut(strings.TrimPrefix(good, "last good copy: "), ",") // What it is without follows.
 	made = strings.TrimPrefix(made, "none since ")
-	if err != nil || made == "none" || failed == "" { // An older copy.sh wrote no day after "none".
+	if err != nil || made == "none" { // An older copy.sh wrote no day after "none".
 		return "", "", err
 	}
 	day, err := time.ParseInLocation(time.DateOnly, made, time.Local)
 	// The hour is not known, so the day itself does not count.
-	if err != nil || time.Now().Before(day.AddDate(0, 0, 4)) {
+	if err != nil || time.Now().Before(day.AddDate(0, 0, 4)) || justAwake() {
 		return "", "", err
 	}
 	_, said, _ = strings.Cut(failed, ": ") // after "failed DATE TIME"
 	return made, said, nil
+}
+
+var second = regexp.MustCompile(`\{ sec = (\d+)`)
+
+// justAwake says whether this Mac started or woke less than an hour ago. macOS
+// gives 0 for a waking that has not been. Times that cannot be read hold nothing back.
+func justAwake() bool {
+	out, _ := exec.Command("sysctl", "-n", "kern.boottime", "kern.waketime").Output()
+	return slices.ContainsFunc(second.FindAllStringSubmatch(string(out), -1), func(found []string) bool {
+		at, err := strconv.ParseInt(found[1], 10, 64)
+		return err == nil && time.Since(time.Unix(at, 0)) < time.Hour
+	})
 }
 
 func (w *watcher) tellDue() error {

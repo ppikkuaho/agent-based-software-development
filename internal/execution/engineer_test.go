@@ -2,6 +2,7 @@ package execution
 
 import (
 	"database/sql"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -346,9 +347,9 @@ func TestAVersionTurnedBackIsToldOnceWhereItWasPutIntoUse(t *testing.T) {
 	told(p.Manager, text)
 }
 
-// The nightly copy fails without a word to anybody, so this message is all that
-// says it before the copy is needed. It must come once for each good copy that
-// became too old. The lines are those that copy.sh writes.
+// The nightly copy fails or stops without a word to anybody, so this message is
+// all that says it before the copy is needed. It must come once for each good copy
+// that became too old, and not before a Mac that just woke could make one. The lines are those that copy.sh writes.
 func TestAMissingNightlyCopyIsToldOnceForEachGoodCopy(t *testing.T) {
 	must := func(err error) {
 		t.Helper()
@@ -394,6 +395,26 @@ func TestAMissingNightlyCopyIsToldOnceForEachGoodCopy(t *testing.T) {
 	text := func(day, line string) string {
 		return "No second copy of the code and the records has been made since " + day + ". It should be made every night on srv1. The last attempt said: " + line + ". Tell the user."
 	}
+	bin := filepath.Join(root, "bin")
+	must(os.Mkdir(bin, 0700))
+	t.Setenv("PATH", bin+":"+os.Getenv("PATH"))
+	sysctl := func(script string) {
+		t.Helper()
+		must(os.WriteFile(filepath.Join(bin, "sysctl"), []byte("#!/bin/sh\n"+script+"\n"), 0700))
+	}
+	awake := func(start, waking time.Duration) { // How long ago; 0 is no waking, as macOS writes it.
+		t.Helper()
+		line := func(ago time.Duration) string {
+			at := time.Unix(0, 0)
+			if ago != 0 {
+				at = time.Now().Add(-ago)
+			}
+			return fmt.Sprintf("{ sec = %d, usec = 241228 } %s", at.Unix(), at.Format(time.ANSIC))
+		}
+		sysctl(`test "$*" = "-n kern.boottime kern.waketime" || exit 1
+echo "` + line(start) + "\n" + line(waking) + `"`)
+	}
+	awake(2*time.Hour, 0)
 	const away, full = "ssh: connect to host srv1 port 22: Operation timed out", "less than 11 GB are free on srv1"
 	failed := "failed " + ago(0) + " 03:10: "
 
@@ -413,8 +434,22 @@ func TestAMissingNightlyCopyIsToldOnceForEachGoodCopy(t *testing.T) {
 	copied("last good copy: " + ago(9) + "\n" + failed + full + "\n") // the same copy, another failure
 	told(never, first)
 	partly := "last good copy: " + ago(4) + ", without /x/project/.gui2\n"
-	copied(partly) // a good one
+	silent := func(days int) string {
+		return "No second copy of the code and the records has been made since " + ago(days) + ". It should be made every night on srv1. Tell the user."
+	}
+	copied(partly) // no attempt after it
+	awake(10*time.Minute, 0)
 	told(never, first)
-	copied(partly + failed + full + "\n") // too old in its turn
-	told(never, first, text(ago(4), full))
+	awake(50*time.Hour, 10*time.Minute)
+	told(never, first)
+	copied(partly + failed + full + "\n") // a failure waits as well
+	told(never, first)
+	copied(partly)
+	awake(50*time.Hour, 2*time.Hour)
+	told(never, first, silent(4))
+	copied(partly + failed + full + "\n") // the same copy, now with a failure
+	told(never, first, silent(4))
+	copied("last good copy: " + ago(5) + "\n")
+	sysctl("exit 1")
+	told(never, first, silent(4), silent(5))
 }

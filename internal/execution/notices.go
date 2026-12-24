@@ -165,7 +165,10 @@ func overBudget(middle, budget float64) string {
 
 // noCopy has the owner's words (2026-12-24).
 func noCopy(made, said string) string {
-	return fmt.Sprintf("No second copy of the code and the records has been made since %s. It should be made every night on srv1. The last attempt said: %s. Tell the user.", made, said)
+	if said != "" {
+		said = " The last attempt said: " + said + "."
+	}
+	return fmt.Sprintf("No second copy of the code and the records has been made since %s. It should be made every night on srv1.%s Tell the user.", made, said)
 }
 
 // mainFails has the owner's words (2026-12-24).
