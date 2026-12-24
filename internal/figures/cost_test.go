@@ -38,7 +38,7 @@ func TestCost(t *testing.T) {
 	f := facts{History: work.History{
 		Stages: []work.StageHistory{{Judged: time.Now()}, {}},
 		Conversations: []work.Conversation{
-			conversation("a1", work.Implementer, "a", used(opus, million)),
+			conversation("a1", work.Implementer, "a", used(opus, million+`,"cache_write_5m_tokens":200000,"cache_write_1h_tokens":50000`)), // 1+.1+1+.4+2
 			conversation("a2", work.Implementer, "a", used(sonnet, million)),
 			conversation("b", work.Implementer, "b", used(opus, million), used("new", `"input_tokens":70,"cached_tokens":30,"output_tokens":5`)),
 			conversation("c", work.Implementer, "c", used(sonnet, million)),
@@ -53,18 +53,18 @@ func TestCost(t *testing.T) {
 
 	r := cost(f)
 	want := []string{
-		"all calls: $36.31, for each merged ticket $12.10, for each accepted stage $36.31 (cases: 11)",
+		"all calls: $35.71, for each merged ticket $11.90, for each accepted stage $35.71 (cases: 11)",
 		"manager: $20.60, for each merged ticket $6.87, for each accepted stage $20.60 (cases: 5)",
-		"implementer: $15.30, for each merged ticket $5.10, for each accepted stage $15.30 (cases: 4)",
+		"implementer: $14.70, for each merged ticket $4.90, for each accepted stage $14.70 (cases: 4)",
 		"code-review: $0.41, for each merged ticket $0.14, for each accepted stage $0.41 (cases: 2)",
-		"claude-opus-5-6: $30.80, for each merged ticket $10.27, for each accepted stage $30.80 (cases: 7)",
+		"claude-opus-5-6: $30.20, for each merged ticket $10.07, for each accepted stage $30.20 (cases: 7)",
 		"claude-sonnet-5-6: $5.10, for each merged ticket $1.70, for each accepted stage $5.10 (cases: 2)",
 		"claude-haiku-5-5: $0.41, for each merged ticket $0.14, for each accepted stage $0.41 (cases: 2)",
 	}
 	if got := r.Values(nil); !slices.Equal(got, want) {
 		t.Errorf("got\n%s", strings.Join(got, "\n"))
 	}
-	if got := r.Values([]string{"kind"}); !slices.Equal(got, []string{"US dollars for each merged ticket, its implementers only, part: 7.65 (cases: 1)"}) {
+	if got := r.Values([]string{"kind"}); !slices.Equal(got, []string{"US dollars for each merged ticket, its implementers only, part: 7.05 (cases: 1)"}) {
 		t.Errorf("by kind: %q", got)
 	}
 	if f.models["a"] != sonnet {
@@ -75,7 +75,7 @@ func TestCost(t *testing.T) {
 		"1 lines of journals that cannot be read",
 		"the price of the model new, so its 1 calls are left out: 70 tokens in, of these 30 from the cache, and 5 out",
 		"the tokens of 1 calls,",
-		"what 11 calls wrote to it",
+		"what 10 calls wrote to it",
 		"the implementers of 2 merged tickets",
 	} {
 		if !strings.Contains(strings.Join(r.Missing, "\n"), m) {
@@ -83,7 +83,7 @@ func TestCost(t *testing.T) {
 		}
 	}
 
-	want = []string{"steering, share of the cost: 0.57 (cases: 5)", "building, share of the cost: (cases: 4)", "checking, share of the cost: (cases: 2)"}
+	want = []string{"steering, share of the cost: 0.58 (cases: 5)", "building, share of the cost: (cases: 4)", "checking, share of the cost: (cases: 2)"}
 	if got := steering(f).Values(nil); !slices.Equal(got, want) {
 		t.Errorf("%q", got)
 	}

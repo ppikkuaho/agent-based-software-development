@@ -18,7 +18,7 @@ import (
 	"gui2/internal/work"
 )
 
-var all = []func(facts) Figure{cost, ticketTime, throughput, quality, components, cache, contextSize, steering}
+var all = []func(facts) Figure{cost, ticketTime, throughput, quality, components, cache, contextSize, steering, planning}
 
 type facts struct {
 	work.History
@@ -30,6 +30,8 @@ type facts struct {
 	lost    []string                                           // what the journals do not say
 	partly  map[string]bool                                    // the tickets of which not every call has a price
 	main    func(file func(name string, content []byte)) error // the newest version
+	open    []work.Span
+	changed func(version string, file func(name string, lines int)) error // with a version of main
 }
 
 type Figure struct {
@@ -61,7 +63,7 @@ func ofTicket(t work.TicketHistory, value float64) row {
 
 // Read gives all figures of a project whose production has begun.
 func Read(p project.Project, m merging.Merger) ([]Figure, error) {
-	f := facts{now: time.Now(), main: m.Files} // the time before the snapshot, whose missing tables begin with it
+	f := facts{now: time.Now(), main: m.Files, changed: m.Changed} // the time before the snapshot, whose missing tables begin with it
 	s, err := work.Snapshot(p)
 	if err != nil {
 		return nil, err
@@ -74,6 +76,9 @@ func Read(p project.Project, m merging.Merger) ([]Figure, error) {
 		return nil, errors.New("production has not begun")
 	}
 	if f.changes, err = s.ProductionChanges(); err != nil {
+		return nil, err
+	}
+	if f.open, err = s.OpenWork(); err != nil {
 		return nil, err
 	}
 	f.readCalls(p.Manager)

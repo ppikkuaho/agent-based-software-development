@@ -30,26 +30,29 @@ type heard struct {
 // prices are Anthropic's list prices in US dollars for a million tokens, read
 // on December 24, 2026: https://platform.claude.com/docs/en/about-claude/pricing
 var prices = []struct {
-	model                      string
-	upTo                       int64 // tokens in; 0 is any number
-	in, cached, written1h, out float64
+	model                                 string
+	upTo                                  int64 // tokens in; 0 is any number
+	in, cached, written5m, written1h, out float64
 }{
-	{"claude-opus-5-6", 0, 4, .20, 8, 20},
-	{"claude-sonnet-5-6", 0, 2, .10, 4, 10},
-	{"claude-haiku-5-5", 100_000, .10, .01, .20, .50},
-	{"claude-haiku-5-5", 0, .50, .05, 1, 2.50},
+	{"claude-opus-5-6", 0, 4, .20, 5, 8, 20},
+	{"claude-sonnet-5-6", 0, 2, .10, 2.50, 4, 10},
+	{"claude-haiku-5-5", 100_000, .10, .01, .125, .20, .50},
+	{"claude-haiku-5-5", 0, .50, .05, .625, 1, 2.50},
 }
 
-// price is nil if the list does not have the model. The journal does not say
-// for how long the cache keeps what was written. It counts as an hour.
+// price is nil if the list does not have the model. What was written
+// counts as kept for an hour if the journal does not say for how long.
 func price(model string, t sessions.Tokens) *float64 {
 	for _, p := range prices {
 		if p.model == model && (p.upTo == 0 || t.Input <= p.upTo) {
-			var written int64
-			if t.Written != nil {
-				written = *t.Written
+			var w sessions.Writes
+			if t.Apart != nil {
+				w = *t.Apart
+			} else if t.Written != nil {
+				w.Hour = *t.Written
 			}
-			v := (float64(t.Input-t.Cached-written)*p.in + float64(t.Cached)*p.cached + float64(written)*p.written1h + float64(t.Output)*p.out) / 1e6
+			v := (float64(t.Input-t.Cached-w.FiveMinutes-w.Hour)*p.in + float64(t.Cached)*p.cached +
+				float64(w.FiveMinutes)*p.written5m + float64(w.Hour)*p.written1h + float64(t.Output)*p.out) / 1e6
 			return &v
 		}
 	}
@@ -130,7 +133,7 @@ func (f facts) notInCosts() []string {
 		case c.price == nil:
 			s := without[c.model]
 			without[c.model] = sum{s.calls + 1, s.in + t.Input, s.cached + t.Cached, s.out + t.Output}
-		case t.Written == nil || *t.Written > 0:
+		case t.Apart == nil && (t.Written == nil || *t.Written > 0):
 			written++
 		}
 	}
