@@ -97,7 +97,7 @@ func TestAFailedLongTestIsToldOnceWithItsMerges(t *testing.T) {
 
 	must(os.WriteFile(filepath.Join(repo, "pipeline.json"), []byte(`{"fast": {"x": {"run": "true"}}, "build": "sh inputs.sh && mkdir $GUI2_BUILD", "use": "sh inputs.sh",
  "long": {"story": {"run": "sh inputs.sh", "every": "merge", "use": true}}}`), 0600))
-	must(os.WriteFile(filepath.Join(repo, "inputs.sh"), []byte(`grep -q a "$GUI2_INPUTS/input" && grep -q a "$OFFLOAD_INPUTS/input"`), 0600))
+	must(os.WriteFile(filepath.Join(repo, "inputs.sh"), []byte(`grep -q a "$GUI2_INPUTS/input"`), 0600))
 	git("add", ".")
 	m, err := w.Merger(p)
 	must(err)
@@ -132,7 +132,7 @@ func TestAFailedLongTestIsToldOnceWithItsMerges(t *testing.T) {
 	must(os.Mkdir(place, 0700))
 	stopped(next, filepath.Join(place, next)) // another reason
 
-	// Build, long test and use find the folder of inputs by both names.
+	// Build, long test and use find the folder of inputs.
 	must(os.Remove(filepath.Join(place, next)))
 	m.Inputs, m.Path = t.TempDir(), os.Getenv("PATH")
 	must(os.WriteFile(filepath.Join(m.Inputs, "input"), []byte("a"), 0600))
