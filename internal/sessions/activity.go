@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"syscall"
 
 	"gui2/internal/project"
@@ -15,9 +16,12 @@ import (
 // Activity reports evidence, not permission to restart. Freehand's shell
 // can outlive a session lock. Do not copy tool arguments into recovery data.
 type Activity struct {
-	Busy            bool
-	Status          string
-	UnfinishedTools int
+	Busy   bool
+	Status string
+	// CutOff are the output files of commands that ran when the session's
+	// process ended. Each begins with the command, which is not in the
+	// transcript: Freehand saves that after a command. It may still run.
+	CutOff []string `json:",omitempty"`
 }
 
 func Inspect(ref project.Session, root string) (Activity, error) {
@@ -81,9 +85,9 @@ func (a Activity) withJournal(dir string, prior error) (Activity, error) {
 	}
 	defer journal.Close()
 	// Freehand 5415e45 journals requests before validation. Only dispatch
-	// opens log/outputs/tNNN_cK.txt, before Popen. A subsequent model call
-	// in the same uninterrupted turn sequence accounts for rejected requests
-	// with no dispatch file. Never infer completion from an absent file alone.
+	// opens log/outputs/tNNN_cK.txt, before Popen. So only a request with such
+	// a file and nothing after it was running when the process ended. What was
+	// cut off before the last turn, that turn has been told.
 	d := json.NewDecoder(journal)
 	pending := map[string]bool{}
 	position := 0
@@ -93,19 +97,19 @@ func (a Activity) withJournal(dir string, prior error) (Activity, error) {
 			Turn               int
 		}
 		if err = d.Decode(&e); errors.Is(err, io.EOF) {
-			a.UnfinishedTools += len(pending)
+			for name := range pending {
+				path := filepath.Join(dir, "log", "outputs", name)
+				if _, err := os.Stat(path); err == nil {
+					a.CutOff = append(a.CutOff, path)
+				}
+			}
+			slices.Sort(a.CutOff)
 			return a, prior
 		} else if err != nil {
 			return a, errors.Join(prior, fmt.Errorf("invalid tool journal: %w", err))
 		}
 		switch e.Kind {
 		case "model_call":
-			for name := range pending {
-				_, err := os.Stat(filepath.Join(dir, "log", "outputs", name))
-				if !errors.Is(err, os.ErrNotExist) {
-					a.UnfinishedTools++
-				}
-			}
 			clear(pending)
 			position = 0
 		case "tool_call":
@@ -123,7 +127,6 @@ func (a Activity) withJournal(dir string, prior error) (Activity, error) {
 			}
 			delete(pending, name)
 		case "user", "interrupt", "tool_result_repair", "finish":
-			a.UnfinishedTools += len(pending)
 			clear(pending)
 		}
 	}

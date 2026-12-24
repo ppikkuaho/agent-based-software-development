@@ -137,10 +137,16 @@ func inputTurn(s *work.Store, h sessions.Headless, log io.Writer) (*sessions.Out
 	if err != nil || len(held) == 0 {
 		return nil, err
 	}
-	// A free lock does not prove that a killed turn's command has stopped.
 	activity, err := sessions.Inspect(*h.Resume, h.Directory)
-	if err == nil && (activity.Busy || activity.UnfinishedTools != 0) {
-		err = fmt.Errorf("inspect the session first: still running %t, commands without a result %d", activity.Busy, activity.UnfinishedTools)
+	if err == nil && activity.Busy {
+		err = errors.New("the session is still running")
+	}
+	// A free lock does not prove that a killed turn's command has stopped. What
+	// to do about it is the agent's to judge, but it has to know.
+	for _, file := range activity.CutOff {
+		if err == nil {
+			_, err = s.Tell(*h.Resume, "cut off "+file, cutOff(file))
+		}
 	}
 	if err != nil {
 		return nil, err
