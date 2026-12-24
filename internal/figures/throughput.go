@@ -7,10 +7,11 @@ import (
 	"gui2/internal/work"
 )
 
-// placeLeft is when the implementer of an attempt no longer took a place, or now.
+// placeLeft is when the implementer of an attempt no longer took a place, as
+// Work counts it, or now. A submitted change keeps it until it is on main.
 func (f facts) placeLeft(t work.TicketHistory, a work.AttemptHistory) time.Time {
 	end := f.now
-	for _, e := range []time.Time{a.Submitted, a.Taken, t.Withdrawn} {
+	for _, e := range []time.Time{a.Observed, t.Completed, a.Taken, t.Withdrawn} {
 		if !e.IsZero() && e.Before(end) {
 			end = e
 		}

@@ -61,9 +61,6 @@ func freePlaces(f facts) (free []row) {
 	var held []work.Span
 	for _, t := range f.Tickets {
 		for _, a := range t.Attempts {
-			if !a.Submitted.IsZero() && !t.Completed.IsZero() {
-				a.Submitted = t.Completed // A change keeps its place until it is on main.
-			}
 			held = append(held, work.Span{From: a.Started, To: f.placeLeft(t, a)})
 		}
 	}
