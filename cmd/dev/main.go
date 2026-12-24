@@ -21,7 +21,7 @@ import (
 	"gui2/internal/work"
 )
 
-const usage = `dev check [NAME] | dev check [--on mac] [--input NAME]... -- COMMAND... | dev result RUN
+const usage = `dev check [NAME] | dev check [--on mac] [--input NAME]... -- COMMAND... | dev check --background ... | dev result RUN
 dev submit REVISION RUN (full commit ID, not HEAD)
 dev check          every check that checks.json names at the commit, side by side; dev submit requires a pass of all of
                    them, and all run again before the commit is merged. Without that file: go build, vet and test ./...
@@ -36,6 +36,13 @@ dev check -- COMMAND...
 checks.json        {"go": {}, "NAME": {"run": ["COMMAND", "ARGUMENT"], "on": "mac", "inputs": ["NAME"]}}
                    {} is the Go check; on and inputs can be left out; every check named is required; a wrong file fails
 A check can wait long for a free machine; after a timeout, the same command goes on with that check.
+dev check --background ...
+                   any of these forms: records the commit and the request, prints the run and returns. Go on, or end your
+                   turn: while the check waits or runs you are not reminded of the ticket. dev result RUN shows how far it is.
+                   Once it has ended, the usual reminder gives you a turn if you have stopped.
+                   What you edit or commit meanwhile is not in that check. The same command, with or without --background,
+                   names the same run while it is unfinished. It counts for dev submit like any other.
+                   A project pause holds back a check that was not sent yet
 dev result RUN     the result, or how far the check is
 dev wait MESSAGE    keep this assignment until a message you sent is answered, then end the turn
 Ask with gui2 message send planner|coordinator|manager (order, routine operations, user intent).
@@ -101,14 +108,20 @@ func run(args []string) error {
 		}
 		return out.Encode(struct{ Waiting bool }{open})
 	case args[0] == "check":
-		what, err := asked(args[1:])
+		background, rest := inBackground(args[1:])
+		what, err := asked(rest)
 		if err != nil {
 			return err
 		}
 		if err = store.MayRun(a); err != nil {
 			return err
 		}
-		r, err := checks.Check(w, what)
+		var r development.Result
+		if background {
+			r, err = checks.Begin(w, what, a.Number)
+		} else {
+			r, err = checks.Check(w, what)
+		}
 		if r.Run != "" {
 			if e := out.Encode(r); e != nil {
 				return e
@@ -116,6 +129,10 @@ func run(args []string) error {
 		}
 		if err != nil {
 			return err
+		}
+		if background && r.Outcome == "unfinished" {
+			execution.Continue(p)
+			return nil
 		}
 		if r.Outcome != "pass" {
 			return fmt.Errorf("check: %s", r.Outcome)
@@ -145,6 +162,16 @@ func run(args []string) error {
 	default:
 		return errors.New(usage)
 	}
+}
+
+// inBackground takes --background out of the options, wherever it stands, but
+// never out of the command that is checked.
+func inBackground(args []string) (bool, []string) {
+	i := slices.Index(args, "--background")
+	if end := slices.Index(args, "--"); i < 0 || end >= 0 && end < i {
+		return false, args
+	}
+	return true, slices.Delete(slices.Clone(args), i, i+1)
 }
 
 // asked reads nothing for every check the project names, the NAME of one, or

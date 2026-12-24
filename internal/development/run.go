@@ -92,45 +92,58 @@ func (c GoCheck) begin(r *request, key string) error {
 // worker runs a request, or goes on with the same one. A shell timeout can
 // leave the original jobs on the pool; collect them before considering new ones.
 func (c GoCheck) worker(w Workspace, revision string, checks []named) (Result, error) {
+	lock, r, key, err := c.claim(w, revision, checks)
+	if lock == nil {
+		if key == "" {
+			return Result{}, err
+		}
+		return c.followed(key, revision, err)
+	}
+	defer lock.Close()
+	if err != nil {
+		return Result{}, err
+	}
+	return c.complete(context.Background(), w, r, key, true)
+}
+
+// claim takes the lock of a request and finds its unfinished run, or records a
+// new one. Without a lock but with a key, another process holds it.
+func (c GoCheck) claim(w Workspace, revision string, checks []named) (lock *os.File, r *request, key string, err error) {
 	subject := []byte(w.Root + "\x00" + revision)
 	if len(checks) > 1 || checks[0].Command != nil {
 		data, err := json.Marshal(checks)
 		if err != nil {
-			return Result{}, err
+			return nil, nil, "", err
 		}
 		subject = append(append(subject, 0), data...)
 	}
-	key := fmt.Sprintf("check-%x", sha256.Sum256(subject))
 	if !filepath.IsAbs(c.Runs) {
-		return Result{}, errors.New("absolute evidence directory required")
+		return nil, nil, "", errors.New("absolute evidence directory required")
 	}
-	if err := os.MkdirAll(c.Runs, 0700); err != nil {
-		return Result{}, err
+	if err = os.MkdirAll(c.Runs, 0700); err != nil {
+		return nil, nil, "", err
 	}
-	lock, err := lockCheck(filepath.Join(c.Runs, key+".lock"))
-	if err != nil {
-		return c.followed(key, revision, err)
+	key = fmt.Sprintf("check-%x", sha256.Sum256(subject))
+	if lock, err = lockCheck(filepath.Join(c.Runs, key+".lock")); err != nil {
+		return nil, nil, key, err
 	}
-	defer lock.Close()
-	r, err := c.pending(key, revision)
-	if err != nil {
-		return Result{}, err
+	if r, err = c.pending(key, revision); err != nil {
+		return lock, nil, key, err
 	}
 	if r != nil {
 		// The parts of one pass must all be of today's definitions and inputs.
 		if err = c.outdated(r); errors.Is(err, errChanged) {
 			if err = c.abandon(r, err); err != nil {
-				return Result{}, err
+				return lock, nil, key, err
 			}
 			r = nil
 		}
 	}
+	err = nil // What else is wrong with the request, its run will say.
 	if r == nil {
-		if r, err = c.create(revision, checks, key); err != nil {
-			return Result{}, err
-		}
+		r, err = c.create(revision, checks, key)
 	}
-	return c.complete(context.Background(), w, r, key, true)
+	return lock, r, key, err
 }
 
 // outdated returns errChanged if anything of the request was sent with another

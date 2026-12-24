@@ -99,11 +99,17 @@ func written(dir string, data []byte, publish func(path string) error) error {
 	return publish(f.Name())
 }
 
+var errRunName = errors.New("invalid run identifier")
+
+func validRun(run string) bool {
+	return strings.HasPrefix(run, "run-") && filepath.Base(run) == run
+}
+
 // Result is the retained result of a run, or how far it is. The second asks
 // the pool and changes nothing.
 func (c GoCheck) Result(run string) (Result, error) {
-	if !strings.HasPrefix(run, "run-") || filepath.Base(run) != run {
-		return Result{}, errors.New("invalid run identifier")
+	if !validRun(run) {
+		return Result{}, errRunName
 	}
 	data, err := os.ReadFile(filepath.Join(c.Runs, run, "result.json"))
 	if errors.Is(err, os.ErrNotExist) {

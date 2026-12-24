@@ -64,8 +64,8 @@ func run(args []string) error {
 		}
 		return execution.Receive(p, args[2])
 	}
-	// watch, job and ticket are the processes that continue starts.
-	if (args[0] == "continue" || args[0] == "watch") && len(args) == 2 || (args[0] == "job" || args[0] == "ticket") && len(args) == 3 {
+	// watch, job, ticket and follow are the processes that continue starts.
+	if (args[0] == "continue" || args[0] == "watch") && len(args) == 2 || (args[0] == "job" || args[0] == "ticket" || args[0] == "follow") && len(args) == 3 {
 		p, err := project.Open(args[1])
 		if err != nil {
 			return err
@@ -83,6 +83,9 @@ func run(args []string) error {
 		}
 		if args[0] == "ticket" {
 			return r.Ticket(args[2], q.Base)
+		}
+		if args[0] == "follow" {
+			return r.Follow(args[2], q.Checks)
 		}
 		return r.Watch(q.Land)
 	}
