@@ -39,7 +39,7 @@ type Merge struct {
 // MergeAnswer is what whoever submitted gets to read.
 type MergeAnswer struct {
 	Outcome, Commit string
-	Main            string             `json:",omitempty"` // the version on main that has it
+	Main            string             `json:",omitempty"` // the version on main that has it; after a conflict or a failed check, the one it was tried with
 	Reason          string             `json:",omitempty"`
 	Conflicts       []string           `json:",omitempty"`
 	Failed          []FailedCheck      `json:",omitempty"`

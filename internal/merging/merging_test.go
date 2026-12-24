@@ -473,6 +473,52 @@ func TestFolderFollowsMain(t *testing.T) {
 	}
 }
 
+// Protects: a refusal names the main it was tried with, and that can be merged
+// in the worktree at once, also while the project's folder stays behind.
+func TestRefusalNamesMain(t *testing.T) {
+	if merging.Apart(t) {
+		return
+	}
+	f := newFixture(t)
+	commit := func(dir, name, text string) string {
+		f.must(os.WriteFile(filepath.Join(dir, name), []byte(text), 0600))
+		f.git(dir, "add", name)
+		f.git(dir, "commit", "-qm", text)
+		return f.git(dir, "rev-parse", "HEAD")
+	}
+	// The folder has never seen this main, and has a file in its way.
+	other, beside := filepath.Join(f.root, "other"), filepath.Join(f.root, "beside")
+	f.git(f.root, "clone", "-q", f.authority, other)
+	main := commit(other, "shared", "theirs")
+	f.git(other, "push", "-q", "origin", "HEAD:main")
+	f.must(os.WriteFile(filepath.Join(f.workspace, "shared"), []byte("mine"), 0600))
+	f.git(f.workspace, "worktree", "add", "-q", "--detach", beside, "start")
+	try := func(ticket, revision string) work.MergeAnswer {
+		t.Helper()
+		m := f.submit(ticket, revision)
+		f.merge("")
+		m, err := f.s.Merge(m.ID)
+		f.must(err)
+		if m.Answer == nil {
+			t.Fatal(ticket, "has no answer")
+		}
+		return *m.Answer
+	}
+	if a := try("failed", commit(beside, "bad", "bad")); a.Outcome != work.NotMerged || len(a.Failed) != 1 || a.Main != main {
+		t.Fatalf("%+v, main is %s", a, main)
+	}
+	f.git(beside, "cat-file", "-e", main)
+	f.git(beside, "checkout", "-q", "--detach", "start")
+	a := try("conflict", commit(beside, "shared", "ours"))
+	if a.Outcome != work.NotMerged || !slices.Equal(a.Conflicts, []string{"shared"}) || a.Main != main {
+		t.Fatalf("%+v, main is %s", a, main)
+	}
+	f.git(beside, "merge", "-q", "-X", "ours", "-m", "joined", a.Main)
+	if a = try("joined", f.git(beside, "rev-parse", "HEAD")); a.Outcome != work.Merged {
+		t.Fatalf("%+v", a)
+	}
+}
+
 // Protects: the real size of a change is that of the merge, with lines that go.
 // Of a moved file only what is different counts.
 func TestChangedLines(t *testing.T) {
