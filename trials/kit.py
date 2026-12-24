@@ -36,6 +36,7 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parents[1]
 FAKE = REPO / "internal/sessions/freehand/fake_claude.py"
 MANAGER = "manager"
+LIMIT = 300                                             # seconds for one wait or one command, generous on a busy machine
 HERE = '"$GUI2_PROJECT"'
 # What only the order of this role has. The first that fits counts.
 ROLES = {"Kind": "reviewer", "CoordinatorAssignment": "coordinator", "Goal": "implementer", "Functional": "planner",
@@ -183,7 +184,7 @@ class Trial:
                 asked = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
                 try:
                     say = trial.next(asked["messages"])
-                except Exception as exc:
+                except (Exception, SystemExit) as exc:      # run() ends with the latter, also when a role calls it
                     trial.error, say = trial.error or exc, None
                 content = ({"type": "tool_use", "id": f"toolu_{time.time_ns()}", "name": "mcp__freehand__bash", "input": {"command": say}}
                            if say else {"type": "text", "text": "done"})
@@ -225,7 +226,11 @@ class Trial:
         return say
 
     def run(self, *args, stdin="", cwd=None):
-        done = subprocess.run([str(a) for a in args], cwd=cwd or self.project, env=self.env, input=stdin, capture_output=True, text=True)
+        try:
+            done = subprocess.run([str(a) for a in args], cwd=cwd or self.project, env=self.env, input=stdin, capture_output=True, text=True,
+                                  timeout=LIMIT)
+        except subprocess.TimeoutExpired:
+            raise SystemExit(f"did not return within {LIMIT} s: {' '.join(map(str, args))}\n{stdin}") from None
         if done.returncode:
             raise SystemExit(f"failed: {' '.join(map(str, args))}\n{stdin}\n{done.stdout}{done.stderr}")
         return done.stdout.strip()
@@ -280,7 +285,7 @@ class Trial:
         """What the commands of this role that start like this have said, one text for each that has ended."""
         return [said for r, line, said in self.ran if r == role and line.startswith(start)]
 
-    def until(self, event, happened, limit=300):
+    def until(self, event, happened, limit=LIMIT):
         """Wait for an event, never for a time. Returns what happened() returns once that is true."""
         end = time.monotonic() + limit
         while True:
@@ -289,11 +294,13 @@ class Trial:
             if found := happened():
                 return found
             if time.monotonic() > end:
-                log, page = "", ""
+                log = ""
                 with contextlib.suppress(StopIteration, OSError):
                     log = (self.records() / "continue.log").read_text()[-3000:]
-                with contextlib.suppress(SystemExit):
+                try:
                     page = self.run("gui2", "status", self.project)
+                except SystemExit as exc:
+                    page = exc
                 raise SystemExit(f"{page}\n\ncontinue.log ends with:\n{log}\n\nnot within {limit} s: {event}")
             time.sleep(0.1)
 
@@ -318,7 +325,12 @@ def trial(build, roles):
     folder = Path(tempfile.mkdtemp(prefix="gui2-trial-")).resolve()
     print(f"build {(build / 'commit').read_text()[:12]} in {folder}", flush=True)
     try:
-        yield Trial(build, roles, folder)
+        t = Trial(build, roles, folder)
+        try:
+            yield t
+        finally:                                            # also if the scenario failed: this may be why
+            if t.error:
+                raise t.error
         print(f"pass in {time.monotonic() - began:.0f} s; load {load:.0f} at the start, {os.getloadavg()[0]:.0f} at the end", flush=True)
     finally:
         for number in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
