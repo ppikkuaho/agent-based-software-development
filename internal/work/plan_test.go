@@ -1,6 +1,7 @@
 package work_test
 
 import (
+	"encoding/json"
 	"errors"
 	"testing"
 
@@ -122,4 +123,33 @@ func TestRecordedPlanIsNotAnOrder(t *testing.T) {
 		t.Fatal("orphaned prepared dependency")
 	}
 
+}
+
+// Protects planning after a design has come back smaller. In a real run the new
+// version left out a stage that was finished, and no plan at all could be
+// recorded any more, because orders required tickets of the old plan. That also
+// holds for work under way that the manager keeps.
+func TestPlanNeedNotRepeatWhatIsOnMain(t *testing.T) {
+	f := producing(t)
+	f.must(f.s.SetAllowance(f.p.Manager, "fixture allowance", 2))
+	old := f.plan(f.read, "read", "", "T", "done T", "kept T")
+	for _, ticket := range []string{"T", "done"} {
+		f.land(f.start(ticket, f.order(old, ticket)).Attempt, "")
+	}
+	f.start("kept", f.order(old, "kept"))
+
+	returned := f.review(f.read, f.read.Release, "return")
+	f.must(f.s.ReturnDesign(returned))
+	raw, err := f.p.Revision(f.read.Output)
+	f.must(err)
+	var design work.FunctionalDesign
+	f.must(json.Unmarshal([]byte(raw), &design))
+	design.Design = "smaller"
+	fixed, err := f.s.OfferFunctional(project.Session{Home: f.p.Manager.Home, ID: "designer"}, design)
+	f.must(err)
+	next := work.PlanningRequest{Job: fixed.PlanningJob, Output: fixed.Output}
+	next.Release = f.review(next, "", "release")
+	f.must(f.s.DecideStarted(f.p.Manager, work.StartedDecision{Ticket: "kept", Decision: "keep", Reason: "still needed"}))
+	f.must(f.s.AssignPlanning(next))
+	f.plan(next, "read", "", "rest")
 }
