@@ -26,3 +26,19 @@ func (s *Store) ForgetWhoOrdered(t *testing.T, ticket string) {
 		t.Fatal(err)
 	}
 }
+
+// Returned is what Assign asks before it gives designs back to their designers.
+func (s *Store) Returned() (decisions []string, err error) {
+	tx, err := s.asking()
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback()
+	due, err := designsDue(tx)
+	for _, d := range due {
+		if d.returned {
+			decisions = append(decisions, d.decision)
+		}
+	}
+	return decisions, err
+}

@@ -68,7 +68,7 @@ type OpenMatter struct {
 // Progress follows the current architecture. A stage of a replaced design is
 // there only while something of it is open.
 func (s *Store) Progress() ([]AssignmentProgress, error) {
-	tx, err := s.db.Begin()
+	tx, err := s.asking()
 	if err != nil {
 		return nil, err
 	}
@@ -178,7 +178,7 @@ type Done struct {
 // Done lists it also for replaced designs. A ticket of two stages is there with
 // the first that is closed.
 func (s *Store) Done() ([]Done, error) {
-	tx, err := s.db.Begin()
+	tx, err := s.asking()
 	if err != nil {
 		return nil, err
 	}
@@ -404,7 +404,7 @@ type FindingProgress struct {
 
 // OpenFindings lists the findings without a decision that ends them.
 func (s *Store) OpenFindings() ([]FindingProgress, error) {
-	tx, err := s.db.Begin()
+	tx, err := s.asking()
 	if err != nil {
 		return nil, err
 	}
