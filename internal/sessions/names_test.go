@@ -10,10 +10,11 @@ import (
 )
 
 // A name that is missing here goes to another maker, and nothing shows it. Our
-// agents start with USER=local, which must not pass for the account.
+// agents start with USER=local, and USER must not pass for the account. A worker
+// of the pool can have an account of that name, so the test takes another.
 func TestNamesHasEveryAuthorAndTheAccount(t *testing.T) {
-	t.Setenv("USER", "local")
-	t.Setenv("LOGNAME", "local")
+	t.Setenv("USER", "nobody-here")
+	t.Setenv("LOGNAME", "nobody-here")
 	id, err := exec.Command("id", "-un").Output()
 	if err != nil {
 		t.Fatal(err)
@@ -45,7 +46,7 @@ func TestNamesHasEveryAuthorAndTheAccount(t *testing.T) {
 			t.Errorf("%q is missing in %q", want, names)
 		}
 	}
-	for _, not := range []string{"Mark", "Will", "will", "Liisa", "J", "12", "2", "GUI", "GUI 2", "gui2", "local", "/Users/local"} {
+	for _, not := range []string{"Mark", "Will", "will", "Liisa", "J", "12", "2", "GUI", "GUI 2", "gui2", "nobody-here", "/Users/nobody-here"} {
 		if slices.Contains(names, not) {
 			t.Errorf("%q is in %q", not, names)
 		}
