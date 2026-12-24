@@ -3,7 +3,6 @@ package merging
 import (
 	"errors"
 	"fmt"
-	"io/fs"
 	"maps"
 	"os"
 	"os/exec"
@@ -206,7 +205,7 @@ func (m Merger) Long(s *work.Store) (err error) {
 			if outcome, err := try(build, r.Build); err != nil || outcome != work.Pass {
 				return err
 			}
-			if err = errors.Join(clear(builds, r.version), trim(GoCache(dir))); err != nil {
+			if err = clear(builds, r.version); err != nil {
 				return err
 			}
 		}
@@ -244,30 +243,6 @@ func clear(builds, keep string) error {
 		if place := filepath.Join(builds, b.Name()); b.Name() != keep && !strings.Contains(running, place) {
 			err = errors.Join(err, os.RemoveAll(place))
 		}
-	}
-	return err
-}
-
-// trim removes from Go's cache what no command has used for a day. Go itself
-// does so after five, and on a busy day the cache grows by gigabytes. Go sets
-// the time of a file that it uses when that is more than an hour old.
-func trim(cache string) error {
-	return filepath.WalkDir(cache, func(path string, f fs.DirEntry, err error) error {
-		if err != nil || f.IsDir() {
-			return ignoreGone(err)
-		}
-		info, err := f.Info()
-		if err == nil && time.Since(info.ModTime()) > 24*time.Hour {
-			err = os.Remove(path)
-		}
-		return ignoreGone(err)
-	})
-}
-
-// ignoreGone is for files that another process removes meanwhile.
-func ignoreGone(err error) error {
-	if errors.Is(err, fs.ErrNotExist) {
-		return nil
 	}
 	return err
 }
