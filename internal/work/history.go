@@ -117,6 +117,7 @@ type MergeHistory struct {
 // reviewer's, every attempt in its implementer's.
 type Conversation struct {
 	Party
+	Ticket  string           `json:",omitempty"` // of an implementer
 	Began   time.Time        `json:",omitzero"`
 	Session *project.Session // nil if its start was never confirmed
 }
@@ -566,7 +567,7 @@ func (s *Store) conversations(tx *sql.Tx, h *History) error {
 				}
 				seen = append(seen, *a.session)
 			}
-			h.Conversations = append(h.Conversations, Conversation{Party{Implementer, t.Title}, a.Started, a.session})
+			h.Conversations = append(h.Conversations, Conversation{Party{Implementer, t.Title}, t.Ticket, a.Started, a.session})
 		}
 	}
 	return nil
