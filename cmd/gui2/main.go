@@ -16,7 +16,11 @@ import (
 )
 
 func main() {
-	if err := run(os.Args[1:]); err != nil {
+	err := sessions.ThroughDoor("gui2", os.Args[1:])
+	if err == nil {
+		err = run(os.Args[1:])
+	}
+	if err != nil {
 		fmt.Fprintln(os.Stderr, "gui2:", err)
 		os.Exit(1)
 	}
