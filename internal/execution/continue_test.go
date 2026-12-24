@@ -234,7 +234,7 @@ func TestRefusedStartIsTriedAgainInAQuietProject(t *testing.T) {
 		name, script string
 		starts       int // of the architect and the coordinator
 	}{
-		{"refused, then failed", `grep -q "$3" "$HOME/calls"; again=$?; echo "$3" >> "$HOME/calls"; test $again != 0`, 6}, // the failed ones again at the second look
+		{"refused, then failed", `grep -q "$3" "$HOME/calls"; again=$?; echo "$3" >> "$HOME/calls"; test $again != 0`, 4}, // the failed ones again at the second look
 		{"failed", `echo "$3" >> "$HOME/calls"; exit 1`, 2},
 	} {
 		must(os.WriteFile(command, []byte("#!/bin/sh\n"+c.script+"\n"), 0700))
@@ -1033,6 +1033,113 @@ func TestAFailedStartIsTriedAgainWhileEverythingStandsStill(t *testing.T) {
 			tries, err := os.ReadFile(filepath.Join(root, "tries"))
 			must(err)
 			if got += fmt.Sprint("tries ", len(tries)); got != c.want {
+				t.Fatalf("%s, want %s", got, c.want)
+			}
+		})
+	}
+}
+
+// What the watcher only waits for must not keep anybody from hearing that
+// everything stands still. A project with a daily test nearly always waits for
+// it. The tests above have none of these, or no look of the watcher's own.
+func TestStandstillIsToldWhateverTheWatcherWaitsFor(t *testing.T) {
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	self, err := os.Executable()
+	must(err)
+	command := filepath.Join(filepath.Dir(self), "gui2")
+	t.Cleanup(func() { os.Remove(command) })
+	const told = "coordinator 1, manager 3, "
+	for _, c := range []struct {
+		name                  string
+		daily, refused, waits bool
+		want                  string // who hears it, and the end, each with its minute
+	}{
+		{"nothing besides", false, false, false, told + "ended 3"},
+		{"a daily test that is not due", true, false, false, told + "still there"},
+		{"a start refused each minute", false, true, false, told + "still there"},
+		{"a change that waits in line", false, false, true, told + "still there"},
+		{"all three", true, true, true, told + "still there"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			root, err := filepath.EvalSymlinks(t.TempDir())
+			must(err)
+			t.Setenv("HOME", root)
+			manager, coordinator := project.Session{Home: root, ID: "manager"}, project.Session{Home: root, ID: "coordinator"}
+			p, err := project.Establish(manager, "test", filepath.Join(root, "project"))
+			must(err)
+			s, err := work.Open(p)
+			must(err)
+			defer s.Close()
+			brief, err := p.Retain("assignment")
+			must(err)
+			_, err = s.Begin(manager, work.Production{AssignmentRevision: brief, VerificationRef: "fixture", AuthorizationRef: "fixture"})
+			must(err)
+			inv, err := work.Inspect(p)
+			must(err)
+			launch, err := s.ReserveInitial(inv.Entry.CoordinatorJob, t.TempDir())
+			must(err)
+			must(s.AttachInitial(launch, coordinator))
+			dir, err := p.Operations()
+			must(err)
+			repository(t, p.Workspace)
+			if c.daily {
+				must(os.WriteFile(filepath.Join(p.Workspace, "pipeline.json"), []byte(`{"fast":{"any":{"run":"true"}},"long":{"slow":{"run":"true","every":"24h"}}}`), 0600))
+				for _, args := range [][]string{{"add", "pipeline.json"}, {"-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "second"}} {
+					must(exec.Command("git", append([]string{"-C", p.Workspace}, args...)...).Run())
+				}
+			}
+			end := "1" // The start of the architect fails, or is refused.
+			if c.refused {
+				end = "0"
+			}
+			must(os.WriteFile(command, []byte("#!/bin/sh\nexit "+end+"\n"), 0700))
+			commits, err := s.Commits()
+			must(err)
+			got, enough := "", errors.New("enough")
+			synctest.Test(t, func(t *testing.T) { // The clock jumps, as above.
+				began := time.Now()
+				if c.daily {
+					at := began.Format(time.RFC3339Nano)
+					must(s.RecordTrial(work.Trial{Test: "slow", Version: "older", Began: at, Ended: at, Outcome: work.Pass, Folder: "f"}))
+				}
+				if c.waits {
+					_, err := s.Submit(work.Merge{Who: "worker", Revision: "commit"})
+					must(err)
+				}
+				note := func(what string) { got += fmt.Sprintf("%s %d, ", what, time.Since(began)/time.Minute) }
+				w := &watcher{Runner: Runner{Project: p, Settings: Settings{Authority: p.Workspace}}, dir: dir, s: s, running: map[string]bool{}, tried: map[string]bool{}, ended: make(chan ended)}
+				_, err := w.run(func() (int64, error) { // Meanwhile the change is looked at, and everybody takes what it is told.
+					next, err := s.InLine()
+					must(err)
+					for _, m := range next {
+						must(s.EndTry(m, work.MergeAnswer{Outcome: work.StillWaits, Reason: "held", Commit: m.Revision}))
+					}
+					for _, to := range []project.Session{coordinator, manager} {
+						held, err := s.Pending(to)
+						must(err)
+						for _, m := range held {
+							note(to.ID)
+							must(s.Accept(to, []int64{m.ID}))
+						}
+					}
+					if time.Since(began) >= 15*time.Minute {
+						return 0, enough
+					}
+					return commits()
+				})
+				if errors.Is(err, enough) {
+					got += "still there"
+				} else {
+					must(err)
+					note("ended")
+				}
+			})
+			if got = strings.TrimSuffix(got, ", "); got != c.want {
 				t.Fatalf("%s, want %s", got, c.want)
 			}
 		})

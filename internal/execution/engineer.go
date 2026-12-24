@@ -41,7 +41,7 @@ func LongFails(p project.Project, s *work.Store) func(version string, reason err
 	return func(version string, reason error) error {
 		to, err := Runner{Project: p}.testEngineer(s)
 		if err == nil {
-			_, err = tell(p, s, to, "unstarted long "+version+" "+reason.Error(), notStarted("The round of long tests on "+version, reason, p.Workspace))
+			_, err = tell(p, s, to, "unstarted long "+version+" "+reason.Error(), notStarted("The round of long tests on "+version, reason))
 		}
 		return err
 	}
