@@ -61,8 +61,17 @@ type TicketHistory struct {
 	Why                string    // it was withdrawn
 	Attempts           []AttemptHistory
 	Questions          []Question
-	ExpectedLines      *uint  `json:"-"` // of its order, once it was started; for the key figures
-	FromTicket         string `json:"-"` // the ticket that its order says it corrects; likewise
+	ExpectedLines      *uint          `json:"-"` // of its order, once it was started; for the key figures
+	FromTicket         string         `json:"-"` // the ticket that its order says it corrects; likewise
+	Orders             []OrderVersion `json:"-"` // Ordered is the last; for the key figures
+}
+
+// OrderVersion is what an order said that a ticket has to wait for, from when
+// until when: another version took its place, or it was taken back.
+type OrderVersion struct {
+	Recorded, Ended time.Time `json:"-"` // Ended is zero for one that still holds or was started
+	Requires        []string
+	RequiresStages  []StageRef
 }
 
 type AttemptHistory struct {
@@ -349,6 +358,9 @@ func (s *Store) pastTickets(tx *sql.Tx, h *History) (err error) {
 		if t.Correction {
 			t.Kind = repair
 		}
+		if t.Orders, err = s.orderVersions(tx, *t); err != nil {
+			return err
+		}
 		t.Stages, err = stageRefs(tx, `SELECT stage,revision FROM normal_coverage WHERE ticket=?1
  UNION SELECT c.stage,c.revision FROM finding_fixes f JOIN tickets t USING(ticket) JOIN normal_coverage c ON c.release_key=t.stage AND c.revision=t.revision WHERE t.ticket=?1
  UNION SELECT w.stage,w.output FROM plan_waits w JOIN effective_plans p ON p.revision=w.plan WHERE w.ticket=?1 AND w.ticket NOT IN (SELECT ticket FROM tickets)`, t.Ticket)
@@ -363,6 +375,24 @@ func (s *Store) pastTickets(tx *sql.Tx, h *History) (err error) {
 		}
 	}
 	return nil
+}
+
+func (s *Store) orderVersions(tx *sql.Tx, t TicketHistory) ([]OrderVersion, error) {
+	if t.Correction {
+		return []OrderVersion{{Recorded: t.Ordered}}, nil // It has one, which waits for nothing.
+	}
+	return list(tx, func(r *sql.Rows, v *OrderVersion) error {
+		var revision string
+		if err := r.Scan(&revision, moment{&v.Recorded}, moment{&v.Ended}); err != nil {
+			return err
+		}
+		text, err := s.project.Revision(revision)
+		if err != nil {
+			return err
+		}
+		return json.Unmarshal([]byte(text), v)
+	}, `SELECT revision,d.recorded,coalesce(b.recorded,lead(d.recorded) OVER (ORDER BY d.rowid),'') FROM ticket_details d LEFT JOIN orders_taken_back b USING(revision)
+ WHERE ticket=? ORDER BY d.rowid`, t.Ticket)
 }
 
 func pastAttempts(tx *sql.Tx, ticket string) ([]AttemptHistory, error) {
