@@ -52,7 +52,8 @@ go_on() { # HELPER, and for each project FOLDER WHY-NOT
 stop() {
 	launchctl bootout "$DOMAIN/$JOB" 2> /dev/null || : # there may be none
 	while launchctl print "$DOMAIN/$JOB" > /dev/null 2>&1; do sleep 1; done # it can end a little later
-	lockf -s -t 60 "$G/keeper.lock" rm -f "$G/keeper.txt" # after what the last run began
+	lockf -s -t 60 "$G/keeper.lock" true || : # what the last run began ends too
+	rm -f "$G/keeper.txt"
 }
 case ${1-} in
 '') judge; look;;
