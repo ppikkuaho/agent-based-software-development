@@ -20,6 +20,9 @@ func init() { add(2, ticketTime) }
 func ticketTime(f facts) Figure {
 	r := Figure{Name: "Time", divides: true,
 		Definition: "From the order to main, in three parts that add up: order to start, start to the first submission, submission to main. The middle and the slowest tenth."}
+	if f.whole != nil {
+		r.Missing = append(r.Missing, "what was not finished in the span: only merged tickets are here, so what has been at work for long is missing")
+	}
 	names := []string{"order to main", "order to start", "start to the first submission", "submission to main", forPlace, forTicket, duringPause, forUnknown}
 	rows := map[string][]row{}
 	since := f.changes[0].When // Work writes the first with the table.
@@ -66,7 +69,7 @@ func (f facts) firstSubmission(t work.TicketHistory) time.Time {
 	for _, a := range t.Attempts {
 		times = append(times, a.Submitted)
 	}
-	for _, m := range f.Merges {
+	for _, m := range f.all().Merges {
 		if m.Ticket == t.Ticket {
 			times = append(times, m.Submitted)
 		}
@@ -88,7 +91,7 @@ func (f facts) waited(t work.TicketHistory) map[string]time.Duration {
 	for _, o := range t.Orders {
 		times = append(times, o.Recorded, o.Ended)
 	}
-	for _, other := range f.Tickets {
+	for _, other := range f.all().Tickets {
 		times = append(times, other.Completed)
 		for _, a := range other.Attempts {
 			times = append(times, a.Started, f.placeLeft(other, a))
@@ -119,7 +122,7 @@ func (f facts) reason(t work.TicketHistory, at time.Time) string {
 		return !o.Recorded.After(at) && (o.Ended.IsZero() || o.Ended.After(at))
 	})
 	used := 0
-	for _, other := range f.Tickets {
+	for _, other := range f.all().Tickets {
 		for _, a := range other.Attempts {
 			if !a.Started.After(at) && f.placeLeft(other, a).After(at) {
 				used++
@@ -141,10 +144,10 @@ func (f facts) reason(t work.TicketHistory, at time.Time) string {
 
 func (f facts) needsTicket(t work.TicketHistory, o work.OrderVersion, at time.Time) bool {
 	return slices.ContainsFunc(o.Requires, func(name string) bool {
-		return !slices.ContainsFunc(f.Tickets, func(other work.TicketHistory) bool {
+		return !slices.ContainsFunc(f.all().Tickets, func(other work.TicketHistory) bool {
 			return other.Ticket == name && other.Merged && !other.Completed.After(at)
 		})
-	}) || slices.ContainsFunc(f.Tickets, func(other work.TicketHistory) bool {
+	}) || slices.ContainsFunc(f.all().Tickets, func(other work.TicketHistory) bool {
 		// What a stage got after the start did not hold it up.
 		return !other.Correction && other.Completed.After(at) && !other.Completed.After(t.Attempts[0].Started) &&
 			slices.ContainsFunc(o.RequiresStages, func(s work.StageRef) bool { return slices.Contains(other.Stages, s) })

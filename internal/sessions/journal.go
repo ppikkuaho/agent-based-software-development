@@ -18,9 +18,9 @@ import (
 type Journal struct {
 	Events     []Event
 	Unreadable int // lines that may have been any event
-	// Typed is how many texts came neither from an agent nor from GUI 2 as a
-	// message. For an agent that GUI 2 starts, its order is one.
-	Typed int
+	// Typed has the time of each text that came neither from an agent nor from
+	// GUI 2 as a message. For an agent that GUI 2 starts, its order is one.
+	Typed []time.Time
 }
 
 type EventKind string
@@ -179,7 +179,7 @@ func (r *reader) add(line []byte) {
 	switch e.Kind {
 	case "user":
 		if !e.ContextOnly && (e.Images != nil || e.Steered) && !isMessage(e.Text) {
-			r.Typed++
+			r.Typed = append(r.Typed, at)
 		}
 		if !e.ContextOnly && (!e.Queued || !r.inTurn) {
 			r.event(Event{Kind: TurnBegan, At: at, Text: e.Text})

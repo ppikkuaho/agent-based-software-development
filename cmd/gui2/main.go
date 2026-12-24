@@ -30,10 +30,12 @@ func run(args []string) error {
        gui2 open [--] WORKSPACE        show the association and record paths without starting a session
        gui2 status WORKSPACE           how the project stands: progress, what is under way, what waits and why, open findings
                                        and whose decision is needed; works in any terminal and changes nothing
-       gui2 summary WORKSPACE [--by kind,size,model]
+       gui2 summary WORKSPACE [--by kind,size,model] [--since TIME [--until TIME]]
                                        the key figures: each with its definition, its values and what is missing; --by divides those
-                                       that can be divided, by one of the three or several; nothing is changed
-       gui2 summary --all [--by ...]   the same for every project
+                                       that can be divided, by one of the three or several; nothing is changed.
+                                       --since takes only what happened from then until now, or until --until, and leaves out what
+                                       cannot be told for a span; TIME is "2026-12-24 15:04", in local time
+       gui2 summary --all [...]        the same for every project
        gui2 summary WORKSPACE --records
                                        what is recorded, as one JSON object, to check the figures against: the history, the tokens
                                        of each conversation, each change handed in for main and the runs of long tests; nothing is

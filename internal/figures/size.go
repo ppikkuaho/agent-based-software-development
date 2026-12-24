@@ -26,6 +26,9 @@ func init() { add(6, components) }
 // components of a Go project are its packages. A file in a folder without Go
 // belongs to the package above it. In other projects they are the folders.
 func components(f facts) Figure {
+	if f.whole != nil {
+		return Figure{} // It is a state and not a span.
+	}
 	r := Figure{Name: "Architecture",
 		Definition: "Lines without tests for each component, and which component uses which."}
 	files, imports, module := map[string]float64{}, map[string][]string{}, ""

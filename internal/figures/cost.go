@@ -14,6 +14,15 @@ func init() { add(1, cost) }
 func cost(f facts) Figure {
 	r := Figure{Name: "Work per cost", divides: true, Missing: f.notInCosts(),
 		Definition: "List price of all model calls, divided by merged tickets, and by accepted stages. For a single ticket: the calls of its implementers only. By role and by model."}
+	if f.whole != nil {
+		r.Definition = "List price of all model calls in the span, and of one call. By role and by model."
+		r.Missing = append(r.Missing, "the cost for each merged ticket or accepted stage, because what was merged in the span was paid for in part before it")
+		r.divides = false
+		r.values = f.costsBy(func(rows []row, few bool) string {
+			return fmt.Sprintf("$%s, for each call $%s", number(1)(rows, few), number(len(rows))(rows, few))
+		})
+		return r
+	}
 	accepted := 0
 	for _, s := range f.Stages {
 		if !s.Judged.IsZero() {
@@ -40,16 +49,20 @@ func cost(f facts) Figure {
 		return fmt.Sprintf("$%s, for each merged ticket $%s, for each accepted stage $%s",
 			number(1)(rows, few), number(merged)(rows, few), number(accepted)(rows, few))
 	}
-	r.values = slices.Concat(
-		f.costs(func(call) string { return "all calls" }, dollars),
-		f.costs(func(c call) string { return c.role }, dollars),
-		f.costs(func(c call) string { return c.model }, dollars))
+	r.values = f.costsBy(dollars)
 	r.ofTickets = []value{{"US dollars for each merged ticket, its implementers only", tickets, sumBy(func(rows []row) float64 { return float64(len(rows)) })}}
 	r.Missing = append(r.Missing, "what the other roles cost for one ticket, as their long conversations belong to no single ticket. --by divides only what the implementers of merged tickets cost")
 	if n := merged - len(tickets); n > 0 {
 		r.Missing = append(r.Missing, fmt.Sprintf("all that the implementers of %d merged tickets cost, so --by leaves these out", n))
 	}
 	return r
+}
+
+func (f facts) costsBy(put together) []value {
+	return slices.Concat(
+		f.costs(func(call) string { return "all calls" }, put),
+		f.costs(func(c call) string { return c.role }, put),
+		f.costs(func(c call) string { return c.model }, put))
 }
 
 func init() { add(10, steering) }
