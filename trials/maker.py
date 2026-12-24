@@ -3,6 +3,7 @@ Mac. Its entry has a Maker and no Sandbox. While .gui2 is on main the service ge
 sandbox, waits while the service answers nobody for three reasons, and is merged after a conflict. A second model has an effort
 that the service does not have. At the end everything that the service got is searched for names and for what was before. It
 needs three to six minutes, most of it waiting for the look once a minute."""
+import contextlib
 import http.server
 import json
 import re
@@ -105,15 +106,16 @@ def implementer(order):
         yield "sleep 0.5"
     told = answer((yield command("dev submit", Changes="c", Verification="v")))
     assert told["Conflicts"] == ["notes.txt"], told
-    yield f"git merge -q {told['Main']}; git log --format='%an %ae %s'; cat > notes.txt <<'END'\n{line}\nnow both\nEND\ngit commit -qam 'made says both'"
+    yield f"git merge -q {told['Main']}; git log --format='%an %ae %s'; cat notes.txt; cat > notes.txt <<'END'\n{line}\nnow both\nEND\ngit commit -qam 'made says both'"
     assert (yield from t.way.hand_in())
 
 
 def texts(value):
     if isinstance(value, str):
         yield value
-        if value.startswith("{"):                       # the arguments of a call are JSON again
-            yield from texts(json.loads(value))
+        with contextlib.suppress(ValueError):           # the arguments of a call are JSON again
+            if value.startswith("{"):
+                yield from texts(json.loads(value))
     elif isinstance(value, (list, dict)):
         for v in value if isinstance(value, list) else [*value, *value.values()]:
             yield from texts(v)

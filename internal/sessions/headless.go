@@ -103,7 +103,7 @@ func Refusal(reason string) error { return &StartFailure{errors.New(reason), tru
 
 // Refused says why nothing may start without a named login: Freehand's active
 // connection is not Claude's, so it would go to another maker, perhaps to a
-// paid key. It ends like any time in which Claude answers nobody.
+// paid key. It ends like any time in which a model answers nobody.
 func (h Headless) Refused() error {
 	if h.Connection != "" {
 		return nil
