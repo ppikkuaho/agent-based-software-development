@@ -53,14 +53,21 @@ func TestTicketHasOneOwner(t *testing.T) {
 		f.must(f.s.Attach(target))
 		return target
 	}
+	// Returned after a refused merge, it is still its implementer's alone.
+	f.land(first.Attempt, "checks")
+	first, err := f.s.Correct(f.coordinator, first.Attempt, "a mistake")
+	f.must(err)
+	if _, err = f.s.Take("T", revision); !errors.Is(err, work.ErrOwned) {
+		t.Fatal("a second implementer beside the first", err)
+	}
 	take(f.coordinator, "it hangs", true, "")
 	take(f.coordinator, "twice", true, "waits for another")
 	lost(first, "it hangs")
 	one := work.Earlier{Worktree: first.Root, Reason: "it hangs"}
-	second := next(2, "second", one)
+	second := next(3, "second", one)
 
 	// From the submission to the end of the merge it is nobody's to take.
-	_, err := f.s.Record(work.Submission{Attempt: second.Attempt, Revision: "commit", Run: "run"}, "notes")
+	_, err = f.s.Record(work.Submission{Attempt: second.Attempt, Revision: "commit", Run: "run"}, "notes")
 	f.must(err)
 	take(f.p.Manager, "now", true, "is submitted")
 	take(f.p.Manager, "now", false, "is submitted")
@@ -72,7 +79,7 @@ func TestTicketHasOneOwner(t *testing.T) {
 	if _, err = f.s.Correct(f.coordinator, second.Attempt, "a mistake"); !errors.Is(err, work.ErrAttempt) {
 		t.Fatal("returned to the earlier agent", err)
 	}
-	third := next(3, "third", one, work.Earlier{Worktree: second.Root, Reason: "it does not see why"})
+	third := next(4, "third", one, work.Earlier{Worktree: second.Root, Reason: "it does not see why"})
 	f.land(third.Attempt, "")
 	take(f.p.Manager, "now", false, "is merged")
 
@@ -93,7 +100,7 @@ func TestTicketHasOneOwner(t *testing.T) {
 		t.Fatal("told", told)
 	}
 	h := ask(t, f.p, (*work.Store).History)
-	if a := h.Tickets[1].Attempts; len(a) != 3 || a[0].Taken.IsZero() || a[1].Taken.IsZero() || !a[2].Taken.IsZero() {
+	if a := h.Tickets[1].Attempts; len(a) != 4 || !a[0].Taken.IsZero() || a[1].Taken.IsZero() || a[2].Taken.IsZero() || !a[3].Taken.IsZero() {
 		t.Fatalf("%+v", a)
 	}
 }

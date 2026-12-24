@@ -96,7 +96,7 @@ func take(tx *sql.Tx, normal *normalOrder, ticket, revision string) (Assignment,
 		var stage, details string
 		var taken bool
 		var before int
-		err = tx.QueryRow(`SELECT stage,details,EXISTS(SELECT 1 FROM attempts a WHERE ticket=?1 AND `+notTaken+`),(SELECT count(*) FROM attempts WHERE ticket=?1) FROM tickets WHERE ticket=?1`, ticket).Scan(&stage, &details, &taken, &before)
+		err = tx.QueryRow(`SELECT stage,details,EXISTS(SELECT 1 FROM attempts a WHERE ticket=?1 AND attempt=(SELECT max(attempt) FROM attempts WHERE ticket=?1) AND `+notTaken+`),(SELECT count(*) FROM attempts WHERE ticket=?1) FROM tickets WHERE ticket=?1`, ticket).Scan(&stage, &details, &taken, &before)
 		if errors.Is(err, sql.ErrNoRows) {
 			return a, errors.New("no prepared order")
 		}
