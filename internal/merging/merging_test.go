@@ -486,9 +486,24 @@ func TestMergeClearsTheCache(t *testing.T) {
 	if len(left) != 2 || filepath.Base(left[0]) != "new-a" || filepath.Base(left[1]) != "new-d" || log != "" {
 		t.Error("left in the cache:", left, log)
 	}
-	f.must(os.WriteFile(filepath.Join(bin, "find"), []byte("#!/bin/sh\necho no find >&2; exit 1\n"), 0700))
-	if log = merge("b"); !strings.Contains(log, "no find") {
-		t.Error("the failure is not in the log:", log)
+	// The cache of the sandbox is cleared too. A file there cannot be deleted.
+	shut := filepath.Join(m.Dir, "closed-checks", "gocache")
+	f.must(os.MkdirAll(shut, 0700))
+	f.must(os.MkdirAll(filepath.Join(shut, "..", "gotmp"), 0700))
+	f.must(os.Rename(left[0], filepath.Join(shut, "old-a")))
+	then := time.Now().Add(-110 * time.Minute)
+	f.must(os.Chtimes(filepath.Join(shut, "old-a"), then, then))
+	f.must(os.Chmod(shut, 0500))
+	log = merge("b")
+	f.must(os.Chmod(shut, 0700))
+	if !strings.Contains(log, "old-a: Permission denied") || strings.Contains(log, "case $1") {
+		t.Error("the log has not just the failure:", log)
+	}
+	if log = merge("a"); log != "" {
+		t.Error("the log has a failure that is over:", log)
+	}
+	if left, err = filepath.Glob(filepath.Join(shut, "*")); err != nil || len(left) != 0 {
+		t.Error("left in the cache of the sandbox:", left, err)
 	}
 }
 

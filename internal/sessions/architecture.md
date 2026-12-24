@@ -45,7 +45,7 @@ Any agent on a project can message any other, and the software does not restrict
 
 ## Sandbox
 
-A command that runs with the words of `Sandbox.Command()` sees and touches only the folders that are named, and the tools of this Mac. The rules are one text, `sandbox.sb`, and only macOS has them; elsewhere `Command()` is refused. Nobody uses it for agents yet.
+A command that runs with the words of `Sandbox.Command()` sees and touches only the folders that are named, and the tools of this Mac. The rules are one text, `sandbox.sb`, and only macOS has them; elsewhere `Command()` is refused. [Merging](../merging/architecture.md) runs its commands on this Mac in it while the project's list names such a model. Nobody uses it for agents yet.
 
 - *Asked for each turn.* The ports on which something listens at that moment stay closed, so the words of an earlier turn do not fit. What begins to listen later can be reached. Of the network only TCP on this Mac is open: UDP is closed also between the sandbox's own programs. `Command()` takes 1.1 to 1.6 seconds on this Mac under heavy load (measured with a load of 87), most of it for the ports; the rules themselves cost each command about 10 ms.
 - *Not without a trial.* `Command()` first runs a command that must not get at the home folder or at any of those ports, and has to be recognised as one of the sandbox. Otherwise it gives the reason and no words.

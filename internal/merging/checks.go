@@ -293,6 +293,10 @@ func (m Merger) prepare(place, commit string, d definition, limit time.Duration)
 	if err = errors.Join(os.RemoveAll(j.inputs), os.Mkdir(j.inputs, 0700)); err != nil {
 		return j, err
 	}
+	// Git cannot take away what lies in a folder that an earlier check closed.
+	if _, err = run(exec.Command("find", j.files, "-type", "d", "!", "-perm", "-700", "-exec", "chmod", "u+rwx", "{}", ";")); err != nil {
+		return j, err
+	}
 	git := func(index, stdin string, args ...string) (string, error) {
 		return m.files(j.files, filepath.Join(place, index), stdin, args...)
 	}
