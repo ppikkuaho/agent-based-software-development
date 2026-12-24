@@ -30,7 +30,7 @@ func TestDetailPreservesReviewedWork(t *testing.T) {
 	reader := work.ImplementationPlan{PlanningRequest: read, Sequence: "read", Parallel: "none", Verification: "show text", Alignment: "checked", Tickets: []work.PlannedTicket{{Ticket: "T", Stage: "read", Title: "Load", Description: "Read text", Size: "small"}}}
 	owner, err := s.RecordPlan(planner, reader)
 	must(err)
-	must(s.AssignPlanning(edit))
+	must(s.AssignPlanning(work.Planner, edit))
 	editor := work.ImplementationPlan{PlanningRequest: edit, Sequence: "after display", Parallel: "none", Verification: "verify edit", Alignment: "checked editor", Tickets: []work.PlannedTicket{{Ticket: "E", Stage: "edit", Title: "Edit", Description: "retain conflict", Size: "medium"}}}
 
 	initial, err := s.RecordPlan(planner, editor)
@@ -352,7 +352,7 @@ func TestAnOrderFindsItsPlans(t *testing.T) {
 	first, err := f.s.Detail(f.planner, d)
 	f.must(err)
 	covers(first.Revision, owner)
-	f.must(f.s.AssignPlanning(f.edit))
+	f.must(f.s.AssignPlanning(work.Planner, f.edit))
 	borrows, err := f.s.RecordPlan(f.planner, work.ImplementationPlan{PlanningRequest: f.edit, Sequence: "any", Verification: "show",
 		Shared: []work.SharedCoverage{{Stage: "edit", Ticket: "T", Plan: owner}}})
 	f.must(err)

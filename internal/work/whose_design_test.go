@@ -132,7 +132,7 @@ func TestWhoseDesign(t *testing.T) {
 		t.Fatal("given to another planner", err)
 	}
 	given(map[string]string{edit.Job: work.Planner, read.Job: readers})
-	f.must(s.AssignPlanning(next))
+	f.must(s.AssignPlanning(readers, next))
 	given(map[string]string{edit.Job: work.Planner, read.Job: readers, next.Job: readers})
 	f.plan(edit, "edit", shared.Revision, "E") // the link would still need T in a plan
 	g.plan(next, "read", "", "anew")

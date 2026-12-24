@@ -18,7 +18,7 @@ One process looks for work in each project, the watcher (`Watch` in `internal/ex
 An assignment that one command ends says so in one sentence, "It ends with COMMAND PATH.", in the owner's words. PATH is the project's workspace, also for a reviewer that works in a checkout. One rule in `internal/execution/notices.go` says which command it is: `gui2 architecture offer`, `gui2 design offer`, `gui2 plan record`, `gui2 review record`, and `gui2 review recheck` for the check of a fix. Three places ask it:
 - the first input of architect, designer, planner and reviewer, on a line of its own between the role's instruction and the assignment;
 - the reminder to one of them that stopped;
-- the messages that return an architecture or a design, or give the planner a further design, as their last sentence. The message about a fix to check names its command already.
+- the messages that return an architecture or a design, or give a planner a new version of its design, as their last sentence. The message about a fix to check names its command already.
 
 The coordinator, the test engineer, the implementers and the two proposal sessions do not get the sentence, and neither does the request for more orders.
 

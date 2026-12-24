@@ -33,7 +33,7 @@ func redesigned(t *testing.T, stages ...work.FunctionalStage) (production, work.
 	f.must(err)
 	r := work.PlanningRequest{Job: o.PlanningJob, Output: o.Output}
 	r.Release = f.review(r, "", "release")
-	f.must(f.s.AssignPlanning(r))
+	f.must(f.s.AssignPlanning(work.Planner, r))
 	return f, r
 }
 
@@ -120,7 +120,7 @@ func TestStageLeftOutIsNotItsNamesake(t *testing.T) {
 	f, r := redesigned(t, work.FunctionalStage{Stage: "edit", Criteria: "edits"}, work.FunctionalStage{Stage: "read", Criteria: "reads", Requires: []string{"edit"}})
 	one, err := f.record(r, "", "B read")
 	f.must(err)
-	f.must(f.s.AssignPlanning(f.edit))
+	f.must(f.s.AssignPlanning(work.Planner, f.edit))
 	other, err := f.record(f.edit, "", "X edit")
 	f.must(err)
 	b := f.order(one, "B")

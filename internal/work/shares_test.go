@@ -152,7 +152,7 @@ func TestEachPlannerIsAskedForItsShare(t *testing.T) {
 			f.divides("A has ordered all", b+" 5 [B1 B2 B3]")
 		})
 		run("owes a plan", func(f *sharing) {
-			f.must(f.s.AssignPlanning(f.c)) // to `planner`
+			f.must(f.s.AssignPlanning(work.Planner, f.c)) // to `planner`
 			i := slices.Index(jobs[:], work.Planner)
 			f.divides("one owes a plan", []string{b + " 5 [B1 B2 B3]", a + " 5 [A1 A2 A3]"}[i])
 		})

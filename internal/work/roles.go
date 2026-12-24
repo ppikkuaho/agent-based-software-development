@@ -47,7 +47,7 @@ type FirstStart struct {
 }
 
 // FirstStarts lists them: the two roles that production begins with, a designer
-// for each release, the planner, the reviews that an acceptance or the manager
+// for each release, a planner for each design, the reviews that an acceptance or the manager
 // asked for, and the test engineer once a long test has ended.
 func (s *Store) FirstStarts() (due []FirstStart, problem error) {
 	tried, err := s.Tried()
@@ -89,8 +89,8 @@ func (s *Store) FirstStarts() (due []FirstStart, problem error) {
 	}
 	plans, err := planningDue(tx)
 	problem = errors.Join(problem, err)
-	if len(plans) != 0 {
-		add(FirstStart{Job: Planner, Kind: Planning, Planning: plans[0]})
+	for _, f := range plans {
+		add(f)
 	}
 	reviews, err := reviewJobs(tx)
 	for _, r := range reviews {
@@ -102,8 +102,8 @@ func (s *Store) FirstStarts() (due []FirstStart, problem error) {
 }
 
 // Assign follows the recorded decisions. Every returned design goes back to its
-// designer, and a planner that is already there gets its next design, one at a
-// time. Owed has them from then on. Assign returns the roles that need a first start.
+// designer, and its new version to the planner of the design, once that one owes
+// no other plan. Owed has them from then on. Assign returns the roles that need a first start.
 func (s *Store) Assign() ([]FirstStart, error) {
 	tx, err := s.db.Begin()
 	if err != nil {
@@ -112,7 +112,12 @@ func (s *Store) Assign() ([]FirstStart, error) {
 	designs, problem := designsDue(tx)
 	plans, err := planningDue(tx)
 	tx.Rollback() // Each claim below makes its own.
-	problem = errors.Join(problem, err, give(plans, s.AssignPlanning))
+	problem = errors.Join(problem, err)
+	for _, f := range plans {
+		if err := s.AssignPlanning(f.Job, f.Planning); !Refused(err) {
+			problem = errors.Join(problem, err) // Refused if it needs a first start.
+		}
+	}
 	for _, d := range designs {
 		if !d.returned {
 			continue // It needs a first start.
@@ -123,21 +128,6 @@ func (s *Store) Assign() ([]FirstStart, error) {
 	}
 	due, err := s.FirstStarts()
 	return due, errors.Join(problem, err)
-}
-
-// give goes through what is due until a claim holds. One that is refused does
-// not stand in front of the next.
-func give[T any](due []T, claim func(T) error) (problem error) {
-	for _, d := range due {
-		err := claim(d)
-		if err == nil {
-			break
-		}
-		if !Refused(err) {
-			problem = errors.Join(problem, err)
-		}
-	}
-	return problem
 }
 
 // designDue is a design the manager released, or one returned to its designer.

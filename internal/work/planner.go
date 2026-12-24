@@ -1,7 +1,6 @@
 package work
 
 import (
-	"cmp"
 	"database/sql"
 	"errors"
 	"fmt"
@@ -135,16 +134,10 @@ func (s *Store) TakeFirstPlanning(planner string, request PlanningRequest, evide
 	})
 }
 
-// AssignPlanning gives the next released design to a planner that is already
-// there and keeps its session: the one that had an earlier version, or else
-// Planner. Each has one design at a time.
-func (s *Store) AssignPlanning(request PlanningRequest) error {
+// AssignPlanning gives a released design to a planner that is already there and
+// keeps its session. Each has one design at a time.
+func (s *Store) AssignPlanning(planner string, request PlanningRequest) error {
 	return s.change(func(tx *sql.Tx) error {
-		planner, err := designPlanner(tx, request.Release)
-		if err != nil {
-			return err
-		}
-		planner = cmp.Or(planner, Planner)
 		var paused, free bool
 		if err := tx.QueryRow(`SELECT paused,EXISTS(SELECT 1 FROM initial_launches WHERE job=?1 AND not_started IS NULL) AND NOT EXISTS(SELECT 1 FROM open_planning WHERE planner=?1) FROM project_control`, planner).Scan(&paused, &free); err != nil {
 			return err
@@ -188,12 +181,34 @@ func (s *Store) assignPlanning(tx *sql.Tx, planner string, request PlanningReque
 	return err
 }
 
-// planningDue lists the released designs the planner has not been given yet,
-// oldest release first, once it owes nothing else.
-func planningDue(tx *sql.Tx) ([]PlanningRequest, error) {
-	return planningRequests(tx, `SELECT job,output,ref FROM planning_reviews r WHERE decision='release'
+// planningDue lists the released designs that no planner has been given yet,
+// oldest release first, each as the first start of its planner. A new version
+// stays with the planner of the design, who may be there already.
+func planningDue(tx *sql.Tx) (due []FirstStart, err error) {
+	released, err := planningRequests(tx, `SELECT job,output,ref FROM planning_reviews r WHERE decision='release'
  AND NOT EXISTS(SELECT 1 FROM planning_reviews n WHERE n.output=r.output AND n.rowid>r.rowid)
- AND NOT EXISTS(SELECT 1 FROM planner_assignments a WHERE a.job=r.job) AND NOT EXISTS(SELECT 1 FROM open_planning) ORDER BY r.rowid`)
+ AND NOT EXISTS(SELECT 1 FROM planner_assignments a WHERE a.job=r.job) ORDER BY r.rowid`)
+	if err != nil {
+		return nil, err
+	}
+	var taken bool // the job that every project has
+	if err = tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM initial_launches WHERE job=? AND not_started IS NULL)`, Planner).Scan(&taken); err != nil {
+		return nil, err
+	}
+	for _, r := range released {
+		job, err := designPlanner(tx, r.Release)
+		if err == nil && job == "" {
+			if job = Planner; taken { // This expression alone says who plans a new design.
+				err = tx.QueryRow(`SELECT 'planner-'||source FROM planning_reviews WHERE ref=?`, r.Release).Scan(&job)
+			}
+			taken = true
+		}
+		if err != nil {
+			return nil, err
+		}
+		due = append(due, FirstStart{Job: job, Kind: Planning, Planning: r})
+	}
+	return due, nil
 }
 
 // planningRequests keeps those whose design is still released for planning, on

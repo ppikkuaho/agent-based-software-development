@@ -24,7 +24,7 @@ func TestDesignsShareOneImplementation(t *testing.T) {
 	owner := work.ImplementationPlan{PlanningRequest: read, Sequence: "read and edit", Parallel: "none", Verification: "show and update text", Alignment: "checked", Tickets: []work.PlannedTicket{{Ticket: "T", Stage: "read", Title: "Note", Description: "Read and edit text", Size: "small"}}}
 	original, err := s.RecordPlan(planner, owner)
 	must(err)
-	must(s.AssignPlanning(edit))
+	must(s.AssignPlanning(work.Planner, edit))
 	other := work.ImplementationPlan{PlanningRequest: edit, Sequence: "same change", Parallel: "none", Verification: "preserve conflict", Alignment: "checked", Shared: []work.SharedCoverage{{Stage: "edit", Ticket: "T", Plan: original.Revision}}}
 	bad := other
 	bad.Shared = []work.SharedCoverage{{Stage: "edit", Ticket: "no such ticket", Plan: original.Revision}}
@@ -102,7 +102,7 @@ func TestCorrectedDesignRetiresOnlySupersededPlanEdges(t *testing.T) {
 	must(s.AttachInitial(first, planner))
 	take := func(req work.PlanningRequest) {
 		t.Helper()
-		must(s.AssignPlanning(req))
+		must(s.AssignPlanning(work.Planner, req))
 	}
 	owner := work.ImplementationPlan{PlanningRequest: read, Sequence: "read", Parallel: "none", Verification: "show", Alignment: "checked", Tickets: []work.PlannedTicket{{Ticket: "T", Stage: "read", Title: "Note", Description: "Read and edit", Size: "small"}}}
 	initial, err := s.RecordPlan(planner, owner)
