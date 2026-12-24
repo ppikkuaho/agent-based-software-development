@@ -38,6 +38,7 @@ const planUsage = `gui2 plan ACTION WORKSPACE [REVISION]
            wait for, also of tickets still to come). You are asked again when one of them is merged or withdrawn,
            when a plan or an order changes, or when a held or returned design with tickets to order is released.
            Without names, only a plan, an order or such a release counts.
+           Refused if one of them is already merged or withdrawn: look again at what can be ordered now.
   reassign | withdraw  from the bound manager or the coordinator, about a started ticket, one JSON object on stdin:
            Ticket, Reason. Both free its place at once, and its agent can no longer check or submit. It is told
            once, with your reason. Its worktree stays as it is, also with work that was not committed.

@@ -414,10 +414,12 @@ func (s *Store) Demand(have Supply, reserve int) (*Demand, error) {
 	if err != nil {
 		return nil, err
 	}
-	// The planner's word does not outlast a release of a design with such tickets.
+	// The planner's word does not cover a design with such tickets that was
+	// released after the last request, also if the word came later.
 	current := supply(`(SELECT awaited FROM exhausted ORDER BY rowid DESC LIMIT 1)`)
 	err = tx.QueryRow(`SELECT (SELECT count(*) FROM exhausted)||' '||`+current+`,coalesce((SELECT supply=`+current+` AND NOT EXISTS(SELECT 1 FROM `+designDecisions+`
- WHERE decision='release' AND assignment IN `+designsOf(plannedOutputs)+` AND julianday(reviewed)>=julianday(recorded)) FROM exhausted ORDER BY rowid DESC LIMIT 1),0)`, string(about)).Scan(&d.Fact, &done)
+ WHERE decision='release' AND assignment IN `+designsOf(plannedOutputs)+` AND julianday(reviewed)>=
+ coalesce((SELECT max(julianday(sent)) FROM messages WHERE about LIKE 'orders %'),julianday(recorded))) FROM exhausted ORDER BY rowid DESC LIMIT 1),0)`, string(about)).Scan(&d.Fact, &done)
 	if err != nil || done {
 		return nil, err
 	}
@@ -426,7 +428,8 @@ func (s *Store) Demand(have Supply, reserve int) (*Demand, error) {
 }
 
 // Exhausted records that the planner can prepare no more orders until one of
-// the awaited tickets has ended. A name can be that of a ticket still to come.
+// the awaited tickets has ended. A name can be that of a ticket still to come,
+// but not of one that has ended: nothing would follow, and the planner has to look again.
 func (s *Store) Exhausted(actor project.Session, reason string, awaited ...string) error {
 	if strings.TrimSpace(reason) == "" {
 		return errors.New("reason required")
@@ -438,6 +441,14 @@ func (s *Store) Exhausted(actor project.Session, reason string, awaited ...strin
 		names, err := json.Marshal(awaited)
 		if err != nil {
 			return err
+		}
+		ended, err := strs(tx, `SELECT ticket||' is already '||CASE WHEN completed IS NULL THEN 'withdrawn' ELSE 'merged' END FROM tickets
+ WHERE ticket IN (SELECT value FROM json_each(?)) AND (completed IS NOT NULL OR ticket IN (SELECT ticket FROM withdrawn))`, string(names))
+		if err != nil {
+			return err
+		}
+		if len(ended) != 0 {
+			return fmt.Errorf("not recorded: %s. Look again at which orders can be prepared now", strings.Join(ended, ", "))
 		}
 		_, err = tx.Exec(`INSERT INTO exhausted(reason,awaited,supply,recorded) SELECT ?1,?2,`+supply("?2")+`,?3`, reason, string(names), now())
 		return err
