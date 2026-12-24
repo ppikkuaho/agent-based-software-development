@@ -513,31 +513,3 @@ func TestAgentThatOutlivesItsRunnerHasNotStopped(t *testing.T) {
 		})
 	}
 }
-
-// A returning manager that hears that nobody merges a change resumes production.
-// For a design it holds itself that moves nothing, so it must not hear it then,
-// and has to once the hold ends: nothing else says it. The tests of the page
-// know such a ticket, but not what the manager is told.
-func TestReturningManagerHearsOfAChangeOnlyIfItCanGoOn(t *testing.T) {
-	must := func(err error) {
-		t.Helper()
-		if err != nil {
-			t.Fatal(err)
-		}
-	}
-	root, err := filepath.EvalSymlinks(t.TempDir())
-	must(err)
-	p, s, a, decide := planned(t, root)
-	must(Settings{}.Record(p))
-	_, err = s.Submit(work.Merge{Attempt: a.Attempt, Who: "worker", Revision: "commit"})
-	must(err)
-	for _, decision := range []string{"hold", "release"} {
-		decide(decision)
-		must(Unattended(p))
-		told, err := s.Pending(p.Manager)
-		must(err)
-		if heard := slices.ContainsFunc(told, func(m work.Message) bool { return strings.Contains(m.Text, "nobody is working on it: ticket T/1") }); heard != (decision == "release") {
-			t.Fatal(decision, told)
-		}
-	}
-}

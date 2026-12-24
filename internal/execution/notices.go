@@ -176,10 +176,6 @@ func mainFails(commit, check, output string) string {
 	return fmt.Sprintf("Main at %s does not pass %s. Nothing is merged until a change makes it pass. The output: %s.", commit, check, output)
 }
 
-func unattended(open []string, workspace string) string {
-	return fmt.Sprintf("This is unfinished and nobody is working on it: %s. Production has not been restarted. gui2 prepared resume %s continues it.", strings.Join(open, ", "), workspace)
-}
-
 func transcript(session project.Session) string {
 	return "Its session is " + filepath.Join(session.Home, "sessions", session.ID) + "."
 }
