@@ -166,6 +166,7 @@ func (r Runner) headless(role sessions.Role, root, lock string) sessions.Headles
 			"HOME="+os.Getenv("HOME"), "USER=local", "LOGNAME=local",
 			"PATH="+r.Bin+string(os.PathListSeparator)+os.Getenv("PATH"),
 			"GUI2_PROJECT="+r.Project.Workspace, "GUI2_BRIDGE="+filepath.Join(r.Bin, "gui2"),
+			"PYTHONDONTWRITEBYTECODE=1",          // An ignored __pycache__ would keep a finished worktree for good.
 			"GUI2_INSTRUCTION="+role.Instruction, // for Freehand, which puts it before the summary of a compaction
 		),
 	}
