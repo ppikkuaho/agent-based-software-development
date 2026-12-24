@@ -231,3 +231,80 @@ func TestSlowMergesAreToldOnceUntilTheyWereFastAgain(t *testing.T) {
 	merges(4, slow, 1)  // not yet the middle
 	merges(6, slow, 2)
 }
+
+// keeper.sh turns a version back without a word to anybody, so this message is
+// all that says it. It must come once, also when a test engineer takes over,
+// and only in the project that put the version into use: all share the folder.
+func TestAVersionTurnedBackIsToldOnceWhereItWasPutIntoUse(t *testing.T) {
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	must(err)
+	t.Setenv("HOME", root)
+	repo := filepath.Join(root, "project")
+	must(os.Mkdir(repo, 0700))
+	must(exec.Command("git", "init", "-q", "-b", "main", repo).Run())
+	p, err := project.Establish(project.Session{Home: root, ID: "manager"}, "test", repo)
+	must(err)
+	s, err := work.Open(p)
+	must(err)
+	defer s.Close()
+	worktest.Production(t, p, s, 1)
+	w := &watcher{Runner: Runner{Project: p, Settings: Settings{Authority: repo, Modules: filepath.Join(root, "modules")}}, s: s}
+	self, err := os.Executable()
+	must(err)
+	self, err = filepath.EvalSymlinks(self)
+	must(err)
+	own := filepath.Dir(self)
+	bad := func(commit string) string {
+		t.Helper()
+		file := filepath.Join(filepath.Dir(own), "bad-"+commit)
+		t.Cleanup(func() { os.Remove(file) })
+		must(os.WriteFile(file, []byte("why\n"), 0600))
+		return file
+	}
+	used := func(short, outcome string) string {
+		t.Helper()
+		version := short + strings.Repeat("0", 28)
+		must(s.RecordTrial(work.Trial{Test: "use", Version: version, Began: "b", Ended: "e", Outcome: outcome, Folder: "/out"}))
+		return version
+	}
+	told := func(to project.Session, want ...string) {
+		t.Helper()
+		for range 2 { // The second look finds it told.
+			must(w.tellDue())
+		}
+		all, err := s.Pending(to)
+		must(err)
+		var texts []string
+		for _, m := range all {
+			if strings.HasPrefix(m.Text, "Version ") {
+				texts = append(texts, m.Text)
+			}
+		}
+		if !slices.Equal(texts, want) {
+			t.Fatalf("%s was told %q, want %q", to.ID, texts, want)
+		}
+	}
+
+	file := bad("aaaaaaaaaaaa")
+	told(p.Manager)
+	used("bbbbbbbbbbbb", work.Pass) // in use and sound
+	bad("cccccccccccc")
+	used("cccccccccccc", work.Unknown) // never came into use from here
+	told(p.Manager)
+	version := used("aaaaaaaaaaaa", work.Pass)
+	text := "Version " + version + " could not start an agent and was turned back to " + filepath.Base(own) + ". What it said: " + file + "."
+	told(p.Manager, text)
+
+	r, err := s.ReserveInitial("test-engineer", t.TempDir())
+	must(err)
+	engineer := project.Session{Home: root, ID: "engineer"}
+	must(s.AttachInitial(r, engineer))
+	told(engineer)
+	told(p.Manager, text)
+}

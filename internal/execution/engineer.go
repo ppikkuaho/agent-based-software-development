@@ -1,7 +1,11 @@
 package execution
 
 import (
+	"path/filepath"
+	"strings"
+
 	"gui2/internal/project"
+	"gui2/internal/sessions"
 	"gui2/internal/work"
 )
 
@@ -52,4 +56,33 @@ func (set Settings) slow(p project.Project, s *work.Store) (about, text string, 
 	}
 	about, middle, budget, err := s.Slow(m.Budget)
 	return about, overBudget(middle, budget), err
+}
+
+// back is a version that keeper.sh turned back, and to which build.
+type back struct {
+	work.Trial
+	to, file string
+}
+
+// turnedBack lists those that this project put into use and nobody was told of.
+func turnedBack(s *work.Store) (found []back, err error) {
+	own, err := sessions.OwnFolder()
+	if err != nil {
+		return nil, err
+	}
+	files, err := filepath.Glob(filepath.Join(filepath.Dir(own), "bad-*"))
+	for _, file := range files {
+		commit := strings.TrimPrefix(filepath.Base(file), "bad-")
+		if commit == filepath.Base(own) {
+			continue // The build turned back to tells it, not this one in its last seconds.
+		}
+		used, err := s.UntoldUse(commit)
+		if err != nil {
+			return found, err
+		}
+		if used != nil {
+			found = append(found, back{*used, filepath.Base(own), file})
+		}
+	}
+	return found, err
 }

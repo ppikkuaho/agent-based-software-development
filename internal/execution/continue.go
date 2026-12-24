@@ -440,6 +440,11 @@ func (r Runner) notices(s *work.Store) (due []notice, problem error) {
 	for _, t := range failed {
 		due = append(due, notice{engineer, t.About(), func() (string, error) { return r.failure(s, t) }})
 	}
+	back, err := turnedBack(s)
+	problem = errors.Join(problem, err)
+	for _, b := range back {
+		due = append(due, notice{engineer, b.About(), plain(wasTurnedBack(b))})
+	}
 	about, text, err := r.slow(r.Project, s)
 	if about != "" {
 		due = append(due, notice{engineer, about, plain(text)})
