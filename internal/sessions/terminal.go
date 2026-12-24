@@ -130,7 +130,7 @@ func start(p *project.Project, role Role, home, cwd, bin string) ([]string, erro
 	// The server keeps the environment of its first caller, so say which
 	// private paths belong to this manager. Nothing else is carried over.
 	env := []string{"FREEHAND_HOME=" + home, "GUI2_BRIDGE=" + filepath.Join(bin, "gui2"), "GUI2_INSTRUCTION=" + role.Instruction,
-		"GUI2_TMUX=" + filepath.Join(home, "gui2-tmux"), "PATH=" + bin + string(os.PathListSeparator) + os.Getenv("PATH")}
+		"GUI2_TMUX=" + filepath.Join(home, "gui2-tmux")}
 	for _, key := range []string{"GUI2_AUTHORITY", "GUI2_QUEUE_STATE", "GUI2_GO_SDK", "GUI2_GO_MODULES"} {
 		if value, ok := os.LookupEnv(key); ok {
 			env = append(env, key+"="+value)
@@ -139,7 +139,8 @@ func start(p *project.Project, role Role, home, cwd, bin string) ([]string, erro
 	for _, v := range env {
 		args = append(args, "-e", v)
 	}
-	args = append(args, "--", harness, "--model", role.Model, "--effort", role.Effort)
+	// tmux ignores a PATH given with -e and takes its caller's.
+	args = append(args, "--", "/usr/bin/env", "PATH="+bin+string(os.PathListSeparator)+os.Getenv("PATH"), harness, "--model", role.Model, "--effort", role.Effort)
 	if p != nil {
 		args = append(args, "--resume", p.Manager.ID)
 	}
