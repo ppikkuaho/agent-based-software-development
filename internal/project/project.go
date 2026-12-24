@@ -137,12 +137,18 @@ func lookup(dir, workspace string, manager Session) (Binding, error) {
 
 // All is the list of projects. One that cannot be read there has an error in
 // its place, which names its file.
-func All() iter.Seq2[Binding, error] {
+func All() iter.Seq2[Project, error] {
 	dir, err := registry()
 	if err != nil {
-		return func(yield func(Binding, error) bool) { yield(Binding{}, err) }
+		return func(yield func(Project, error) bool) { yield(Project{}, err) }
 	}
-	return bindings(dir)
+	return func(yield func(Project, error) bool) {
+		for b, err := range bindings(dir) {
+			if !yield(Project{b, locations(b.Workspace)}, err) {
+				return
+			}
+		}
+	}
 }
 
 func bindings(dir string) iter.Seq2[Binding, error] {
