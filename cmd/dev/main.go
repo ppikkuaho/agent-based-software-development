@@ -97,7 +97,7 @@ func run(args []string) error {
 	}
 }
 
-// report refuses a key it does not know. A submission is final, so the text
+// report refuses a key it does not know. What is merged is final, so the text
 // under that key would be lost for good.
 func report(data []byte) (r work.Report, err error) {
 	if err = json.Unmarshal(data, &r); err != nil {
