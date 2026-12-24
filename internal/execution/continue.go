@@ -553,10 +553,10 @@ func (r Runner) notices(s *work.Store) (due []notice, problem error) {
 	if made != "" {
 		due = append(due, notice{r.Project.Manager, "no copy since " + made, plain(noCopy(made, said))})
 	}
-	since, versions, err := newInUse(s)
+	since, versions, now, err := newInUse(s)
 	problem = errors.Join(problem, err)
 	if len(versions) > 0 {
-		due = append(due, notice{r.Project.Manager, "into use since " + since, plain(cameIntoUse(since, versions))})
+		due = append(due, notice{r.Project.Manager, "into use since " + since, plain(cameIntoUse(since, versions, now))})
 	}
 	judged, err := s.Judgments()
 	coordinator, unknown := r.coordinator(s)

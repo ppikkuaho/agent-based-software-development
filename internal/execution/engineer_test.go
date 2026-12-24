@@ -438,6 +438,10 @@ func TestVersionsInUseAreToldOnceADayWhereTheyWerePutIntoUse(t *testing.T) {
 	utc := func(days int) string { return time.Now().UTC().AddDate(0, 0, -days).Format(time.DateOnly) }
 	const a, b, c, d, e = "aaaaaaaaaaaa", "bbbbbbbbbbbb", "cccccccccccc", "dddddddddddd", "eeeeeeeeeeee"
 
+	must(os.Mkdir(filepath.Join(app, a), 0700))
+	t.Cleanup(func() { os.Remove(filepath.Join(app, a)) })
+	must(os.Symlink(a, filepath.Join(app, "current")))
+	t.Cleanup(func() { os.Remove(filepath.Join(app, "current")) })
 	told(one)
 	used("b")
 	used("a")
@@ -453,7 +457,7 @@ func TestVersionsInUseAreToldOnceADayWhereTheyWerePutIntoUse(t *testing.T) {
 	dayPasses()
 	used("d")
 	put("bad-" + d)
-	second := text(utc(1), c, c)
+	second := text(utc(1), c, a) // turned back over two versions
 	told(one, first, second)
 	dayPasses()
 	told(one, first, second) // none came into use

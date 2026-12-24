@@ -101,21 +101,26 @@ func turnedBack(s *work.Store) (found []back, err error) {
 }
 
 // newInUse lists the versions to tell the manager of, without those that were
-// turned back. It waits while keeper.sh may still turn back the last one.
-func newInUse(s *work.Store) (since string, versions []string, err error) {
+// turned back, and the one in use now, which can be an earlier one. It waits
+// while keeper.sh may still turn back the last one.
+func newInUse(s *work.Store) (since string, versions []string, now string, err error) {
 	own, err := sessions.OwnFolder()
 	if err != nil {
-		return "", nil, err
+		return "", nil, "", err
 	}
 	since, used, err := s.NewInUse()
 	app := filepath.Dir(own)
 	if _, sure := os.Stat(filepath.Join(app, "trying")); sure == nil {
-		return since, nil, err
+		return since, nil, "", err
 	}
 	for _, t := range used {
 		if _, good := os.Stat(filepath.Join(app, "bad-"+t.Version[:12])); good != nil {
 			versions = append(versions, t.Version[:12])
 		}
 	}
-	return since, versions, err
+	folder, gone := sessions.StartFolder(own)
+	if gone != nil {
+		return since, nil, "", gone
+	}
+	return since, versions, filepath.Base(folder), err
 }
