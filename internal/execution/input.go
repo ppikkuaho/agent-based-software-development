@@ -26,6 +26,14 @@ func recallPath(dir, session string) string {
 	return filepath.Join(dir, "session-"+session+".json")
 }
 
+func recalled(path string) (c recall, err error) {
+	data, err := os.ReadFile(path)
+	if err == nil {
+		err = json.Unmarshal(data, &c)
+	}
+	return c, err
+}
+
 func remember(dir, lock string, h sessions.Headless, ref project.Session) error {
 	h.Resume = &ref
 	// A receiver can read this before it holds the lock.
@@ -91,12 +99,8 @@ func receive(p project.Project, s *work.Store, ref project.Session) error {
 	if err != nil {
 		return err
 	}
-	data, err := os.ReadFile(recallPath(dir, ref.ID))
+	c, err := recalled(recallPath(dir, ref.ID))
 	if err != nil {
-		return err
-	}
-	var c recall
-	if err = json.Unmarshal(data, &c); err != nil {
 		return err
 	}
 	if c.Resume == nil || *c.Resume != ref {
@@ -121,6 +125,10 @@ func receive(p project.Project, s *work.Store, ref project.Session) error {
 	for {
 		out, err := inputTurn(s, c.Headless, log)
 		if err != nil {
+			if cut, _ := sessions.WasCutOff(ref); cut && out != nil {
+				lock.Close()
+				Continue(p) // Nobody may be looking.
+			}
 			return err
 		}
 		if out == nil {
@@ -144,13 +152,6 @@ func inputTurn(s *work.Store, h sessions.Headless, log io.Writer) (*sessions.Out
 	activity, err := sessions.Inspect(*h.Resume, h.Directory)
 	if err == nil && activity.Busy {
 		err = errors.New("the session is still running")
-	}
-	// A free lock does not prove that a killed turn's command has stopped. What
-	// to do about it is the agent's to judge, but it has to know.
-	for _, file := range activity.CutOff {
-		if err == nil {
-			_, err = s.Tell(*h.Resume, "cut off "+file, cutOff(file))
-		}
 	}
 	if err != nil {
 		return nil, err

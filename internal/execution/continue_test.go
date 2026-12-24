@@ -15,6 +15,7 @@ import (
 
 	"gui2/internal/development"
 	"gui2/internal/project"
+	"gui2/internal/sessions"
 	"gui2/internal/work"
 	"gui2/internal/work/worktest"
 )
@@ -309,4 +310,74 @@ func TestRefusedStartIsTriedAgainInAQuietProject(t *testing.T) {
 			t.Fatal(c.name, "starts", n, "want", c.starts)
 		}
 	}
+}
+
+// An agent whose process was stopped in its turn relies on another one,
+// whatever it was doing, and everybody else on this not being repeated for
+// ever: each turn costs a model's work. The tests of reminders know only agents
+// that ended their turn.
+func TestTurnCutOffIsTakenUpOnce(t *testing.T) {
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	must(err)
+	p, s, a := working(t, root)
+	dir, err := p.Operations()
+	must(err)
+	self, err := os.Executable()
+	must(err)
+	command := filepath.Join(filepath.Dir(self), "gui2") // The next turn does nothing here.
+	t.Cleanup(func() { os.Remove(command) })
+	must(os.WriteFile(command, []byte("#!/bin/sh\n"), 0700))
+	worker := a.Target.Session
+	state := filepath.Join(root, "sessions", worker.ID, ".state")
+	must(os.MkdirAll(state, 0700))
+	must(os.WriteFile(lockPath(dir, root), nil, 0600))
+	must(remember(dir, lockPath(dir, root), sessions.Headless{Home: root, Directory: root}, worker))
+	w := &watcher{Runner: Runner{Project: p}, dir: dir, s: s, running: map[string]bool{}, tried: map[string]bool{}}
+	// look says what each was told since the last one, and takes it.
+	look := func(name string, agent, coordinator int) {
+		t.Helper()
+		for range 3 {
+			must(w.resumeCut())
+			must(w.attendTicket(a)) // A reminder would be a second word on the same stop.
+		}
+		for to, want := range map[project.Session]int{worker: agent, p.Manager: coordinator} { // There is no coordinator.
+			held, err := s.Pending(to)
+			must(err)
+			if len(held) != want {
+				t.Fatalf("%s: %s was told %v, want %d", name, to.ID, held, want)
+			}
+			for _, m := range held {
+				if to == worker && m.Text != "Your process was stopped in the middle of your turn. Go on where you were." {
+					t.Fatal(name, m.Text)
+				}
+				must(s.Accept(to, []int64{m.ID}))
+			}
+		}
+	}
+	busy, err := lockJob(lockPath(dir, root), work.ErrOwned)
+	must(err)
+	look("still at work", 0, 0)
+	must(busy.Close())
+	look("cut off before the first answer", 1, 0)
+	must(os.WriteFile(filepath.Join(state, "meta.json"), []byte(`{"status":"running"}`), 0600))
+	look("cut off again", 0, 1)
+	look("nobody has decided", 0, 0)
+	m, err := s.Send(p.Manager, worker.ID, 0, "go on")
+	must(err)
+	must(s.Accept(worker, []int64{m.ID}))
+	must(s.Pause(p.Manager, true))
+	look("cut off after an answer, during a pause", 0, 0)
+	must(s.Pause(p.Manager, false))
+	look("after the pause", 1, 0)
+	m, err = s.Send(p.Manager, worker.ID, 0, "go on")
+	must(err)
+	must(s.Accept(worker, []int64{m.ID}))
+	must(s.End(p.Manager, work.Ended{Ticket: a.Ticket, Reason: "not needed"}, false))
+	look("withdrawn", 0, 0)
 }

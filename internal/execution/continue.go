@@ -203,7 +203,7 @@ func (w *watcher) run(commits func() (int64, error)) (seen int64, err error) {
 			clear(w.tried)
 			w.again = false
 			// A message that finds its conversation locked by tidy goes right after.
-			err = errors.Join(w.tidy(), notifyAll(w.Project, w.s))
+			err = errors.Join(w.tidy(), w.resumeCut(), notifyAll(w.Project, w.s))
 			// Main may pass by now, a pause may be over, or a merge was killed.
 			due, problem := merging.Waiting(w.s, w.dir)
 			if due && problem == nil {
@@ -550,7 +550,7 @@ func (w *watcher) attendTicket(a work.Outstanding) error {
 	if busy || !free || err != nil {
 		return err
 	}
-	return w.attend(name(a.Attempt), fmt.Sprintf("ticket %s (attempt %d)", a.Ticket, a.Number), worker, reminder(a.Attempt))
+	return w.attend(name(a.Attempt), fmt.Sprintf("ticket %s (attempt %d)", a.Ticket, a.Number), worker, reminder(a.Attempt), false)
 }
 
 func runs(dir string) development.GoCheck {
@@ -622,15 +622,19 @@ func (w *watcher) attendRole(o work.Owed) error {
 	if free, err := idleRole(w.s, w.dir, o); !free || err != nil {
 		return err
 	}
-	return w.attend(o.Job+" "+o.Decision, duty(o), o.Session, roleReminder(o, w.Project.Workspace))
+	return w.attend(o.Job+" "+o.Decision, duty(o), o.Session, roleReminder(o, w.Project.Workspace), false)
 }
 
 // attend reminds an agent that stopped once. If it stops again, or cannot be
 // reached, the coordinator decides. New help from an agent earns one new
 // reminder, and so does the end of a background check. Other notices never do.
-func (w *watcher) attend(name, what string, agent *project.Session, remind string) error {
+// The same holds for a turn that was cut off, with another text.
+func (w *watcher) attend(name, what string, agent *project.Session, text string, cut bool) error {
 	if agent == nil {
 		return w.tellCoordinator("unreachable "+name, unreachable(what, "its start did not confirm a session"))
+	}
+	if now, err := sessions.WasCutOff(*agent); now != cut || err != nil {
+		return err // The regular look sees to a turn that was cut off.
 	}
 	heard, err := w.s.Heard(*agent)
 	if err != nil {
@@ -641,16 +645,58 @@ func (w *watcher) attend(name, what string, agent *project.Session, remind strin
 	if err != nil {
 		return err
 	}
+	// Other input does not say that a turn was cut off.
+	if len(held) == 0 || cut {
+		if told, err := tell(w.Project, w.s, *agent, "stopped "+about, text); told || err != nil {
+			return err
+		}
+	}
+	to, err := w.s.Coordinator()
+	if err != nil {
+		return err
+	}
+	if to == nil || *to == *agent { // It cannot decide about itself.
+		to = &w.Project.Manager
+	}
+	news, words := "stopped ", stoppedAgain(what, *agent)
 	if len(held) != 0 {
 		if held[0].Problem == "" {
 			return nil // It is about to take this.
 		}
-		return w.tellCoordinator("unreachable "+about, unreachable(what, held[0].Problem)+" "+transcript(*agent))
+		news, words = "unreachable ", unreachable(what, held[0].Problem)+" "+transcript(*agent)
 	}
-	if told, err := tell(w.Project, w.s, *agent, "stopped "+about, remind); told || err != nil {
+	_, err = tell(w.Project, w.s, *to, news+about, words)
+	return err
+}
+
+// resumeCut lets every conversation without a window go on whose turn was cut
+// off, whatever it was about, except on a ticket that was taken from it.
+func (w *watcher) resumeCut() error {
+	lost, err := w.s.Lost()
+	if err != nil {
 		return err
 	}
-	return w.tellCoordinator("stopped "+about, stoppedAgain(what, *agent))
+	peers, problem := w.s.Peers(w.Project.Manager)
+	for _, p := range slices.Backward(peers) { // The last attempt names the work.
+		c, err := recalled(recallPath(w.dir, p.Session))
+		if errors.Is(err, os.ErrNotExist) || slices.ContainsFunc(lost, func(l work.Lost) bool { return l.Worker.ID == p.Session }) {
+			continue
+		}
+		busy, cut := false, false
+		if err == nil {
+			busy, err = ownerLive(c.Lock)
+		}
+		if err == nil && !busy {
+			cut, err = sessions.WasCutOff(*c.Resume)
+		}
+		if cut {
+			// If this fails, so does the turn, and that is told.
+			activity, _ := sessions.Inspect(*c.Resume, c.Directory)
+			err = w.attend("turn "+p.Session, "the work of "+p.Role, c.Resume, cutOff(activity.CutOff), true)
+		}
+		problem = errors.Join(problem, err)
+	}
+	return problem
 }
 
 // Return tells the original implementer that its ticket came back.
