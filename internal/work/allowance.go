@@ -57,8 +57,7 @@ func (s *Store) SetAllowance(manager project.Session, decision string, slots int
 }
 
 // ProductionChange is one change of the pause or of the number of implementers.
-// What held before the first one
-// is not known.
+// What held before the first one is not known.
 type ProductionChange struct {
 	When   time.Time
 	Paused bool
