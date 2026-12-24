@@ -59,6 +59,10 @@ func TestTheArchitectOrdersWithoutADesign(t *testing.T) {
 
 	_, err = f.s.Detail(architect, work.TicketDetail{Ticket: "U", Plans: []string{plan}, Goal: "g", Boundaries: "b", Sources: "s", Verification: "v"})
 	refused(err)
+	for _, ticket := range []string{"T", "U"} { // The plan would be found, and T has this very order.
+		_, err = f.s.Detail(architect, work.TicketDetail{Ticket: ticket, Goal: "test", Boundaries: "fixture", Sources: "notes", Verification: "verify"})
+		refused(err)
+	}
 	refused(back(architect, "T"))
 	f.plan(f.read, "read", plan, "U") // T is no longer planned, but its order is still the planner's.
 	_, err = f.s.Detail(architect, direct("T", order))
