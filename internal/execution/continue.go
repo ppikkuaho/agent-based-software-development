@@ -142,7 +142,8 @@ func detach(p project.Project, args ...string) (*exec.Cmd, error) {
 var errLooking = errors.New("another process is looking")
 
 // Watch is the one process that looks at a project. It stays while an
-// assignment is open, a change is in line or a message is not taken yet.
+// assignment is open, a change is in line, a message is not taken yet or main
+// has a version that a long test still has to judge.
 // Each ticket runs in a process of its own, so nothing here ends a worker.
 func (r Runner) Watch() error {
 	dir, err := r.Project.Operations()
@@ -210,7 +211,7 @@ func (w *watcher) run(commits func() (int64, error)) (seen int64, err error) {
 			clear(w.tried)
 			w.again = false
 			// A message that finds its conversation locked by tidy goes right after.
-			err = errors.Join(w.tidy(), notifyAll(w.Project, w.s))
+			err = errors.Join(w.tidy(), w.resumeCut(), notifyAll(w.Project, w.s))
 			// Main may pass by now, a pause may be over, or a merge was killed.
 			due, problem := merging.Waiting(w.s, w.dir)
 			if due && problem == nil {
@@ -221,11 +222,12 @@ func (w *watcher) run(commits func() (int64, error)) (seen int64, err error) {
 		open, problem := w.look()
 		held, unread := w.s.PendingRecipients()
 		inLine, unasked := w.s.MergeDue()
-		err = errors.Join(err, problem, unread, unasked)
+		untested, unknown := w.long()
+		err = errors.Join(err, problem, unread, unasked, unknown)
 		if err != nil {
 			fmt.Fprintln(os.Stderr, time.Now().Format(time.RFC3339), err)
 		}
-		if !open && !inLine && !w.again && len(w.running) == 0 && len(held) == 0 {
+		if !open && !inLine && !untested && !w.again && len(w.running) == 0 && len(held) == 0 {
 			return seen, nil
 		}
 		for n := seen; n == seen; {
@@ -333,7 +335,7 @@ func (w *watcher) look() (open bool, problem error) {
 	// An agent that is already there gets its next assignment as a message, when
 	// the next look finds that it owes it.
 	starts, err := w.s.Assign()
-	problem = errors.Join(problem, err)
+	problem = errors.Join(problem, err, w.tellFailures())
 	for _, f := range starts {
 		problem = errors.Join(problem, w.start("job", f.Job, "job "+f.Job))
 	}
@@ -357,7 +359,11 @@ func (w *watcher) start(kind, id, key string) error {
 	if w.running[key] || w.tried[key] {
 		return nil
 	}
-	cmd, err := detach(w.Project, kind, w.Project.Workspace, id)
+	args := []string{kind, w.Project.Workspace}
+	if id != "" {
+		args = append(args, id)
+	}
+	cmd, err := detach(w.Project, args...)
 	if err != nil {
 		return err
 	}
@@ -442,6 +448,9 @@ func Untold(p project.Project, s *work.Store) (bool, error) {
 			return told, err
 		}
 	}
+	if failed, err := s.UntoldFailures(); len(failed) > 0 || err != nil {
+		return len(failed) > 0, err
+	}
 	starts, problem := s.Assign()
 	owed, err := s.Owed()
 	if len(starts)+len(owed) > 0 || problem != nil || err != nil {
@@ -507,7 +516,7 @@ func (w *watcher) attendTicket(a work.Outstanding) error {
 	if free, err := idle(w.s, w.dir, a); !free || err != nil {
 		return err
 	}
-	return w.attend(name(a.Attempt), fmt.Sprintf("ticket %s (attempt %d)", a.Ticket, a.Number), worker, reminder(a.Attempt))
+	return w.attend(name(a.Attempt), fmt.Sprintf("ticket %s (attempt %d)", a.Ticket, a.Number), worker, reminder(a.Attempt), false)
 }
 
 func (w *watcher) attendRole(o work.Owed) error {
@@ -519,15 +528,19 @@ func (w *watcher) attendRole(o work.Owed) error {
 	if free, err := idleRole(w.s, w.dir, o); !free || err != nil {
 		return err
 	}
-	return w.attend(o.Job+" "+o.Decision, duty(o), o.Session, roleReminder(o, w.Project.Workspace))
+	return w.attend(o.Job+" "+o.Decision, duty(o), o.Session, roleReminder(o, w.Project.Workspace), false)
 }
 
 // attend reminds an agent that stopped once. If it stops again, or cannot be
 // reached, the coordinator decides. New help from an agent earns one new
-// reminder. A notice never does.
-func (w *watcher) attend(name, what string, agent *project.Session, remind string) error {
+// reminder. A notice never does. The same holds for a turn that was cut off,
+// with another text.
+func (w *watcher) attend(name, what string, agent *project.Session, text string, cut bool) error {
 	if agent == nil {
 		return w.tellCoordinator("unreachable "+name, unreachable(what, "its start did not confirm a session"))
+	}
+	if now, err := sessions.WasCutOff(*agent); now != cut || err != nil {
+		return err // The regular look sees to a turn that was cut off.
 	}
 	heard, err := w.s.Heard(*agent)
 	if err != nil {
@@ -538,16 +551,58 @@ func (w *watcher) attend(name, what string, agent *project.Session, remind strin
 	if err != nil {
 		return err
 	}
+	// Other input does not say that a turn was cut off.
+	if len(held) == 0 || cut {
+		if told, err := tell(w.Project, w.s, *agent, "stopped "+about, text); told || err != nil {
+			return err
+		}
+	}
+	to, err := w.s.Coordinator()
+	if err != nil {
+		return err
+	}
+	if to == nil || *to == *agent { // It cannot decide about itself.
+		to = &w.Project.Manager
+	}
+	news, words := "stopped ", stoppedAgain(what, *agent)
 	if len(held) != 0 {
 		if held[0].Problem == "" {
 			return nil // It is about to take this.
 		}
-		return w.tellCoordinator("unreachable "+about, unreachable(what, held[0].Problem)+" "+transcript(*agent))
+		news, words = "unreachable ", unreachable(what, held[0].Problem)+" "+transcript(*agent)
 	}
-	if told, err := tell(w.Project, w.s, *agent, "stopped "+about, remind); told || err != nil {
+	_, err = tell(w.Project, w.s, *to, news+about, words)
+	return err
+}
+
+// resumeCut lets every conversation without a window go on whose turn was cut
+// off, whatever it was about, except on a ticket that was taken from it.
+func (w *watcher) resumeCut() error {
+	lost, err := w.s.Lost()
+	if err != nil {
 		return err
 	}
-	return w.tellCoordinator("stopped "+about, stoppedAgain(what, *agent))
+	peers, problem := w.s.Peers(w.Project.Manager)
+	for _, p := range slices.Backward(peers) { // The last attempt names the work.
+		c, err := recalled(recallPath(w.dir, p.Session))
+		if errors.Is(err, os.ErrNotExist) || slices.ContainsFunc(lost, func(l work.Lost) bool { return l.Worker.ID == p.Session }) {
+			continue
+		}
+		busy, cut := false, false
+		if err == nil {
+			busy, err = ownerLive(c.Lock)
+		}
+		if err == nil && !busy {
+			cut, err = sessions.WasCutOff(*c.Resume)
+		}
+		if cut {
+			// If this fails, so does the turn, and that is told.
+			activity, _ := sessions.Inspect(*c.Resume, c.Directory)
+			err = w.attend("turn "+p.Session, "the work of "+p.Role, c.Resume, cutOff(activity.CutOff), true)
+		}
+		problem = errors.Join(problem, err)
+	}
+	return problem
 }
 
 func tell(p project.Project, s *work.Store, to project.Session, about, text string) (bool, error) {

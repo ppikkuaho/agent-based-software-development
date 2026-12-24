@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"gui2/internal/merging"
 	"gui2/internal/project"
 	"gui2/internal/work"
 )
@@ -121,8 +122,14 @@ func duty(o work.Owed) string {
 	return "the " + o.Kind + " " + o.Subject
 }
 
-func cutOff(file string) string {
-	return fmt.Sprintf("Your process was stopped while a command was running. The command may still be running. %s has its output so far.", file)
+// cutOff has the owner's words (2026-12-24). A free lock does not prove that a
+// command has stopped. What to do about it is the agent's to judge.
+func cutOff(files []string) string {
+	text := "Your process was stopped in the middle of your turn. Go on where you were."
+	for _, file := range files {
+		text += fmt.Sprintf(" A command was running, and it may still be. %s has its output so far.", file)
+	}
+	return text
 }
 
 func stoppedAgain(what string, session project.Session) string {
@@ -135,6 +142,15 @@ func unreachable(what, reason string) string {
 
 func notStarted(what string, err error, workspace string) string {
 	return fmt.Sprintf("%s could not be started: %v. Nothing is running for it. It is tried again every minute while other work goes on, and at once with gui2 continue %s.", what, err, workspace)
+}
+
+// longFailed has the owner's words (2026-12-24). lastPass is empty if there is none.
+func longFailed(t work.Trial, lastPass string, merges []string) string {
+	before := "It has not passed before."
+	if lastPass != "" {
+		before = fmt.Sprintf("It last passed on %s; these merges lie between: %s.", lastPass, strings.Join(merges, ", "))
+	}
+	return fmt.Sprintf("The long test %s failed on %s. %s Its output: %s.", t.Test, t.Version, before, merging.Output(t))
 }
 
 // mainFails has the owner's words (2026-12-24).

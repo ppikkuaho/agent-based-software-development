@@ -15,6 +15,69 @@ CREATE TABLE IF NOT EXISTS trials (
  outcome TEXT NOT NULL CHECK(outcome IN ('pass','fail','unknown')), folder TEXT NOT NULL
 );`
 
+const (
+	Pass    = "pass"
+	Fail    = "fail"
+	Unknown = "unknown" // it could not judge
+)
+
+// Trial is one run of a long test on a version of main.
+type Trial struct {
+	Test, Version, Began, Ended, Outcome string
+	Folder                               string // has its output
+}
+
+func (s *Store) trials(where string, args ...any) ([]Trial, error) {
+	rows, err := s.db.Query(`SELECT test,version,began,ended,outcome,folder FROM trials t `+where, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var result []Trial
+	for rows.Next() {
+		var t Trial
+		if err = rows.Scan(&t.Test, &t.Version, &t.Began, &t.Ended, &t.Outcome, &t.Folder); err != nil {
+			return nil, err
+		}
+		result = append(result, t)
+	}
+	return result, rows.Err()
+}
+
+// Trials lists every run, the oldest first.
+func (s *Store) Trials() ([]Trial, error) { return s.trials(`ORDER BY rowid`) }
+
+// LastTrial is the last run of a test, or nil.
+func (s *Store) LastTrial(test string) (*Trial, error) {
+	return first(s.trials(`WHERE test=? ORDER BY rowid DESC LIMIT 1`, test))
+}
+
+// PassBefore is the last pass of the same test before this run, or nil.
+func (s *Store) PassBefore(t Trial) (*Trial, error) {
+	return first(s.trials(`WHERE test=?1 AND outcome='pass' AND rowid<(SELECT max(rowid) FROM trials WHERE test=?1 AND version=?2) ORDER BY rowid DESC LIMIT 1`, t.Test, t.Version))
+}
+
+func first(found []Trial, err error) (*Trial, error) {
+	if len(found) == 0 {
+		return nil, err
+	}
+	return &found[0], err
+}
+
+func (s *Store) RecordTrial(t Trial) error {
+	_, err := s.db.Exec(`INSERT INTO trials(test,version,began,ended,outcome,folder) VALUES(?,?,?,?,?,?)`, t.Test, t.Version, t.Began, t.Ended, t.Outcome, t.Folder)
+	return err
+}
+
+// About names a failure in the notice of it.
+func (t Trial) About() string { return "trial " + t.Test + " " + t.Version }
+
+// UntoldFailures lists the failed runs that nobody was told of. It does not ask
+// who was told: whoever takes over the long tests does not hear of old ones.
+func (s *Store) UntoldFailures() ([]Trial, error) {
+	return s.trials(`WHERE outcome='fail' AND NOT EXISTS(SELECT 1 FROM messages WHERE about='trial '||t.test||' '||t.version) ORDER BY rowid`)
+}
+
 // Tried says whether a long test has ever ended.
 func (s *Store) Tried() (tried bool, err error) {
 	err = s.db.QueryRow(`SELECT EXISTS(SELECT 1 FROM trials)`).Scan(&tried)
