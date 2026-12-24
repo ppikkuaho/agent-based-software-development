@@ -90,10 +90,43 @@ func (s *Store) requested(where string, args ...any) (d TicketDetail, err error)
 	return d, err
 }
 
+// orders says who may record or take back an order: the planner, and one without
+// a design also the architect, but none that would replace one with Plans. The
+// review of such a ticket needs an architecture, so the architect offers one first.
+func (s *Store) orders(q queryer, actor project.Session, ticket string, direct bool) error {
+	err := planner(q, actor)
+	if !errors.Is(err, ErrAuthority) || !direct {
+		return err
+	}
+	e, err := entry(q, s.project.Manager)
+	if err != nil {
+		return err
+	}
+	if e == nil {
+		return ErrAuthority
+	}
+	if err = architect(q, s.project.Manager, actor, e.ArchitectureJob); err != nil {
+		return err
+	}
+	var planned, offered bool
+	err = q.QueryRow(`SELECT coalesce((SELECT revision NOT IN `+orderedUndesigned+` FROM ticket_details WHERE ticket=? ORDER BY rowid DESC LIMIT 1),0),
+ EXISTS(SELECT 1 FROM architecture_offers)`, ticket).Scan(&planned, &offered)
+	switch {
+	case err != nil:
+		return err
+	case planned:
+		return fmt.Errorf("%w: ticket %s has an order with Plans, which is the planner's", ErrAuthority, ticket)
+	case !offered:
+		return errors.New("offer an architecture first; the review of a ticket without a design needs it")
+	}
+	return nil
+}
+
 // Detail commits no start and grants no allowance. Reconcile a lost reply
 // even after a later plan or release has replaced its original inputs.
 func (s *Store) Detail(actor project.Session, d TicketDetail) (DetailReceipt, error) {
-	if err := planner(s.db, actor); err != nil {
+	findPlans := len(d.Plans) == 0 && d.Title+d.Reason+d.Acceptance == ""
+	if err := s.orders(s.db, actor, d.Ticket, len(d.Plans) == 0 && !findPlans); err != nil {
 		return DetailReceipt{}, err
 	}
 	if !completeRefs(d.Ticket, d.Goal, d.Boundaries, d.Sources, d.Verification) {
@@ -102,7 +135,7 @@ func (s *Store) Detail(actor project.Session, d TicketDetail) (DetailReceipt, er
 	if err := errors.Join(checkEffort(d.Effort), s.CheckModel(d.Model), checkKind(d.Kind), checkFiles(d.Files)); err != nil {
 		return DetailReceipt{}, err
 	}
-	if len(d.Plans) == 0 && d.Title+d.Reason+d.Acceptance == "" {
+	if findPlans {
 		// A repeat has the plans of the first time, also after a later plan.
 		old, err := s.requested(`ticket=? AND previous=?`, d.Ticket, d.Previous)
 		if d.Plans = old.Plans; errors.Is(err, ErrStale) {
@@ -199,7 +232,7 @@ func (s *Store) TakeBack(actor project.Session, e Ended) error {
 		return errors.New("the ticket and the reason required")
 	}
 	return s.change(func(tx *sql.Tx) error {
-		if planner(tx, actor) != nil {
+		if s.orders(tx, actor, e.Ticket, true) != nil {
 			if err := s.deliveryActor(tx, actor); err != nil {
 				return err
 			}

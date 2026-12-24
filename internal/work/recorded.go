@@ -11,7 +11,8 @@ import (
 // more can be prepared is left out, as it is no result.
 //
 // The records do not say who took a ticket from its implementer or withdrew it.
-// The manager and the coordinator may, so it counts for both. Of a commit that
+// The manager and the coordinator may, so it counts for both. An order without a
+// design counts for the planner and the architect likewise. Of a commit that
 // was submitted again while it waited they have the last time only.
 func (s *Store) Recorded() (map[string][]time.Time, error) {
 	tx, err := s.db.Begin()
@@ -27,7 +28,8 @@ func (s *Store) Recorded() (map[string][]time.Time, error) {
  of(job,evidence,session) AS (SELECT job,evidence,session FROM initial_launches WHERE session IS NOT NULL),
  manager(session) AS (SELECT manager_id FROM production_entry),
  coordinator(session) AS (SELECT session FROM of JOIN production_entry ON job=coordinator),
- planner(session) AS (SELECT session FROM of WHERE job='`+Planner+`')
+ planner(session) AS (SELECT session FROM of WHERE job='`+Planner+`'),
+ architect(session) AS (SELECT session FROM of JOIN production_entry ON job=architecture)
 SELECT sender,sent FROM messages WHERE sender<>''
  UNION ALL SELECT session,registered FROM waits JOIN targets USING(ticket,attempt)
  UNION ALL SELECT who,submitted FROM merges
@@ -47,6 +49,7 @@ SELECT sender,sent FROM messages WHERE sender<>''
   UNION ALL SELECT requested FROM code_requests WHERE job LIKE '`+CodeReview+`:request:%')
  UNION ALL SELECT session,at FROM coordinator,(SELECT ordered AS at FROM finding_fixes UNION ALL SELECT recorded FROM first_lists)
  UNION ALL SELECT session,at FROM planner,(SELECT recorded AS at FROM plans UNION ALL SELECT recorded FROM ticket_details)
+ UNION ALL SELECT session,recorded FROM architect,ticket_details WHERE revision IN `+orderedUndesigned+`
  UNION ALL SELECT session,at FROM (SELECT session FROM manager UNION SELECT session FROM coordinator),
   (SELECT recorded AS at FROM taken UNION ALL SELECT recorded FROM started_decisions)`)
 	result := map[string][]time.Time{}
