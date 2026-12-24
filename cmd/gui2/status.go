@@ -227,7 +227,8 @@ func (v *view) moves() bool {
 func (v *view) page(now time.Time) string {
 	w := &writer{now: now}
 	date := now.Format("Monday 2 January 2006, 15:04")
-	w.line(v.p.Name + strings.Repeat(" ", max(2, wide-utf8.RuneCountInString(v.p.Name+date))) + date)
+	name := "Project " + v.p.Name
+	w.line(name + strings.Repeat(" ", max(2, wide-utf8.RuneCountInString(name+date))) + date)
 	w.line(v.p.Workspace)
 	w.line("")
 	v.headline(w)
@@ -333,7 +334,7 @@ func (v *view) waiting(w *writer) {
 			w.text(2, fmt.Sprintf("%s for %s cannot be delivered: %s", messages, who(m.To), plain(m.Problem)))
 		}
 	}
-	questions := "Questions for you, if there are any, are in " + v.p.Records.CurrentWork
+	questions := "If the manager has questions for you, they are in " + v.p.Records.CurrentWork
 	if w.heading == "" {
 		w.text(2, questions)
 		return
@@ -346,13 +347,13 @@ func (v *view) decision(w *writer, d work.Decision) string {
 	at, since := w.at(d.Since), w.since(d.Since)
 	switch d.Kind {
 	case work.Undecided:
-		return fmt.Sprintf("Release or return the part %q of the architecture, handed in %s.", d.Name, at)
+		return fmt.Sprintf("Release the part %q of the architecture for work, or return it. It was handed in %s.", d.Name, at)
 	case work.Held:
-		return fmt.Sprintf("Release or return the part %q of the architecture, on hold %s.", d.Name, since)
+		return fmt.Sprintf("Release the part %q of the architecture for work, or return it. It is on hold %s.", d.Name, since)
 	case work.Designed:
-		return fmt.Sprintf("Release or return the design %q, handed in %s.", d.Name, at)
+		return fmt.Sprintf("Release the design %q for work, or return it. It was handed in %s.", d.Name, at)
 	case work.DesignHeld:
-		return fmt.Sprintf("Release or return the design %q, on hold %s.", d.Name, since)
+		return fmt.Sprintf("Release the design %q for work, or return it. It is on hold %s.", d.Name, since)
 	case work.Halted:
 		return fmt.Sprintf("Keep or withdraw the ticket %q, on which work had begun. It stands still %s, because %s.", d.Name, since, d.Detail)
 	case work.Confirm:
@@ -432,7 +433,7 @@ func (v *view) stage(s work.StageProgress) string {
 		if findings > 0 {
 			parts = append(parts, count(findings, "finding"))
 		}
-		return "open: " + strings.Join(parts, ", ") + replaced
+		return "still open: " + strings.Join(parts, ", ") + replaced
 	default:
 		parts = append(parts, merged)
 		for _, name := range s.After {
@@ -584,11 +585,14 @@ func (v *view) ordered(w *writer) {
 		case work.NeedsTicket:
 			text = fmt.Sprintf("Until the ticket %q is merged.", o.Name)
 		case work.NeedsStage:
-			text = fmt.Sprintf("Until the stage %q is accepted.", o.Name)
+			text = fmt.Sprintf("Until the coordinator accepts the stage %q.", o.Name)
 		case work.NeedsDesign:
 			text = fmt.Sprintf("Until the manager releases the design of the stage %q.", o.Name)
 		case work.NeedsImplementer:
 			text = "Until an implementer is free."
+			if v.orders.Slots != nil && v.orders.Taken < *v.orders.Slots {
+				text += " Orders before it take the free places."
+			}
 		case work.NeedsNumber:
 			text = "Until the manager says how many implementers may work at once."
 		case work.NeedsNewOrder:
