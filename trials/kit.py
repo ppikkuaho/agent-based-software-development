@@ -154,6 +154,7 @@ class Way:
 class Trial:
     def __init__(self, build, roles, folder):
         self.roles, self.folder, self.error = roles, folder, None
+        self.refuse, self.refused = None, []                # what the model says instead of an answer, and when it did
         self.agents, self.ran, self.heard = {}, [], {}      # by first text; (role, command, what it said); conversations
         self.bin, self.home, self.project = folder / "bin", folder / "home", folder / "home/project"
         self.authority, self.freehand = folder / "authority.git", folder / "home/freehand"
@@ -183,6 +184,12 @@ class Trial:
 
             def do_POST(self):
                 asked = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+                if trial.refuse:                            # an answer as fake_claude.py takes it; the script stays where it is
+                    trial.refused.append(time.time())
+                    self.send_response(200)
+                    self.end_headers()
+                    self.wfile.write(json.dumps(trial.refuse).encode())
+                    return
                 try:
                     say = trial.next(asked["messages"])
                 except (Exception, SystemExit) as exc:      # run() ends with the latter, also when a role calls it
