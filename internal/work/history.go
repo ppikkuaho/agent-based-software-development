@@ -51,6 +51,7 @@ type StageHistory struct {
 
 type TicketHistory struct {
 	Ticket, Title      string
+	Kind               string `json:",omitempty"` // empty if nobody said it
 	Stages             []StageRef
 	Correction         bool
 	Ordered, Completed time.Time `json:",omitzero"`
@@ -336,8 +337,11 @@ func (s *Store) pastTickets(tx *sql.Tx, h *History) (err error) {
 	}
 	for i := range h.Tickets {
 		t := &h.Tickets[i]
-		if t.Title, err = s.title(tx, t.Ticket); err != nil {
+		if t.Title, t.Kind, err = s.titleKind(tx, t.Ticket); err != nil {
 			return err
+		}
+		if t.Correction {
+			t.Kind = repair
 		}
 		t.Stages, err = stageRefs(tx, `SELECT stage,revision FROM normal_coverage WHERE ticket=?1
  UNION SELECT c.stage,c.revision FROM finding_fixes f JOIN tickets t USING(ticket) JOIN normal_coverage c ON c.release_key=t.stage AND c.revision=t.revision WHERE t.ticket=?1

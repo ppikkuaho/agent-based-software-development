@@ -57,7 +57,7 @@ func (s *Store) unchangedTickets(p ImplementationPlan) ([]string, error) {
 	var ids []string
 	for _, item := range p.Tickets {
 		prev := prior[item.Ticket]
-		if prev.Stage == item.Stage && prev.Title == item.Title && prev.Description == item.Description && prev.Size == item.Size && reflect.DeepEqual(prev.ExpectedLines, item.ExpectedLines) && slices.Equal(prev.Also, item.Also) && slices.Equal(prev.Requires, item.Requires) {
+		if prev.Stage == item.Stage && prev.Title == item.Title && prev.Description == item.Description && prev.Size == item.Size && prev.Kind == item.Kind && reflect.DeepEqual(prev.ExpectedLines, item.ExpectedLines) && slices.Equal(prev.Also, item.Also) && slices.Equal(prev.Requires, item.Requires) {
 			ids = append(ids, item.Ticket)
 		}
 	}
