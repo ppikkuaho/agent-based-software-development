@@ -292,10 +292,13 @@ func (s *Store) Wait(t Target) (open bool, err error) {
 const news = `(SELECT r.accepted FROM messages m JOIN messages r ON r.recipient_home=m.sender_home AND r.recipient=m.sender
  WHERE m.id=w.message AND r.sender<>'' AND julianday(r.accepted)>=julianday(m.sent) ORDER BY julianday(r.accepted) LIMIT 1)`
 
-// waiting returns the oldest question for which this attempt still waits.
+// waiting returns the oldest question for which this attempt still waits. It
+// does not wait any more if an agent's message is there and could not be
+// delivered: then somebody has to hear that it is out of reach.
 func waiting(q queryer, a Attempt) (int64, error) {
 	var id int64
 	err := q.QueryRow(`SELECT coalesce(min(message),0) FROM waits w WHERE ticket=? AND attempt=?
- AND `+news+` IS NULL`, a.Ticket, a.Number).Scan(&id)
+ AND `+news+` IS NULL AND NOT EXISTS(SELECT 1 FROM messages m JOIN messages r ON r.recipient_home=m.sender_home AND r.recipient=m.sender
+ WHERE m.id=w.message AND r.sender<>'' AND r.accepted IS NULL AND r.problem IS NOT NULL)`, a.Ticket, a.Number).Scan(&id)
 	return id, err
 }

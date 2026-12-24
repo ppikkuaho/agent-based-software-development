@@ -63,7 +63,7 @@ func TestFilesFollowTheAssignment(t *testing.T) {
 	planner := project.Session{Home: home, ID: "planner"}
 	dir, err := p.Operations()
 	must(err)
-	must(os.WriteFile(filepath.Join(dir, "settings.json"), []byte(`{"Models":["small"]}`), 0600))
+	must(os.WriteFile(filepath.Join(dir, "settings.json"), []byte(`{"Models":[{"Model":"small"}]}`), 0600))
 	order, err := s.Detail(planner, work.TicketDetail{Ticket: "T", Title: "t", Reason: "r", Goal: "g", Boundaries: "b", Sources: "s", Acceptance: "a", Verification: "v",
 		Model: "small", Files: []string{"docs/principles.md", "gone.md", "docs", "picture"}})
 	must(err)

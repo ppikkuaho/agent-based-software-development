@@ -181,8 +181,14 @@ func (r Runner) launch(s *work.Store, run *Run) error {
 	a, w := run.Assignment, run.Workspace
 	role := r.Implementer()
 	role.Effort = cmp.Or(a.Order.Effort, role.Effort)
-	if len(a.Earlier) == 0 { // A second implementer gets the role's own model.
-		role.Model = cmp.Or(a.Order.Model, role.Model)
+	listed := false
+	if len(a.Earlier) == 0 && a.Order.Model != "" { // A second implementer gets the role's own model.
+		var not work.NotAllowed // Then the role's own can build it too, and nobody has to act.
+		if err := s.CheckModel(a.Order.Model); err == nil {
+			role.Model, listed = a.Order.Model, true
+		} else if !errors.As(err, &not) {
+			return err
+		}
 	}
 	log, err := os.Create(filepath.Join(run.Evidence, "stderr.log"))
 	if err != nil {
@@ -205,7 +211,7 @@ func (r Runner) launch(s *work.Store, run *Run) error {
 	}
 	run.Outcome, err = start(h, task, log, func() error { return s.MayRun(a.Attempt) }, func(ref project.Session) error {
 		h.Resume = &ref
-		return errors.Join(s.Attach(work.Target{Attempt: a.Attempt, Root: w.Root, Base: w.Base, Session: ref}), remember(dir, lock, role.Name, h, ref))
+		return errors.Join(s.Attach(work.Target{Attempt: a.Attempt, Root: w.Root, Base: w.Base, Session: ref}), remember(dir, lock, role.Name, listed, h, ref))
 	})
 	if err != nil {
 		return err

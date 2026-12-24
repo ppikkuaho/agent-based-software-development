@@ -30,7 +30,7 @@ const planUsage = `gui2 plan ACTION WORKSPACE [REVISION]
   detail   from the attached planner: Ticket, Plans (all current covering plan revisions), Goal,
            Boundaries, Sources, Verification, optional Previous (order revision), Effort
            (low, medium, high, xhigh or max, if not the implementer's usual), Model (one that
-           Models in the project's settings.json lists; a second implementer gets the usual one), Files (array of paths
+           Models in the project's settings.json lists as {"Model": NAME}; a second implementer gets the usual one), Files (array of paths
            from the root of the repository: the implementer has these files in full from its first call, as they are when it starts) and RequiresStages
            (Stage, Revision pairs for external functional prerequisites only; Revision is the design output).
            Only if the manager asked for a ticket without a design: Title, Reason (why it is done) and

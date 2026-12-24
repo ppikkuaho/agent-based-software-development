@@ -100,7 +100,7 @@ func checkFindingDecisions(t *testing.T, p project.Project, s *work.Store, recei
 	if _, err = s.IssueFix(coordinator, req); err == nil || !strings.Contains(err.Error(), "allows []") {
 		t.Fatal(err)
 	}
-	allow(t, p, `{"Models":["small"]}`)
+	allow(t, p, `{"Models":[{"Model":"small"}]}`)
 	order, err := s.IssueFix(coordinator, req)
 	must(err)
 	if order.Model != "small" {

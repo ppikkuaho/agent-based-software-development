@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -88,9 +89,17 @@ func checkFiles(paths []string) error {
 	return nil
 }
 
-// checkModel asks the project's settings, where Models lists what its charter
-// allows an order to name.
-func (s *Store) checkModel(name string) error {
+// NotAllowed says why the project's list does not allow a model.
+type NotAllowed string
+
+func (n NotAllowed) Error() string { return string(n) }
+
+// CheckModel asks the project's settings, where Models lists what its charter
+// allows an order to name. It is asked when an order is recorded, when its
+// implementer starts and before each further turn, because the list can change.
+// A field that this build does not know may be a condition that it would break,
+// so it does not allow such an entry.
+func (s *Store) CheckModel(name string) error {
 	if name == "" {
 		return nil
 	}
@@ -103,12 +112,23 @@ func (s *Store) checkModel(name string) error {
 	if err != nil {
 		return err
 	}
-	var set struct{ Models []string }
+	var set struct{ Models []map[string]any }
 	if err = json.Unmarshal(data, &set); err != nil {
 		return fmt.Errorf("%s: %w", file, err)
 	}
-	if !slices.Contains(set.Models, name) {
-		return fmt.Errorf("model %q: Models in %s allows %q; use one of these, or leave it out", name, file, set.Models)
+	var allowed []any
+	for _, entry := range set.Models {
+		model := entry["Model"]
+		delete(entry, "Model")
+		if len(entry) == 0 {
+			allowed = append(allowed, model)
+		} else if model == name {
+			fields := strings.Join(slices.Sorted(maps.Keys(entry)), ", ")
+			return NotAllowed(fmt.Sprintf("This build does not know %s at %s in Models, so it does not allow that model.", fields, name))
+		}
+	}
+	if !slices.Contains(allowed, any(name)) {
+		return NotAllowed(fmt.Sprintf("model %q: Models in %s allows %q; use one of these, or leave it out", name, file, allowed))
 	}
 	return nil
 }
