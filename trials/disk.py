@@ -54,7 +54,6 @@ try:
         ballast = disk / "ballast"
         (t.project / "check.sh").write_text(f"test -e '{t.folder}/once' || {{ touch '{t.folder}/once'; until test -e '{ballast}'; do sleep 0.1; done; sleep 2; }}\n")
         t.git("commit", "-qam", "a check that waits once")
-        t.git("push", "-q", "origin", "main")
         t.begin(implementers=1)
         t.plan()
         for ticket, moment, doing in (("ticket-0", "once", "checked for main"), ("ticket-1", "committed", "handed in")):
