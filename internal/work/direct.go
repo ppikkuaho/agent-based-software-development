@@ -53,6 +53,12 @@ func reviewDirect(tx *sql.Tx, ticket, version string) error {
 	return err
 }
 
+// finishedDirect is the rule for a closed stage without the acceptance, which
+// nobody gives a ticket without a design. A withdrawn one is not finished.
+func (p StageProgress) finishedDirect() bool {
+	return p.Merged > 0 && len(p.Open) == 1 && p.Open[0].Kind == OpenAcceptance
+}
+
 // mergeAsked tells such a review from one that the manager requested. What it
 // was asked for with is its order.
 func mergeAsked(assignment string, job ReviewJob) bool { return assignment == job.Revision }

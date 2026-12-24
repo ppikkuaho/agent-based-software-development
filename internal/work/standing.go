@@ -166,9 +166,10 @@ func (s *Store) StageProgress(ref StageRef) (StageProgress, error) {
 	return p, err
 }
 
-// Done is work of a closed stage that had a worktree of its own: the Root of an
-// implementer, also of one whose ticket was taken, a start of the review Job
-// with its Evidence, or Job's recheck of a Decision.
+// Done is work of a closed stage, or of a finished ticket without a design,
+// that had a worktree of its own: the Root of an implementer, also of one whose
+// ticket was taken, a start of the review Job with its Evidence, or Job's
+// recheck of a Decision.
 type Done struct{ Root, Job, Evidence, Decision string }
 
 // Done lists it also for replaced designs. A ticket of two stages is there with
@@ -183,8 +184,12 @@ func (s *Store) Done() ([]Done, error) {
 	if err != nil {
 		return nil, err
 	}
-	stages, err := list(tx, func(r *sql.Rows, ref *StageRef) error { return r.Scan(&ref.Stage, &ref.Revision) },
-		`SELECT DISTINCT stage,revision FROM normal_coverage`)
+	type stage struct {
+		StageRef
+		direct bool
+	}
+	stages, err := list(tx, func(r *sql.Rows, x *stage) error { return r.Scan(&x.Stage, &x.Revision, &x.direct) },
+		`SELECT DISTINCT stage,revision,revision IN `+undesigned+` FROM normal_coverage`)
 	if err != nil {
 		return nil, err
 	}
@@ -194,12 +199,13 @@ func (s *Store) Done() ([]Done, error) {
 		result = append(result, found...)
 		return err
 	}
-	for _, ref := range stages {
+	for _, x := range stages {
+		ref := x.StageRef
 		p, err := s.stageProgress(tx, ref, reviews, findings)
 		if err != nil {
 			return nil, err
 		}
-		if p.State != Closed {
+		if p.State != Closed && !(x.direct && p.finishedDirect()) {
 			continue
 		}
 		if err = add(`SELECT DISTINCT root,'','','' FROM targets WHERE ticket IN (SELECT ticket FROM normal_coverage WHERE stage=? AND revision=?

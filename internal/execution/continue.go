@@ -315,7 +315,7 @@ func (w *watcher) lostStarts() error {
 	return problem
 }
 
-// tidy removes the worktrees of closed stages, except where an agent has its
+// tidy removes the worktrees of finished work, except where an agent has its
 // turn. A message brings one back.
 func (w *watcher) tidy() error {
 	done, problem := w.s.Done()
