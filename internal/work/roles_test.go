@@ -3,6 +3,7 @@ package work_test
 import (
 	"errors"
 	"slices"
+	"strings"
 	"testing"
 
 	"gui2/internal/project"
@@ -214,6 +215,12 @@ func TestPlannerIsAskedAgainWhenWhatItWaitsForHasCome(t *testing.T) {
 			f.must(err)
 		}
 	}
+	refused := func(name, how string) {
+		t.Helper()
+		if err := f.s.Exhausted(f.planner, "waits", "no ticket yet", name); err == nil || !strings.Contains(err.Error(), name+" is already "+how) {
+			t.Fatal(err)
+		}
+	}
 	exhausted := func(names ...string) {
 		t.Helper()
 		f.must(f.s.Exhausted(f.planner, "waits", names...))
@@ -225,9 +232,11 @@ func TestPlannerIsAskedAgainWhenWhatItWaitsForHasCome(t *testing.T) {
 	asked(false, "after another merge")
 	f.land(started["named"].Attempt)
 	asked(true, "after the merge of a named ticket")
-	exhausted("named", "gone")
+	refused("named", "merged") // It came before the planner's word.
+	exhausted("gone")
 	f.must(f.s.End(f.p.Manager, work.Ended{Ticket: "gone", Reason: "wrong"}, false))
 	asked(true, "after the withdrawal of a named ticket")
+	refused("gone", "withdrawn")
 	exhausted()
 	f.land(started["last"].Attempt)
 	asked(false, "without names, after a merge")
@@ -240,8 +249,12 @@ func TestPlannerIsAskedAgainWhenWhatItWaitsForHasCome(t *testing.T) {
 	exhausted("no ticket yet") // Said during the hold.
 	release = f.review(f.read, hold, "release")
 	asked(true, "after the release, with names")
-	f.review(f.read, f.review(f.read, release, "hold"), "release")
+	release = f.review(f.read, f.review(f.read, release, "hold"), "release")
 	asked(true, "after a hold before it answered")
+	f.review(f.read, f.review(f.read, release, "hold"), "release")
+	f.must(f.s.Exhausted(f.planner, "waits"))
+	asked(true, "after a release between the request and its word")
+	asked(false, "without news")
 	exhausted()
 	order := f.order(plan, "T")
 	f.must(f.s.TakeBack(f.p.Manager, work.Ended{Ticket: "T", Reason: "early"}))
