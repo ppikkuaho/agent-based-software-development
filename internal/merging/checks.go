@@ -29,6 +29,8 @@ type definition struct {
 type pipeline struct {
 	Fast   map[string]definition
 	Budget float64 // the seconds a merge may take
+	Build  string
+	Long   map[string]longTest
 }
 
 // limit ends a check that hangs.
@@ -66,20 +68,31 @@ func (m Merger) checks(commit string) (p pipeline, wrong, err error) {
 		return p, errors.New("pipeline.json: the budget is a number of seconds"), nil
 	}
 	for name, d := range p.Fast {
-		if d.Run == "" || name != filepath.Base(name) || strings.HasPrefix(name, ".") {
+		if d.Run == "" || !plain(name) {
 			return p, fmt.Errorf("pipeline.json: check %q needs a name without / and a command in run", name), nil
 		}
 		if d.On != "" && d.On != "mac" && d.On != "linux" {
 			return p, fmt.Errorf("pipeline.json: check %q can be on mac or on linux, not on %q", name, d.On), nil
 		}
 		for _, input := range d.Inputs {
-			if input != filepath.Base(input) || strings.HasPrefix(input, ".") {
+			if !plain(input) {
 				return p, fmt.Errorf("pipeline.json: %q is not the name of an input", input), nil
 			}
 		}
 	}
+	for name, l := range p.Long {
+		if l.Run == "" || !plain(name) || name == build {
+			return p, fmt.Errorf("pipeline.json: long test %q needs a name without / that is not %s, and a command in run", name, build), nil
+		}
+		if _, err := l.every(); err != nil {
+			return p, fmt.Errorf(`pipeline.json: every of long test %q is "merge" or a time like "24h"`, name), nil
+		}
+	}
 	return p, nil, nil
 }
+
+// plain says that a name can be that of a file in a folder of ours.
+func plain(name string) bool { return name == filepath.Base(name) && !strings.HasPrefix(name, ".") }
 
 type outcome struct {
 	name, output string

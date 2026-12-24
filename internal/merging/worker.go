@@ -113,33 +113,46 @@ func (m Merger) here(j job, log *os.File) (int, error) {
 	if _, err := run(exec.Command("tar", "-xzf", m.Modules, "-C", modules)); err != nil {
 		return 0, err
 	}
-	running, err := take(filepath.Dir(j.home))
-	if err != nil {
-		return 0, err
-	}
-	defer running.Close()
-	ctx, cancel := context.WithTimeout(context.Background(), j.limit)
-	defer cancel()
 	// TMPDIR is not set, because the path of a socket can have only 104 characters.
-	cmd := exec.CommandContext(ctx, "bash", "-c", script, "worker.sh", "check", j.files, j.inputs,
+	cmd := exec.Command("bash", "-c", script, "worker.sh", "check", j.files, j.inputs,
 		m.Dir, filepath.Join(modules, "modules"), j.home, m.Path, j.Run)
-	cmd.Stdout, cmd.Stderr, cmd.Env = log, log, []string{"PATH=" + m.Path}
-	cmd.ExtraFiles = []*os.File{running} // Whatever it starts has the lock too.
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
-	if err = cmd.Start(); err != nil {
-		return 0, err
-	}
-	err = cmd.Wait()
-	_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) // what it left running
-	var exit *exec.ExitError
+	cmd.Env = []string{"PATH=" + m.Path}
+	status, inTime, err := execute(cmd, filepath.Dir(j.home), log, j.limit)
 	switch {
-	case ctx.Err() != nil:
+	case err != nil:
+		return 0, err
+	case !inTime:
 		return late, nil
-	case errors.As(err, &exit):
+	case status != 0:
 		return failed, nil
 	}
-	return passed, err
+	return passed, nil
+}
+
+// execute runs a command to its end, the only one of its place, and ends what
+// it leaves running. The status is its exit status, or -1 if it was killed.
+func execute(cmd *exec.Cmd, place string, log *os.File, limit time.Duration) (status int, inTime bool, err error) {
+	running, err := take(place)
+	if err != nil {
+		return 0, false, err
+	}
+	defer running.Close()
+	cmd.Stdout, cmd.Stderr = log, log
+	cmd.ExtraFiles = []*os.File{running} // Whatever it starts has the lock too.
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	if err = cmd.Start(); err != nil {
+		return 0, false, err
+	}
+	end := func() { _ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
+	timer := time.AfterFunc(limit, end)
+	err = cmd.Wait()
+	inTime = timer.Stop()
+	end() // what it left running
+	var exit *exec.ExitError
+	if errors.As(err, &exit) {
+		err = nil
+	}
+	return cmd.ProcessState.ExitCode(), inTime, err
 }
 
 // ask brings the check to a worker and waits for the outcome. Without one the

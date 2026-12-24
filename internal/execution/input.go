@@ -26,6 +26,14 @@ func recallPath(dir, session string) string {
 	return filepath.Join(dir, "session-"+session+".json")
 }
 
+func recalled(path string) (c recall, err error) {
+	data, err := os.ReadFile(path)
+	if err == nil {
+		err = json.Unmarshal(data, &c)
+	}
+	return c, err
+}
+
 func remember(dir, lock string, h sessions.Headless, ref project.Session) error {
 	h.Resume = &ref
 	// A receiver can read this before it holds the lock.
@@ -91,12 +99,8 @@ func receive(p project.Project, s *work.Store, ref project.Session) error {
 	if err != nil {
 		return err
 	}
-	data, err := os.ReadFile(recallPath(dir, ref.ID))
+	c, err := recalled(recallPath(dir, ref.ID))
 	if err != nil {
-		return err
-	}
-	var c recall
-	if err = json.Unmarshal(data, &c); err != nil {
 		return err
 	}
 	if c.Resume == nil || *c.Resume != ref {
@@ -129,7 +133,11 @@ func receive(p project.Project, s *work.Store, ref project.Session) error {
 	if err = development.Restore(p, c.Directory); err != nil {
 		return err
 	}
-	if err = inputTurn(s, h, log); err != nil {
+	if out, err := inputTurn(s, h, log); err != nil {
+		if cut, _ := sessions.WasCutOff(ref); cut && out != nil {
+			lock.Close()
+			Continue(p) // Nobody may be looking.
+		}
 		return err
 	}
 	lock.Close()
@@ -140,25 +148,18 @@ func receive(p project.Project, s *work.Store, ref project.Session) error {
 
 // inputTurn resumes the session with its oldest pending message as the prompt,
 // as if it had been typed. The session takes any others itself at its next
-// model request.
-func inputTurn(s *work.Store, h sessions.Headless, log *os.File) error {
+// model request. The outcome is nil if no turn was tried.
+func inputTurn(s *work.Store, h sessions.Headless, log *os.File) (*sessions.Outcome, error) {
 	held, err := s.Pending(*h.Resume)
 	if err != nil || len(held) == 0 {
-		return err
+		return nil, err
 	}
 	activity, err := sessions.Inspect(*h.Resume, h.Directory)
 	if err == nil && activity.Busy {
 		err = errors.New("the session is still running")
 	}
-	// A free lock does not prove that a killed turn's command has stopped. What
-	// to do about it is the agent's to judge, but it has to know.
-	for _, file := range activity.CutOff {
-		if err == nil {
-			_, err = s.Tell(*h.Resume, "cut off "+file, cutOff(file))
-		}
-	}
 	if err != nil {
-		return err
+		return nil, err
 	}
 	m := held[0]
 	out, err := start(h, sessions.Attributed(m.From, m.ID, m.ReplyTo, m.Text), log, func() error {
@@ -175,7 +176,7 @@ func inputTurn(s *work.Store, h sessions.Headless, log *os.File) error {
 		return nil
 	})
 	if errors.Is(err, work.ErrPaused) {
-		return nil
+		return nil, nil
 	}
 	if err == nil && out.Status != "done" && out.Status != "replied" {
 		err = fmt.Errorf("conversation turn ended with status %q", out.Status)
@@ -185,7 +186,7 @@ func inputTurn(s *work.Store, h sessions.Headless, log *os.File) error {
 			err = fmt.Errorf("session ended its turn without taking message %d", m.ID)
 		}
 	}
-	return err
+	return &out, err
 }
 
 // Resume lifts the pause, tells the conversations that have held input and
