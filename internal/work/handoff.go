@@ -108,17 +108,12 @@ func (s *Store) CheckModel(name string) error {
 	if err != nil {
 		return err
 	}
-	file := filepath.Join(dir, "settings.json")
-	data, err := os.ReadFile(file)
+	file, models, err := listed(dir)
 	if err != nil {
 		return err
 	}
-	var set struct{ Models []map[string]any }
-	if err = json.Unmarshal(data, &set); err != nil {
-		return fmt.Errorf("%s: %w", file, err)
-	}
 	var allowed []any
-	for _, entry := range set.Models {
+	for _, entry := range models {
 		model := entry["Model"]
 		delete(entry, "Model")
 		if len(entry) == 0 {
@@ -132,6 +127,34 @@ func (s *Store) CheckModel(name string) error {
 		return NotAllowed(fmt.Sprintf("model %q: Models in %s allows %q; use one of these, or leave it out", name, file, allowed))
 	}
 	return nil
+}
+
+// listed reads Models from the settings in the project's folder of records.
+func listed(records string) (file string, models []map[string]any, err error) {
+	file = filepath.Join(records, "settings.json")
+	data, err := os.ReadFile(file)
+	if err != nil {
+		return file, nil, err
+	}
+	var set struct{ Models []map[string]any }
+	if err = json.Unmarshal(data, &set); err != nil {
+		err = fmt.Errorf("%s: %w", file, err)
+	}
+	return file, set.Models, err
+}
+
+// Sandboxed says whether the project's list names a model that runs in the
+// sandbox, as every one of another maker does. While it does, everything that
+// implementers write runs there. records is the project's folder of records.
+func Sandboxed(records string) (bool, error) {
+	_, models, err := listed(records)
+	if errors.Is(err, os.ErrNotExist) {
+		return false, nil // It has no production, so no list.
+	}
+	return slices.ContainsFunc(models, func(entry map[string]any) bool {
+		sandbox, said := entry["Sandbox"]
+		return said && sandbox != false || entry["Maker"] != nil
+	}), err
 }
 
 func checkEffort(level string) error {

@@ -1,0 +1,125 @@
+package merging
+
+import (
+	"crypto/sha256"
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"gui2/internal/sessions"
+	"gui2/internal/work"
+)
+
+// The two folders of a project for Go in the sandbox. What an agent can write to
+// must not be taken over by the check that judges its change.
+const (
+	ForAgents = "closed" // also for dev run, which runs whatever an agent likes
+	forChecks = "closed-checks"
+)
+
+// zone is that of every check, as in worker.sh.
+const zone = "TZ=Europe/Helsinki"
+
+// Closed is the sandbox with what Go needs in this project, and with one of the
+// two folders. The caller adds its own folders and the rest of the environment.
+// worker.sh gives a check outside the same values.
+func (m Merger) Closed(folder string) (s sessions.Sandbox, err error) {
+	s.Env = []string{"PATH=" + m.Path, "GOTOOLCHAIN=local", "GOFLAGS=-trimpath"}
+	// Each is named by itself, so that no link can take its place: worker.sh clears them from outside.
+	for _, v := range [][2]string{{"GOCACHE", "gocache"}, {"GOMODCACHE", "gomodules"}, {"GOTMPDIR", "gotmp"}} {
+		path := filepath.Join(m.Dir, folder, v[1])
+		if err = os.MkdirAll(path, 0700); err != nil {
+			return s, err
+		}
+		s.Write, s.Env = append(s.Write, path), append(s.Env, v[0]+"="+path)
+	}
+	modules, err := m.modules()
+	if modules != "" {
+		s.Read, s.Env = []string{modules}, append(s.Env, "GOPROXY=file://"+modules, "GOSUMDB=off")
+	}
+	return s, err
+}
+
+// inside is one command in the sandbox: its empty home and the words before it.
+type inside struct {
+	home  string
+	words []string
+	leave func() error // ends what it left running, and removes its home
+}
+
+// enter makes the sandbox for a command that has this place for itself.
+func (m Merger) enter(folder, place string, read, write []string, env ...string) (*inside, error) {
+	s, err := m.Closed(folder)
+	if err != nil {
+		return nil, err
+	}
+	for _, path := range read {
+		real, err := filepath.EvalSymlinks(path) // The rules know only real paths.
+		if errors.Is(err, os.ErrNotExist) {
+			continue // There is nothing to read.
+		}
+		if err != nil {
+			return nil, err
+		}
+		s.Read = append(s.Read, real)
+	}
+	for _, path := range write {
+		real, err := filepath.EvalSymlinks(path)
+		if err != nil {
+			return nil, err
+		}
+		s.Write = append(s.Write, real)
+	}
+	// Short, because the path of a socket can have only 104 characters, and the same
+	// again, so that the next command here ends and removes what a killed merge left.
+	own := fmt.Sprintf("/private/tmp/gui2-%.8x", sha256.Sum256([]byte(place)))
+	in := &inside{home: own + "/home"}
+	s.Write = append(s.Write, own)
+	s.Env = append(append(s.Env, env...), "HOME="+in.home, "TMPDIR="+own+"/tmp")
+	in.leave = func() error {
+		if err := s.End(); err != nil {
+			return err
+		}
+		_ = exec.Command("chmod", "-R", "u+rwx", own).Run() // It can leave folders without write permission.
+		return os.RemoveAll(own)
+	}
+	if err = in.leave(); err == nil {
+		err = errors.Join(os.Mkdir(own, 0700), os.Mkdir(in.home, 0700), os.Mkdir(own+"/tmp", 0700))
+	}
+	if err == nil {
+		in.words, err = s.Command()
+	}
+	if err != nil {
+		return nil, errors.Join(err, in.leave())
+	}
+	return in, nil
+}
+
+const useNotRun = "Not run: a model in the sandbox can build here, so no version comes into use by itself."
+
+// notRun records a good version as a failed use, which is how the test engineer
+// hears of it. Later ones record nothing while that is the last row, see usable.
+func (m Merger) notRun(s *work.Store, r round, output string, env []string) error {
+	now := time.Now().Format(time.RFC3339Nano)
+	t := work.Trial{Test: use, Version: r.version, Began: now, Ended: now, Outcome: work.Fail, Folder: output}
+	quote := func(text string) string { return "'" + strings.ReplaceAll(text, "'", `'\''`) + "'" }
+	command := "cd " + quote(m.Workspace) + " &&" // Not the checkout: the tests could write there.
+	for _, v := range env {
+		name, value, _ := strings.Cut(v, "=")
+		command += " " + name + "=" + quote(value)
+	}
+	text := fmt.Sprintf("%s After the reviews, run it yourself if one should: %s sh -c %s. You are not told again while this is so.\n", useNotRun, command, quote(r.Use))
+	if err := os.WriteFile(Output(t), []byte(text), 0600); err != nil {
+		return err
+	}
+	return s.RecordTrial(t)
+}
+
+func wasNotRun(t work.Trial) bool {
+	text, _ := os.ReadFile(Output(t))
+	return strings.HasPrefix(string(text), useNotRun)
+}

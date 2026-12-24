@@ -9,6 +9,7 @@ import (
 	"io"
 	"maps"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -269,7 +270,8 @@ type job struct {
 	files, home, inputs, key string
 	sums                     []string
 	limit                    time.Duration
-	limited                  bool // a dev run, which needs a lock to run on this Mac
+	limited                  bool   // a dev run, which needs a lock to run on this Mac
+	closed                   string // the folder for Go if it runs in the sandbox, see Closed
 }
 
 // prepare makes the folder, and the name of a pass from the files, the command,
@@ -284,7 +286,16 @@ func (m Merger) prepare(place, commit string, d definition, limit time.Duration)
 		return j, err
 	}
 	running.Close()
+	if closed, err := work.Sandboxed(filepath.Dir(m.Dir)); err != nil {
+		return j, err
+	} else if closed {
+		j.closed = forChecks
+	}
 	if err = errors.Join(os.RemoveAll(j.inputs), os.Mkdir(j.inputs, 0700)); err != nil {
+		return j, err
+	}
+	// Git cannot take away what lies in a folder that an earlier check closed.
+	if _, err = run(exec.Command("find", j.files, "-type", "d", "!", "-perm", "-700", "-exec", "chmod", "u+rwx", "{}", ";")); err != nil {
 		return j, err
 	}
 	git := func(index, stdin string, args ...string) (string, error) {
