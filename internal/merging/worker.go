@@ -156,16 +156,19 @@ var holders = regexp.MustCompile(`(?m)^p(\d+)\nf.*\nau$`)
 
 // here runs the check on this Mac.
 func (m Merger) here(j job, log *os.File) (int, error) {
-	modules := filepath.Join(m.Dir, "modules")
-	if err := os.MkdirAll(modules, 0700); err != nil {
-		return 0, err
-	}
-	if _, err := run(exec.Command("tar", "-xzf", m.Modules, "-C", modules)); err != nil {
-		return 0, err
+	modules := ""
+	if m.Modules != "" {
+		modules = filepath.Join(m.Dir, "modules", "modules")
+		if err := os.MkdirAll(filepath.Dir(modules), 0700); err != nil {
+			return 0, err
+		}
+		if _, err := run(exec.Command("tar", "-xzf", m.Modules, "-C", filepath.Dir(modules))); err != nil {
+			return 0, err
+		}
 	}
 	// TMPDIR is not set, because the path of a socket can have only 104 characters.
 	cmd := exec.Command("bash", "-c", script, "worker.sh", "check", j.files, j.inputs,
-		m.Dir, filepath.Join(modules, "modules"), j.home, m.Path, j.Run)
+		m.Dir, modules, j.home, m.Path, j.Run)
 	cmd.Env = []string{"PATH=" + m.Path}
 	status, inTime, err := execute(cmd, filepath.Dir(j.home), log, j.limit)
 	switch {
@@ -220,6 +223,10 @@ func (m Merger) ask(i int, word string, j job, log *os.File) (int, error) {
 	args := []string{at[1], "bash", at[2] + "/work/worker.sh", word, at[3]}
 	paths := map[string]string{} // by digest
 	for _, path := range []string{m.SDK, m.Modules} {
+		if path == "" {
+			args = append(args, "none")
+			continue
+		}
 		sum, err := digest(path)
 		if err != nil {
 			return 0, err
@@ -302,8 +309,9 @@ func (j job) send(to io.Writer, kept string, missing []string, paths map[string]
 // as its job is in the pool: also where the job is each time that it starts.
 func (m Merger) worker(i int) string { return filepath.Join(m.Dir, fmt.Sprintf("worker-%d.log", i)) }
 
-// A check has to say the same on both systems.
-const sameGo = `command -v go >/dev/null || exit 0
+// A check has to say the same on both systems. Without the archive there is
+// nothing to compare.
+const sameGo = `test -n "$0" && command -v go >/dev/null || exit 0
 test "$(tar -xzOqf "$0" go/VERSION | head -n 1)" = "$(go env GOVERSION)" || { echo "it holds another version of Go than the installed one" >&2; exit 1; }`
 
 // StartWorkers sends the pool one job for each worker that it does not have. It
