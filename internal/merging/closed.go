@@ -2,6 +2,7 @@ package merging
 
 import (
 	"crypto/sha256"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -75,25 +76,20 @@ func (m Merger) Enter(folder, place string, door bool, read, write []string, env
 		}
 		s.Write = append(s.Write, real)
 	}
-	// Short, because the path of a socket can have only 104 characters, and the same
-	// again, so that the next command here ends and removes what a killed merge left.
-	own := fmt.Sprintf("/private/tmp/gui2-%.8x", sha256.Sum256([]byte(place)))
-	in := &Inside{Home: own + "/home"}
-	s.Write = append(s.Write, own)
+	own := ownFolder(place)
+	in := &Inside{Home: own + "/home", Leave: func() error { return leave(place) }}
+	s.Write = append(s.Write, in.Home, own+"/tmp") // Not own itself, where leave reads what to end.
 	if door {
 		in.Door = own + "/door"
 		s.Door = in.Door
 	}
 	s.Env = append(append(s.Env, env...), "HOME="+in.Home, "TMPDIR="+own+"/tmp")
-	in.Leave = func() error {
-		if err := s.End(); err != nil {
-			return err
-		}
-		_ = exec.Command("chmod", "-R", "u+rwx", own).Run() // It can leave folders without write permission.
-		return os.RemoveAll(own)
+	text, err := json.Marshal(s)
+	if err != nil {
+		panic(err)
 	}
 	if err = in.Leave(); err == nil {
-		err = errors.Join(os.Mkdir(own, 0700), os.Mkdir(in.Home, 0700), os.Mkdir(own+"/tmp", 0700))
+		err = errors.Join(os.Mkdir(own, 0700), os.Mkdir(in.Home, 0700), os.Mkdir(own+"/tmp", 0700), os.WriteFile(own+"/sandbox", text, 0600))
 	}
 	if err == nil {
 		in.Words, err = s.Command()
@@ -102,6 +98,54 @@ func (m Merger) Enter(folder, place string, door bool, read, write []string, env
 		return nil, errors.Join(err, in.Leave())
 	}
 	return in, nil
+}
+
+// ownFolder is short, because the path of a socket can have only 104 characters,
+// and the same again for a place, so that leave finds what a kill left there.
+func ownFolder(place string) string {
+	return fmt.Sprintf("/private/tmp/gui2-%.8x", sha256.Sum256([]byte(place)))
+}
+
+// leave ends what still runs in the sandbox that was made for this place, by
+// whatever process, and removes its folder.
+func leave(place string) error {
+	own := ownFolder(place)
+	text, err := os.ReadFile(own + "/sandbox")
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	var s sessions.Sandbox
+	if json.Unmarshal(text, &s) == nil { // Until it is written to its end, nothing has run.
+		if err = s.End(); err != nil {
+			return err
+		}
+	}
+	return removeAll(own)
+}
+
+// removeAll also removes folders that a command has left without write permission.
+func removeAll(folder string) error {
+	_ = exec.Command("chmod", "-R", "u+rwx", folder).Run()
+	return os.RemoveAll(folder)
+}
+
+// RunsOf is the folder for the dev runs of a ticket whose folder is closed.
+// Each has one of its own in there, so that two at once do not meet.
+func RunsOf(root string) string { return root + ".runs" }
+
+// EndRuns ends and removes what killed dev runs of such a ticket left.
+func EndRuns(root string) error {
+	runs, err := os.ReadDir(RunsOf(root))
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	for _, run := range runs {
+		err = errors.Join(err, leave(filepath.Join(RunsOf(root), run.Name())))
+	}
+	if err != nil {
+		return err // What is still there names the sandbox to end the next time.
+	}
+	return removeAll(RunsOf(root))
 }
 
 const useNotRun = "Not run: a model in the sandbox can build here, so no version comes into use by itself."
