@@ -48,6 +48,11 @@ func New(p project.Project, authority, modules, sdk, path string, workers []stri
 // its worktrees. dir holds the project's records.
 func GoCache(dir string) string { return filepath.Join(dir, "merging", "gocache") }
 
+// GoEnv makes a Go command in any folder of the project use that cache. Without
+// the flag the path of the folder is in the compiled code, so each folder would
+// compile and keep everything once more.
+func GoEnv(dir string) []string { return []string{"GOCACHE=" + GoCache(dir), "GOFLAGS=-trimpath"} }
+
 // Submit puts the commit in line, has start look at the line, and waits until
 // something is known. It can be repeated after any interruption.
 func Submit(s *work.Store, m work.Merge, start func() error) (work.MergeAnswer, error) {

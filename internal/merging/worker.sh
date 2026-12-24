@@ -9,7 +9,7 @@ check) # FILES INPUTS CACHE MODULES HOME PATH COMMAND
 	rm -rf "$6" && mkdir "$6" && cd "$2" || exit
 	exec env -i HOME="$6" PATH="$7" TZ=Europe/Helsinki OFFLOAD_INPUTS="$3" \
 		GOCACHE="$4/gocache" GOMODCACHE="$4/gomodules" GOPROXY="file://$5" GOSUMDB=off GOTOOLCHAIN=local \
-		${OFFLOAD_NCPUS:+GOMAXPROCS="$OFFLOAD_NCPUS"} sh -c "$8" </dev/null
+		GOFLAGS=-trimpath ${OFFLOAD_NCPUS:+GOMAXPROCS="$OFFLOAD_NCPUS"} sh -c "$8" </dev/null
 	;;
 work)
 	cd "$OFFLOAD_JOB_DIR" && touch alive lock request || exit
