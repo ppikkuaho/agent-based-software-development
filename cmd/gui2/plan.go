@@ -31,7 +31,8 @@ const planUsage = `gui2 plan ACTION WORKSPACE [REVISION]
            counts for its stage. Its name cannot be used for another stage. An accepted stage gets no new ticket.
   detail   from the attached planner: Ticket, Goal, Boundaries, Sources, Verification.
            With Previous (the order revision that this one replaces) give only what changes: A FIELD LEFT OUT STAYS
-           as in that version, also in JSON, and one that is given empty becomes empty.
+           as in that version, and one that is given empty becomes empty. The same holds for JSON, also for Model,
+           Files, Effort and Sensitive, which JSON used to clear when they were left out.
            Leave Plans out: the plans in force that have the ticket or borrow it are taken, also anew with Previous.
            If given, they are all of these revisions. Optional: Effort
            (low, medium, high, xhigh or max, if not the implementer's usual), Model (one that
