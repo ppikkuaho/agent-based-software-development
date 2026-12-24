@@ -496,7 +496,8 @@ class ClaudeProgram(unittest.TestCase):
         role.start()
         self.addCleanup(role.stop)
         agent = self.agent(compaction={"enabled": True, "keep_recent_tokens": 0})
-        self.answers = [say("answer " * 400, window=400000, usage={"input_tokens": 5, "cache_read_input_tokens": 300})]
+        self.answers = [say("answer " * 400, window=400000, usage={
+            "input_tokens": 5, "cache_read_input_tokens": 300, "cache_creation": None})]
         agent.submit("question " * 400)
         self.assertEqual((agent.cfg["context_window"], agent.meta["last_context_tokens"]), (400000, 305))
         self.assertEqual(self.restart(agent).cfg["context_window"], 400000)
@@ -506,9 +507,9 @@ class ClaudeProgram(unittest.TestCase):
                 "ephemeral_5m_input_tokens": minutes, "ephemeral_1h_input_tokens": hour}}
         self.answers = [say("the summary", usage=wrote(70, 0)), say("done", usage=wrote(3, 40))]
         self.assertEqual(agent.submit("next")[1], "done")
-        calls = [e for e in map(json.loads, (agent.log_dir / "journal.jsonl").open()) if e["kind"] == "model_call"][-2:]
-        self.assertEqual([(e.get("purpose"), e["cache_write_tokens"], e["cache_write_5m_tokens"], e["cache_write_1h_tokens"])
-                          for e in calls], [("compaction", 70, 70, 0), (None, 43, 3, 40)])
+        calls = [e for e in map(json.loads, (agent.log_dir / "journal.jsonl").open()) if e["kind"] == "model_call"]
+        self.assertEqual([(e.get("purpose"), *(e.get(f"cache_write_{part}tokens") for part in ("", "5m_", "1h_"))) for e in calls],
+                         [(None, 0, None, None), ("compaction", 70, 70, 0), (None, 43, 3, 40)])
         summary, after = self.runs()[-2:]
         self.assertIn("--no-session-persistence", summary["argv"])
         self.assertEqual([r["env"].get("CLAUDE_CODE_PROMPT_CACHE_TTL") for r in (summary, after)], ["5m", "1h"])
