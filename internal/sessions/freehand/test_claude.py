@@ -490,7 +490,8 @@ class ClaudeProgram(unittest.TestCase):
 
     def test_compaction_leaves_no_session(self) -> None:
         # Protects the summary, which must not see tools or the project's prompt, and the window it is decided by. Its
-        # context is not written for an hour, which costs more and which nobody uses.
+        # context is not written for an hour, which costs more and which nobody uses. The journal has to say what was written
+        # for how long, or the cost of a call is lost.
         role = patch.dict(os.environ, CLAUDE_CODE_PROMPT_CACHE_TTL="1h")
         role.start()
         self.addCleanup(role.stop)
@@ -500,8 +501,14 @@ class ClaudeProgram(unittest.TestCase):
         self.assertEqual((agent.cfg["context_window"], agent.meta["last_context_tokens"]), (400000, 305))
         self.assertEqual(self.restart(agent).cfg["context_window"], 400000)
         agent.cfg["compaction"]["threshold_tokens"] = 1
-        self.answers = [say("the summary"), say("done")]
+        def wrote(minutes: int, hour: int) -> dict[str, Any]:
+            return {"cache_creation_input_tokens": minutes + hour, "cache_creation": {
+                "ephemeral_5m_input_tokens": minutes, "ephemeral_1h_input_tokens": hour}}
+        self.answers = [say("the summary", usage=wrote(70, 0)), say("done", usage=wrote(3, 40))]
         self.assertEqual(agent.submit("next")[1], "done")
+        calls = [e for e in map(json.loads, (agent.log_dir / "journal.jsonl").open()) if e["kind"] == "model_call"][-2:]
+        self.assertEqual([(e.get("purpose"), e["cache_write_tokens"], e["cache_write_5m_tokens"], e["cache_write_1h_tokens"])
+                          for e in calls], [("compaction", 70, 70, 0), (None, 43, 3, 40)])
         summary, after = self.runs()[-2:]
         self.assertIn("--no-session-persistence", summary["argv"])
         self.assertEqual([r["env"].get("CLAUDE_CODE_PROMPT_CACHE_TTL") for r in (summary, after)], ["5m", "1h"])
