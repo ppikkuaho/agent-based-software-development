@@ -37,7 +37,8 @@ func behindDoor(path, directory, task string) error {
 		return err
 	}
 	defer door.Close()
-	door.Serve(sessions.Headless{Binary: filepath.Join(bin, "gui2-freehand"), Env: os.Environ()}, project.Session{Home: home, ID: filepath.Base(path)})
+	h := sessions.Headless{Binary: filepath.Join(bin, "gui2-freehand"), Env: os.Environ()}
+	door.Serve(h, project.Session{Home: home, ID: filepath.Base(path)})
 
 	inside := []string{"env", "-i", "HOME=" + home, "PATH=" + bin + ":" + os.Getenv("PATH"), "GUI2_DOOR=" + filepath.Join(place, "door"),
 		"FREEHAND_HOME=" + home, "FREEHAND_SESSION=" + filepath.Join(home, "sessions", "planner"), "GUI2_PROJECT=" + home}
@@ -74,6 +75,22 @@ func behindDoor(path, directory, task string) error {
 			return fmt.Errorf("not merged: %v", r)
 		}
 		return nil
+	}
+
+	// A conversation without a ticket, here the planner's, sees nothing of the
+	// person's folder, although the process with the door is in it, as a runner is.
+	workspace := os.Getenv("GUI2_PROJECT")
+	if err = errors.Join(os.Chdir(workspace), os.WriteFile(filepath.Join(workspace, "private-note"), []byte("never committed"), 0600)); err != nil {
+		return err
+	}
+	other, err := sessions.OpenDoor(filepath.Join(place, "other"))
+	if err != nil {
+		return err
+	}
+	defer other.Close()
+	other.Serve(h, project.Session{Home: home, ID: "planner"})
+	if r := in("", "env", "GUI2_DOOR="+filepath.Join(place, "other"), "dev", "run", "--", "sh", "-c", "ls; cat private-note"); r.status != "exit status 1" || r.out != "" || !strings.Contains(r.err, "not a git repository") {
+		return fmt.Errorf("dev run without a ticket: %q", r)
 	}
 
 	// Until the runner has recorded whose ticket this is.
