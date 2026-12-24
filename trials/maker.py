@@ -38,14 +38,7 @@ class Service(http.server.BaseHTTPRequestHandler):
             refusals.append(state["case"])
             status, data = CASES[state["case"]]
         else:
-            try:
-                say = t.next([m | {"content": m.get("content") or ""} for m in asked["messages"] if m["role"] != "system"])
-            except (Exception, SystemExit) as exc:      # as in the kit
-                t.error, say = t.error or exc, None
-            call = {"id": f"call_{len(got)}", "type": "function", "function": {"name": "bash", "arguments": json.dumps({"command": say})}}
-            data = {"model": asked["model"], "choices": [{"index": 0, "finish_reason": "tool_calls" if say else "stop", "message": {
-                "role": "assistant", "content": None if say else "done", **({"tool_calls": [call]} if say else {})}}],
-                "usage": {"prompt_tokens": 1000, "completion_tokens": 10}}
+            data = t.chat(asked)
         self.send_response(status)
         self.send_header("Content-Type", "application/json")
         self.end_headers()
