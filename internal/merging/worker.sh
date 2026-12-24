@@ -93,7 +93,8 @@ ask | first) # KEPT GO MODULES INPUT...: the last three by their digests, or "no
 	mark=$kept/ready.$(echo "$@" | sha256sum | cut -c 1-64)
 	if [ -e "$mark" ]; then [ $word = ask ]; else [ $word = first ]; fi || exit 1
 	# The owner wants 10 GB free on every machine. If old compiled code does not make room, the next place does it.
-	room() { [ "$(df -Pk "$kept" | awk 'END { print $4 }')" -ge $((10 * 1024 * 1024)) ]; }
+	# The folder of the worker, the current one, can be on another disk than the kept one.
+	room() { df -Pk "$kept" . | awk 'NR > 1 { n++; if ($4 < 10 * 1024 * 1024) low = 1 } END { exit low || n < 2 }'; }
 	if ! room; then
 		for cache in "$kept" "$kept/closed" "$kept/closed-checks"; do clear_up "$cache"; done
 		room || exit 1
