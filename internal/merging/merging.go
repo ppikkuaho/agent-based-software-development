@@ -120,10 +120,12 @@ func (m Merger) Run(s *work.Store) error {
 		}
 		err = m.line(s)
 		lock.Close()
-		if err != nil {
-			return err
+		var next []work.Merge
+		if err == nil {
+			next, err = s.InLine()
 		}
-		if next, err := s.InLine(); err != nil || next == nil {
+		if err != nil || next == nil {
+			m.clear() // Without the lock, so that no merge waits for it.
 			return err
 		}
 		if m.replaced() {

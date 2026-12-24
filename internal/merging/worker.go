@@ -244,6 +244,16 @@ func (m Merger) here(j job, log *os.File) (int, error) {
 	return j.ended(log, status, "this Mac")
 }
 
+// clear removes old compiled code from this Mac, wherever the checks ran. A
+// failure only goes to the log.
+func (m Merger) clear() {
+	cmd := exec.Command("bash", "-c", script, "worker.sh", "clear", "", "", m.Dir)
+	cmd.Env = []string{"PATH=" + m.Path}
+	if _, err := run(cmd); err != nil {
+		fmt.Fprintln(os.Stderr, time.Now().Format(time.RFC3339), "old compiled code stays:", err)
+	}
+}
+
 // unpack makes the folder of the modules if there is none. Checks that begin
 // together share it, so it gets its name only when it is complete.
 func (m Merger) unpack(folder string) error {
