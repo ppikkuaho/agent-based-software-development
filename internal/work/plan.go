@@ -210,7 +210,9 @@ func (s *Store) RecordPlan(actor project.Session, p ImplementationPlan) (PlanRec
 			var conflict bool
 			err = tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM plan_tickets t JOIN plans p USING(revision)
     JOIN planner_assignments a ON a.job=p.job JOIN planning_reviews r ON r.ref=a.release
-    WHERE t.ticket=? AND (r.source<>? OR t.stage<>?)) OR EXISTS(SELECT 1 FROM tickets t WHERE t.ticket=? AND NOT EXISTS(SELECT 1 FROM normal_claims n WHERE n.ticket=t.ticket))`, item.Ticket, source, item.Stage, item.Ticket).Scan(&conflict)
+    WHERE t.ticket=? AND (r.source<>? OR t.stage<>?)) OR EXISTS(SELECT 1 FROM tickets t WHERE t.ticket=? AND NOT EXISTS(SELECT 1 FROM normal_claims n WHERE n.ticket=t.ticket))
+    OR EXISTS(SELECT 1 FROM `+orderedStillPlanned+` JOIN ticket_details d ON d.rowid=position WHERE d.ticket=? AND d.revision IN `+orderedUndesigned+`)`,
+				item.Ticket, source, item.Stage, item.Ticket, item.Ticket).Scan(&conflict)
 			if err != nil {
 				return err
 			}

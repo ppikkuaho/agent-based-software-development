@@ -142,6 +142,11 @@ func (s *Store) orders(q queryer, actor project.Session, ticket string, direct b
 // even after a later plan or release has replaced its original inputs.
 func (s *Store) Detail(actor project.Session, d TicketDetail) (DetailReceipt, error) {
 	if err := s.orders(s.db, actor, d.Ticket, len(d.Plans) == 0); err != nil {
+		if errors.Is(err, ErrAuthority) && d.Title+d.Reason+d.Acceptance == "" {
+			if plans, failed := plansInForce(s.db, d.Ticket); failed == nil && len(plans) == 0 {
+				err = fmt.Errorf("%w: no plan in force has ticket %s", ErrAuthority, d.Ticket)
+			}
+		}
 		return DetailReceipt{}, err
 	}
 	if !completeRefs(d.Ticket, d.Goal, d.Boundaries, d.Sources, d.Verification) {
