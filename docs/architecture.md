@@ -230,6 +230,8 @@ What others read keeps its form: a merge leaves the rows in the attempt, `landin
 - *A failure* is told once, with the merges since the last pass. The watcher finds the failed rows that no message is about, so neither a pause nor a kill loses one. The test engineer gets it, or the coordinator as long as there is none.
 - *The watcher stays* while main has a version that a long test has not judged.
 
+**The time budget.** When the middle of the last ten merges, from submission to main, goes above `budget`, the test engineer, or else the coordinator, is told once, and again only after it was not above in between; this is worked out from `merges` and the messages at each look, and nothing is stored for it.
+
 **Records of the merge queue.** Earlier builds merged through a separate landing tool. Their attempts, landings, causes and investigations stay as they are and are read where a merge of today would be: in reviews, fixes, stages and history. A ticket whose submission was still in the queue cannot be taken from its implementer, because it could still get to main there. One that the queue refused, and that nobody returned, can only be reassigned or withdrawn. So before a project changes from such a build to this one, or back, no agent has a turn, the queue is empty, and no ticket is submitted and not yet on main: neither way sees what waits in the other. `QueueState` in `settings.json` is read by no part of this build.
 
 ### F. Acceptance and findings

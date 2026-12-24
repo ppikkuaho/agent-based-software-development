@@ -153,6 +153,11 @@ func longFailed(t work.Trial, lastPass string, merges []string) string {
 	return fmt.Sprintf("The long test %s failed on %s. %s Its output: %s.", t.Test, t.Version, before, merging.Output(t))
 }
 
+// overBudget has the owner's words (2026-12-24).
+func overBudget(middle, budget float64) string {
+	return fmt.Sprintf("The last ten merges took %.1f seconds in the middle. The budget is %g seconds.", middle, budget)
+}
+
 // mainFails has the owner's words (2026-12-24).
 func mainFails(commit, check, output string) string {
 	return fmt.Sprintf("Main at %s does not pass %s. Nothing is merged until a change makes it pass. The output: %s.", commit, check, output)

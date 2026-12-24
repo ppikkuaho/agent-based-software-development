@@ -3,6 +3,7 @@ package execution
 import (
 	"errors"
 
+	"gui2/internal/project"
 	"gui2/internal/work"
 )
 
@@ -60,4 +61,22 @@ func (w *watcher) tellFailures() (problem error) {
 		problem = errors.Join(problem, err)
 	}
 	return problem
+}
+
+// slow is what is to be told about the time that merges take, if anything is.
+func (set Settings) slow(p project.Project, s *work.Store) (about, text string, err error) {
+	m, err := set.Merger(p)
+	if err != nil {
+		return "", "", err
+	}
+	about, middle, budget, err := s.Slow(m.Budget)
+	return about, overBudget(middle, budget), err
+}
+
+func (w *watcher) tellSlow() error {
+	about, text, err := w.slow(w.Project, w.s)
+	if about == "" || err != nil {
+		return err
+	}
+	return w.tellTestEngineer(w.s, about, text)
 }
