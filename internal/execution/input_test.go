@@ -57,9 +57,10 @@ func conversation(t *testing.T, dir, root, id, role, lock string) {
 	must(remember(dir, lock, role, h, project.Session{Home: root, ID: id}))
 }
 
-// A later turn is a process of its own and has to find its role's cache life
-// again. If it does not, nothing fails: every turn just costs more.
-func TestLaterTurnHasTheCacheLifeOfItsRole(t *testing.T) {
+// A later turn is a process of its own and has to find its role's settings and
+// instruction again. If it does not, nothing fails: every turn just costs more,
+// and after a compaction the agent no longer knows what it was told to do.
+func TestLaterTurnHasWhatItsRoleHasNow(t *testing.T) {
 	must := func(err error) {
 		t.Helper()
 		if err != nil {
@@ -72,11 +73,11 @@ func TestLaterTurnHasTheCacheLifeOfItsRole(t *testing.T) {
 	dir, err := p.Operations()
 	must(err)
 	must(Settings{Home: root}.Record(p))
-	freehand(t, `echo "$CLAUDE_CODE_PROMPT_CACHE_TTL" > "$d/life"
+	freehand(t, `echo "$CLAUDE_CODE_PROMPT_CACHE_TTL|$GUI2_COMPACT_AT|$GUI2_INSTRUCTION" > "$d/given"
 echo '{"type":"result","session":"'"$d"'","model":"m","status":"done"}'
 `)
 	must(os.Mkdir(filepath.Join(root, ".git"), 0700)) // The worktree is there.
-	turn := func(id, want string) {
+	turn := func(id, life, compactAt, instruction string) {
 		t.Helper()
 		to := project.Session{Home: root, ID: id}
 		m, err := s.Send(p.Manager, id, 0, "news")
@@ -86,9 +87,9 @@ echo '{"type":"result","session":"'"$d"'","model":"m","status":"done"}'
 			t.Fatal(id, err)
 		}
 		must(s.Accept(to, []int64{m.ID}))
-		life, err := os.ReadFile(filepath.Join(root, "sessions", id, "life"))
+		given, err := os.ReadFile(filepath.Join(root, "sessions", id, "given"))
 		must(err)
-		if got := strings.TrimSpace(string(life)); got != want {
+		if got, want := strings.TrimSpace(string(given)), life+"|"+compactAt+"|"+instruction; got != want {
 			t.Fatalf("%s has %q, want %q", id, got, want)
 		}
 	}
@@ -97,15 +98,19 @@ echo '{"type":"result","session":"'"$d"'","model":"m","status":"done"}'
 	for id, role := range map[string]string{"planner": "", "designer": "designer", "worker": ""} {
 		conversation(t, dir, root, id, role, filepath.Join(dir, id+".lock"))
 	}
-	turn("planner", "1h") // from before roles were noted, and known by name
-	turn("worker", "")    // the same, and not known by name
-	turn("designer", "5m")
+	designer := guidance["designer"] + " " + messaging
+	turn("planner", "1h", "", guidance["planner"]+" "+messaging) // from before roles were noted, and known by name
+	turn("worker", "", "", messaging)                            // the same, and not known by name
+	turn("designer", "5m", "", designer)
+	worker := project.Session{Home: root, ID: "worker"}
+	must(remember(dir, filepath.Join(dir, "worker.lock"), "implementer", sessions.Headless{Home: root, Directory: root, Model: "m", Effort: "e"}, worker))
+	turn("worker", "1h", "", Settings{}.Implementer().Instruction)
 	name, err := settingsPath(p)
 	must(err)
 	data, err := os.ReadFile(name)
 	must(err)
-	must(os.WriteFile(name, []byte(strings.ReplaceAll(string(data), `"5m"`, `"1h"`)), 0600))
-	turn("designer", "1h")
+	must(os.WriteFile(name, []byte(strings.ReplaceAll(string(data), `"5m"`, `"1h", "CompactAt": 400000`)), 0600))
+	turn("designer", "1h", "400000", designer)
 }
 
 // The coordinator can take a ticket from an agent that it hears is out of reach.

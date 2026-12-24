@@ -77,6 +77,9 @@ func ReadSettings(p project.Project) (Settings, error) {
 		if r.Cache != "" && r.Cache != "5m" && r.Cache != "1h" {
 			return set, fmt.Errorf("%s: Cache of %s is %q; it can be \"5m\" or \"1h\"", name, role, r.Cache)
 		}
+		if r.CompactAt != 0 && r.CompactAt < leastCompactAt {
+			return set, fmt.Errorf("%s: CompactAt of %s is %d; it has to be at least %d, because a compaction leaves up to about that many tokens", name, role, r.CompactAt, leastCompactAt)
+		}
 	}
 	return set, nil
 }
