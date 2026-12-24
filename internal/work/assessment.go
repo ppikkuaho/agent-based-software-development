@@ -111,7 +111,8 @@ func (s *Store) Assess(actor project.Session, a StageAssessment, covered Coverag
 }
 
 // Start from everything the stage consists of, not just the attempts that
-// happened to finish. A withdrawn ticket is for the coordinator to judge. Shared work remains one ticket with distinct stage judgments.
+// happened to finish. A withdrawn ticket is for the coordinator to judge. Shared
+// work remains one ticket with distinct stage judgments.
 func stageReady(tx *sql.Tx, ref StageRef) (string, error) {
 	rows, err := tx.Query(`SELECT w.ticket,t.details FROM stage_work w
  LEFT JOIN normal_coverage c ON c.stage=w.stage AND c.revision=w.output AND c.ticket=w.ticket
