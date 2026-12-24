@@ -1,7 +1,9 @@
 package merging
 
 import (
+	"archive/tar"
 	"errors"
+	"io"
 	"slices"
 	"strings"
 
@@ -16,6 +18,31 @@ func (m Merger) Base() (string, error) {
 		return "", err
 	}
 	return tip, m.fetch(tip)
+}
+
+// Files reads each file of the newest main from the repository and leaves
+// nothing anywhere. It needs only Authority.
+func (m Merger) Files(file func(name string, content []byte)) error {
+	out, err := m.git("--git-dir", m.Authority, "archive", "--format=tar", "refs/heads/main")
+	if err != nil {
+		return err
+	}
+	for files := tar.NewReader(strings.NewReader(out)); ; {
+		h, err := files.Next()
+		if err == io.EOF {
+			return nil
+		}
+		var content []byte
+		if err == nil {
+			content, err = io.ReadAll(files)
+		}
+		if err != nil {
+			return err
+		}
+		if h.Typeflag == tar.TypeReg {
+			file(h.Name, content)
+		}
+	}
 }
 
 func (m Merger) fetch(commit string) error {
