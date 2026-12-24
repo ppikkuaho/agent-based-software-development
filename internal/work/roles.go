@@ -253,8 +253,10 @@ func (s *Store) Judgments() ([]Judgment, error) {
 	if err != nil {
 		return nil, err
 	}
-	// A referred finding is the manager's from then on.
-	const referred = `EXISTS(SELECT 1 FROM finding_decisions o WHERE o.report=d.report AND o.number=d.number AND o.disposition='refer')`
+	// The queries below pass over an outcome that nobody knows. This does not.
+	if _, _, err = s.reviewed(tx); err != nil {
+		return nil, err
+	}
 	result, err := judgments(tx, `SELECT 'accepted','manager',a.stage,c.stage,a.revision,a.integrated,'',0 FROM acceptances a
   JOIN (SELECT DISTINCT release_key,stage FROM normal_coverage) c ON c.release_key=a.stage
  UNION ALL SELECT 'slots','manager',coalesce(a.decision,''),coalesce(a.slots,'not set'),'','','',0 FROM production_entry LEFT JOIN production_allowance a USING(singleton)
@@ -263,9 +265,9 @@ func (s *Store) Judgments() ([]Judgment, error) {
  UNION ALL SELECT 'referred','manager',d.revision,r.job,'','',d.report,d.number FROM finding_decisions d JOIN review_reports r ON r.revision=d.report
   WHERE d.disposition='refer' AND NOT EXISTS(SELECT 1 FROM finding_decisions n WHERE n.previous=d.revision)
  UNION ALL SELECT 'correct','coordinator',d.revision,r.job,'','',d.revision,d.number FROM finding_decisions d JOIN review_reports r ON r.revision=d.report
-  WHERE d.disposition='correct' AND `+referred+` AND d.revision NOT IN (SELECT decision FROM finding_fixes)
+  WHERE d.disposition='correct' AND `+managersFinding+` AND d.revision NOT IN (SELECT decision FROM finding_fixes)
   AND NOT EXISTS(SELECT 1 FROM finding_decisions n WHERE n.previous=d.revision)
- UNION ALL SELECT 'unresolved',CASE WHEN `+referred+` THEN 'manager' ELSE 'coordinator' END,k.decision,r.job,'','',k.revision,d.number FROM finding_rechecks k JOIN finding_decisions d ON d.revision=k.decision
+ UNION ALL SELECT 'unresolved',CASE WHEN `+managersFinding+` THEN 'manager' ELSE 'coordinator' END,k.decision,r.job,'','',k.revision,d.number FROM finding_rechecks k JOIN finding_decisions d ON d.revision=k.decision
   JOIN review_reports r ON r.revision=d.report WHERE k.result='unresolved'
   AND NOT EXISTS(SELECT 1 FROM finding_decisions n WHERE n.previous=k.decision AND julianday(n.recorded)>julianday(k.recorded))`)
 	if err != nil {

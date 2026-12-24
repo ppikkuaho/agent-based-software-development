@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"strings"
 
 	"gui2/internal/project"
 )
@@ -19,6 +20,34 @@ type FindingDecision struct {
 	FindingRef
 	Previous, Disposition, Reason, ClosingCondition string
 }
+
+// What each outcome means for its finding is said here only: where the finding
+// is from then on, empty if that ends it, and whether it is the manager's from
+// then on, whatever is decided later. One that is not here is an error.
+var outcomes = map[string]struct {
+	state    string
+	managers bool
+}{
+	"dismiss": {}, "defer": {}, "close": {},
+	"investigate": {state: FindingInvestigated},
+	"refer":       {state: FindingReferred, managers: true},
+	"correct":     {state: untilMet},
+}
+
+const untilMet = "open until the recheck meets the condition"
+
+var errOutcome = errors.New("unknown finding disposition")
+
+// managersFinding is true, in a query, if the finding of decision d is the manager's.
+var managersFinding = func() string {
+	var theirs []string
+	for name, o := range outcomes {
+		if o.managers {
+			theirs = append(theirs, "'"+name+"'")
+		}
+	}
+	return `EXISTS(SELECT 1 FROM finding_decisions o WHERE o.report=d.report AND o.number=d.number AND o.disposition IN (` + strings.Join(theirs, ",") + `))`
+}()
 
 type FindingStatus struct {
 	FindingReceipt
@@ -98,17 +127,16 @@ func (s *Store) DecideFinding(actor project.Session, d FindingDecision) (Finding
 	if !completeRefs(d.Reason, d.Report) || d.Number < 1 {
 		return FindingReceipt{}, errors.New("finding and reason required")
 	}
-	switch d.Disposition {
-	case "correct":
+	outcome, known := outcomes[d.Disposition]
+	switch {
+	case !known:
+		return FindingReceipt{}, errOutcome
+	case outcome.state == untilMet:
 		if !completeRefs(d.ClosingCondition) {
 			return FindingReceipt{}, errors.New("correction requires a closing condition")
 		}
-	case "investigate", "defer", "dismiss", "refer", "close":
-		if d.ClosingCondition != "" || manager && d.Disposition == "refer" {
-			return FindingReceipt{}, ErrChanged
-		}
-	default:
-		return FindingReceipt{}, errors.New("unknown finding disposition")
+	case d.ClosingCondition != "" || manager && outcome.managers:
+		return FindingReceipt{}, ErrChanged
 	}
 	data, err := json.Marshal(struct {
 		FindingDecision
@@ -170,7 +198,7 @@ func (s *Store) DecideFinding(actor project.Session, d FindingDecision) (Finding
 			}
 		}
 		var referred bool
-		if err = tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM finding_decisions WHERE report=? AND number=? AND disposition='refer')`, d.Report, d.Number).Scan(&referred); err != nil {
+		if err = tx.QueryRow(`SELECT `+managersFinding+` FROM (SELECT ? AS report,? AS number) d`, d.Report, d.Number).Scan(&referred); err != nil {
 			return err
 		}
 		if manager != referred {
