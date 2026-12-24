@@ -2,8 +2,8 @@
 Mac. Its entry has a Maker and no Sandbox. While .gui2 is on main the service gets nothing; after that the ticket is built, in the
 sandbox, waits while the service answers nobody for three reasons, and is merged after a conflict. A second model has an effort
 that the service does not have. At the end everything that the service got is searched for names and for what was before. The
-key is only in a keychain of the trial's home; the sandbox does not get at it, and no file or output has it. It needs three to
-six minutes, most of it waiting for the look once a minute."""
+key is only in a keychain of the trial's home; the sandbox does not get at it, and no file or output has it. It needs BUILD and
+macOS, and three to six minutes, most of it waiting for the look once a minute."""
 import contextlib
 import http.server
 import json

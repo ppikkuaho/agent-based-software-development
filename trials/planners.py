@@ -1,7 +1,7 @@
 """planners.py BUILD: every released design has a planner of its own. In a new project three designs are released together,
 and their planners wait for each other, so all three are at work at once. Then one of them writes an order, each hears a
 question of its own implementer, one design is returned and comes back in a new version, and a fourth is released. Each
-planner may hear only what is about its own design. It needs half a minute to a minute."""
+planner may hear only what is about its own design. It needs only BUILD, and half a minute to a minute."""
 import re
 import sys
 
