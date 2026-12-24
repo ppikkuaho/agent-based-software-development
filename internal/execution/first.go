@@ -17,7 +17,7 @@ import (
 // manager.
 func FirstSettings(p project.Project) (Settings, error) {
 	set := Settings{Home: p.Manager.Home, SDK: os.Getenv("GUI2_GO_SDK"), Modules: os.Getenv("GUI2_GO_MODULES"),
-		Authority: os.Getenv("GUI2_AUTHORITY"), QueueState: os.Getenv("GUI2_QUEUE_STATE"), Path: os.Getenv("PATH")}
+		Authority: os.Getenv("GUI2_AUTHORITY"), Path: os.Getenv("PATH")}
 	dir, err := p.Operations()
 	if err != nil {
 		return set, err

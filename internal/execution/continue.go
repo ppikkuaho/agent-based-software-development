@@ -34,10 +34,9 @@ const (
 // Settings are the project's production paths and what can be tuned while it
 // runs. They are recorded once when production begins, so that any agent's
 // command can set off the next step, in the same environment and not in that
-// agent's own. The file can be edited; the next start reads it. QueueState is
-// the merge queue's. Only an earlier build reads it, if one is used again.
+// agent's own. The file can be edited; the next start reads it.
 type Settings struct {
-	Home, SDK, Modules, Authority, QueueState, Path string
+	Home, SDK, Modules, Authority, Path string
 
 	Roles       map[string]RoleSetting `json:",omitempty"`
 	OrdersAhead int                    `json:",omitempty"`
