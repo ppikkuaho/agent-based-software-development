@@ -18,8 +18,9 @@ const productionUsage = `gui2 production ACTION WORKSPACE (bound manager only)
                VerificationRef, AuthorizationRef
                WORKSPACE needs a Git repository with a commit and main checked out. That commit
                becomes main of a private repository beside the project's records, unless
-               GUI2_AUTHORITY names one. GUI2_GO_SDK and GUI2_GO_MODULES name the archives of Go.
-               The paths are recorded once, in settings.json there. The architect and the
+               GUI2_AUTHORITY names one. For Go checks on the pool's machines also set GUI2_GO_SDK,
+               the archive of Go for Linux, and GUI2_GO_MODULES, that of the project's modules,
+               always both. The paths are recorded once, in settings.json there. The architect and the
                coordinator then start by themselves, and what follows is told to whoever decides.
   change       record that another retained assignment is in force from now on, JSON:
                AssignmentRevision, Previous (the one in force, see prepared inspect), Decision

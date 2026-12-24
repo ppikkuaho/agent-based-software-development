@@ -11,7 +11,7 @@
     },
     "use": {
       "run": "python3 trials/use.py",
-      "uses": ["use.sh", "keeper.sh", "trials/use.py"],
+      "uses": ["use.sh", "keeper.sh", "local.gui2.keeper.plist", "cmd/gui2-helper", "go.mod", "trials/use.py"],
       "on": "mac"
     }
   },

@@ -18,7 +18,6 @@ import contextlib
 import ctypes
 import fcntl
 import http.server
-import io
 import json
 import os
 import re
@@ -27,7 +26,6 @@ import signal
 import sqlite3
 import subprocess
 import sys
-import tarfile
 import tempfile
 import threading
 import time
@@ -129,11 +127,6 @@ class Way:
     """What the way to main needs from the project."""
     def __init__(self, trial):
         t = trial
-        modules = t.folder / "inputs/modules.tgz"
-        modules.parent.mkdir()
-        with tarfile.open(modules, "w:gz") as f:
-            f.addfile(tarfile.TarInfo("modules/list"), io.BytesIO())
-        t.env |= {"GUI2_GO_MODULES": str(modules), "GUI2_GO_SDK": str(modules)}     # asked for, not used
         (t.project / "pipeline.json").write_text(json.dumps({"fast": {"check": {"run": "sh check.sh"}}}))
         # The project's own check: a change with the word "broken" does not pass.
         (t.project / "check.sh").write_text("! grep broken *.txt\n")

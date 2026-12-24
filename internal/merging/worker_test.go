@@ -79,7 +79,8 @@ func TestFailedCheckNamesItsPlace(t *testing.T) {
 
 // No merge brings a machine its files: it takes a check only when a first run
 // with the same inputs has ended there, passed or failed, also after its worker
-// has moved. Only what no other place can do goes there before that.
+// has moved. Only what no other place can do goes there before that. All of it
+// holds without the archives of Go too.
 func TestMachineIsReadyAfterItsFirstRun(t *testing.T) {
 	dir := t.TempDir()
 	must := func(err error) {
@@ -153,4 +154,10 @@ func TestMachineIsReadyAfterItsFirstRun(t *testing.T) {
 	defer func() { end() }()
 	input("a")
 	check("after the worker has moved", "", "true", passed, machine)
+	// A project that does not use Go gives neither archive, and no place needs one.
+	m.SDK, m.Modules = "", ""
+	const without = `test -z "$GOPROXY" && grep -q a "$OFFLOAD_INPUTS/input"`
+	check("without Go, on this Mac", "mac", without, passed, mac)
+	check("without Go, first", "linux", without, passed, machine)
+	check("without Go, ready", "", without, passed, machine)
 }

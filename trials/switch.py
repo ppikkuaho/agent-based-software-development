@@ -75,10 +75,13 @@ with trial(old, roles | {"architect": alone}) as t:
                                         f"until test -e '{t.folder}/release'; do sleep 0.1; done\n")
     t.git("commit", "-qam", "a check that waits")
 
-    # An earlier build does not make the repository itself. So this also shows a project whose repository is named.
+    # An earlier build does not make the repository itself, and asks for the archives of Go. So this also shows a project
+    # whose repository is named.
     named = t.folder / "authority.git"
     t.git("clone", "-q", "--bare", t.project, named)
-    t.env["GUI2_AUTHORITY"] = str(named)
+    modules = t.folder / "modules.tgz"
+    t.run("tar", "-czf", modules, "-C", t.project, "check.sh")
+    t.env |= {"GUI2_AUTHORITY": str(named), "GUI2_GO_SDK": str(modules), "GUI2_GO_MODULES": str(modules)}
     t.begin(implementers=3)
     assert t.authority == named
     t.until("the architect has said who runs it", lambda: "alone" in turns)

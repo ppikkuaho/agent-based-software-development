@@ -22,14 +22,14 @@ func FirstSettings(p project.Project) (Settings, error) {
 	if err != nil {
 		return set, err
 	}
+	for _, v := range []string{set.Authority, set.SDK, set.Modules} {
+		if v != "" && !filepath.IsAbs(v) || (set.SDK == "") != (set.Modules == "") {
+			return set, errors.New("GUI2_AUTHORITY, GUI2_GO_SDK and GUI2_GO_MODULES have to be absolute paths if they are set, and the last two both or neither")
+		}
+	}
 	if set.Authority == "" {
 		set.Authority = filepath.Join(dir, "authority.git")
 		err = makeAuthority(p.Workspace, set.Authority)
-	}
-	for _, v := range []string{set.Authority, set.SDK, set.Modules} {
-		if err == nil && !filepath.IsAbs(v) {
-			err = errors.New("GUI2_GO_SDK, GUI2_GO_MODULES and, if it is set, GUI2_AUTHORITY have to be absolute paths")
-		}
 	}
 	return set, err
 }

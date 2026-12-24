@@ -9,7 +9,7 @@ git=; test ! -e .git || git=yes
 test -z "$git" || test -z "$(git status --porcelain)" || { echo 'commit first: a build has to name what it was made from' >&2; exit 1; }
 echo "1deaab8ab0200e5acf88327961375b0e7d84f972fd8e952bdc064ce41dde0be0  $FREEHAND" | shasum -a 256 -c - >/dev/null
 mkdir "$1"; out=$(cd "$1" && pwd)
-for b in gui2 dev; do
+for b in gui2 dev gui2-helper; do
 	go build -o "$out/$b" ./cmd/$b
 	test -z "$git" || test "$(uname)" != Darwin || codesign -f -s 'Developer ID Application' --timestamp=none -i local.gui2.$b "$out/$b" 2>/dev/null
 done

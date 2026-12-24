@@ -142,9 +142,6 @@ func TestOrderGetsToMainAndTheNextOneStarts(t *testing.T) {
 	run(workspace, "", "git", "add", ".")
 	run(workspace, "", "git", "commit", "-qm", "start")
 	run(workspace, "", "git", "push", "-q", authority, "main")
-	must(os.Mkdir(filepath.Join(root, "empty"), 0700))
-	modules := filepath.Join(root, "modules.tar.gz")
-	run(root, "", "tar", "-czf", modules, "empty")
 
 	p, err := project.Establish(project.Session{Home: root, ID: "manager"}, "", workspace)
 	must(err)
@@ -154,7 +151,7 @@ func TestOrderGetsToMainAndTheNextOneStarts(t *testing.T) {
 	worktest.Production(t, p, s, 1)
 	dir, err := p.Operations()
 	must(err)
-	settings, err := json.Marshal(map[string]string{"Home": root, "SDK": modules, "Modules": modules, "Authority": authority, "Path": bin + ":" + os.Getenv("PATH")})
+	settings, err := json.Marshal(map[string]string{"Home": root, "Authority": authority, "Path": bin + ":" + os.Getenv("PATH")})
 	must(err)
 	must(os.WriteFile(filepath.Join(dir, "settings.json"), settings, 0600))
 	until := func(what string, happened func() bool) {
