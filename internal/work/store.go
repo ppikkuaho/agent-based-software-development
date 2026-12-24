@@ -138,8 +138,9 @@ var needed = sync.OnceValues(func() (*sql.DB, error) {
 const present = `SELECT name FROM sqlite_master WHERE type IN ('table','index') AND sql IS NOT NULL
  UNION ALL SELECT m.name||'.'||c.name FROM sqlite_master m JOIN pragma_table_info(m.name) c WHERE m.type='table'`
 
-// gain adds what this build needs and the store does not have. Otherwise it
-// writes nothing and takes no write lock: whoever waits for a change would
+// gain adds what this build needs and the store does not have, and removes an
+// index of earlier builds (docs/architecture.md says why that is safe). Otherwise
+// it writes nothing and takes no write lock: whoever waits for a change would
 // never rest.
 func gain(db *sql.DB) error {
 	empty, err := needed()
@@ -150,7 +151,7 @@ func gain(db *sql.DB) error {
 	if err != nil {
 		return err
 	}
-	if have, err := strs(db, present); err != nil || len(without(parts, have)) == 0 {
+	if have, err := strs(db, present); err != nil || len(without(parts, have)) == 0 && !slices.Contains(have, "one_active_designer") {
 		return err
 	}
 	tx, err := db.Begin()
@@ -179,7 +180,7 @@ func gain(db *sql.DB) error {
 			return fmt.Errorf("add %s to the records: %w", part, err)
 		}
 	}
-	if _, err = tx.Exec(definitions); err != nil {
+	if _, err = tx.Exec(`DROP INDEX IF EXISTS one_active_designer;` + definitions); err != nil {
 		return err
 	}
 	return tx.Commit()

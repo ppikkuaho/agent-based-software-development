@@ -47,7 +47,7 @@ type FirstStart struct {
 }
 
 // FirstStarts lists them: the two roles that production begins with, a designer
-// for the oldest release, the planner, and the reviews that an acceptance or the
+// for each release, the planner, and the reviews that an acceptance or the
 // manager asked for.
 func (s *Store) FirstStarts() (due []FirstStart, problem error) {
 	tx, err := s.db.Begin()
@@ -75,9 +75,10 @@ func (s *Store) FirstStarts() (due []FirstStart, problem error) {
 	add(FirstStart{Job: e.ArchitectureJob, Kind: Architecture, Entry: *e})
 	designs, err := designsDue(tx)
 	problem = errors.Join(problem, err)
-	if i := slices.IndexFunc(designs, func(d designDue) bool { return !d.returned }); i >= 0 {
-		d := designs[i]
-		add(FirstStart{Job: designJob(d.decision), Kind: Design, Revision: d.revision, Assignment: d.assignment, Release: d.decision})
+	for _, d := range designs {
+		if !d.returned {
+			add(FirstStart{Job: designJob(d.decision), Kind: Design, Revision: d.revision, Assignment: d.assignment, Release: d.decision})
+		}
 	}
 	plans, err := planningDue(tx)
 	problem = errors.Join(problem, err)
@@ -91,9 +92,9 @@ func (s *Store) FirstStarts() (due []FirstStart, problem error) {
 	return due, errors.Join(problem, err)
 }
 
-// Assign follows the recorded decisions. A designer or planner that is already
-// there gets its next assignment, one design at a time, and Owed has it from
-// then on. Assign returns the roles that need a first start.
+// Assign follows the recorded decisions. Every returned design goes back to its
+// designer, and a planner that is already there gets its next design, one at a
+// time. Owed has them from then on. Assign returns the roles that need a first start.
 func (s *Store) Assign() ([]FirstStart, error) {
 	tx, err := s.db.Begin()
 	if err != nil {
@@ -102,12 +103,15 @@ func (s *Store) Assign() ([]FirstStart, error) {
 	designs, problem := designsDue(tx)
 	plans, err := planningDue(tx)
 	tx.Rollback() // Each claim below makes its own.
-	problem = errors.Join(problem, err, give(designs, func(d designDue) error {
+	problem = errors.Join(problem, err, give(plans, s.AssignPlanning))
+	for _, d := range designs {
 		if !d.returned {
-			return nil // It needs a first start.
+			continue // It needs a first start.
 		}
-		return s.ReturnDesign(d.decision)
-	}), give(plans, s.AssignPlanning))
+		if err := s.ReturnDesign(d.decision); !Refused(err) {
+			problem = errors.Join(problem, err)
+		}
+	}
 	due, err := s.FirstStarts()
 	return due, errors.Join(problem, err)
 }
@@ -133,14 +137,14 @@ type designDue struct {
 	returned                       bool
 }
 
-// designsDue lists them, oldest decision first, while no design is under way.
+// designsDue lists them, oldest decision first.
 func designsDue(tx *sql.Tx) ([]designDue, error) {
 	rows, err := tx.Query(`SELECT ref,revision,assignment,returned FROM (
  SELECT r.ref,a.revision,a.assignment,0 AS returned,r.reviewed FROM ` + currentOffer + ` JOIN design_state a USING(revision) JOIN design_reviews r ON r.ref=a.review
   WHERE r.decision='release' AND NOT EXISTS(SELECT 1 FROM design_starts WHERE review=r.ref)
  UNION ALL SELECT p.ref,'','',1,p.reviewed FROM planning_reviews p JOIN design_starts s ON s.review=p.source AND json_extract(s.finished,'$.Output')=p.output
   WHERE p.decision='return' AND NOT EXISTS(SELECT 1 FROM planning_reviews n WHERE n.output=p.output AND n.rowid>p.rowid))
- WHERE NOT EXISTS(SELECT 1 FROM design_starts WHERE finished IS NULL) ORDER BY julianday(reviewed)`)
+ ORDER BY julianday(reviewed)`)
 	if err != nil {
 		return nil, err
 	}
