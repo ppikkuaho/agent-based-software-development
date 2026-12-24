@@ -36,7 +36,7 @@ type AssignmentProgress struct {
 // Where a stage is. Planned, above, is the first of these states.
 const (
 	InWork = "in work"
-	Ripe   = "ready to be judged" // everything planned or ordered for it is merged
+	Ripe   = "ready to be judged" // judgeable, in roles.go, says when
 	// Accepted, in roles.go: accepted, and something is still open.
 	Closed = "closed"
 )
@@ -248,7 +248,7 @@ func (s *Store) stageProgress(tx *sql.Tx, ref StageRef, reviews []ReviewStatus, 
 	if err != nil {
 		return p, err
 	}
-	var started, open bool
+	var started bool
 	for _, m := range members {
 		if m.dropped && !m.planned {
 			continue // Other work took its place.
@@ -258,14 +258,13 @@ func (s *Store) stageProgress(tx *sql.Tx, ref StageRef, reviews []ReviewStatus, 
 		}
 		switch {
 		case m.dropped: // The plan does not know yet. The ticket itself is not open.
-			open = true
 		case m.done:
 			started = true
 			if !m.fix {
 				p.Merged++
 			}
 		default:
-			started, open = started || m.started, true
+			started = started || m.started
 			title, err := s.title(tx, m.id)
 			if err != nil {
 				return p, err
@@ -290,12 +289,13 @@ func (s *Store) stageProgress(tx *sql.Tx, ref StageRef, reviews []ReviewStatus, 
 		p.State = Accepted
 	case !started:
 		p.State = Planned
-	case open:
-		p.State = InWork
 	default:
 		p.State = Ripe
+		if _, err = judgeable(tx, ref); Refused(err) {
+			p.State, err = InWork, nil
+		}
 	}
-	return p, nil
+	return p, err
 }
 
 // assignment also says what the design has become.

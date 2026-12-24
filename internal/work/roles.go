@@ -277,39 +277,44 @@ func (s *Store) Judgments() ([]Judgment, error) {
 
 // assessable lists the stages that the coordinator can judge now.
 func assessable(tx *sql.Tx) (result []Judgment, err error) {
-	// A stage can be judged once nothing planned or ordered for it is open.
 	open, err := judgments(tx, `SELECT DISTINCT 'assessable','coordinator','design:'||w.output||':'||w.stage,w.stage,w.output,'','',0 FROM plan_waits w JOIN effective_plans p ON p.revision=w.plan
  WHERE NOT EXISTS(SELECT 1 FROM acceptances a WHERE a.stage='design:'||w.output||':'||w.stage)`)
 	if err != nil {
 		return nil, err
 	}
 	for _, j := range open {
-		ref := StageRef{j.Subject, j.Design}
-		// Which version has everything is for the assessment to verify.
-		_, problem := stageReady(tx, ref)
-		if problem == nil {
-			problem = released(tx, ref.Revision)
-		}
-		if Refused(problem) {
+		j.Version, err = judgeable(tx, StageRef{j.Subject, j.Design})
+		if Refused(err) {
 			continue
 		}
-		if problem != nil {
-			return nil, problem
-		}
-		var unfinished int
-		err = tx.QueryRow(`SELECT count(*)-count(completed),coalesce((SELECT json_extract(l.observation,'$.Combined') FROM completions d JOIN landings l USING(ticket,attempt)
-  JOIN tickets t USING(ticket) WHERE `+stageTickets(true)+` ORDER BY julianday(l.observed) DESC LIMIT 1),'') FROM tickets t WHERE `+stageTickets(true),
-			ref.Stage, ref.Revision, ref.Stage, ref.Revision).Scan(&unfinished, &j.Version)
 		if err != nil {
 			return nil, err
-		}
-		if unfinished != 0 {
-			continue
 		}
 		j.Fact += " at " + j.Version
 		result = append(result, j)
 	}
 	return result, nil
+}
+
+// judgeable refuses a stage that the coordinator cannot judge now: its design
+// is not released, or something planned or ordered for it is open. The version
+// is the last one merged for it. Which one has everything is for the assessment
+// to verify.
+func judgeable(tx *sql.Tx, ref StageRef) (version string, err error) {
+	if _, err = stageReady(tx, ref); err == nil {
+		err = released(tx, ref.Revision)
+	}
+	if err != nil {
+		return "", err
+	}
+	var unfinished int
+	err = tx.QueryRow(`SELECT count(*)-count(completed),coalesce((SELECT json_extract(l.observation,'$.Combined') FROM completions d JOIN landings l USING(ticket,attempt)
+  JOIN tickets t USING(ticket) WHERE `+stageTickets(true)+` ORDER BY julianday(l.observed) DESC LIMIT 1),'') FROM tickets t WHERE `+stageTickets(true),
+		ref.Stage, ref.Revision, ref.Stage, ref.Revision).Scan(&unfinished, &version)
+	if err == nil && unfinished != 0 {
+		err = ErrDependency
+	}
+	return version, err
 }
 
 func judgments(tx *sql.Tx, query string) ([]Judgment, error) {
