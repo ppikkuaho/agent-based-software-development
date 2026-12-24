@@ -97,6 +97,21 @@ def kill(folder):
         signal_all(pids, signal.SIGKILL)
 
 
+def remove(folder):
+    subprocess.run(["chmod", "-R", "u+rwx", folder])        # Go closes the folders of its modules, and a command can close any
+    shutil.rmtree(folder)
+
+
+def remove_sandboxes(folder):
+    """After kill(folder), what the sandboxes of this trial had outside it: Merger.Enter makes a folder for each turn, dev run
+    and check in the sandbox, and whoever would remove it is dead. The file sandbox in it, where no agent can write, names what
+    may be written: always something in the folder of its own trial. The GUI 2 in use and other trials have theirs beside it."""
+    for file in Path("/private/tmp").glob("gui2-" + "[0-9a-f]" * 16 + "/sandbox"):
+        with contextlib.suppress(FileNotFoundError):        # that of another, which has just ended
+            if f'"{folder}/' in file.read_text():
+                remove(file.parent)
+
+
 def signal_all(pids, number):
     for pid in pids:
         with contextlib.suppress(ProcessLookupError):
@@ -389,6 +404,6 @@ def trial(build, roles, place="/tmp"):
         for number in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
             signal.signal(number, signal.SIG_IGN)           # a second Ctrl-C must not leave half of it
         kill(folder)
+        remove_sandboxes(folder)
         if "--keep" not in sys.argv:
-            subprocess.run(["chmod", "-R", "u+w", folder])  # Go closes the folders of its modules
-            shutil.rmtree(folder)
+            remove(folder)
