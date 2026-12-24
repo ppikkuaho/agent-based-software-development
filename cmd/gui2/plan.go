@@ -30,7 +30,7 @@ const planUsage = `gui2 plan ACTION WORKSPACE [REVISION]
            judged. A started ticket keeps its order if a later plan words it differently or leaves it out, and
            counts for its stage. Its name cannot be used for another stage. An accepted stage gets no new ticket.
   detail   from the attached planner of the ticket: of the plan that has it, not of one that borrows it. Without a
-           design (below) from planner and the attached architect:
+           design (below) from planner or the attached architect:
            Ticket, Goal, Boundaries, Sources, Verification.
            With Previous (the order revision that this one replaces) give only what changes: A FIELD LEFT OUT STAYS
            as in that version, and one that is given empty becomes empty. The same holds for JSON, also for Model,
