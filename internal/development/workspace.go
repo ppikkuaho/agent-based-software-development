@@ -52,6 +52,10 @@ func ReviewCheckout(p project.Project, evidence, version string) (Workspace, err
 	return checkoutAt(p.Workspace, ReviewRoot(evidence), version)
 }
 
+func RecheckRoot(dir, decision string) string {
+	return ReviewRoot(filepath.Join(dir, fmt.Sprintf("recheck-%x", sha256.Sum256([]byte(decision)))))
+}
+
 // A reviewer may need the original and corrected versions side by side.
 // A repeat must not reset an edited checkout or silently show a newer tip.
 func RecheckCheckout(p project.Project, decision, version string) (Workspace, error) {
@@ -59,10 +63,9 @@ func RecheckCheckout(p project.Project, decision, version string) (Workspace, er
 	if err != nil {
 		return Workspace{}, err
 	}
-	evidence := filepath.Join(dir, fmt.Sprintf("recheck-%x", sha256.Sum256([]byte(decision))))
-	root := ReviewRoot(evidence)
+	root := RecheckRoot(dir, decision)
 	if _, err = os.Lstat(root); errors.Is(err, os.ErrNotExist) {
-		return ReviewCheckout(p, evidence, version)
+		return checkoutAt(p.Workspace, root, version)
 	} else if err != nil {
 		return Workspace{}, err
 	}
@@ -85,7 +88,9 @@ func checkoutAt(repository, root, base string) (Workspace, error) {
 	if full != base {
 		return Workspace{}, errors.New("expected full base commit")
 	}
-	if _, err = git(repository, "worktree", "add", "--detach", root, full); err != nil {
+	// Forced, Git also takes a path that it still lists although the folder is
+	// gone. It never takes a folder with something in it.
+	if _, err = git(repository, "worktree", "add", "-f", "--detach", root, full); err != nil {
 		return Workspace{}, err
 	}
 	return Workspace{root, full}, nil
@@ -162,20 +167,60 @@ func (w Workspace) VerifyShell() error {
 // DiscardUnused is only for a newly created checkout whose worker never
 // started. A changed head or even ignored local files require inspection.
 func (w Workspace) DiscardUnused() error {
-	head, err := w.Pin()
+	head, err := onlyCommitted(w.Root)
 	if err != nil {
 		return err
 	}
 	if head != w.Base {
 		return errors.New("unused checkout changed")
 	}
-	status, err := git(w.Root, "status", "--porcelain=v1", "--ignored", "--untracked-files=all")
+	_, err = git(w.Root, "worktree", "remove", w.Root)
+	return err
+}
+
+// onlyCommitted returns the commit of a worktree that holds nothing else. Git
+// itself would delete ignored files with a worktree without a word.
+func onlyCommitted(root string) (string, error) {
+	status, err := git(root, "--no-optional-locks", "status", "--porcelain", "--ignored", "--untracked-files=normal")
 	if err != nil {
-		return err
+		return "", err
 	}
 	if status != "" {
-		return errors.New("unused checkout contains local files")
+		return "", errors.New("checkout contains local files")
 	}
-	_, err = git(w.Root, "worktree", "remove", w.Root)
+	return git(root, "rev-parse", "--verify", "HEAD")
+}
+
+// removedRef keeps the commit of a worktree that was removed.
+func removedRef(root string) string {
+	return fmt.Sprintf("refs/gui2/worktrees/%x", sha256.Sum256([]byte(root)))
+}
+
+// Remove takes away a worktree that nobody needs. It stays, without an error, if
+// something in it is not on main in the authority or that cannot be told.
+func Remove(p project.Project, root, authority string) error {
+	head, err := onlyCommitted(root)
+	if err == nil {
+		_, err = git(root, "--git-dir="+authority, "merge-base", "--is-ancestor", head, "refs/heads/main")
+	}
+	if err != nil {
+		return nil
+	}
+	if _, err = git(p.Workspace, "update-ref", removedRef(root), head); err == nil {
+		_, err = git(p.Workspace, "worktree", "remove", root)
+	}
+	return err
+}
+
+// Restore makes a removed worktree again, at the same commit. Any other folder
+// is left as it is.
+func Restore(p project.Project, root string) error {
+	if _, err := os.Lstat(filepath.Join(root, ".git")); err == nil {
+		return nil
+	}
+	head, err := git(p.Workspace, "for-each-ref", "--format=%(objectname)", removedRef(root))
+	if err == nil && head != "" {
+		_, err = checkoutAt(p.Workspace, root, head)
+	}
 	return err
 }

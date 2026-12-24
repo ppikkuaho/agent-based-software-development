@@ -199,7 +199,8 @@ func (w *watcher) run(commits func() (int64, error)) (seen int64, err error) {
 			w.checked = time.Now()
 			clear(w.tried)
 			w.again = false
-			err = notifyAll(w.Project, w.s)
+			// A message that finds its conversation locked by tidy goes right after.
+			err = errors.Join(w.tidy(), notifyAll(w.Project, w.s))
 		}
 		w.noted = runs(w.dir).Noted()
 		open, landing, problem := w.look()
@@ -235,6 +236,35 @@ func (w *watcher) run(commits func() (int64, error)) (seen int64, err error) {
 			}
 		}
 	}
+}
+
+// tidy removes the worktrees of closed stages, except where an agent has its
+// turn. A message brings one back.
+func (w *watcher) tidy() error {
+	done, problem := w.s.Done()
+	for _, d := range done {
+		root, lock := development.ReviewRoot(d.Evidence), initialLock(w.dir, d.Job)
+		if d.Ticket != "" {
+			root, lock = development.TicketRoot(w.dir, d.Ticket), lockPath(w.dir, d.Ticket)
+		} else if d.Decision != "" {
+			root = development.RecheckRoot(w.dir, d.Decision)
+		}
+		if _, err := os.Lstat(root); errors.Is(err, os.ErrNotExist) {
+			continue
+		}
+		held, err := lockJob(lock, work.ErrOwned)
+		if errors.Is(err, work.ErrOwned) {
+			continue
+		}
+		if err == nil {
+			err = development.Remove(w.Project, root, w.Authority)
+			held.Close()
+		}
+		if err != nil {
+			problem = errors.Join(problem, fmt.Errorf("worktree %s: %w", root, err))
+		}
+	}
+	return problem
 }
 
 // look goes once over what is under way and then starts what is ready. It

@@ -161,6 +161,58 @@ func (s *Store) StageProgress(ref StageRef) (StageProgress, error) {
 	return p, err
 }
 
+// Done is work of a closed stage that had a worktree of its own: a ticket, a
+// start of the review Job with its Evidence, or Job's recheck of a Decision.
+type Done struct{ Ticket, Job, Evidence, Decision string }
+
+// Done lists it also for replaced designs. A ticket of two stages is there with
+// the first that is closed.
+func (s *Store) Done() ([]Done, error) {
+	tx, err := s.db.Begin()
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback()
+	reviews, findings, err := s.reviewed(tx)
+	if err != nil {
+		return nil, err
+	}
+	stages, err := list(tx, func(r *sql.Rows, ref *StageRef) error { return r.Scan(&ref.Stage, &ref.Revision) },
+		`SELECT DISTINCT stage,revision FROM normal_coverage`)
+	if err != nil {
+		return nil, err
+	}
+	var result []Done
+	add := func(query string, args ...any) error {
+		found, err := list(tx, func(r *sql.Rows, d *Done) error { return r.Scan(&d.Ticket, &d.Job, &d.Evidence, &d.Decision) }, query, args...)
+		result = append(result, found...)
+		return err
+	}
+	for _, ref := range stages {
+		p, err := s.stageProgress(tx, ref, reviews, findings)
+		if err != nil {
+			return nil, err
+		}
+		if p.State != Closed {
+			continue
+		}
+		if err = add(`SELECT ticket,'','','' FROM normal_coverage WHERE stage=? AND revision=?
+ UNION SELECT f.ticket,'','','' FROM finding_fixes f JOIN tickets USING(ticket) WHERE stage=?`, ref.Stage, ref.Revision, stageKey(ref)); err != nil {
+			return nil, err
+		}
+		for _, r := range reviews {
+			if r.StageRef != ref {
+				continue
+			}
+			if err = add(`SELECT '',job,evidence,'' FROM initial_launches WHERE job=?1
+ UNION ALL SELECT '',r.job,'',f.decision FROM finding_fixes f JOIN finding_decisions d ON d.revision=f.decision JOIN review_reports r ON r.revision=d.report WHERE r.job=?1`, r.Job); err != nil {
+				return nil, err
+			}
+		}
+	}
+	return result, nil
+}
+
 // superseded are corrections whose decision was replaced before they started.
 // They never start, so nobody waits for them.
 const superseded = `(SELECT f.ticket FROM finding_fixes f JOIN finding_decisions d ON d.previous=f.decision
