@@ -149,32 +149,38 @@ def installed():
     shim.mkdir()
     (shim / "launchctl").write_text(f"""#!/bin/sh
 case $1 in
-bootstrap) test ! -e {loaded} && cp "$3" {loaded} && {program} {share}/keeper.sh > /dev/null 2>&1 & ;;
+bootstrap) cp {folder}/said {folder}/said-before-macos; test ! -e {loaded} && cp "$3" {loaded} && {program} {share}/keeper.sh > /dev/null 2>&1 & ;;
 bootout) rm {loaded};;
 print) test -e {loaded};;
 esac
 """)
     (shim / "launchctl").chmod(0o755)
     note.unlink()
+    out, before_macos = folder / "said", folder / "said-before-macos"
 
     def files():
         return {f: f.read_bytes() for f in (folder / "home").rglob("*") if f.is_file()}
 
     def run(what, script=REPO / "keeper.sh"):
-        done = subprocess.run(["sh", script, what], env=env | {"PATH": f"{shim}:{env['PATH']}"}, capture_output=True, text=True)
+        with out.open("w") as said:
+            done = subprocess.run(["sh", script, what], env=env | {"PATH": f"{shim}:{env['PATH']}"}, stdout=said, stderr=subprocess.PIPE, text=True)
         assert done.returncode == 0 and not done.stderr, done
-        return done.stdout
+        return out.read_text()
 
     before = files()
     projects[0].chmod(0)
     said = run("install")
     projects[0].chmod(0o755)
-    assert "Permission denied" in said and f"{projects[1]}: can be read" in said, said
+    asks = before_macos.read_text()                     # what the person has read when macOS can ask
+    assert asks.startswith("macOS may now ask whether gui2-helper may use files in your Documents folder. "), asks
+    assert said == asks + (f"GUI 2's helper runs. It cannot read {projects[0]}, so that project goes on only when you open it "
+                           f"with gui2 resume {projects[0]}.\n"), said
     assert loaded.read_bytes() == plist.read_bytes() == (REPO / plist.name).read_bytes()
     assert (share / "keeper.sh").read_bytes() == (REPO / "keeper.sh").read_bytes()
     first = program.stat()
     (app / "current/gui2-helper").write_text("of a later build")
-    assert "denied" not in run("install") and program.stat().st_ino == first.st_ino and program.stat().st_mtime_ns == first.st_mtime_ns
+    assert run("install") == asks + "GUI 2's helper runs and can read all projects.\n"
+    assert program.stat().st_ino == first.st_ino and program.stat().st_mtime_ns == first.st_mtime_ns
     shutil.copy(helper, app / "current/gui2-helper")
     other = agents / "local.gui2.copy.plist"            # another job that macOS starts with the same program
     other.write_text(str(program))
@@ -184,7 +190,7 @@ esac
     run("install")
     run("remove", share / "keeper.sh")
     assert not loaded.exists() and files() == before, files().keys() ^ before.keys()
-    print("installed, again without another program, and removed; the installation says what can be read")
+    print("installed, again without another program, and removed; the installation says what macOS may ask and what cannot be read")
 
 
 def turning_back():
