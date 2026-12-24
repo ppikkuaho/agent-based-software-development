@@ -321,7 +321,7 @@ func TestAVersionTurnedBackIsToldOnceWhereItWasPutIntoUse(t *testing.T) {
 	used := func(short, outcome string) string {
 		t.Helper()
 		version := short + strings.Repeat("0", 28)
-		must(s.RecordTrial(work.Trial{Test: "use", Version: version, Began: "b", Ended: "e", Outcome: outcome, Folder: "/out"}))
+		must(s.RecordTrial(work.Trial{Test: "use", Version: version, Began: "b", Ended: time.Now().Format(time.RFC3339Nano), Outcome: outcome, Folder: "/out"}))
 		return version
 	}
 	told := func(to project.Session, want ...string) {
@@ -358,6 +358,109 @@ func TestAVersionTurnedBackIsToldOnceWhereItWasPutIntoUse(t *testing.T) {
 	must(s.AttachInitial(r, engineer))
 	told(engineer)
 	told(p.Manager, text)
+}
+
+// Versions come into use by themselves, so this message is all that tells the
+// user of them. It must come at most once a day, without a version that was
+// turned back, and only in the project that put them into use.
+func TestVersionsInUseAreToldOnceADayWhereTheyWerePutIntoUse(t *testing.T) {
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	must(err)
+	t.Setenv("HOME", root)
+	type place struct {
+		w  *watcher
+		db *sql.DB
+	}
+	open := func(name string) place {
+		repo := filepath.Join(root, name)
+		must(os.Mkdir(repo, 0700))
+		must(exec.Command("git", "init", "-q", "-b", "main", repo).Run())
+		p, err := project.Establish(project.Session{Home: root, ID: "manager of " + name}, name, repo)
+		must(err)
+		s, err := work.Open(p)
+		must(err)
+		t.Cleanup(func() { s.Close() })
+		worktest.Production(t, p, s, 1)
+		dir, err := p.Operations()
+		must(err)
+		db, err := sql.Open("sqlite3", filepath.Join(dir, "work.sqlite"))
+		must(err)
+		t.Cleanup(func() { db.Close() })
+		return place{&watcher{Runner: Runner{Project: p, Settings: Settings{Authority: repo, Modules: filepath.Join(root, "modules")}}, s: s}, db}
+	}
+	one, other := open("one"), open("other")
+	self, err := os.Executable()
+	must(err)
+	self, err = filepath.EvalSymlinks(self)
+	must(err)
+	app := filepath.Dir(filepath.Dir(self))
+	put := func(name string) {
+		t.Helper()
+		t.Cleanup(func() { os.Remove(filepath.Join(app, name)) })
+		must(os.WriteFile(filepath.Join(app, name), []byte("why\n"), 0600))
+	}
+	used := func(letter string) {
+		t.Helper()
+		must(one.w.s.RecordTrial(work.Trial{Test: "use", Version: strings.Repeat(letter, 40), Began: "b", Ended: time.Now().Format(time.RFC3339Nano), Outcome: work.Pass, Folder: "/out"}))
+	}
+	dayPasses := func() { // Everything recorded gets a day older.
+		t.Helper()
+		_, err := one.db.Exec(`UPDATE messages SET sent=strftime('%Y-%m-%dT%H:%M:%fZ',sent,'-1 day');
+ UPDATE trials SET ended=strftime('%Y-%m-%dT%H:%M:%fZ',ended,'-1 day')`)
+		must(err)
+	}
+	told := func(in place, want ...string) {
+		t.Helper()
+		for range 2 { // The second look finds it told.
+			must(in.w.tellDue())
+		}
+		all, err := in.w.s.Pending(in.w.Project.Manager)
+		must(err)
+		var texts []string
+		for _, m := range all {
+			if strings.HasPrefix(m.Text, "Since ") {
+				texts = append(texts, m.Text)
+			}
+		}
+		if !slices.Equal(texts, want) {
+			t.Fatalf("told %q, want %q", texts, want)
+		}
+	}
+	text := func(day, list, now string) string {
+		return "Since " + day + " these versions came into use: " + list + ". The one in use now is " + now + ". Tell the user."
+	}
+	utc := func(days int) string { return time.Now().UTC().AddDate(0, 0, -days).Format(time.DateOnly) }
+	const a, b, c, d, e = "aaaaaaaaaaaa", "bbbbbbbbbbbb", "cccccccccccc", "dddddddddddd", "eeeeeeeeeeee"
+
+	told(one)
+	used("b")
+	used("a")
+	used("b") // once in the list
+	dayPasses()
+	put("trying") // may still be turned back
+	told(one)
+	must(os.Remove(filepath.Join(app, "trying")))
+	first := text(utc(1), b+", "+a, a)
+	told(one, first)
+	used("c")
+	told(one, first) // the same day
+	dayPasses()
+	used("d")
+	put("bad-" + d)
+	second := text(utc(1), c, c)
+	told(one, first, second)
+	dayPasses()
+	told(one, first, second) // none came into use
+	used("e")
+	put("bad-" + e)
+	told(one, first, second) // only one that was turned back
+	told(other)
 }
 
 // The nightly copy fails or stops without a word to anybody, so this message is
