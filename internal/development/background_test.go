@@ -41,7 +41,7 @@ func TestKilledFollowerIsReplaced(t *testing.T) {
 	state := func(followed bool, outcome string) {
 		t.Helper()
 		all, err := f.Background(f.w.Root, 1)
-		if err != nil || len(all) != 1 || all[0] != (Begun{begun.Run, revision, outcome, followed}) {
+		if err != nil || len(all) != 1 || all[0] != (Begun{Run: begun.Run, Revision: revision, Outcome: outcome, Followed: followed}) {
 			t.Fatal(all, err)
 		}
 	}

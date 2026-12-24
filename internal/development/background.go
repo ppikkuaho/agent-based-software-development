@@ -19,6 +19,7 @@ import (
 type Begun struct {
 	Run, Revision, Outcome string
 	Followed               bool // some process sends, awaits or collects it
+	Stuck                  bool // collecting it has failed for some time; it is still tried again
 }
 
 // note is what is kept of it beside the runs, so that nobody has to search all
@@ -120,6 +121,10 @@ func (c GoCheck) Background(root string, attempt int) ([]Begun, error) {
 				return nil, err
 			}
 			b.Outcome = r.Outcome
+		} else if f, err := c.failing(run); err != nil {
+			return nil, err
+		} else {
+			b.Stuck = f.Last.Sub(f.Since) >= patience
 		}
 		all = append(all, b)
 	}
@@ -129,13 +134,60 @@ func (c GoCheck) Background(root string, attempt int) ([]Begun, error) {
 // Forget ends the interest in a background check. Its run stays.
 func (c GoCheck) Forget(root, run string) error { return os.Remove(c.note(root, run)) }
 
+// patience is how long collecting a run may fail before somebody hears of it.
+const patience = 10 * time.Minute
+
+// failing is what is kept in a run that could not be followed to its end.
+type failing struct {
+	Since, Last time.Time
+	Error       string
+}
+
+func (c GoCheck) failing(run string) (f failing, err error) {
+	data, err := os.ReadFile(filepath.Join(c.Runs, run, "failing.json"))
+	if errors.Is(err, os.ErrNotExist) {
+		return f, nil
+	}
+	if err == nil {
+		err = json.Unmarshal(data, &f)
+	}
+	return f, err
+}
+
+// failed records why a run could not be followed to its end. A failure long
+// after the last one begins anew: the job was followed meanwhile, or the
+// project was paused or the Mac asleep.
+func (c GoCheck) failed(run string, problem error) error {
+	f, err := c.failing(run)
+	if err != nil {
+		return err
+	}
+	now := time.Now()
+	if now.Sub(f.Last) >= patience {
+		f.Since = now
+	}
+	f.Last, f.Error = now, problem.Error()
+	data, err := json.Marshal(f)
+	if err != nil {
+		return err
+	}
+	dir := filepath.Join(c.Runs, run)
+	return written(dir, data, func(path string) error { return os.Rename(path, filepath.Join(dir, "failing.json")) })
+}
+
 // Follow sends or collects a run that was begun, and waits for its end. The
 // worktree can have moved on, so it takes the commit from the repository. It
-// reports false if there was nothing to do, or another process does it.
-func (c GoCheck) Follow(repository, run string) (bool, error) {
+// reports false if there was nothing to do, or another process does it. Whatever
+// kept it from the end is recorded in the run.
+func (c GoCheck) Follow(repository, run string) (did bool, err error) {
 	if !validRun(run) {
 		return false, errRunName
 	}
+	defer func() {
+		if err != nil {
+			err = errors.Join(err, c.failed(run, err))
+		}
+	}()
 	r, key, err := c.request(run)
 	if err != nil {
 		return false, err

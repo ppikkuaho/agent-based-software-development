@@ -524,7 +524,7 @@ func runs(dir string) development.GoCheck {
 
 // background sees to the checks that an implementer began in the background. As
 // long as one has not ended, or its end may still have to be told, the
-// assignment is not idle.
+// assignment is not idle, unless collecting it has failed for some time.
 func (w *watcher) background(a work.Outstanding) (busy bool, err error) {
 	begun, err := runs(w.dir).Background(a.Target.Root, a.Number)
 	if err != nil {
@@ -532,7 +532,7 @@ func (w *watcher) background(a work.Outstanding) (busy bool, err error) {
 	}
 	for _, b := range begun {
 		if b.Outcome == "" {
-			busy = true
+			busy = busy || b.Followed || !b.Stuck
 			if !b.Followed {
 				err = errors.Join(err, w.start("follow", b.Run, "follow "+b.Run))
 			}
@@ -592,7 +592,7 @@ func (w *watcher) attendRole(o work.Owed) error {
 
 // attend reminds an agent that stopped once. If it stops again, or cannot be
 // reached, the coordinator decides. New help from an agent earns one new
-// reminder. A notice never does.
+// reminder, and so does the end of a background check. Other notices never do.
 func (w *watcher) attend(name, what string, agent *project.Session, remind string) error {
 	if agent == nil {
 		return w.tellCoordinator("unreachable "+name, unreachable(what, "its start did not confirm a session"))

@@ -75,7 +75,9 @@ func TestFinishedWorkerIsNotIdle(t *testing.T) {
 
 // An implementer that stopped relies on being told of its background check,
 // once, and one that has submitted must not be woken. The tests of reminders
-// know no checks, and those of checks tell nobody.
+// know no checks, and those of checks tell nobody. A check that cannot be
+// collected, and a stop after a check was told, must not leave the ticket in
+// silence either, nor may a short failure cause a reminder.
 func TestEndOfABackgroundCheckIsToldOnce(t *testing.T) {
 	must := func(err error) {
 		t.Helper()
@@ -150,12 +152,87 @@ func TestEndOfABackgroundCheckIsToldOnce(t *testing.T) {
 	must(err)
 	must(s.Accept(a.Target.Session, []int64{held[0].ID}))
 	said(reminder(a.Attempt)) // It stopped again.
+	accept := func() {
+		t.Helper()
+		held, err := s.Pending(a.Target.Session)
+		must(err)
+		for _, m := range held {
+			must(s.Accept(a.Target.Session, []int64{m.ID}))
+		}
+	}
+	coordinator := func(want int) { // There is none, so the manager hears it.
+		t.Helper()
+		held, err := s.Pending(p.Manager)
+		must(err)
+		if len(held) != want {
+			t.Fatalf("the coordinator was told %v, want %d", held, want)
+		}
+	}
+	coordinator(0)
+	accept()
+	said()
+	coordinator(1)
+
+	// The pool answers nothing, so nobody knows whether it has the job.
+	must(os.Mkdir(filepath.Join(root, "bin"), 0700))
+	must(os.WriteFile(filepath.Join(root, "bin", "offload"), []byte("#!/bin/sh\necho no route >&2\nexit 1\n"), 0700))
+	t.Setenv("PATH", filepath.Join(root, "bin")+":"+os.Getenv("PATH"))
+	lost := begin()
+	fail := func() {
+		t.Helper()
+		if _, err := checks.Follow(root, lost); err == nil {
+			t.Fatal("collected")
+		}
+		r, err := checks.Result(lost)
+		must(err)
+		if r.Outcome != "unfinished" || !strings.Contains(r.State, "the pool's list cannot be read") {
+			t.Fatal("dev result hides the error", r)
+		}
+	}
+	_, err = s.Tell(a.Target.Session, "another notice", "text")
+	must(err)
+	accept()
+	fail()
+	fail()
+	said()
+	coordinator(1)
+	file := filepath.Join(dir, "runs", lost, "failing.json")
+	data, err := os.ReadFile(file)
+	must(err)
+	var kept map[string]any
+	must(json.Unmarshal(data, &kept))
+	kept["Since"] = time.Now().Add(-10 * time.Minute)
+	data, err = json.Marshal(kept)
+	must(err)
+	must(os.WriteFile(file, data, 0600))
+	fail()
+	said() // Reminded before, and no news since: straight to the coordinator, who knows.
+	coordinator(1)
+	_, err = s.Send(p.Manager, a.Target.Session.ID, 0, "go on")
+	must(err)
+	accept()
+	said(reminder(a.Attempt))
+	accept()
+	said()
+	coordinator(2)
+	end(lost)
+	said("Your check of " + strings.TrimSpace(string(base)) + " has finished: unavailable. dev result " + lost + " shows it.")
+	accept()
+	said(reminder(a.Attempt)) // Once more, for this check.
+	accept()
+	said()
+	coordinator(3)
+	_, err = s.Tell(a.Target.Session, "yet another notice", "text")
+	must(err)
+	accept()
+	said()
+	coordinator(3)
 
 	second := begin()
 	end(second)
 	_, err = s.Record(work.Submission{Attempt: a.Attempt, Revision: "commit", Run: "run"}, "change")
 	must(err)
-	said(reminder(a.Attempt))
+	said()
 	if left, err := checks.Background(root, a.Number+1); err != nil || len(left) != 0 {
 		t.Fatal("told when the ticket comes back", left, err)
 	}
