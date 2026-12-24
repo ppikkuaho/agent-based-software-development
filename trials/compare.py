@@ -13,7 +13,6 @@ import sqlite3
 import subprocess
 import sys
 import tempfile
-import threading
 import time
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
@@ -45,7 +44,6 @@ class Comparison:
     def __init__(self, folder, base, authority):
         """The commits of both sides come into one repository in the folder. So git writes nowhere else."""
         self.folder, self.sandbox, self.active = folder, folder / "sandbox", set()
-        self.one = threading.Lock()
         self.base, self.repository = base, folder / "both.git"
         run("git", "clone", "-q", "--bare", "--shared", REPO, self.repository)
         self.git("fetch", "-q", "--no-tags", Path(authority).resolve(), "+refs/heads/main:refs/practice")
@@ -166,8 +164,7 @@ class Comparison:
                "GOTOOLCHAIN": "local", "TZ": "Europe/Helsinki", "LANG": "en_US.UTF-8", "USER": os.environ.get("USER", ""), "PATH": PATH,
                "GUI2_INPUTS": INPUTS, "OFFLOAD_INPUTS": INPUTS}      # the second is its name before ec13e3d
         rules = json.dumps({"Read": [self.modules, *([str(INPUTS.resolve())] if INPUTS.exists() else [])], "Write": [str(box)], "Env": [f"{k}={v}" for k, v in env.items()]})
-        with self.one:                                      # it tries every port, and two at once take each other's for services
-            words = json.loads(run(self.sandbox, input=rules))
+        words = json.loads(run(self.sandbox, input=rules))
         self.active.add(rules)
         try:
             with open(box / "output", "w+b") as out:        # a file, because what was left running would hold a pipe open

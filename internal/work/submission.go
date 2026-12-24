@@ -60,6 +60,12 @@ func target(q queryer, a Attempt) (Target, error) {
 	return t, err
 }
 
+// Root is the folder of an attempt, also after its end.
+func (s *Store) Root(a Attempt) (string, error) {
+	t, err := target(s.db, a)
+	return t.Root, err
+}
+
 // Assigned is the ticket this session works on, at its latest attempt, unless
 // it was taken from it.
 func (s *Store) Assigned(session project.Session) (Target, error) {

@@ -119,6 +119,7 @@ func run(args []string) error {
 				return err
 			}
 			defer os.RemoveAll(folder)
+			m.FromClosed = true
 		}
 		passed, err := m.RunCommand(folder, command, os.Stdout)
 		if err == nil && !passed {

@@ -5,6 +5,7 @@
 ; "default" leaves out some of these, such as the arguments of any process and shared memory. "iokit*" leaves out
 ; iokit-get-properties: the device registry, with the serial number of this Mac and the programs that have a device open.
 (deny file* file-test-existence network* mach* ipc* iokit* iokit-get-properties nvram* process* process-info* signal sysctl* system* user-preference* job-creation)
+(deny syscall-unix (syscall-number SYS_gethostuuid))                            ; the hardware UUID, which names this Mac for good
 (allow process-fork)
 (allow signal process-info* (target same-sandbox))
 
@@ -35,8 +36,8 @@
 (allow file-write* WRITE)
 (deny file-write-unlink file-write-create ITSELF)
 
-; Its own servers on this Mac, but for the ports that were taken before. Not UDP: finding those ports takes seconds, and one is a way to
-; names outside. Without a message in the deny macOS 27 lets about half of the ports through, so Command tries each of them.
+; Its own servers on this Mac, but for the ports that were taken before. Not UDP: one of its ports is a way to names outside.
+; Without a message in the deny macOS 27 lets about half of the ports through, so Command tries each of them.
 (allow system-socket (socket-domain AF_UNIX) (socket-domain AF_INET) (socket-domain AF_INET6))
 (allow network-bind network-inbound (local tcp "localhost:*"))
 (allow network-outbound (remote tcp "localhost:*"))

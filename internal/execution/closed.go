@@ -15,10 +15,19 @@ import (
 )
 
 // checkout makes the folder of a new implementer. While the project's list names
-// a model in the sandbox, it has a repository of its own, whoever builds. The file
-// beside it says so from then on, whatever becomes of the list.
-func (r Runner) checkout(dir, root, base string) (development.Workspace, error) {
+// a model in the sandbox, it has a repository of its own, whoever builds. So it has
+// if an earlier implementer of the ticket had one, because Git in that folder starts
+// what its agent chose. The file beside it says so from then on, whatever becomes
+// of the list.
+func (r Runner) checkout(dir, root, base string, earlier []work.Earlier) (development.Workspace, error) {
 	closed, err := work.Sandboxed(dir)
+	for _, e := range earlier {
+		if err == nil && !closed && e.Worktree != "" {
+			var c *development.Closed
+			c, err = development.OpenClosed(r.Project, e.Worktree)
+			closed = c != nil
+		}
+	}
 	if err != nil {
 		return development.Workspace{}, err
 	}

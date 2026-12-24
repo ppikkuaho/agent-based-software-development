@@ -119,7 +119,7 @@ func (r Runner) Start(ticket, revision string, base func() (string, error)) (Run
 	}
 	var tip string
 	if tip, err = base(); err == nil {
-		run.Workspace, err = r.checkout(dir, root, tip)
+		run.Workspace, err = r.checkout(dir, root, tip, run.Assignment.Earlier)
 	}
 	if err == nil {
 		err = r.launch(s, &run)
