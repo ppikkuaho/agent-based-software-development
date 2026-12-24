@@ -63,16 +63,6 @@ type Comparison struct {
 	Revision, Assignment, Previous, Decision, Reason, Evidence string
 }
 
-func (s *Store) comparison(ref string) (Comparison, error) {
-	var c Comparison
-	raw, err := s.project.Revision(ref)
-	if err != nil {
-		return c, err
-	}
-	err = json.Unmarshal([]byte(raw), &c)
-	return c, err
-}
-
 func (s *Store) retainComparison(actor project.Session, c Comparison) (DesignReview, error) {
 	if actor != s.project.Manager {
 		return DesignReview{}, ErrAuthority
