@@ -145,7 +145,7 @@ Use the module map and requirements traceability to connect each feature to the 
 
 Establish the project structure early. Refine modules and interfaces as needed (D42). Recommended sequence (D34): establish quality goals and likely changes, map domains, compare component structures, select one and define its modules. Write the interface assignments. Compare the returned proposals, consolidate the architecture and issue functional design assignments. Keep the assignment template below at its current size (D37). Establish architecture checks and test the architecture against a working implementation when available (D8).
 
-Make the architecture available to the designer. The project manager checks alignment before releasing affected assignments (D23, D75). Start with one active functional designer per project. Process assignments in sequence so each can use a fresh agent with focused context. This limit applies only to functional design. It leaves interface comparisons separate and allows planning and implementation on completed designs to proceed concurrently. Parallel functional design remains an option for later (D35, D38).
+Make the architecture available to the designer. The project manager checks alignment before releasing affected assignments (D23, D75). Each released assignment gets a designer of its own, a fresh agent with focused context, so several can work at once. Interface comparisons stay separate, and planning and implementation on completed designs can proceed concurrently (D35, D38).
 
 | Input or output | Template contents |
 |---|---|

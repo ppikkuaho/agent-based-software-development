@@ -1,0 +1,18 @@
+# Execution: architecture
+
+Part of the [technical architecture](../../docs/architecture.md). Its index names the file of each letter, and the calls named here are logical ones.
+
+## R. Execution and recovery
+
+Use one shared local runner. A production process can handle project commands and check eligible work immediately after a change. When separate worker commands need to reach it, a local request connection suffices. Incoming work is already in Work. No broker or scheduler per role. At startup scan durable outstanding work before accepting fresh starts. Keep decisions short and do not block dispatch while sessions run. The same runner chooses the role's settings, prepares its inputs, starts or resumes the intended session and records the outcome. Use a fresh implementer for a new ordinary ticket. Supply the operative approved guidance to persistent sessions too, marking a changed revision as replacing the earlier one. Model and effort settings stay separate from prompts. D216 sets the model for GUI 2's own agents. It is a setting, not an immutable factory routing rule.
+
+An assignment that one command ends says so in one sentence, "It ends with COMMAND PATH.", in the owner's words. PATH is the project's workspace, also for a reviewer that works in a checkout. One rule in `internal/execution/notices.go` says which command it is: `gui2 architecture offer`, `gui2 design offer`, `gui2 plan record`, `gui2 review record`, and `gui2 review recheck` for the check of a fix. Three places ask it:
+- the first input of architect, designer, planner and reviewer, on a line of its own between the role's instruction and the assignment;
+- the reminder to one of them that stopped;
+- the messages that return an architecture or a design, or give the planner a further design, as their last sentence. The message about a fix to check names its command already.
+
+The coordinator, the implementers and the two proposal sessions do not get the sentence, and neither does the request for more orders.
+
+While `T` waits for the planner, Work keeps the assignment, and the runner ends. The answer gives the same session another turn, as for any stopped session. Count the outstanding assignment until the merge. The session can survive both ownership and active work. Check assigned work periodically and wake an investigator on apparent inactivity. The suggested minute is not a timeout. On restart leave a live owner alone. If the lock is free, compare the saved assignment, session, surviving tools, worktree and submission receipt. Continue a known submission. Resume only once the earlier activity and effects are accounted for. Otherwise hold for investigation. In check 3c termination and forced kill left child commands alive. Lost ownership is not proof of a safe retry.
+
+The manager can pause or resume affected work within authority. The project authority rules govern changes to order, investigations, resource allocation, operational settings and escalation. The coordinator runs the scheduled production reviews and can suspend them during inactivity. Recheck pause state before launch. A project pause or stop suspends autonomous starts, wakes, integration, reviews and refreshes. Preserve results of operations already in flight and report unfinished activity. Opening a terminal does not authorize restart. The coordinator judges operational inactivity and stalls. The manager judges project inactivity. Configure reviews and per-role refreshes separately. Combine coincident calls and skip refresh when normal activity suffices. The 55-minute default selects neither recipients nor review intervals. Cache expiry does not remove a session. Later cache tracking can replace just the timing calculation.

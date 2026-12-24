@@ -1,6 +1,6 @@
 # Project: architecture
 
-Part of the [technical architecture](../../docs/architecture.md). Its index names the file of each letter.
+Part of the [technical architecture](../../docs/architecture.md). Its index names the file of each letter, and the calls named here are logical ones.
 
 ## P. Project establishment and access
 
