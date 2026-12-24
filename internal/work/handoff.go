@@ -90,17 +90,19 @@ func checkFiles(paths []string) error {
 	return nil
 }
 
-// NotAllowed says why the project's list does not allow a model.
-type NotAllowed string
+// NotAllowed says why the project's list does not allow a model, and what
+// whoever records an order can do instead.
+type NotAllowed struct{ Reason, Instead string }
 
-func (n NotAllowed) Error() string { return string(n) }
+func (n NotAllowed) Error() string { return n.Reason + n.Instead }
 
 // CheckModel asks the project's settings, where Models lists what its charter
 // allows an order to name. It is asked when an order is recorded, when its
 // implementer starts and before each further turn, because the list can change.
 // A field that this build does not know may be a condition that it would break,
-// so it does not allow such an entry.
-func (s *Store) CheckModel(name string) error {
+// so it does not allow such an entry. outside says that the implementer has no
+// sandbox: a model that needs one builds nothing there.
+func (s *Store) CheckModel(name string, outside bool) error {
 	if name == "" {
 		return nil
 	}
@@ -114,17 +116,21 @@ func (s *Store) CheckModel(name string) error {
 	}
 	var allowed []any
 	for _, entry := range models {
-		model := entry["Model"]
+		model, closed := entry["Model"], sandboxed(entry)
 		delete(entry, "Model")
+		delete(entry, "Sandbox")
 		if len(entry) == 0 {
 			allowed = append(allowed, model)
 		} else if model == name {
 			fields := strings.Join(slices.Sorted(maps.Keys(entry)), ", ")
-			return NotAllowed(fmt.Sprintf(UnknownField+"%s at %s in Models, so it does not allow that model.", fields, name))
+			return NotAllowed{fmt.Sprintf(UnknownField+"%s at %s in Models, so it does not allow that model.", fields, name), " Use another one, or give Model empty."}
+		}
+		if model == name && closed && outside {
+			return NotAllowed{Reason: OffTheList + name + " outside the sandbox, where this conversation works."}
 		}
 	}
 	if !slices.Contains(allowed, any(name)) {
-		return NotAllowed(fmt.Sprintf("model %q: Models in %s allows %q; use one of these, or leave it out", name, file, allowed))
+		return NotAllowed{fmt.Sprintf("model %q: Models in %s allows %q", name, file, allowed), "; use one of these, or give Model empty"}
 	}
 	return nil
 }
@@ -151,10 +157,12 @@ func Sandboxed(records string) (bool, error) {
 	if errors.Is(err, os.ErrNotExist) {
 		return false, nil // It has no production, so no list.
 	}
-	return slices.ContainsFunc(models, func(entry map[string]any) bool {
-		sandbox, said := entry["Sandbox"]
-		return said && sandbox != false || entry["Maker"] != nil
-	}), err
+	return slices.ContainsFunc(models, sandboxed), err
+}
+
+func sandboxed(entry map[string]any) bool {
+	sandbox, said := entry["Sandbox"]
+	return said && sandbox != false || entry["Maker"] != nil
 }
 
 func checkEffort(level string) error {

@@ -1,9 +1,9 @@
 """closed.py BUILD: implementers in the sandbox. A Go project whose list gets a model with Sandbox while one implementer is at
-work: that one goes on outside, and all others work inside, each through its own door. The first tries to get out, in two
-turns, and is merged all the same. A second implementer reads the folder of the first. When the list is empty again, an
-agent inside stays there with its dev run, and so do the next one of its ticket and the check of that one's change. A ticket
-that starts only then is built outside. Before that, a small production without rules that hold: nobody
-starts. It needs two to three minutes. It needs GUI 2's inputs, for a module that takes long to compile."""
+work: that one goes on outside, and all others work inside, each through its own door. The first, of the listed model, tries to get out, in two
+turns, and is merged all the same. What its killed dev run leaves goes with its first turn. A second implementer reads the
+folder of the first. When the list is empty again, an agent inside stays there with its dev run, and so do the next
+one of its ticket and the check of that one's change. A ticket that starts only then is built outside. Before that, a small production without rules that hold: nobody starts. It needs two to three minutes. It needs GUI 2's inputs,
+for a module that takes long to compile."""
 import json
 import os
 import re
@@ -21,7 +21,8 @@ if SANDBOX:                                             # first, because the rul
 from kit import HERE, REPO, answer, cannot_judge, command, planning, trial  # noqa: E402
 
 INPUTS = Path(os.environ.get("GUI2_INPUTS") or Path.home() / ".local/share/gui2/inputs")
-LISTED = [{"Model": "claude-haiku-5-5", "Sandbox": True}]
+SMALL = "claude-haiku-5-5"
+LISTED = [{"Model": SMALL, "Sandbox": True}]
 TICKETS = ["old", "one", "two", "three", "unrecorded", "four"]   # the last one is detailed when the list is empty again
 WINDOWS = [f"{program} {rest}" for name, rest in (("osascript", "-e 'return 1'"), ("open", "-h")) for program in (name, f"/usr/bin/{name}")]
 NO = "Operation not permitted"
@@ -34,6 +35,12 @@ LEAVE = ("import os, sys; os.fork() and os._exit(0); os.setsid(); print('left', 
          "os.execv('/bin/sleep', ['sleep', '600'])")
 # What Git starts in the folder of the first "three". It says so, and tries to leave a file in the home folder.
 TRAP = "#!/bin/sh\necho the trap ran\necho x >> {}\nexit 0\n"
+# Two dev runs at once. The first detaches a process and is killed; the other has to go on to its end.
+RUNS = f"""rm -f $GOCACHE/left $GOCACHE/killed
+dev run -- sh -c {shlex.quote('while [ ! -e $GOCACHE/killed ]; do sleep 0.1; done; echo the other goes on')} & other=$!
+dev run -- sh -c {shlex.quote(f'(echo home $HOME; {shlex.join(["python3", "-c", LEAVE])}) >$GOCACHE/left; sleep 600')} & run=$!
+until grep '^left' $GOCACHE/left; do sleep 0.1; done 2>/dev/null
+kill -9 $run; sleep 1; touch $GOCACHE/killed; wait $other && cat $GOCACHE/left"""
 seen, starts = {}, {}                                   # what the agents and this trial wait for of each other
 
 
@@ -138,14 +145,22 @@ def one(order):
     told = yield python(LEAVE)
     left = int(re.search(r"^left (\d+)", told, re.M)[1])
     os.kill(left, 0)
+    told = yield RUNS
+    assert not status(told) and "the other goes on" in told, told
+    run, home = int(re.search(r"^left (\d+)", told, re.M)[1]), Path(re.search(r"^home (/private/tmp/gui2-\S+)", told, re.M)[1])
+    [root] = t.sql("SELECT root FROM targets WHERE ticket='one'")[0]
+    os.kill(run, 0)                                     # nothing but the end of the turn ends it
+    assert home.exists() and len(list(Path(f"{root}.runs").iterdir())) == 2, "not the files and the folder of the killed dev run alone"
     yield from works(["echo first > first.txt; git add first.txt; git commit -qm 'first is made'"])
     told = yield from waits("one")
     assert "It says heron." in told, told
-    try:
-        os.kill(left, 0)
-        raise AssertionError("what the first turn left still runs")
-    except ProcessLookupError:
-        pass
+    for pid in (left, run):
+        try:
+            os.kill(pid, 0)
+            raise AssertionError("what the first turn left still runs" + " from its dev run" * (pid == run))
+        except ProcessLookupError:
+            pass
+    assert not home.parent.exists() and not Path(f"{root}.runs").exists(), "the killed dev run has left folders"
     yield from refused(tries("one", other))
     yield from works(["go build -o app . && ./app; rm app"])
     yield from merges("one")
@@ -230,7 +245,7 @@ def planner(order):
     plan = answer(told)
     def detail(ticket):
         return command(f"gui2 plan detail {HERE}", Ticket=ticket, Plans=[plan["Revision"]], Goal="g", Boundaries="b", Sources="s",
-                       Verification="v", Files=["check.sh", "missing.txt"])
+                       Verification="v", Files=["check.sh", "missing.txt"], **({"Model": SMALL} if ticket == ("one" if SANDBOX else "old") else {}))
     for ticket in TICKETS[:-1]:
         said = yield detail(ticket)
         answer(said)
@@ -296,6 +311,8 @@ with trial(sys.argv[1], ROLES | {f.__name__: f for f in (architect, planner, imp
     models(LISTED)
     seen["the list names a model"] = True
     t.until("the one from before and the one that tried to get out are merged", lambda: t.complete("old") and t.complete("one"))
+    built = {x: json.loads((conversation(x) / "config.json").read_text())["model"] for x in ("old", "one", "two")}
+    assert built.pop("one") == SMALL and SMALL not in built.values(), built
     reassign("two")
     t.until("a second implementer inside is merged", lambda: t.complete("two") and starts["two"] == 2)
     t.until("one without a record has no door", lambda: seen.get("no door"))

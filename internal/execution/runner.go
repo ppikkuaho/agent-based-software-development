@@ -183,8 +183,12 @@ func (r Runner) launch(s *work.Store, run *Run) (err error) {
 	role.Effort = cmp.Or(a.Order.Effort, role.Effort)
 	listed := false
 	if len(a.Earlier) == 0 && a.Order.Model != "" { // A second implementer gets the role's own model.
+		inside, err := development.OpenClosed(r.Project, w.Root) // The list can have changed since the folder was made.
+		if err != nil {
+			return err
+		}
 		var not work.NotAllowed // Then the role's own can build it too, and nobody has to act.
-		if err := s.CheckModel(a.Order.Model); err == nil {
+		if err := s.CheckModel(a.Order.Model, inside == nil); err == nil {
 			role.Model, listed = a.Order.Model, true
 		} else if !errors.As(err, &not) {
 			return err

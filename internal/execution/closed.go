@@ -42,7 +42,7 @@ func (r Runner) checkout(dir, root, base string, earlier []work.Earlier) (develo
 // commands get nothing of the environment of h. serve opens the door for the
 // conversation, or closes it for good if its ticket could not be recorded for it,
 // which is the error that it gets and returns. leave ends the door and whatever
-// still runs inside. For any other folder nothing changes.
+// still runs inside, also in the sandboxes of dev runs that were killed. For any other folder nothing changes.
 func (r Runner) enclose(h *sessions.Headless, read []string) (serve func(project.Session, error) error, leave func() error, err error) {
 	c, err := development.OpenClosed(r.Project, h.Directory)
 	if c == nil || err != nil {
@@ -61,6 +61,9 @@ func (r Runner) enclose(h *sessions.Headless, read []string) (serve func(project
 	// stands for the conversation's own, and tool_bash puts that one in its place.
 	own := filepath.Join(dir, "conversation")
 	if err = os.MkdirAll(own, 0700); err != nil {
+		return nil, nil, err
+	}
+	if err = merging.EndRuns(h.Directory); err != nil { // of a turn that was killed itself
 		return nil, nil, err
 	}
 	// Without the last one an ignored __pycache__ would keep a finished folder for good.
@@ -89,6 +92,6 @@ func (r Runner) enclose(h *sessions.Headless, read []string) (serve func(project
 	}
 	return serve, func() error {
 		door.Close()
-		return in.Leave()
+		return errors.Join(merging.EndRuns(h.Directory), in.Leave())
 	}, nil
 }

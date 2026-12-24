@@ -28,6 +28,8 @@ type Merger struct {
 
 	Workers []string
 
+	Runs string // where RunCommand makes its folder; if empty, among the temporary files
+
 	// MainFails, if set, hears of each check that main itself does not pass, at
 	// every try of a change that waits for that.
 	MainFails func(commit, check, output string) error

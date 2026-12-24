@@ -165,8 +165,12 @@ func receive(p project.Project, s *work.Store, ref project.Session) error {
 		return err // It outlived its runner. It takes the input, or the next regular look tries again.
 	}
 	if c.Listed { // A conversation cannot change its model.
+		inside, err := development.OpenClosed(p, c.Directory)
+		if err != nil {
+			return err
+		}
 		var not work.NotAllowed
-		if err = s.CheckModel(c.Model); errors.As(err, &not) {
+		if err = s.CheckModel(c.Model, inside == nil); errors.As(err, &not) {
 			return errors.New(noLongerAllowed(c.Model, not))
 		}
 		if err != nil {
