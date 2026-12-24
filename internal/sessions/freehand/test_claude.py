@@ -504,6 +504,39 @@ class ClaudeProgram(unittest.TestCase):
         self.assertIn("the summary", self.heard(self.asked[-1]))
         self.assertEqual(len(list(self.config.rglob("*.jsonl"))), 2)
 
+    def test_role_says_when_it_is_compacted(self) -> None:
+        # Protects the size that a role's context is kept at, and what the role was told to do, which is otherwise gone
+        # with the first message. A second compaction has to find the summary behind the instruction and carry it on.
+        def turn(agent: Agent, text: str, *answers: str, **role: str) -> Agent:
+            with patch.dict(os.environ, role):
+                again, self.asked, self.answers = self.restart(agent), [], [say(a) for a in answers]
+                self.assertEqual(again.submit(text, interactive=False)[1], answers[-1])
+            self.assertEqual((len(self.asked), self.answers), (len(answers), []))
+            return again
+
+        def first() -> str:
+            return self.asked[-1]["messages"][0]["content"][0]["text"]
+
+        agent = self.agent()
+        config = (agent.h / "config.json").read_bytes()
+        turn(agent, "Old words.\n\nThe assignment. " + "early " * 40000, "done")    # about 60,000 tokens
+        turn(agent, "late " * 20000, "done")                                        # about 25,000, which are kept
+        turn(agent, "no number", "done", GUI2_INSTRUCTION="Never seen.")
+        turn(agent, "below", "done", GUI2_COMPACT_AT="100000", GUI2_INSTRUCTION="Never seen.")
+        self.assertTrue(first().startswith("Old words."))
+        self.assertNotIn("Never seen.", self.heard(self.asked[-1]))
+        role = {"GUI2_COMPACT_AT": "50000", "GUI2_INSTRUCTION": "Today's words.\nAll of them."}
+        turn(agent, "above", "the assignment, summed up", "goes on", **role)
+        start = role["GUI2_INSTRUCTION"] + "\n\n" + compaction.PREFIX
+        self.assertTrue(first().startswith(start + "the assignment, summed up" + compaction.SUFFIX))
+        self.assertIn("above", self.heard(self.asked[-1]))
+        turn(agent, "once is enough", "done", **role)
+        turn(agent, "more " * 30000, "summed up again", "goes on", **role)
+        self.assertIn("<previous-summary>\nthe assignment, summed up\n</previous-summary>", self.asked[0]["messages"][0]["content"][0]["text"])
+        self.assertTrue(first().startswith(start + "summed up again" + compaction.SUFFIX))
+        self.assertEqual(self.heard(self.asked[-1]).count("Today's words."), 1)
+        self.assertEqual((agent.h / "config.json").read_bytes(), config)
+
 
 if __name__ == "__main__":
     unittest.main()

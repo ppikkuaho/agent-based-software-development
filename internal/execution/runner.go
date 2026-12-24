@@ -175,6 +175,7 @@ func (r Runner) headless(role sessions.Role, root, lock string) sessions.Headles
 			"HOME="+os.Getenv("HOME"), "USER=local", "LOGNAME=local", "TZ=Europe/Helsinki",
 			"PATH="+r.Bin+string(os.PathListSeparator)+os.Getenv("PATH"),
 			"GUI2_PROJECT="+r.Project.Workspace, "GUI2_BRIDGE="+filepath.Join(r.Bin, "gui2"),
+			"GUI2_INSTRUCTION="+role.Instruction, // for Freehand, which puts it before the summary of a compaction
 		),
 	}
 	if lock == lockPath(dir, root) {

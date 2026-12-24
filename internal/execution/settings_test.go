@@ -68,6 +68,17 @@ func TestEditedSettingsApply(t *testing.T) {
 	if _, err = edit(`"Cache": "5m"`, `"Cache": "2h"`); err == nil || !strings.Contains(err.Error(), `"5m" or "1h"`) {
 		t.Fatal(err)
 	}
+	// Nobody's context is compacted earlier until somebody says so, and not at a number that would do it at every call.
+	if got := set.role("planner", "").CompactAt; got != 0 || strings.Contains(string(data), "CompactAt") {
+		t.Fatal(got, string(data))
+	}
+	set, err = edit(`"planner": {`, `"planner": {"CompactAt": 400000,`)
+	if got := [2]int{set.role("planner", "").CompactAt, set.role("designer", "").CompactAt}; err != nil || got != [2]int{400000, 0} {
+		t.Fatal(got, err)
+	}
+	if _, err = edit(`"planner": {`, `"planner": {"CompactAt": 16000,`); err == nil || !strings.Contains(err.Error(), "CompactAt of planner is 16000; it has to be at least 50000") {
+		t.Fatal(err)
+	}
 	set, err = edit(`"designer": {`, `"tester": {"Model": "x", "Patience": 1},
     "designer": {
       "Patience": 1,`)

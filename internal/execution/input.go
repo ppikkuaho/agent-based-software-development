@@ -96,7 +96,7 @@ func Receive(p project.Project, session string) error {
 }
 
 // recalledRole is the conversation's role as it is set now, with the model and
-// the effort that the conversation began with. If no role was noted, the list of
+// the effort that the conversation began with, and today's instruction. If no role was noted, the list of
 // the project's conversations names the lasting ones. Any other is unknown, and
 // nothing is set for it.
 func (set Settings) recalledRole(s *work.Store, c recall) (sessions.Role, error) {
@@ -111,7 +111,10 @@ func (set Settings) recalledRole(s *work.Store, c recall) (sessions.Role, error)
 			}
 		}
 	}
-	role := set.role(c.Role, "")
+	role := set.role(c.Role, guidance[c.Role])
+	if c.Role == "implementer" {
+		role = set.Implementer()
+	}
 	role.Model, role.Effort = c.Model, c.Effort
 	return role, nil
 }

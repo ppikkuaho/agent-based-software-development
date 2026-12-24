@@ -182,6 +182,7 @@ class ManagerContext(unittest.TestCase):
             def check_pair() -> None:
                 for text in (instruction, charter.read_text(), work.read_text()):
                     self.assertEqual(seen[-1].count(text), 1)
+                self.assertNotIn(instruction, str(agent.items))     # nor before the summary, where other roles have it
 
             work.write_text("updated while closed")
             self.assertEqual(agent.submit("continue")[0], "replied")

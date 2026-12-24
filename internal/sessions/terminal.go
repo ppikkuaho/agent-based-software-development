@@ -12,12 +12,18 @@ import (
 	"gui2/internal/project"
 )
 
-type Role struct{ Name, Model, Effort, Cache, Instruction string }
+type Role struct {
+	Name, Model, Effort, Cache, Instruction string
+	CompactAt                               int
+}
 
 // Env is what Freehand reads anew at the start of each of its processes.
 func (r Role) Env() (env []string) {
 	if r.Cache != "" {
 		env = append(env, "CLAUDE_CODE_PROMPT_CACHE_TTL="+r.Cache)
+	}
+	if r.CompactAt != 0 {
+		env = append(env, fmt.Sprintf("GUI2_COMPACT_AT=%d", r.CompactAt))
 	}
 	return env
 }
