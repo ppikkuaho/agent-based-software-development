@@ -201,7 +201,7 @@ func TestAskingLeavesTheProjectAsItIs(t *testing.T) {
 	// What a build before this one left: no table for changed assignments or
 	// taken tickets, an older view and no index of what a plan waits for.
 	_, err = db.Exec(`DROP TABLE assignment_changes; DROP TABLE taken; DELETE FROM plan_waits; DELETE FROM detail_waits;
- DROP VIEW withdrawn; CREATE VIEW withdrawn AS SELECT ticket FROM tickets; PRAGMA user_version=1`)
+ CREATE VIEW withdrawn AS SELECT ticket FROM tickets`)
 	f.must(err)
 	f.waits("T", "", "", "", nil)
 	if a := ask(t, f.p, (*work.Store).Progress); len(a) != 2 || a[0].State != work.Planned || a[0].Stages[0].Tickets != 1 || a[1].State != work.BeingPlanned {

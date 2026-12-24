@@ -3,32 +3,10 @@ the stage of the first. The first asks the planner something, the second is refu
 import re
 import sys
 
-from kit import answer, command, trial
+from kit import HERE, answer, command, planning, trial
 
-HERE = '"$GUI2_PROJECT"'
-
-
-def architect(order):
-    answer((yield command(f"gui2 architecture offer {HERE}", Job=order["Job"], Architecture="a", Trace="t", Rationale="r",
-                          Assignments=[{"ID": "greeting", "Basis": "b"}])))
-
-
-def designer(order):
-    answer((yield command(f"gui2 design offer {HERE}", Review=order["Review"], Design="d", Trace="t", Planning="p",
-                          Stages=[{"Stage": "one", "Criteria": "c"}, {"Stage": "two", "Criteria": "c", "Requires": ["one"]}])))
-
-
-def planner(order):
-    tickets = [{"Ticket": f"ticket-{s}", "Stage": s, "Title": f"Ticket {s}", "Description": "d", "Size": "small"} for s in ("one", "two")]
-    plan = answer((yield command(f"gui2 plan record {HERE}", Job=order["Job"], Output=order["Output"], Release=order["Release"],
-                                 Verification="v", Tickets=tickets)))
-    for ticket in tickets:
-        answer((yield command(f"gui2 plan detail {HERE}", Ticket=ticket["Ticket"], Plans=[plan["Revision"]], Goal="g", Boundaries="b",
-                              Sources="s", Verification="v")))
-    while True:
-        told = yield
-        for number in re.findall(r"^\[Agent message from .* · message (\d+)", told, re.M):
-            answer((yield f"echo 'It says heron.' | gui2 message reply {number}"))
+STAGES = [{"Stage": "one", "Criteria": "c"}, {"Stage": "two", "Criteria": "c", "Requires": ["one"]}]
+TICKETS = [{"Ticket": f"ticket-{s}", "Stage": s, "Title": f"Ticket {s}", "Description": "d", "Size": "small"} for s in ("one", "two")]
 
 
 def implementer(order):
@@ -58,18 +36,13 @@ def reviewer(order):
     answer((yield command(f"gui2 review record {HERE}", **job, Evidence="looked")))
 
 
-def release(t, what, revision, assignment):
-    t.manager("gui2", what, "review", t.project, Revision=revision, Assignment=assignment, Decision="release", Reason="r", Evidence="e")
-
-
 refused = []
-with trial(sys.argv[1], {f.__name__: f for f in (architect, designer, planner, implementer, coordinator, reviewer)}) as t:
+with trial(sys.argv[1], planning(STAGES, TICKETS) | {
+        "implementer": implementer, "coordinator": coordinator, "reviewer": reviewer}) as t:
     t.begin()
-    release(t, "architecture", re.search(r"handed in: (\w+)", t.told("An architecture was handed in"))[1], "greeting")
-    design = re.search(r"handed in: (\w+)", t.told("A design for greeting was handed in"))[1]
-    release(t, "design", design, f"planning-{design}")
+    design = t.plan()
     for stage in ("one", "two"):
-        t.until(f"ticket {stage} is complete", lambda: t.sql("SELECT 1 FROM completions WHERE ticket=?", f"ticket-{stage}"))
+        t.until(f"ticket {stage} is complete", lambda: t.complete(f"ticket-{stage}"))
         t.until(f"stage {stage} is accepted", lambda: t.sql("SELECT 1 FROM acceptances WHERE stage=?", f"design:{design}:{stage}"))
     for kind in ("functional-qa", "code-review"):
         t.until(f"{kind} of both stages is recorded", lambda: len(t.sql("SELECT 1 FROM review_reports WHERE job LIKE ?", f"{kind}:%")) == 2)

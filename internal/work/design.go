@@ -76,25 +76,6 @@ CREATE TABLE IF NOT EXISTS design_starts (
 );
 CREATE UNIQUE INDEX IF NOT EXISTS one_active_designer ON design_starts((1)) WHERE finished IS NULL;`
 
-// Older starts used the offer and assignment as their identity. A manager
-// can issue a new release on the same offer. Rebuild under the same write
-// lock, retaining every original receipt and the one-active-designer index.
-func ensureDesignStarts(tx *sql.Tx) error {
-	if _, err := tx.Exec(designStartsSchema); err != nil {
-		return err
-	}
-	var key bool
-	if err := tx.QueryRow(`SELECT pk=1 FROM pragma_table_info('design_starts') WHERE name='review'`).Scan(&key); err != nil || key {
-		return err
-	}
-	_, err := tx.Exec(`ALTER TABLE design_starts RENAME TO previous_design_starts;
- DROP INDEX one_active_designer;` + designStartsSchema + `
- INSERT INTO design_starts(revision,assignment,review,started,finished)
- SELECT revision,assignment,review,started,finished FROM previous_design_starts ORDER BY rowid;
- DROP TABLE previous_design_starts;`)
-	return err
-}
-
 var ErrDesignerBusy = errors.New("functional designer already assigned")
 
 type DesignStart struct {

@@ -98,7 +98,7 @@ func TestStatusOnlyReadsAndNamesWhatItCannotRead(t *testing.T) {
 	must(err)
 	defer db.Close()
 	// What a build before this one left.
-	_, err = db.Exec(`DROP TABLE assignment_changes; DROP VIEW withdrawn; CREATE VIEW withdrawn AS SELECT ticket FROM tickets; PRAGMA user_version=1`)
+	_, err = db.Exec(`DROP TABLE assignment_changes; CREATE VIEW withdrawn AS SELECT ticket FROM tickets`)
 	must(err)
 	page("Architect Starts when production continues", "could not be read")
 
@@ -290,7 +290,7 @@ func TestFirstLineIsRightWhileWorkingAfterACrashAndAtTheEnd(t *testing.T) {
 	page(finished + " Nobody is working and nothing waits.")
 	must(os.Rename(queue, queue+"-away"))
 	page(finished, "The merge queue could not be read: "+queue+" is missing.")
-	must(os.WriteFile(filepath.Join(dir, "settings.json"), []byte(`{"Authorty":"x"}`), 0600))
+	must(os.WriteFile(filepath.Join(dir, "settings.json"), []byte(`{"Authority":1}`), 0600))
 	page(finished, "The merge queue could not be read: "+dir) // A long reason is cut short.
 
 	// A design that is released again gives nobody anything to do.

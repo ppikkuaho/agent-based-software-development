@@ -6,14 +6,14 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
-	"hash/crc32"
 	"net/url"
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
-	_ "github.com/mattn/go-sqlite3"
+	"github.com/mattn/go-sqlite3"
 	"gui2/internal/project"
 )
 
@@ -72,7 +72,7 @@ func openStore(p project.Project, dir string, create bool) (*Store, error) {
 	if !create {
 		u.RawQuery = "mode=ro"
 	}
-	db, err := sql.Open("sqlite3", u.String())
+	db, err := sql.Open(driverName, u.String())
 	if err != nil {
 		return nil, err
 	}
@@ -80,9 +80,9 @@ func openStore(p project.Project, dir string, create bool) (*Store, error) {
 }
 
 // ownStore closes the database if it is not this project's.
-func ownStore(p project.Project, db *sql.DB, current bool) (*Store, error) {
-	if current {
-		if err := upgrade(db); err != nil {
+func ownStore(p project.Project, db *sql.DB, write bool) (*Store, error) {
+	if write {
+		if err := gain(db); err != nil {
 			db.Close()
 			return nil, err
 		}
@@ -101,29 +101,56 @@ func ownStore(p project.Project, db *sql.DB, current bool) (*Store, error) {
 
 const definitions = schema + mergeSchema + messageSchema + acceptanceSchema + entrySchema + directionSchema + launchSchema + architectureSchema + proposalSchema + planningSchema + designReturnSchema + plannerSchema + planSchema + sharedSchema + detailSchema + waitSchema + allowanceSchema + normalSchema + startedSchema + reviewSchema + findingSchema + fixSchema + recheckSchema + designStartsSchema
 
-const columns = `SELECT m.name||'.'||c.name FROM sqlite_master m JOIN pragma_table_info(m.name) c WHERE m.type='table'`
+// Two builds can use the same records at the same time, so they only gain. An
+// existing table changes only by a new column that may be empty or has a
+// default, because the other build writes rows without it. A new unique index or
+// a tighter condition on an existing table is a changed meaning, and gets a new
+// table. Views hold no data. Each connection makes its own as temporary ones,
+// which win over one of the same name that another build left in the file.
 
-// upgrade brings a store to this build's definitions, once per build. Views
-// hold no data and are made anew. A build that needs another column has to add
-// it here itself. If that was forgotten, the store stays as it was and does not
-// open, instead of failing later in the middle of the work.
-func upgrade(db *sql.DB) error {
-	want := int64(crc32.ChecksumIEEE([]byte(definitions)) >> 1)
-	var have int64
-	if err := db.QueryRow(`PRAGMA user_version`).Scan(&have); err != nil || have == want {
+const driverName = "gui2-records"
+
+func init() {
+	sql.Register(driverName, &sqlite3.SQLiteDriver{ConnectHook: func(c *sqlite3.SQLiteConn) error {
+		empty, err := needed()
+		if err != nil {
+			return err
+		}
+		views, err := strs(empty, `SELECT replace(sql,'CREATE VIEW','CREATE TEMP VIEW') FROM sqlite_temp_master WHERE type='view'`)
+		if err == nil {
+			_, err = c.Exec(strings.Join(views, ";\n"), nil)
+		}
 		return err
+	}})
+}
+
+// needed is an empty database with everything this build defines.
+var needed = sync.OnceValues(func() (*sql.DB, error) {
+	db, err := sql.Open("sqlite3", ":memory:")
+	if err == nil {
+		db.SetMaxOpenConns(1)
+		_, err = db.Exec(definitions)
 	}
-	fresh, err := sql.Open("sqlite3", ":memory:")
+	return db, err
+})
+
+// present names each table and index, and each column as table.column.
+const present = `SELECT name FROM sqlite_master WHERE type IN ('table','index') AND sql IS NOT NULL
+ UNION ALL SELECT m.name||'.'||c.name FROM sqlite_master m JOIN pragma_table_info(m.name) c WHERE m.type='table'`
+
+// gain adds what this build needs and the store does not have. Otherwise it
+// writes nothing and takes no write lock: whoever waits for a change would
+// never rest.
+func gain(db *sql.DB) error {
+	empty, err := needed()
 	if err != nil {
 		return err
 	}
-	defer fresh.Close()
-	fresh.SetMaxOpenConns(1)
-	if _, err = fresh.Exec(definitions); err != nil {
+	parts, err := strs(empty, present)
+	if err != nil {
 		return err
 	}
-	needed, err := strs(fresh, columns)
-	if err != nil {
+	if have, err := strs(db, present); err != nil || len(without(parts, have)) == 0 {
 		return err
 	}
 	tx, err := db.Begin()
@@ -131,33 +158,56 @@ func upgrade(db *sql.DB) error {
 		return err
 	}
 	defer tx.Rollback()
-	views, err := strs(tx, `SELECT name FROM sqlite_master WHERE type='view'`)
+	have, err := strs(tx, present) // Another process may have added it meanwhile.
 	if err != nil {
 		return err
 	}
-	for _, view := range views {
-		if _, err = tx.Exec(`DROP VIEW "` + view + `"`); err != nil {
+	for _, part := range without(parts, have) {
+		table, column, ok := strings.Cut(part, ".")
+		if !ok || !slices.Contains(have, table) {
+			continue // The definitions make it.
+		}
+		var made string
+		var required bool // SQLite itself refuses such a column only if the table has rows.
+		if err = empty.QueryRow(`SELECT m.sql,c."notnull" AND c.dflt_value IS NULL FROM sqlite_master m JOIN pragma_table_info(m.name) c WHERE m.name=? AND c.name=?`, table, column).Scan(&made, &required); err != nil {
 			return err
 		}
-	}
-	if err = ensureDesignStarts(tx); err != nil {
-		return err
+		if required {
+			return fmt.Errorf("%s needs a default or may be empty, because another build writes rows without it", part)
+		}
+		if _, err = tx.Exec(`ALTER TABLE ` + table + ` ADD COLUMN ` + columnDefinition(made, column)); err != nil {
+			return fmt.Errorf("add %s to the records: %w", part, err)
+		}
 	}
 	if _, err = tx.Exec(definitions); err != nil {
 		return err
 	}
-	present, err := strs(tx, columns)
-	if err != nil {
-		return err
-	}
-	needed = slices.DeleteFunc(needed, func(c string) bool { return slices.Contains(present, c) })
-	if len(needed) != 0 {
-		return fmt.Errorf("this build needs %s, which this project's store does not have; the store was not changed", strings.Join(needed, ", "))
-	}
-	if _, err = tx.Exec(fmt.Sprintf(`PRAGMA user_version=%d`, want)); err != nil {
-		return err
-	}
 	return tx.Commit()
+}
+
+func without(all, some []string) []string {
+	return slices.DeleteFunc(slices.Clone(all), func(s string) bool { return slices.Contains(some, s) })
+}
+
+// columnDefinition is the column's part of a CREATE TABLE statement.
+func columnDefinition(table, column string) string {
+	from, depth := strings.Index(table, "(")+1, 0
+	for i := from; i < len(table); i++ {
+		switch c := table[i]; {
+		case c == '(':
+			depth++
+		case depth > 0:
+			if c == ')' {
+				depth--
+			}
+		case c == ',' || c == ')':
+			if words := strings.Fields(table[from:i]); words[0] == column {
+				return table[from:i]
+			}
+			from = i + 1
+		}
+	}
+	return ""
 }
 
 func (s *Store) Workspace() string { return s.project.Workspace }

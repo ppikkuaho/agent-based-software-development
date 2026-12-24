@@ -21,7 +21,7 @@ CREATE TABLE IF NOT EXISTS finding_fixes (
  decision TEXT PRIMARY KEY NOT NULL REFERENCES finding_decisions(revision),
  ticket TEXT NOT NULL UNIQUE REFERENCES tickets(ticket), ordered TEXT NOT NULL
 );
-CREATE VIEW IF NOT EXISTS fix_authority AS
+CREATE TEMP VIEW IF NOT EXISTS fix_authority AS
  SELECT f.ticket,f.decision,t.revision FROM finding_fixes f JOIN tickets t USING(ticket);`
 
 // A superseded decision remains readable and its receipt replayable,

@@ -11,8 +11,9 @@ import (
 )
 
 // GUI 2 is used to change GUI 2, so a newer build regularly opens the store of
-// a running project. A view that keeps its old definition gives wrong answers
-// without an error, and a missing column fails in the middle of the work.
+// a running project, and the older one goes on using it. A view of the other
+// build gives wrong answers without an error, and a missing column fails in the
+// middle of the work.
 func TestNewerBuildOpensAnExistingStore(t *testing.T) {
 	must := func(err error) {
 		t.Helper()
@@ -54,19 +55,41 @@ func TestNewerBuildOpensAnExistingStore(t *testing.T) {
 		t.Fatal("opening recorded something")
 	}
 
-	_, err = db.Exec(`DROP VIEW withdrawn; CREATE VIEW withdrawn AS SELECT 'everything' AS ticket; PRAGMA user_version=1`)
+	_, err = db.Exec(`CREATE VIEW withdrawn AS SELECT 'everything' AS ticket;
+ DROP TABLE taken; DROP INDEX pending_messages;
+ DROP TABLE project_control; CREATE TABLE project_control(singleton INTEGER PRIMARY KEY); INSERT INTO project_control VALUES(1)`)
 	must(err)
+	s, err := Open(p)
+	must(err)
+	defer s.Close()
+	var n int
+	must(s.db.QueryRow(`SELECT count(*) FROM withdrawn`).Scan(&n))
+	if n != 0 {
+		t.Fatal("answered from the other build's view")
+	}
+	if number(`SELECT count(*) FROM withdrawn`) != 1 {
+		t.Fatal("changed the other build's view")
+	}
+	if number(`SELECT count(*) FROM project_control WHERE singleton=1 AND paused=0`) != 1 {
+		t.Fatal("no new column, or its row is lost")
+	}
+	if number(`SELECT count(*) FROM sqlite_master WHERE name IN ('taken','pending_messages')`) != 2 {
+		t.Fatal("a table or an index is still missing")
+	}
+	before = number(`PRAGMA data_version`)
 	must(open())
-	if number(`SELECT count(*) FROM withdrawn`) != 0 {
-		t.Fatal("the old view is still there")
+	if number(`PRAGMA data_version`) != before {
+		t.Fatal("opening recorded something again")
 	}
 
-	_, err = db.Exec(`DROP TABLE exhausted; CREATE TABLE exhausted(reason TEXT); INSERT INTO exhausted VALUES('kept'); PRAGMA user_version=1`)
+	// The other build could not write rows without this column. The table is
+	// empty, so SQLite would add it.
+	_, err = db.Exec(`DROP TABLE exhausted; CREATE TABLE exhausted(reason TEXT)`)
 	must(err)
 	if err = open(); err == nil || !strings.Contains(err.Error(), "exhausted.supply") {
-		t.Fatal("opened a store without a column it needs", err)
+		t.Fatal("added a column that the other build does not fill", err)
 	}
-	if number(`PRAGMA user_version`) != 1 || number(`SELECT count(*) FROM exhausted WHERE reason='kept'`) != 1 {
+	if number(`SELECT count(*) FROM pragma_table_info('exhausted')`) != 1 {
 		t.Fatal("changed a store it could not open")
 	}
 }
