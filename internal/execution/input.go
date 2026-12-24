@@ -101,7 +101,7 @@ func Receive(p project.Project, session string) error {
 // nothing is set for it.
 func (set Settings) recalledRole(s *work.Store, c recall) (sessions.Role, error) {
 	if c.Role == "" {
-		peers, err := s.Peers(project.Session{})
+		peers, err := s.Peers(project.Session{}, false)
 		if err != nil {
 			return sessions.Role{}, err
 		}
