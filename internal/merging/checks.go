@@ -95,7 +95,7 @@ func (m Merger) checks(commit string) (p pipeline, wrong, err error) {
 func plain(name string) bool { return name == filepath.Base(name) && !strings.HasPrefix(name, ".") }
 
 type outcome struct {
-	name, output string
+	name, output string // the output of main, if main has failed with the same files
 	passed       bool
 	mainFails    string // the output of main alone, if it does not pass either
 	seconds      float64
@@ -142,6 +142,7 @@ func (m Merger) check(joined, main, output string, seconds map[string]float64, b
 				return
 			}
 			if r.mainFails = failsOnMain(j); r.mainFails != "" {
+				r.output = r.mainFails
 				return
 			}
 			began := time.Now()
@@ -160,6 +161,7 @@ func (m Merger) check(joined, main, output string, seconds map[string]float64, b
 			}
 			// Is it the change, or main itself? An earlier pass does not answer that,
 			// and without a verdict main counts as sound.
+			own := j.key
 			if j, r.err = m.prepare(m.place(name), main, d, onMain.limit()); r.err != nil {
 				return
 			}
@@ -172,10 +174,13 @@ func (m Merger) check(joined, main, output string, seconds map[string]float64, b
 					known.Unlock()
 				}
 			}
+			if r.mainFails != "" && j.key == own {
+				r.output = r.mainFails
+			}
 		}()
 	}
 	all.Wait()
-	var own, mains []work.FailedCheck
+	var own, waits []work.FailedCheck
 	var reasons []string
 	for _, r := range results {
 		err = errors.Join(err, r.err)
@@ -185,14 +190,15 @@ func (m Merger) check(joined, main, output string, seconds map[string]float64, b
 		if r.err != nil || r.passed {
 			continue
 		}
+		failed := work.FailedCheck{Check: r.name, Output: r.output, Last: tail(r.output)}
 		if r.mainFails != "" {
-			mains = append(mains, work.FailedCheck{Check: r.name, Output: r.mainFails, Last: tail(r.mainFails)})
-			reasons = append(reasons, fmt.Sprintf("Main at %s does not pass %s.", main, r.name))
+			waits = append(waits, failed)
+			reasons = append(reasons, fmt.Sprintf("Main at %s does not pass %s. Main's output: %s.", main, r.name, r.mainFails))
 			if m.MainFails != nil {
 				err = errors.Join(err, m.MainFails(main, r.name, r.mainFails))
 			}
 		} else {
-			own = append(own, work.FailedCheck{Check: r.name, Output: r.output, Last: tail(r.output)})
+			own = append(own, failed)
 		}
 	}
 	switch {
@@ -200,8 +206,8 @@ func (m Merger) check(joined, main, output string, seconds map[string]float64, b
 		return none, err
 	case len(own) > 0:
 		return work.MergeAnswer{Outcome: work.NotMerged, Failed: own, Seconds: seconds}, nil
-	case len(mains) > 0:
-		return work.MergeAnswer{Outcome: work.StillWaits, Reason: strings.Join(reasons, " "), Failed: mains, Seconds: seconds}, nil
+	case len(waits) > 0:
+		return work.MergeAnswer{Outcome: work.StillWaits, Reason: strings.Join(reasons, " "), Failed: waits, Seconds: seconds}, nil
 	}
 	return none, nil
 }
@@ -221,8 +227,8 @@ type job struct {
 	limit                    time.Duration
 }
 
-// prepare makes the folder, and the name of a pass from the files, the command
-// and the inputs.
+// prepare makes the folder, and the name of a pass from the files, the command,
+// where it can run and the inputs.
 func (m Merger) prepare(place, commit string, d definition, limit time.Duration) (job, error) {
 	j := job{definition: d, files: filepath.Join(place, "sent", "files"), home: filepath.Join(place, "home"), inputs: filepath.Join(place, "inputs"), limit: limit}
 	if err := os.MkdirAll(j.files, 0700); err != nil {
@@ -261,7 +267,7 @@ func (m Merger) prepare(place, commit string, d definition, limit time.Duration)
 		return j, err
 	}
 	id := sha256.New()
-	fmt.Fprintf(id, "%s\n%q\n", tree, d.Run)
+	fmt.Fprintf(id, "%s\n%q %s\n", tree, d.Run, d.On)
 	for _, input := range d.Inputs {
 		path := filepath.Join(m.Inputs, input)
 		sum, err := digest(path)
