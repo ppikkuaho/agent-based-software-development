@@ -186,13 +186,19 @@ class Claude:
                                               if changed else "the conversation was sent anew as text"))
         if (HERE / "refused").exists():
             sys.exit((HERE / "refused").read_text())
-        self.last.write_text(json.dumps({**front, "ended": False}))
+        self.keep({**front, "ended": False})
 
     def ended(self) -> None:
         if self.o.no_session_persistence:               # Freehand's summary: the conversation is compacted now
             self.last.unlink(missing_ok=True)
         elif self.last.exists():
-            self.last.write_text(json.dumps({**json.loads(self.last.read_text()), "ended": True}))
+            self.keep({**json.loads(self.last.read_text()), "ended": True})
+
+    def keep(self, front: dict[str, Any]) -> None:
+        """Whole or not at all: Freehand can kill the program at any moment."""
+        new = self.last.with_suffix(".new")
+        new.write_text(json.dumps(front))
+        new.replace(self.last)
 
     # ---- the model -------------------------------------------------------------------------------------------------- #
     def ask(self) -> dict[str, Any]:
