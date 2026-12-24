@@ -204,7 +204,7 @@ func TestExpectedLinesAndKind(t *testing.T) {
 
 // The implementer gets exactly the files that the planner names, whichever kind
 // of order it is, and a path that leads out of the repository is told to the
-// planner, who can still correct it. No other test has files in an order.
+// planner, who can still correct it. No other test has files in an order of the planner.
 func TestFilesReachTheOrder(t *testing.T) {
 	f := producing(t)
 	plan := f.plan(f.read, "read", "", "T")
