@@ -33,8 +33,9 @@ func TestTicketTime(t *testing.T) {
 		return &f.Tickets[len(f.Tickets)-1]
 	}
 	// Before the first change neither pauses nor places are known.
-	add("early", 10, 150, 155, order(0, 0)).Stages = []work.StageRef{stage}
-	// Its place is taken until 150, and then nothing says why it waits.
+	add("early", 10, 150, 151, order(0, 0)).Stages = []work.StageRef{stage}
+	// The place is taken until "early" is on main at 151, not only until it was
+	// submitted at 150. Then nothing says why it waits.
 	add("place", 152, 190, 195, order(140, 0))
 	// The pause counts before the ticket, and the ticket before the place. The
 	// first version waited for nothing, and between the two it was taken back.
@@ -51,9 +52,9 @@ func TestTicketTime(t *testing.T) {
 
 	for name, want := range map[string]map[string]float64{
 		"early":  {forUnknown: 10},
-		"place":  {forPlace: 10, forUnknown: 2},
+		"place":  {forPlace: 11, forUnknown: 1},
 		"ticket": {forUnknown: 2 + 1 + 10, duringPause: 30, forTicket: 1 + 10},
-		"stage":  {forTicket: 10, forPlace: 1},
+		"stage":  {forTicket: 6, forUnknown: 1, forPlace: 4},
 		"late":   {},
 	} {
 		k := f.Tickets[slices.IndexFunc(f.Tickets, func(k work.TicketHistory) bool { return k.Ticket == name })]
@@ -78,14 +79,14 @@ func TestTicketTime(t *testing.T) {
 	}
 	got := r.Values(nil)
 	want := []string{
-		"order to main: the middle 47.5 min, the slowest tenth from 155.0 min (cases: 6)",
+		"order to main: the middle 47.5 min, the slowest tenth from 151.0 min (cases: 6)",
 		"order to start: the middle 10.5 min, the slowest tenth from 54.0 min (cases: 6)",
 		"start to the first submission: the middle 20.0 min, the slowest tenth from 140.0 min (cases: 6)",
-		"submission to main: the middle 5.0 min, the slowest tenth from 35.0 min (cases: 6)",
-		"waited for a place: the middle 5.5 min (cases: 2)",
-		"waited for another ticket: the middle 10.5 min (cases: 2)",
+		"submission to main: the middle 3.0 min, the slowest tenth from 35.0 min (cases: 6)",
+		"waited for a place: the middle 7.5 min (cases: 2)",
+		"waited for another ticket: the middle 8.5 min (cases: 2)",
 		"waited during a pause: the middle 30.0 min (cases: 1)",
-		"waited, reason not known: the middle 10.0 min (cases: 3)",
+		"waited, reason not known: the middle 5.5 min (cases: 4)",
 	}
 	if !slices.Equal(got, want) {
 		t.Errorf("got\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))

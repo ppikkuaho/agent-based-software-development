@@ -62,7 +62,7 @@ func TestValuesOfRows(t *testing.T) {
 }
 
 // Protects: a pause is not counted as time to work in, nor is what was merged
-// when nobody recorded pauses. An implementer's time ends when it hands in.
+// when nobody recorded pauses. An implementer's time ends when its change is on main.
 func TestThroughput(t *testing.T) {
 	at := func(h float64) time.Time {
 		return time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC).Add(time.Duration(h * float64(time.Hour)))
@@ -82,7 +82,7 @@ func TestThroughput(t *testing.T) {
 	ticket(0, work.AttemptHistory{Started: at(8)})
 	f.Tickets[4].Withdrawn = at(8.5)
 	r := throughput(f)
-	want := []string{"for each hour not paused: 0.50 (cases: 2)", "for each hour that an implementer had a ticket: 0.30 (cases: 3)"}
+	want := []string{"for each hour not paused: 0.50 (cases: 2)", "for each hour that an implementer had a ticket: 0.29 (cases: 3)"}
 	if got := r.Values(nil); !slices.Equal(got, want) || len(r.Missing) != 1 || !strings.Contains(r.Missing[0], "the 1 tickets") {
 		t.Errorf("%q, %q", got, r.Missing)
 	}
