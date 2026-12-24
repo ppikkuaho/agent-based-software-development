@@ -8,6 +8,7 @@ import (
 
 	"gui2/internal/development"
 	"gui2/internal/sessions"
+	"gui2/internal/work"
 )
 
 // A total without a word about what it lacks is taken for the whole. The tests
@@ -35,5 +36,32 @@ func TestWhatIsMissingMarksItsTotal(t *testing.T) {
 	}
 	if got := outcomes(append(runs, development.Ran{Missing: "gone"})); got != "3 runs: at least 1 passed, at least 0 failed, at least 1 without a verdict; 1 missing a result" {
 		t.Error(got)
+	}
+	// The records name a check of the queue by its run, by the part that failed,
+	// or not at all.
+	p := summaryPage{History: work.History{Tickets: []work.TicketHistory{{Merged: true, Attempts: []work.AttemptHistory{
+		{Failure: "merge-conflict", Evidence: "merge conflict: a.go"},
+		{Failure: "combined-check", Evidence: "run-part"},
+		{Evidence: "run-landed"},
+	}}}}}
+	landed := development.Ran{Run: "run-landed", Queue: true, Outcome: "pass"}
+	set := development.Ran{Run: "run-set", Queue: true, Outcome: "fail", Checks: []development.RanCheck{{Name: "go", Run: "run-part", Outcome: "fail"}}}
+	link := development.Ran{Run: "run-set", Queue: true, Missing: "gone"}
+	for _, c := range []struct {
+		runs []development.Ran
+		want string
+		gone int
+	}{
+		{[]development.Ran{landed, set}, "2 runs: 1 passed, 1 failed", 0},
+		{[]development.Ran{landed, link}, "2 runs: at least 1 passed", 1},
+		{[]development.Ran{set}, "2 runs: at least 0 passed", 1},
+		{nil, "2 runs: at least 0 passed", 2},
+	} {
+		var out strings.Builder
+		p.runs = c.runs
+		p.found(&out)
+		if got := out.String(); !strings.Contains(got, c.want) || strings.Count(got, "Missing: Check before the merge, run-") != c.gone {
+			t.Errorf("%d missing and %q expected in\n%s", c.gone, c.want, got)
+		}
 	}
 }
