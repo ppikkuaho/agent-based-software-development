@@ -61,7 +61,7 @@ git clone -b main authority.bundle gui2 && sh gui2/copy.sh restore DATE
 It refuses if one of the projects is there already. Every project then has its code, records, conversations and documents as in that night. What a copy does not have:
 
 - Claude's login: sign in anew. Freehand's `config.json`: make it again. What a build needs from outside: `sh gui2/inputs.sh ~/.local/share/gui2/inputs` fetches it; its head says which programs that takes. Then make a build with `build.sh`, and `use.sh`, `keeper.sh install` and `copy.sh install`.
-- What was not committed. The worktrees are made again from the last commit in each, and each agent goes on there; if one cannot, its ticket is given out again with `gui2 plan reassign`. Of a project's own folder only main and `.gui2` come back, not other branches or changed files.
+- What was not committed. The worktrees are made again from the last commit in each, and each agent goes on there, one in the sandbox from the last commit that it handed in; if one cannot, its ticket is given out again with `gui2 plan reassign`. Of a project's own folder only main and `.gui2` come back, not other branches or changed files.
 - The output of earlier runs and checks (`execution-*`, `runs/`, `merging/`).
 
 ## Documents
