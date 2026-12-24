@@ -281,6 +281,7 @@ func checkWithdrawnTicket(t *testing.T, alone bool) {
 	}
 	if !alone {
 		ready(0)
+		waitsForConfirmation(t, p, "read")
 	}
 	confirm(two.Revision, read.Release)
 	ready(1)
@@ -413,7 +414,10 @@ func checkDependentOrder(t *testing.T, withdraw bool) {
 	supply(1, 0)
 	current := releaseAgain(read.Release)
 	supply(0, 0) // the manager's
+	waitsForConfirmation(t, p, "read")
+	decisions(t, p, "manager: confirm read")
 	confirm()
+	decisions(t, p)
 	supply(1, 0)
 	current = review(current, "return")
 	supply(0, 1) // the planner's

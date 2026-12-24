@@ -66,6 +66,19 @@ A component is a Go package boundary when its code is needed. A module below is 
 
 For status, the entry point asks each owner about its own facts. It joins them by project, job, session, ticket, attempt, run and candidate references as applicable. A read cannot trigger acceptance. Observations and historical evidence are not another writable view of current work.
 
+Work answers such questions from a snapshot: a private copy of the project's database in the memory of the process that asks. The original is only read, also if an older build made it, and the copy is what is brought to the asking build's definitions. It is gone with the process, however that ends. Every question can be asked of it, and nothing recorded in it reaches the project. Making it can wait for a process that is just recording something, and holds up the next one for milliseconds. If a process was killed while recording, the copy is refused with that reason until a command that records has repaired the database. A project before production has an empty snapshot, and asking creates nothing.
+
+| Question to Work | Answer |
+|---|---|
+| Progress | The design assignments of the current architecture, where each one is, and its stages. A stage of a replaced design only while something of it is open |
+| StageProgress | One stage: planned, in work, ready to be judged, accepted or closed, and what keeps it from being closed |
+| Tickets | Each started ticket that is neither merged nor withdrawn: with its implementer, waiting for an answer and from whom, submitted, not merged, returned, or halted by a changed design |
+| Orders | Each order that nobody has started and the reason its claim was refused, planned tickets without an order, the pause and the implementer places |
+| Decisions | What the manager and the coordinator have to decide now |
+| OpenFindings, Duties | Findings that no decision has ended, and what each role still owes, with names |
+
+*Closed* is one rule, in StageProgress: the stage is accepted, every review of it has reported, every finding has a decision that ends it, and no ticket of it is open. Dismissed, deferred, closed, or corrected and rechecked as met end a finding. An unmet recheck that arrives after the decision opens it again. The reasons why orders wait are those of the real claims, which `Ready` makes too and takes back. `Judgments` is what somebody has to be told once and keeps settled matters, so it is not the list of open decisions.
+
 ### Deployment and storage
 
 Use Go for the factory, including local commands and runner, as agreed in GUI 1 D657. Go supports direct package calls, process control and checks on Linux. Use typed Python only for an approved change inside the existing Python Freehand harness, where the model request is assembled. Check that boundary with actual Freehand input and output. Leave the graphical language open. The proposed engineering target is Beck's “make it right”: deliver a working path with behavior checks and simple boundaries. Optimize bottlenecks from measurements. No performance target has been demonstrated.

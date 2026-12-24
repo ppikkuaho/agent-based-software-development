@@ -84,14 +84,19 @@ func openStore(p project.Project, dir string, create bool) (*Store, error) {
 	if err != nil {
 		return nil, err
 	}
-	if create {
-		if err = upgrade(db); err != nil {
+	return ownStore(p, db, create)
+}
+
+// ownStore closes the database if it is not this project's.
+func ownStore(p project.Project, db *sql.DB, current bool) (*Store, error) {
+	if current {
+		if err := upgrade(db); err != nil {
 			db.Close()
 			return nil, err
 		}
 	}
 	var home, id string
-	err = db.QueryRow(`SELECT manager_home,manager_id FROM authority`).Scan(&home, &id)
+	err := db.QueryRow(`SELECT manager_home,manager_id FROM authority`).Scan(&home, &id)
 	if err == nil && (p.Manager.Home != home || p.Manager.ID != id) {
 		err = errors.New("production belongs to another manager")
 	}

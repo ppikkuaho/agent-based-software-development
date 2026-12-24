@@ -227,7 +227,7 @@ func (s *Store) buildOrder(d TicketDetail) (Order, []PlanningRequest, error) {
 			return Order{}, nil, ErrStale // Its replacement has another revision.
 		}
 		if r == nil || r.Decision != "release" {
-			return Order{}, nil, ErrDependency
+			return Order{}, nil, unmet{NeedsDesign, dep.Stage, "the design of stage " + dep.Stage + " is not released"}
 		}
 		req := PlanningRequest{Job: r.Assignment, Output: r.Revision, Release: r.Ref}
 		source, err := s.PlannerInput(req)

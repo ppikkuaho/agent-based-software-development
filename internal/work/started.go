@@ -28,7 +28,12 @@ type StartedDecision struct {
 
 // Affected is a started ticket whose design changed. Basis identifies the
 // change, and Change says it in words.
-type Affected struct{ Ticket, Basis, Change string }
+type Affected struct {
+	Ticket, Basis, Change string
+	designs               []changedDesign
+}
+
+type changedDesign struct{ output, what string }
 
 // claimInputs returns the design releases a started ordinary ticket rests on,
 // or none for a prepared one. Only an explicit impact review can advance the
@@ -82,7 +87,6 @@ func settled(tx *sql.Tx, ticket string) (bool, error) {
 // if nothing changed, or if the manager kept the ticket after this change.
 func change(tx *sql.Tx, ticket string, inputs []PlanningRequest) (*Affected, error) {
 	a := Affected{Ticket: ticket}
-	var changes []string
 	for _, in := range inputs {
 		r, err := latestPlanning(tx, in.Output)
 		if err != nil {
@@ -113,10 +117,14 @@ func change(tx *sql.Tx, ticket string, inputs []PlanningRequest) (*Affected, err
 		case r.Ref != in.Release:
 			what = "was released again"
 		}
-		changes = append(changes, "design "+in.Output+" "+what)
+		a.designs = append(a.designs, changedDesign{in.Output, what})
 	}
-	if len(changes) == 0 {
+	if len(a.designs) == 0 {
 		return nil, nil
+	}
+	var changes []string
+	for _, d := range a.designs {
+		changes = append(changes, "design "+d.output+" "+d.what)
 	}
 	a.Change = strings.Join(changes, ", ")
 	var decision string
