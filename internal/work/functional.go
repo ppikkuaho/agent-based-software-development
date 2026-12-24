@@ -89,12 +89,6 @@ func (s *Store) OfferFunctional(actor project.Session, d FunctionalDesign) (Desi
 	if err != nil {
 		return DesignReceipt{}, err
 	}
-	// Read the previous version outside the transaction, but apply this
-	// check only to a new offer. A lost reply still has its original receipt.
-	var contentErr error
-	if d.Return != nil {
-		_, contentErr = s.project.Revision(d.Return.Output)
-	}
 	var receipt DesignReceipt
 	err = s.change(func(tx *sql.Tx) error {
 		prior, err := designer(tx, actor, d.Review)
@@ -111,9 +105,6 @@ func (s *Store) OfferFunctional(actor project.Session, d FunctionalDesign) (Desi
 		}
 		if prior.Output != "" {
 			return ErrChanged
-		}
-		if contentErr != nil {
-			return contentErr
 		}
 		if err = finishReturn(tx, d, output); err != nil {
 			return err
@@ -142,7 +133,7 @@ func (s *Store) OfferFunctional(actor project.Session, d FunctionalDesign) (Desi
 // planningHandoffs reports submitted assignments, never permission to
 // start the planner. Compare the original review with today's applicable one
 // even after the active designer is gone.
-func planningHandoffs(tx *sql.Tx, current ArchitectureView, reviewed bool) ([]PlanningHandoff, error) {
+func planningHandoffs(tx *sql.Tx, current ArchitectureView) ([]PlanningHandoff, error) {
 	rows, err := tx.Query(`SELECT s.revision,s.assignment,a.basis,s.review,s.started,r.revision,s.finished
  FROM design_starts s JOIN design_assignments a USING(revision,assignment)
  JOIN design_reviews r ON r.ref=s.review WHERE s.finished IS NOT NULL ORDER BY s.rowid`)
@@ -161,11 +152,8 @@ func planningHandoffs(tx *sql.Tx, current ArchitectureView, reviewed bool) ([]Pl
 			return nil, err
 		}
 		h.NeedsImpactReview = current.designers[h.ID] != h.Review
-		if reviewed {
-			h.PlanningReview, err = latestPlanning(tx, h.Output)
-			if err != nil {
-				return nil, err
-			}
+		if h.PlanningReview, err = latestPlanning(tx, h.Output); err != nil {
+			return nil, err
 		}
 		result = append(result, h)
 	}

@@ -49,11 +49,11 @@ func (f production) record(r work.PlanningRequest, previous string, tickets ...s
 }
 
 func (f production) accept(r work.PlanningRequest, stage string, tickets ...string) error {
-	c := work.Coverage{Version: "tip", Publications: map[string]string{}}
+	mainline := []string{"tip"}
 	for _, id := range tickets {
-		c.Publications[id] = "main-" + id
+		mainline = append(mainline, "main-"+id)
 	}
-	_, err := f.s.Assess(f.coordinator, work.StageAssessment{StageRef: work.StageRef{Stage: stage, Revision: r.Output}, IntegratedVersion: "tip", Evidence: "shown"}, c)
+	_, err := f.s.Assess(f.coordinator, work.StageAssessment{StageRef: work.StageRef{Stage: stage, Revision: r.Output}, IntegratedVersion: "tip", Evidence: "shown"}, mainline)
 	return err
 }
 
@@ -79,10 +79,9 @@ func TestPlanInSteps(t *testing.T) {
 	f.must(err)
 	b := f.order(one, "B")
 	f.ripe()
-	// gui2 assess asks for the stage first.
 	_, unseen := work.Stage(f.p, "a", r.Output)
 	for _, err := range []error{unseen, f.accept(r, "a")} {
-		if err == nil || !strings.Contains(err.Error(), "nothing of stage a is on main") {
+		if err == nil || !strings.Contains(err.Error(), "nothing of stage a of design "+r.Output+" is on main") {
 			t.Fatal("a stage without a ticket:", err)
 		}
 	}

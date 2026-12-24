@@ -27,7 +27,8 @@ import (
 // A project before production has no database. Its snapshot has no entry, and
 // asking creates nothing. The settings are recorded right after the entry, so
 // where they are and no entry is, the records were lost.
-func Snapshot(p project.Project) (*Store, error) {
+func Snapshot(p project.Project) (s *Store, err error) {
+	defer func() { err = nameFullDisk(p, err) }()
 	dir, err := p.ExistingOperations()
 	file := filepath.Join(dir, "work.sqlite")
 	if err == nil {
@@ -53,7 +54,7 @@ func Snapshot(p project.Project) (*Store, error) {
 		db.Close()
 		return nil, fmt.Errorf("read the project's records: %w", err)
 	}
-	s, err := ownStore(p, db, true)
+	s, err = ownStore(p, db)
 	if err != nil {
 		return nil, err
 	}
@@ -73,11 +74,18 @@ func Snapshot(p project.Project) (*Store, error) {
 		s.Close()
 		return nil, err
 	}
-	if err = s.ensurePlanWaits(); err != nil {
-		s.Close()
-		return nil, err
-	}
 	return s, nil
+}
+
+// asked asks one question of a snapshot.
+func asked[T any](p project.Project, question func(*Store) (T, error)) (T, error) {
+	s, err := Snapshot(p)
+	if err != nil {
+		var none T
+		return none, err
+	}
+	defer s.Close()
+	return question(s)
 }
 
 // copyRecords waits for a process that is just recording something. That takes

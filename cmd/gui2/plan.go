@@ -18,6 +18,7 @@ const planUsage = `gui2 plan ACTION WORKSPACE [REVISION]
            Suggested narrative: Sequence, Parallel, Verification, Alignment (design and architecture checks),
            Tickets (array of Ticket, Stage, Title, Description, Size, optional Also: other covered stages,
            and optional Requires: implementation ticket IDs).
+           ExpectedLines (optional number in a ticket, or in detail without a design): lines added plus removed, without tests.
            Shared (optional array of Stage, Ticket, Plan: link a local stage to a ticket in another current plan).
            A plan is not an executable order or approval. It has at least one ticket and can leave out whole
            stages. Nobody is reminded of a stage left out, and an order that needs it waits until a later plan
@@ -32,7 +33,12 @@ const planUsage = `gui2 plan ACTION WORKSPACE [REVISION]
            Acceptance (what must hold afterwards) instead of Plans and RequiresStages. Its Ticket is a new
            name. It cannot wait for a stage, and no plan can require it. It is done when it is merged, and
            then gets a code review.
-  exhausted  from the attached planner: Reason (no more orders can be prepared yet)
+           If it corrects something, FromTicket: the started ticket that the fault came from, if you can say.
+  exhausted  from the attached planner: Reason (no more orders can be prepared yet), optional Tickets (names of those you
+           wait for, also of tickets still to come). You are asked again when one of them is merged or withdrawn,
+           when a plan or an order changes, or when a held or returned design with tickets to order is released.
+           Without names, only a plan, an order or such a release counts.
+           Refused if one of them is already merged or withdrawn: look again at what can be ordered now.
   reassign | withdraw  from the bound manager or the coordinator, about a started ticket, one JSON object on stdin:
            Ticket, Reason. Both free its place at once, and its agent can no longer check or submit. It is told
            once, with your reason. Its worktree stays as it is, also with work that was not committed.
@@ -116,11 +122,14 @@ func plan(args []string) error {
 		}
 		defer s.Close()
 		if args[0] == "exhausted" {
-			var report struct{ Reason string }
+			var report struct {
+				Reason  string
+				Tickets []string
+			}
 			if err = input(&report); err != nil {
 				return err
 			}
-			return s.Exhausted(actor, report.Reason)
+			return s.Exhausted(actor, report.Reason, report.Tickets...)
 		}
 		if args[0] == "detail" {
 			var d work.TicketDetail

@@ -222,8 +222,7 @@ func TestFirstLineIsRightWhileWorkingAfterACrashAndAtTheEnd(t *testing.T) {
 	tell()
 	page(decide)
 
-	_, err = s.Assess(agent("coordinator"), work.StageAssessment{StageRef: work.StageRef{Stage: "read", Revision: design.Output}, IntegratedVersion: "main-U", Evidence: "e"},
-		work.Coverage{Version: "main-U", Publications: map[string]string{"T": "main-T", "U": "main-U"}})
+	_, err = s.Assess(agent("coordinator"), work.StageAssessment{StageRef: work.StageRef{Stage: "read", Revision: design.Output}, IntegratedVersion: "main-U", Evidence: "e"}, []string{"main-U", "main-T"})
 	must(err)
 	inv, err := work.Inspect(p)
 	must(err)

@@ -12,9 +12,10 @@ import time
 from kit import answer, planning, trial
 
 TICKETS = [{"Ticket": f"ticket-{n}", "Stage": "one", "Title": f"Ticket {n}", "Description": "d", "Size": "small"} for n in range(7)]
-# The programs that this turn is run by, and those that it starts itself.
-WHO = ('p=$$; while p=$(ps -o ppid= -p $p) && test $p -gt 1; do ps -wwo command= -p $p; done; '
-       'command -v gui2 dev; echo "bridge $GUI2_BRIDGE"')
+# The programs that a script is run by. Others of the same name can live for a moment and find the lock taken.
+ABOVE = 'p=$$; while p=$(ps -o ppid= -p $p) && test $p -gt 1; do ps -wwo command= -p $p; done'
+# Those of this turn, and what it starts itself.
+WHO = (ABOVE + '; command -v gui2 dev; echo "bridge $GUI2_BRIDGE"')
 started, turns = [], {}
 
 
@@ -71,12 +72,19 @@ with trial(old, roles | {"architect": alone}) as t:
     shutil.copytree(new, app / "new", symlinks=True)
     print("new build", (app / "new/commit").read_text()[:12], flush=True)
     t.bin.symlink_to(app / "old")                       # the manager's own commands stay with the old build throughout
-    (t.project / "check.sh").write_text(f"ps -axwwo command= | grep '^{app}/.*/gui2 merge ' >> '{t.folder}/merges'\n"
+    (t.project / "check.sh").write_text(f"{ABOVE} | grep '^{app}/.*/gui2 merge ' >> '{t.folder}/merges'\n"
                                         f"until test -e '{t.folder}/release'; do sleep 0.1; done\n")
     t.git("commit", "-qam", "a check that waits")
-    t.git("push", "-q", "origin", "main")
 
+    # An earlier build does not make the repository itself, and asks for the archives of Go. So this also shows a project
+    # whose repository is named.
+    named = t.folder / "authority.git"
+    t.git("clone", "-q", "--bare", t.project, named)
+    modules = t.folder / "modules.tgz"
+    t.run("tar", "-czf", modules, "-C", t.project, "check.sh")
+    t.env |= {"GUI2_AUTHORITY": str(named), "GUI2_GO_SDK": str(modules), "GUI2_GO_MODULES": str(modules)}
     t.begin(implementers=3)
+    assert t.authority == named
     t.until("the architect has said who runs it", lambda: "alone" in turns)
     assert turns["alone"] == {"old"}, turns
     t.until("only the watcher of the old build runs", lambda: watchers() == ["old"], 30)

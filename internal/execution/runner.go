@@ -78,7 +78,11 @@ func (r Runner) Start(ticket, revision string, base func() (string, error)) (Run
 	if err != nil {
 		return run, err
 	}
-	for _, p := range []string{filepath.Join(r.Bin, "gui2-freehand"), filepath.Join(r.Bin, "dev"), r.SDK, r.Modules} {
+	needed := []string{filepath.Join(r.Bin, "gui2-freehand"), filepath.Join(r.Bin, "dev")}
+	if r.SDK != "" {
+		needed = append(needed, r.SDK, r.Modules)
+	}
+	for _, p := range needed {
 		info, e := os.Stat(p)
 		if e != nil {
 			return run, e
@@ -133,16 +137,6 @@ func (r Runner) Start(ticket, revision string, base func() (string, error)) (Run
 	// A failed process or a lost result must not discard a committed receipt.
 	var lookup error
 	run.Receipt, lookup = s.Receipt(run.Assignment.Attempt)
-	if err == nil && lookup == nil {
-		if run.Receipt == nil {
-			// A worker whose ticket stands for a reason has stopped in order.
-			// What it waits for gives the same session another turn.
-			left, e := s.WithImplementer(run.Assignment.Attempt)
-			if e != nil || left {
-				err = errors.Join(e, errors.New("no submission: review blocker or follow up with original session"))
-			}
-		}
-	}
 	err = errors.Join(err, lookup)
 	if err != nil {
 		run.Issue = err.Error()
@@ -162,15 +156,16 @@ func saveJSON(dir, name string, result any) error {
 
 // headless is a conversation in root with the programs of this build. An
 // implementer is known by its lock, also in a later turn.
-func (r Runner) headless(model, effort, root, lock string) sessions.Headless {
+func (r Runner) headless(role sessions.Role, root, lock string) sessions.Headless {
 	dir := filepath.Dir(lock) // that of the project's records
 	h := sessions.Headless{
 		Binary: filepath.Join(r.Bin, "gui2-freehand"), Home: r.Home, Directory: root,
-		Model: model, Effort: effort,
-		Env: append(merging.GoEnv(dir),
+		Model: role.Model, Effort: role.Effort,
+		Env: append(append(merging.GoEnv(dir), role.Env()...),
 			"HOME="+os.Getenv("HOME"), "USER=local", "LOGNAME=local", "TZ=Europe/Helsinki",
 			"PATH="+r.Bin+string(os.PathListSeparator)+os.Getenv("PATH"),
 			"GUI2_PROJECT="+r.Project.Workspace, "GUI2_BRIDGE="+filepath.Join(r.Bin, "gui2"),
+			"GUI2_INSTRUCTION="+role.Instruction, // for Freehand, which puts it before the summary of a compaction
 		),
 	}
 	if lock == lockPath(dir, root) {
@@ -183,6 +178,7 @@ func (r Runner) headless(model, effort, root, lock string) sessions.Headless {
 func (r Runner) launch(s *work.Store, run *Run) error {
 	a, w := run.Assignment, run.Workspace
 	role := r.Implementer()
+	role.Effort = cmp.Or(a.Order.Effort, role.Effort)
 	log, err := os.Create(filepath.Join(run.Evidence, "stderr.log"))
 	if err != nil {
 		return err
@@ -190,7 +186,7 @@ func (r Runner) launch(s *work.Store, run *Run) error {
 	defer log.Close()
 	dir := filepath.Dir(run.Evidence)
 	lock := lockPath(dir, w.Root)
-	h := r.headless(role.Model, cmp.Or(a.Order.Effort, role.Effort), w.Root, lock)
+	h := r.headless(role, w.Root, lock)
 	order, err := json.MarshalIndent(struct {
 		work.Order
 		Earlier []work.Earlier `json:",omitempty"`
@@ -204,7 +200,7 @@ func (r Runner) launch(s *work.Store, run *Run) error {
 	}
 	run.Outcome, err = start(h, task, log, func() error { return s.MayRun(a.Attempt) }, func(ref project.Session) error {
 		h.Resume = &ref
-		return errors.Join(s.Attach(work.Target{Attempt: a.Attempt, Root: w.Root, Base: w.Base, Session: ref}), remember(dir, lock, h, ref))
+		return errors.Join(s.Attach(work.Target{Attempt: a.Attempt, Root: w.Root, Base: w.Base, Session: ref}), remember(dir, lock, role.Name, h, ref))
 	})
 	if err != nil {
 		return err

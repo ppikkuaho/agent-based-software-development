@@ -7,10 +7,12 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/mattn/go-sqlite3"
@@ -59,33 +61,25 @@ CREATE TABLE IF NOT EXISTS investigations (
  FOREIGN KEY(ticket,attempt) REFERENCES landings(ticket,attempt)
 );`
 
-func Open(p project.Project) (*Store, error) {
+func Open(p project.Project) (s *Store, err error) {
+	defer func() { err = nameFullDisk(p, err) }()
 	dir, err := p.Operations()
 	if err != nil {
 		return nil, err
 	}
-	return openStore(p, dir, true)
-}
-
-func openStore(p project.Project, dir string, create bool) (*Store, error) {
 	u := url.URL{Scheme: "file", Path: filepath.Join(dir, "work.sqlite"), RawQuery: "_txlock=immediate&_foreign_keys=on"}
-	if !create {
-		u.RawQuery = "mode=ro"
-	}
 	db, err := sql.Open(driverName, u.String())
 	if err != nil {
 		return nil, err
 	}
-	return ownStore(p, db, create)
+	return ownStore(p, db)
 }
 
 // ownStore closes the database if it is not this project's.
-func ownStore(p project.Project, db *sql.DB, write bool) (*Store, error) {
-	if write {
-		if err := gain(db); err != nil {
-			db.Close()
-			return nil, err
-		}
+func ownStore(p project.Project, db *sql.DB) (*Store, error) {
+	if err := gain(db); err != nil {
+		db.Close()
+		return nil, err
 	}
 	var home, id string
 	err := db.QueryRow(`SELECT manager_home,manager_id FROM production_entry`).Scan(&home, &id)
@@ -99,7 +93,7 @@ func ownStore(p project.Project, db *sql.DB, write bool) (*Store, error) {
 	return &Store{db, p}, nil
 }
 
-const definitions = schema + mergeSchema + trialSchema + messageSchema + acceptanceSchema + entrySchema + directionSchema + launchSchema + architectureSchema + proposalSchema + planningSchema + designReturnSchema + plannerSchema + planSchema + sharedSchema + detailSchema + waitSchema + allowanceSchema + normalSchema + startedSchema + firstSchema + reviewSchema + findingSchema + fixSchema + recheckSchema + designStartsSchema
+const definitions = schema + mergeSchema + trialSchema + messageSchema + acceptanceSchema + entrySchema + directionSchema + launchSchema + architectureSchema + proposalSchema + planningSchema + designReturnSchema + plannerSchema + planSchema + sharedSchema + detailSchema + waitSchema + allowanceSchema + productionChangeSchema + normalSchema + startedSchema + firstSchema + reviewSchema + findingSchema + fixSchema + recheckSchema + designStartsSchema
 
 // Two builds can use the same records at the same time, so they only gain. An
 // existing table changes only by a new column that may be empty or has a
@@ -138,10 +132,9 @@ var needed = sync.OnceValues(func() (*sql.DB, error) {
 const present = `SELECT name FROM sqlite_master WHERE type IN ('table','index') AND sql IS NOT NULL
  UNION ALL SELECT m.name||'.'||c.name FROM sqlite_master m JOIN pragma_table_info(m.name) c WHERE m.type='table'`
 
-// gain adds what this build needs and the store does not have, and removes an
-// index of earlier builds (docs/architecture.md says why that is safe). Otherwise
-// it writes nothing and takes no write lock: whoever waits for a change would
-// never rest.
+// gain adds what this build needs and the store does not have. Otherwise it
+// writes nothing and takes no write lock: whoever waits for a change would never
+// rest.
 func gain(db *sql.DB) error {
 	empty, err := needed()
 	if err != nil {
@@ -151,7 +144,7 @@ func gain(db *sql.DB) error {
 	if err != nil {
 		return err
 	}
-	if have, err := strs(db, present); err != nil || len(without(parts, have)) == 0 && !slices.Contains(have, "one_active_designer") {
+	if have, err := strs(db, present); err != nil || len(without(parts, have)) == 0 {
 		return err
 	}
 	tx, err := db.Begin()
@@ -180,7 +173,7 @@ func gain(db *sql.DB) error {
 			return fmt.Errorf("add %s to the records: %w", part, err)
 		}
 	}
-	if _, err = tx.Exec(`DROP INDEX IF EXISTS one_active_designer;` + definitions); err != nil {
+	if _, err = tx.Exec(definitions); err != nil {
 		return err
 	}
 	return tx.Commit()
@@ -211,11 +204,10 @@ func columnDefinition(table, column string) string {
 	return ""
 }
 
-func (s *Store) Workspace() string { return s.project.Workspace }
-
 func (s *Store) Close() error { return s.db.Close() }
 
-func (s *Store) change(apply func(*sql.Tx) error) error {
+func (s *Store) change(apply func(*sql.Tx) error) (err error) {
+	defer func() { err = nameFullDisk(s.project, err) }()
 	tx, err := s.db.Begin()
 	if err != nil {
 		return err
@@ -225,6 +217,32 @@ func (s *Store) change(apply func(*sql.Tx) error) error {
 		return err
 	}
 	return tx.Commit()
+}
+
+// nameFullDisk puts a full disk before the reason that SQLite or the system
+// gives, which can be that there is no such file. Any other error is a refusal.
+// Only writing shows it: a full APFS volume still reports free space, the more
+// the larger it is.
+func nameFullDisk(p project.Project, err error) error {
+	var records sqlite3.Error
+	var system syscall.Errno
+	if !errors.As(err, &records) && !errors.As(err, &system) {
+		return err
+	}
+	dir, unknown := p.ExistingOperations()
+	if unknown != nil {
+		return err
+	}
+	f, tried := os.CreateTemp(dir, "space-")
+	if tried == nil {
+		defer os.Remove(f.Name())
+		_, tried = f.Write(make([]byte, 64<<10))
+		tried = errors.Join(tried, f.Sync(), f.Close()) // The space may be assigned only here.
+	}
+	if errors.Is(tried, syscall.ENOSPC) {
+		return fmt.Errorf("the disk is full: %w", err)
+	}
+	return err
 }
 
 func now() string { return time.Now().Format(time.RFC3339Nano) }

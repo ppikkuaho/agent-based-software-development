@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 
 	"gui2/internal/project"
 )
@@ -31,7 +32,10 @@ type ReviewStatus struct {
 
 type ReviewReceipt struct{ Job, Revision, Recorded string }
 
-type Finding struct{ Condition, Evidence, Consequence, ProposedChange string }
+type Finding struct {
+	Condition, Evidence, Consequence, ProposedChange string
+	FromTicket                                       string `json:",omitempty"` // empty if the reviewer cannot say
+}
 
 type ReviewReport struct {
 	ReviewJob
@@ -106,13 +110,10 @@ func reviewRequest(q queryer, job ReviewJob) (string, error) {
 	return ref, err
 }
 
-func reviewJobs(tx *sql.Tx, haveReports, haveRequests bool) ([]ReviewStatus, error) {
-	query := `SELECT DISTINCT c.stage,c.revision,a.integrated,a.accepted,'' AS job FROM normal_coverage c
- JOIN acceptances a ON a.stage=c.release_key AND a.revision=c.revision`
-	if haveRequests {
-		query += ` UNION ALL SELECT stage,revision,integrated,'',job FROM code_requests`
-	}
-	rows, err := tx.Query(query + ` ORDER BY 1,2,5`)
+func reviewJobs(tx *sql.Tx) ([]ReviewStatus, error) {
+	rows, err := tx.Query(`SELECT DISTINCT c.stage,c.revision,a.integrated,a.accepted,'' AS job FROM normal_coverage c
+ JOIN acceptances a ON a.stage=c.release_key AND a.revision=c.revision
+ UNION ALL SELECT stage,revision,integrated,'',job FROM code_requests ORDER BY 1,2,5`)
 	if err != nil {
 		return nil, err
 	}
@@ -137,7 +138,7 @@ func reviewJobs(tx *sql.Tx, haveReports, haveRequests bool) ([]ReviewStatus, err
 			if err != nil && !errors.Is(err, sql.ErrNoRows) {
 				return nil, err
 			}
-			if haveReports && status.Reviewer != "" {
+			if status.Reviewer != "" {
 				status.Report, err = reviewReceipt(tx, status.Job)
 				if err != nil {
 					return nil, err
@@ -179,7 +180,7 @@ type ReviewInput struct {
 	Architecture                                string `json:",omitempty"`
 	Request                                     string `json:",omitempty"`
 	// Only if the assignment changed after the stage's design was released:
-	// the revision of the one it was released under.
+	// how to print the one it was released under. The owner approved the words.
 	AssignmentWhenDesigned string             `json:",omitempty"`
 	ChangesSinceDesigned   []AssignmentChange `json:",omitempty"`
 }
@@ -220,7 +221,7 @@ func (s *Store) PrepareReview(job ReviewJob, mainline []string) (ReviewCall, err
 	}); err != nil {
 		return ReviewCall{}, err
 	}
-	v, err := Stage(s.project, job.Stage, job.Revision)
+	v, err := s.Stage(job.Stage, job.Revision)
 	if err != nil {
 		return ReviewCall{}, err
 	}
@@ -268,7 +269,7 @@ func (s *Store) PrepareReview(job ReviewJob, mainline []string) (ReviewCall, err
 	for _, ticket := range v.Tickets {
 		// A stage goes on while a review of an earlier version waits.
 		if !slices.ContainsFunc(ticket.Attempts, func(a AttemptEvidence) bool {
-			return a.Observation != nil && a.Observation.Failure == "" && slices.Contains(mainline, a.Observation.Combined)
+			return a.Observation != nil && slices.Contains(mainline, a.Observation.Combined)
 		}) {
 			continue
 		}
@@ -289,7 +290,8 @@ func (s *Store) PrepareReview(job ReviewJob, mainline []string) (ReviewCall, err
 		return ReviewCall{}, fmt.Errorf("review project assignment: %w", err)
 	}
 	if len(current.since) != 0 {
-		in.AssignmentWhenDesigned, in.ChangesSinceDesigned = current.since[0].Previous, current.since
+		in.AssignmentWhenDesigned = fmt.Sprintf("gui2 architecture read %s %s prints it.", s.project.Workspace, current.since[0].Previous)
+		in.ChangesSinceDesigned = current.since
 	}
 	if !direct {
 		if in.DesignBasis, err = s.project.Revision(basis); err != nil {
@@ -332,6 +334,21 @@ func reviewer(q queryer, actor project.Session, job ReviewJob) (string, error) {
 		return "", ErrAuthority
 	}
 	return evidence, err
+}
+
+// checkFromTicket accepts the ticket that a fault came from: none, or one that
+// has started and is not withdrawn, for this stage if one is given.
+func checkFromTicket(tx *sql.Tx, ticket string, of StageRef) error {
+	if ticket == "" {
+		return nil
+	}
+	names, err := list(tx, func(r *sql.Rows, name *string) error { return r.Scan(name) },
+		`SELECT ticket FROM tickets t WHERE ticket IN (SELECT ticket FROM attempts) AND ticket NOT IN (SELECT ticket FROM withdrawn)
+ AND (?='' OR `+stageTickets+`) ORDER BY ticket`, of.Stage, of.Stage, of.Revision)
+	if err == nil && !slices.Contains(names, ticket) {
+		err = fmt.Errorf("FromTicket %q cannot be meant; leave it out or use one of: %s", ticket, strings.Join(names, ", "))
+	}
+	return err
 }
 
 // Keep an in-flight report even during a pause. One immutable receipt per
@@ -378,6 +395,11 @@ func (s *Store) RecordReview(actor project.Session, report ReviewReport) (Review
 			}
 			result = *prior
 			return nil
+		}
+		for i, f := range report.Findings {
+			if err := checkFromTicket(tx, f.FromTicket, job.StageRef); err != nil {
+				return fmt.Errorf("finding %d: %w", i+1, err)
+			}
 		}
 		result = ReviewReceipt{job.Job, revision, now()}
 		_, err = tx.Exec(`INSERT INTO review_reports(job,launch,revision,recorded,findings) VALUES(?,?,?,?,?)`, job.Job, launch, revision, result.Recorded, len(report.Findings))

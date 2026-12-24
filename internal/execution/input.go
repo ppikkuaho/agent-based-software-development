@@ -1,11 +1,13 @@
 package execution
 
 import (
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"gui2/internal/development"
 	"gui2/internal/project"
@@ -16,9 +18,10 @@ import (
 // recall says where a headless session is and how it is set, so that it can have
 // another turn. The program and the environment in it are those of its first
 // turn. Only an earlier build reads them, if one is used again. Lock names the
-// job or ticket lock its runner holds. It is no additional lock.
+// job or ticket lock its runner holds. It is no additional lock. Role is the
+// name in the settings; a conversation from before it was noted has none.
 type recall struct {
-	Lock string
+	Lock, Role string
 	sessions.Headless
 }
 
@@ -34,11 +37,11 @@ func recalled(path string) (c recall, err error) {
 	return c, err
 }
 
-func remember(dir, lock string, h sessions.Headless, ref project.Session) error {
+func remember(dir, lock, role string, h sessions.Headless, ref project.Session) error {
 	h.Resume = &ref
 	// A receiver can read this before it holds the lock.
 	name := recallPath(dir, ref.ID)
-	if err := saveJSON(dir, filepath.Base(name)+".new", recall{lock, h}); err != nil {
+	if err := saveJSON(dir, filepath.Base(name)+".new", recall{lock, role, h}); err != nil {
 		return err
 	}
 	return os.Rename(name+".new", name)
@@ -94,6 +97,30 @@ func Receive(p project.Project, session string) error {
 	return err
 }
 
+// recalledRole is the conversation's role as it is set now, with the model and
+// the effort that the conversation began with, and today's instruction. If no role was noted, the list of
+// the project's conversations names the lasting ones. Any other is unknown, and
+// nothing is set for it.
+func (set Settings) recalledRole(s *work.Store, c recall) (sessions.Role, error) {
+	if c.Role == "" {
+		peers, err := s.Peers(project.Session{}, false)
+		if err != nil {
+			return sessions.Role{}, err
+		}
+		for _, p := range peers {
+			if p.Session == c.Resume.ID {
+				c.Role = p.Role
+			}
+		}
+	}
+	role := set.role(c.Role, guidance[c.Role])
+	if c.Role == "implementer" {
+		role = set.Implementer()
+	}
+	role.Model, role.Effort = c.Model, c.Effort
+	return role, nil
+}
+
 func receive(p project.Project, s *work.Store, ref project.Session) error {
 	dir, err := p.ExistingOperations()
 	if err != nil {
@@ -115,7 +142,11 @@ func receive(p project.Project, s *work.Store, ref project.Session) error {
 		return err
 	}
 	set.Home = c.Home
-	h := Runner{Project: p, Bin: own, Settings: set}.headless(c.Model, c.Effort, c.Directory, c.Lock)
+	role, err := set.recalledRole(s, c)
+	if err != nil {
+		return err
+	}
+	h := Runner{Project: p, Bin: own, Settings: set}.headless(role, c.Directory, c.Lock)
 	h.Resume = c.Resume
 	lock, err := lockJob(c.Lock, work.ErrOwned)
 	if errors.Is(err, work.ErrOwned) {
@@ -187,8 +218,8 @@ func inputTurn(s *work.Store, h sessions.Headless, log *os.File) (*sessions.Outc
 	if errors.Is(err, work.ErrPaused) {
 		return nil, nil
 	}
-	if err == nil && out.Status != "done" && out.Status != "replied" {
-		err = fmt.Errorf("conversation turn ended with status %q", out.Status)
+	if out.Status != "" && out.Status != "done" && out.Status != "replied" {
+		err = failed(out) // Its exit status says less.
 	}
 	if err == nil {
 		if held, err = s.Pending(*h.Resume); err == nil && len(held) != 0 && held[0].ID == m.ID {
@@ -196,6 +227,14 @@ func inputTurn(s *work.Store, h sessions.Headless, log *os.File) (*sessions.Outc
 		}
 	}
 	return &out, err
+}
+
+// failed gives the reason of Freehand for a turn that ended without its work.
+func failed(out sessions.Outcome) error {
+	if out.Status == "stopped_usage_limit" || strings.HasPrefix(out.Summary, "Claude is not signed in") { // both from claude.py
+		return fmt.Errorf(sessions.Unanswered+": %s", out.Summary)
+	}
+	return errors.New(cmp.Or(out.Summary, "conversation turn ended with status "+out.Status))
 }
 
 // Resume lifts the pause, tells the conversations that have held input and

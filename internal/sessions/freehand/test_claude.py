@@ -489,7 +489,11 @@ class ClaudeProgram(unittest.TestCase):
                 self.assertEqual(self.flags(), ["--resume"] if where == "tool" else ["--resume", "--resume-session-at"])
 
     def test_compaction_leaves_no_session(self) -> None:
-        # Protects the summary, which must not see tools or the project's prompt, and the window it is decided by.
+        # Protects the summary, which must not see tools or the project's prompt, and the window it is decided by. Its
+        # context is not written for an hour, which costs more and which nobody uses.
+        role = patch.dict(os.environ, CLAUDE_CODE_PROMPT_CACHE_TTL="1h")
+        role.start()
+        self.addCleanup(role.stop)
         agent = self.agent(compaction={"enabled": True, "keep_recent_tokens": 0})
         self.answers = [say("answer " * 400, window=400000, usage={"input_tokens": 5, "cache_read_input_tokens": 300})]
         agent.submit("question " * 400)
@@ -500,9 +504,48 @@ class ClaudeProgram(unittest.TestCase):
         self.assertEqual(agent.submit("next")[1], "done")
         summary, after = self.runs()[-2:]
         self.assertIn("--no-session-persistence", summary["argv"])
+        self.assertEqual([r["env"].get("CLAUDE_CODE_PROMPT_CACHE_TTL") for r in (summary, after)], ["5m", "1h"])
         self.assertEqual((self.asked[-2]["tools"], self.flags()), ([], ["--session-id"]))
         self.assertIn("the summary", self.heard(self.asked[-1]))
         self.assertEqual(len(list(self.config.rglob("*.jsonl"))), 2)
+
+    def test_role_says_when_it_is_compacted(self) -> None:
+        # Protects the size that a role's context is kept at, and what the role was told to do, which is otherwise gone
+        # with the first message. A second compaction has to find the summary behind the instruction and carry it on.
+        # Claude reports 1.8 times Freehand's own count, as in real conversations. The first turn with a number has to
+        # go by what was reported before there was one: by Freehand's count this conversation is below the number.
+        def turn(agent: Agent, text: str, *answers: str, **role: str) -> Agent:
+            counted = [lambda body, a=a: say(a, usage={"input_tokens": len(self.heard(body)) * 9 // 20}) for a in answers]
+            with patch.dict(os.environ, role):
+                again, self.asked, self.answers = self.restart(agent), [], counted
+                self.assertEqual(again.submit(text, interactive=False)[1], answers[-1])
+            self.assertEqual((len(self.asked), self.answers), (len(answers), []))
+            return again
+
+        def first() -> str:
+            """The first message. Claude gets it in a new session, where Freehand's own line stands before everything."""
+            content = json.loads((agent.h / "transcript.json").read_text())["items"][0]["content"][0]["text"]
+            self.assertIn(json.dumps(content, ensure_ascii=False)[1:-1], self.heard(self.asked[-1]))
+            return content
+
+        agent = self.agent()
+        config = (agent.h / "config.json").read_bytes()
+        turn(agent, "Old words.\n\nThe assignment. " + "early " * 40000, "done")    # 60,000 tokens by Freehand's count
+        turn(agent, "late " * 20000, "done")                                        # 25,000, which are kept
+        turn(agent, "no number", "done", GUI2_INSTRUCTION="Never seen.")
+        self.assertTrue(first().startswith("Old words."))
+        self.assertNotIn("Never seen.", self.heard(self.asked[-1]))
+        role = {"GUI2_COMPACT_AT": "100000", "GUI2_INSTRUCTION": "Today's words.\nAll of them."}
+        turn(agent, "above", "the assignment, summed up", "goes on", **role)
+        start = role["GUI2_INSTRUCTION"] + "\n\n" + compaction.PREFIX
+        self.assertTrue(first().startswith(start + "the assignment, summed up" + compaction.SUFFIX))
+        self.assertIn("above", self.heard(self.asked[-1]))
+        turn(agent, "once is enough", "done", **role)
+        turn(agent, "more " * 50000, "summed up again", "goes on", **role)
+        self.assertIn("<previous-summary>\nthe assignment, summed up\n</previous-summary>", self.asked[0]["messages"][0]["content"][0]["text"])
+        self.assertTrue(first().startswith(start + "summed up again" + compaction.SUFFIX))
+        self.assertEqual(self.heard(self.asked[-1]).count("Today's words."), 1)
+        self.assertEqual((agent.h / "config.json").read_bytes(), config)
 
 
 if __name__ == "__main__":

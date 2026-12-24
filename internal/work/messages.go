@@ -4,6 +4,8 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"slices"
+	"strings"
 	"unicode/utf8"
 
 	"gui2/internal/project"
@@ -28,11 +30,11 @@ CREATE TABLE IF NOT EXISTS waits (
 
 // people names every conversation of the project. ?1 and ?2 are the manager.
 // Any of them may write to any other. Whom to ask is guidance, not a rule here.
-const people = `WITH people(role,job,home,session) AS (
- SELECT 'manager','manager',?1,?2
- UNION ALL SELECT CASE job WHEN coordinator THEN 'coordinator' WHEN architecture THEN 'architect' ELSE job END,job,home,session
+const people = `WITH people(role,job,home,session,ticket) AS (
+ SELECT 'manager','manager',?1,?2,NULL
+ UNION ALL SELECT CASE job WHEN coordinator THEN 'coordinator' WHEN architecture THEN 'architect' ELSE job END,job,home,session,NULL
   FROM initial_launches LEFT JOIN production_entry WHERE session IS NOT NULL
- UNION ALL SELECT ticket||'/'||attempt,NULL,home,session FROM targets) `
+ UNION ALL SELECT ticket||'/'||attempt,NULL,home,session,ticket FROM targets) `
 
 type Peer struct {
 	Role, Session string
@@ -41,10 +43,12 @@ type Peer struct {
 
 func (s *Store) peers(q interface {
 	Query(string, ...any) (*sql.Rows, error)
-}, actor project.Session, name string) ([]Peer, error) {
+}, actor project.Session, name string, all bool) ([]Peer, error) {
 	m := s.project.Manager
 	rows, err := q.Query(people+`SELECT role,home,session FROM people
- WHERE NOT (home=?3 AND session=?4) AND (?5='' OR role=?5 OR session=?5)`, m.Home, m.ID, actor.Home, actor.ID, name)
+ WHERE NOT (home=?3 AND session=?4) AND (?5='' OR role=?5 OR session=?5)
+ AND (?6 OR ticket IS NULL OR ticket NOT IN (SELECT ticket FROM tickets WHERE completed IS NOT NULL UNION SELECT ticket FROM withdrawn))`,
+		m.Home, m.ID, actor.Home, actor.ID, name, all)
 	if err != nil {
 		return nil, err
 	}
@@ -60,8 +64,19 @@ func (s *Store) peers(q interface {
 	return result, rows.Err()
 }
 
-// Peers lists the other conversations of the project.
-func (s *Store) Peers(actor project.Session) ([]Peer, error) { return s.peers(s.db, actor, "") }
+// Peers lists the other conversations of the project. Implementers whose ticket
+// is merged or withdrawn are there only with all, as are designers and
+// reviewers who owe nothing.
+func (s *Store) Peers(actor project.Session, all bool) ([]Peer, error) {
+	peers, err := s.peers(s.db, actor, "", all)
+	if err != nil || all {
+		return peers, err
+	}
+	owed, err := s.Owed()
+	return slices.DeleteFunc(peers, func(p Peer) bool {
+		return (strings.HasPrefix(p.Role, designJob("")) || strings.HasPrefix(p.Role, FunctionalQA+":") || strings.HasPrefix(p.Role, CodeReview+":")) && !slices.ContainsFunc(owed, func(o Owed) bool { return o.Job == p.Role })
+	}), err
+}
 
 type Message struct {
 	ID                int64
@@ -124,7 +139,7 @@ func (s *Store) Send(actor project.Session, to string, reply int64, text string)
 			}
 		} else {
 			var found []Peer
-			found, err = s.peers(tx, actor, to)
+			found, err = s.peers(tx, actor, to, true)
 			for _, p := range found {
 				next := project.Session{Home: p.home, ID: p.Session}
 				if dest.ID != "" && dest != next {
@@ -183,6 +198,18 @@ func (s *Store) Sent(actor project.Session) ([]Message, error) {
 	return s.messages(`WHERE sender_home=? AND sender=?`, actor.Home, actor.ID)
 }
 
+// Read is one message again, for its sender and its recipient only.
+func (s *Store) Read(actor project.Session, id int64) (Message, error) {
+	found, err := s.messages(`WHERE id=?1 AND (sender_home=?2 AND sender=?3 OR recipient_home=?2 AND recipient=?3)`, id, actor.Home, actor.ID)
+	if err == nil && len(found) == 0 {
+		err = fmt.Errorf("%w: message %d was neither sent by you nor to you", ErrAuthority, id)
+	}
+	if err != nil {
+		return Message{}, err
+	}
+	return found[0], nil
+}
+
 // Pending is input the recipient has not saved yet. A running turn takes it,
 // also during a pause. Whoever would begin a turn for it asks Wakes.
 func (s *Store) Pending(to project.Session) ([]Message, error) {
@@ -224,7 +251,7 @@ func (s *Store) received(to project.Session, ids []int64, at any) error {
 // Undelivered shows senders why a conversation has not taken its input yet.
 func (s *Store) Undelivered(to project.Session, reason string) error {
 	_, err := s.db.Exec(`UPDATE messages SET problem=?1 WHERE recipient_home=?2 AND recipient=?3 AND accepted IS NULL AND problem IS NOT ?1`, reason, to.Home, to.ID)
-	return err
+	return nameFullDisk(s.project, err)
 }
 
 // Wait keeps the reminder away until the worker has taken a message from an

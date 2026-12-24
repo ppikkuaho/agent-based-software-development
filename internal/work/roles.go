@@ -92,7 +92,7 @@ func (s *Store) FirstStarts() (due []FirstStart, problem error) {
 	if len(plans) != 0 {
 		add(FirstStart{Job: Planner, Kind: Planning, Planning: plans[0]})
 	}
-	reviews, err := reviewJobs(tx, false, true)
+	reviews, err := reviewJobs(tx)
 	for _, r := range reviews {
 		add(FirstStart{Job: r.Job, Kind: r.Kind, Review: r.ReviewJob})
 	}
@@ -326,7 +326,7 @@ func judgeable(tx *sql.Tx, ref StageRef) (version string, err error) {
 	}
 	var unfinished int
 	err = tx.QueryRow(`SELECT count(*)-count(completed)+(SELECT count(*) FROM stage_work JOIN withdrawn USING(ticket) WHERE stage=? AND output=?),coalesce((SELECT json_extract(l.observation,'$.Combined') FROM completions d JOIN landings l USING(ticket,attempt)
-  JOIN tickets t USING(ticket) WHERE `+stageTickets(true)+` ORDER BY julianday(l.observed) DESC LIMIT 1),'') FROM tickets t WHERE `+stageTickets(true),
+  JOIN tickets t USING(ticket) WHERE `+stageTickets+` ORDER BY julianday(l.observed) DESC LIMIT 1),'') FROM tickets t WHERE `+stageTickets,
 		ref.Stage, ref.Revision, ref.Stage, ref.Revision, ref.Stage, ref.Revision).Scan(&unfinished, &version)
 	if err == nil && unfinished != 0 {
 		err = ErrDependency
@@ -360,8 +360,12 @@ type Demand struct {
 	Fact         string // changes with each answer of the planner
 }
 
-// supply is what the planner's word that it can prepare no more depends on.
-const supply = `(SELECT count(*) FROM tickets WHERE completed IS NOT NULL)||' '||(SELECT count(*) FROM withdrawn)||' '||coalesce((SELECT group_concat(revision,' ') FROM (SELECT revision FROM effective_plans ORDER BY revision)),'')`
+// supply is what the planner's word that it can prepare no more depends on:
+// what has ended of the tickets it waits for, the orders and the plans.
+func supply(awaited string) string {
+	return `(SELECT count(*) FROM json_each(` + awaited + `) WHERE value IN (SELECT ticket FROM tickets WHERE completed IS NOT NULL UNION SELECT ticket FROM withdrawn))
+ ||' '||(SELECT count(*) FROM ticket_details)||' '||(SELECT count(*) FROM orders_taken_back)||' '||coalesce((SELECT group_concat(revision,' ') FROM (SELECT revision FROM effective_plans ORDER BY revision)),'')`
+}
 
 // Demand returns nil if enough is prepared, nothing can be prepared now, the
 // planner owes a plan first, or it has said that it can prepare no more yet.
@@ -379,9 +383,7 @@ func (s *Store) Demand(have Supply, reserve int) (*Demand, error) {
 		return nil, err
 	}
 	var done bool
-	err = tx.QueryRow(`SELECT home,session,(SELECT count(*) FROM ticket_details)||' '||(SELECT count(*) FROM exhausted)||' '||`+supply+`,
- EXISTS(SELECT 1 FROM open_planning) OR coalesce((SELECT supply FROM exhausted ORDER BY rowid DESC LIMIT 1)=`+supply+`,0)
- FROM initial_launches WHERE job=? AND session IS NOT NULL`, Planner).Scan(&d.Planner.Home, &d.Planner.ID, &d.Fact, &done)
+	err = tx.QueryRow(`SELECT home,session,EXISTS(SELECT 1 FROM open_planning) FROM initial_launches WHERE job=? AND session IS NOT NULL`, Planner).Scan(&d.Planner.Home, &d.Planner.ID, &done)
 	if errors.Is(err, sql.ErrNoRows) || err != nil || done {
 		if errors.Is(err, sql.ErrNoRows) {
 			err = nil
@@ -408,12 +410,27 @@ func (s *Store) Demand(have Supply, reserve int) (*Demand, error) {
 	if err != nil || len(d.Unordered) == 0 {
 		return nil, err
 	}
-	d.Fact = fmt.Sprintf("%x", sha256.Sum256([]byte(d.Fact+" "+strings.Join(d.Unordered, " "))))
-	return &d, nil
+	about, err := json.Marshal(d.Unordered)
+	if err != nil {
+		return nil, err
+	}
+	// The planner's word does not cover a design with such tickets that was
+	// released after the last request, also if the word came later.
+	current := supply(`(SELECT awaited FROM exhausted ORDER BY rowid DESC LIMIT 1)`)
+	err = tx.QueryRow(`SELECT (SELECT count(*) FROM exhausted)||' '||`+current+`,coalesce((SELECT supply=`+current+` AND NOT EXISTS(SELECT 1 FROM `+designDecisions+`
+ WHERE decision='release' AND assignment IN `+designsOf(plannedOutputs)+` AND julianday(reviewed)>=
+ coalesce((SELECT max(julianday(sent)) FROM messages WHERE about LIKE 'orders %'),julianday(recorded))) FROM exhausted ORDER BY rowid DESC LIMIT 1),0)`, string(about)).Scan(&d.Fact, &done)
+	if err != nil || done {
+		return nil, err
+	}
+	d.Fact, err = anew(tx, fmt.Sprintf("orders %x", sha256.Sum256([]byte(d.Fact+" "+strings.Join(d.Unordered, " ")))), plannedOutputs, string(about))
+	return &d, err
 }
 
-// Exhausted records that the planner can prepare no more orders for now.
-func (s *Store) Exhausted(actor project.Session, reason string) error {
+// Exhausted records that the planner can prepare no more orders until one of
+// the awaited tickets has ended. A name can be that of a ticket still to come,
+// but not of one that has ended: nothing would follow, and the planner has to look again.
+func (s *Store) Exhausted(actor project.Session, reason string, awaited ...string) error {
 	if strings.TrimSpace(reason) == "" {
 		return errors.New("reason required")
 	}
@@ -421,7 +438,19 @@ func (s *Store) Exhausted(actor project.Session, reason string) error {
 		if err := planner(tx, actor); err != nil {
 			return err
 		}
-		_, err := tx.Exec(`INSERT INTO exhausted(reason,supply,recorded) SELECT ?,`+supply+`,?`, reason, now())
+		names, err := json.Marshal(awaited)
+		if err != nil {
+			return err
+		}
+		ended, err := strs(tx, `SELECT ticket||' is already '||CASE WHEN completed IS NULL THEN 'withdrawn' ELSE 'merged' END FROM tickets
+ WHERE ticket IN (SELECT value FROM json_each(?)) AND (completed IS NOT NULL OR ticket IN (SELECT ticket FROM withdrawn))`, string(names))
+		if err != nil {
+			return err
+		}
+		if len(ended) != 0 {
+			return fmt.Errorf("not recorded: %s. Look again at which orders can be prepared now", strings.Join(ended, ", "))
+		}
+		_, err = tx.Exec(`INSERT INTO exhausted(reason,awaited,supply,recorded) SELECT ?1,?2,`+supply("?2")+`,?3`, reason, string(names), now())
 		return err
 	})
 }

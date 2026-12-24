@@ -174,7 +174,7 @@ func TestOrderStartsWhenWhatItNeedsIsOnMain(t *testing.T) {
 	f.waits("E", "", "", "", nil)
 	f.land(f.start("E", before).Attempt)
 
-	_, err := f.s.Assess(f.coordinator, work.StageAssessment{StageRef: ref, IntegratedVersion: "main-I", Evidence: "shown"}, work.Coverage{Version: "main-I", Publications: map[string]string{"T": "main-T", "I": "main-I"}})
+	_, err := f.s.Assess(f.coordinator, work.StageAssessment{StageRef: ref, IntegratedVersion: "main-I", Evidence: "shown"}, []string{"main-I", "main-T"})
 	f.must(err)
 	returned := f.review(f.read, f.read.Release, "return")
 	f.must(f.s.ReturnDesign(returned))

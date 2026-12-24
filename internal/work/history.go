@@ -66,7 +66,7 @@ type AttemptHistory struct {
 	Started, Submitted, Offered, Observed time.Time `json:",omitzero"`
 	Taken                                 time.Time `json:",omitzero"` // from its implementer, for another one
 	Run                                   string    // the check it was submitted with
-	Failure, Evidence, Cause              string
+	Evidence                              string
 	session                               *project.Session
 }
 
@@ -358,17 +358,17 @@ func (s *Store) pastTickets(tx *sql.Tx, h *History) (err error) {
 func pastAttempts(tx *sql.Tx, ticket string) ([]AttemptHistory, error) {
 	return list(tx, func(r *sql.Rows, a *AttemptHistory) error {
 		var observation, home, id sql.NullString
-		err := r.Scan(&a.Number, moment{&a.Started}, moment{&a.Submitted}, &a.Run, moment{&a.Offered}, moment{&a.Observed}, moment{&a.Taken}, &observation, &a.Cause, &home, &id)
+		err := r.Scan(&a.Number, moment{&a.Started}, moment{&a.Submitted}, &a.Run, moment{&a.Offered}, moment{&a.Observed}, moment{&a.Taken}, &observation, &home, &id)
 		if err == nil && observation.Valid {
 			var o Observation
 			err = json.Unmarshal([]byte(observation.String), &o)
-			a.Failure, a.Evidence = o.Failure, o.Evidence
+			a.Evidence = o.Evidence
 		}
 		if id.Valid {
 			a.session = &project.Session{Home: home.String, ID: id.String}
 		}
 		return err
-	}, `SELECT attempt,a.started,coalesce(a.submitted,''),coalesce(json_extract(a.submission,'$.Run'),''),coalesce(l.started,''),coalesce(l.observed,''),coalesce(k.recorded,''),l.observation,coalesce(l.cause,''),x.home,x.session
+	}, `SELECT attempt,a.started,coalesce(a.submitted,''),coalesce(json_extract(a.submission,'$.Run'),''),coalesce(l.started,''),coalesce(l.observed,''),coalesce(k.recorded,''),l.observation,x.home,x.session
  FROM attempts a LEFT JOIN landings l USING(ticket,attempt) LEFT JOIN targets x USING(ticket,attempt) LEFT JOIN taken k USING(ticket,attempt) WHERE a.ticket=? ORDER BY attempt`, ticket)
 }
 
@@ -424,7 +424,7 @@ func questions(tx *sql.Tx, t TicketHistory) ([]Question, error) {
 }
 
 func (s *Store) pastReviews(tx *sql.Tx, h *History) error {
-	reviews, err := reviewJobs(tx, true, true)
+	reviews, err := reviewJobs(tx)
 	if err != nil {
 		return err
 	}

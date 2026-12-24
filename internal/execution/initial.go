@@ -21,37 +21,6 @@ func initialLock(dir, job string) string {
 	return filepath.Join(dir, fmt.Sprintf("initial-%x.lock", sha256.Sum256([]byte(job))))
 }
 
-type InitialRecovery struct {
-	work.Launch
-	OwnerLive bool
-	Activity  *sessions.Activity `json:",omitempty"`
-	Problem   string             `json:",omitempty"`
-}
-
-func inspectInitial(dir, root string, l work.Launch) InitialRecovery {
-	r := InitialRecovery{Launch: l}
-	if l.NotStarted != "" {
-		return r
-	}
-	live, err := ownerLive(initialLock(dir, l.Job))
-	r.OwnerLive = live
-	switch {
-	case err != nil:
-		r.Problem = err.Error()
-	case live:
-		// The owner may still be reading the first event.
-	case l.Session == nil:
-		r.Problem = "no confirmed session; investigate original launch before continuing"
-	default:
-		a, err := sessions.Inspect(*l.Session, root)
-		r.Activity = &a
-		if err != nil {
-			r.Problem = err.Error()
-		}
-	}
-	return r
-}
-
 // firstTurn is what each role starts with: its settings, its input and its
 // claim, which checks that the start is still due. Between the role's
 // instruction and the input stands the command that ends the work.
@@ -247,13 +216,13 @@ func (r Runner) runRole(job string, role sessions.Role, prepare func(*work.Store
 	}
 	defer log.Close()
 	var reservation work.Reservation
-	h := r.headless(role.Model, role.Effort, directory, initialLock(dir, job))
+	h := r.headless(role, directory, initialLock(dir, job))
 	out, err = start(h, task, log, func() error {
 		var e error
 		reservation, e = reserve(s, evidence)
 		return e
 	}, func(ref project.Session) error {
-		return errors.Join(s.AttachInitial(reservation, ref), remember(dir, initialLock(dir, job), h, ref))
+		return errors.Join(s.AttachInitial(reservation, ref), remember(dir, initialLock(dir, job), role.Name, h, ref))
 	})
 	var failed *sessions.StartFailure
 	if errors.As(err, &failed) {

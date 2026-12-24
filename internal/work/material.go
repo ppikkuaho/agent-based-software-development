@@ -1,7 +1,6 @@
 package work
 
 import (
-	"database/sql"
 	"encoding/json"
 	"errors"
 	"slices"
@@ -64,16 +63,6 @@ type Comparison struct {
 	Revision, Assignment, Previous, Decision, Reason, Evidence string
 }
 
-func (s *Store) comparison(ref string) (Comparison, error) {
-	var c Comparison
-	raw, err := s.project.Revision(ref)
-	if err != nil {
-		return c, err
-	}
-	err = json.Unmarshal([]byte(raw), &c)
-	return c, err
-}
-
 func (s *Store) retainComparison(actor project.Session, c Comparison) (DesignReview, error) {
 	if actor != s.project.Manager {
 		return DesignReview{}, ErrAuthority
@@ -102,18 +91,6 @@ func (s *Store) retainComparison(actor project.Session, c Comparison) (DesignRev
 func (s *Store) ReviewComparison(actor project.Session, c Comparison) (DesignReview, error) {
 	r, err := s.retainComparison(actor, c)
 	if err != nil {
-		return DesignReview{}, err
-	}
-	// Reconcile a lost receipt before checking material for a new decision.
-	if old, lookup := designReview(s.db, r.Ref); lookup == nil {
-		if old != r {
-			return DesignReview{}, ErrChanged
-		}
-		return old, nil
-	} else if !errors.Is(lookup, sql.ErrNoRows) {
-		return DesignReview{}, lookup
-	}
-	if err = s.checkDesignMaterial(c.Revision, c.Assignment, c.Previous); err != nil {
 		return DesignReview{}, err
 	}
 	if err = s.reviewDesign(actor, r); err != nil {
@@ -154,10 +131,6 @@ func (s *Store) designContent(revision, review string, o ArchitectureOffer, a De
 	if err = json.Unmarshal([]byte(text), &manifest); err != nil {
 		return DesignInput{}, err
 	}
-	if manifest.Job != o.Job || manifest.Previous != o.Previous || manifest.Trace != o.Trace || manifest.Rationale != o.Rationale ||
-		!completeRefs(manifest.Architecture) || !slices.Equal(manifest.Assignments, o.Assignments) {
-		return DesignInput{}, ErrChanged
-	}
 	basis, err := s.project.Revision(a.Basis)
 	if err != nil {
 		return DesignInput{}, err
@@ -180,57 +153,10 @@ func (s *Store) releasedDesign(revision, id, review string) (ArchitectureOffer, 
 	if err != nil {
 		return ArchitectureOffer{}, DesignAssignment{}, err
 	}
-	a, err := s.requireMaterial(v.Offer, id, review)
-	if err != nil {
-		return ArchitectureOffer{}, DesignAssignment{}, err
+	at := slices.IndexFunc(v.Offer.Assignments, func(a DesignAssignment) bool { return a.ID == id })
+	a := v.Offer.Assignments[at]
+	if r.Revision != revision {
+		v, err = s.Architecture(r.Revision)
 	}
-	if r.Revision == revision {
-		return v.Offer, a, nil
-	}
-	original, err := s.Architecture(r.Revision)
-	if err != nil {
-		return ArchitectureOffer{}, DesignAssignment{}, err
-	}
-	if !slices.Contains(original.Offer.Assignments, a) {
-		return ArchitectureOffer{}, DesignAssignment{}, ErrChanged
-	}
-	_, err = s.requireMaterial(original.Offer, id, review)
-	if err != nil {
-		return ArchitectureOffer{}, DesignAssignment{}, err
-	}
-	return original.Offer, a, nil
-}
-
-// Resolve the exact references outside a write transaction. The caller must
-// still recheck the current revision and decision when committing the change.
-func (s *Store) checkDesignMaterial(revision, id, review string) error {
-	v, err := s.Architecture(revision)
-	if err != nil {
-		return err
-	}
-	if !v.Current || v.Reviews[id].Ref != review {
-		return ErrStale
-	}
-	_, err = s.requireMaterial(v.Offer, id, review)
-	return err
-}
-
-// Loss of another assignment's material must not strand independent work.
-func (s *Store) requireMaterial(o ArchitectureOffer, id, review string) (DesignAssignment, error) {
-	for _, a := range o.Assignments {
-		if a.ID != id {
-			continue
-		}
-		refs := []string{o.Revision, o.Trace, o.Rationale, a.Basis}
-		if review != "" {
-			refs = append(refs, review)
-		}
-		for _, ref := range refs {
-			if _, err := s.project.Revision(ref); err != nil {
-				return DesignAssignment{}, err
-			}
-		}
-		return a, nil
-	}
-	return DesignAssignment{}, ErrStale
+	return v.Offer, a, err
 }

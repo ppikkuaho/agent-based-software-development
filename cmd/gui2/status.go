@@ -307,19 +307,12 @@ func (v *view) waiting(w *writer) {
 
 // undelivered says why, and who has to act.
 func (v *view) undelivered(m work.Untaken) string {
-	switch {
-	case strings.HasPrefix(m.Problem, sessions.Gone):
+	if strings.HasPrefix(m.Problem, sessions.Gone) {
 		decider := "The coordinator"
 		if m.To.Role == work.Coordinator {
 			decider = "The manager"
 		}
 		return ": its conversation was deleted from this computer. " + decider + " has to decide what becomes of its work."
-	case strings.Contains(m.Problem, "commands without a result"): // recorded by builds before 84fc7ac
-		text := " yet: that agent was stopped in the middle of a command. GUI 2 wakes it again and tells it so. Nobody has to decide anything."
-		if !v.continued {
-			text += " To do that now: " + v.command("continue")
-		}
-		return text
 	}
 	return fmt.Sprintf(". The reason that was recorded: %q", plain(m.Problem))
 }

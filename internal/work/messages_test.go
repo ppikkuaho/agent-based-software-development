@@ -3,6 +3,7 @@ package work_test
 import (
 	"errors"
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 
@@ -166,12 +167,45 @@ func TestNewsFromAnAgentEndsAWait(t *testing.T) {
 	// Advice after the merge is conversation. It changes no work.
 	late := send(manager, "implementer", 0, "why this bound?")
 	accept(worker.Session, late.ID)
-	send(worker.Session, "", late.ID, "the order names it")
+	answer := send(worker.Session, "", late.ID, "the order names it")
 	if _, err = s.Wait(worker); !errors.Is(err, work.ErrAttempt) {
 		t.Fatal("late wait held merged work", err)
 	}
 	if inv, err = work.Inspect(p); err != nil || len(inv.Attempts) != 0 {
 		t.Fatal(inv.Attempts, err)
+	}
+	// Whoever looks for a name is not shown those whose work is over, and can
+	// still write to them, as above. Their messages stay between the two.
+	gone, err := s.Take("U", u)
+	must(err)
+	other := project.Session{Home: root, ID: "other"}
+	must(s.Attach(work.Target{Attempt: gone.Attempt, Session: other, Root: root, Base: "base"}))
+	listed := func(all bool, want ...string) {
+		t.Helper()
+		peers, err := s.Peers(manager, all)
+		must(err)
+		var got []string
+		for _, p := range peers {
+			if p.Role == "planner" || p.Role == "T/1" || p.Role == "U/1" {
+				got = append(got, p.Role)
+			}
+		}
+		if !slices.Equal(got, want) {
+			t.Fatal("peers", got, "want", want)
+		}
+	}
+	listed(false, "planner", "U/1")
+	must(s.End(manager, work.Ended{Ticket: "U", Reason: "not needed"}, false))
+	listed(false, "planner")
+	listed(true, "planner", "T/1", "U/1")
+	send(manager, "U/1", 0, "what did you find?")
+	for _, reader := range []project.Session{manager, worker.Session} {
+		if m, err := s.Read(reader, answer.ID); err != nil || m.Text != "the order names it" {
+			t.Fatal(reader.ID, m, err)
+		}
+	}
+	if m, err := s.Read(other, answer.ID); !errors.Is(err, work.ErrAuthority) || m.Text != "" {
+		t.Fatal("read what others wrote each other", m, err)
 	}
 }
 
@@ -181,7 +215,7 @@ func checkOpenContact(t *testing.T, s *work.Store, people map[string]project.Ses
 	t.Helper()
 	outsider := project.Session{Home: people["manager"].Home, ID: "outsider"}
 	for from, sender := range people {
-		if peers, err := s.Peers(sender); err != nil || len(peers) < len(people)-1 {
+		if peers, err := s.Peers(sender, false); err != nil || len(peers) < len(people)-1 {
 			t.Fatal(from, peers, err)
 		}
 		for role, to := range people {

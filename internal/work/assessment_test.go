@@ -96,16 +96,16 @@ func checkAssessment(t *testing.T, earlyReview bool) {
 	}
 	deliverReader("T")
 	assessment := work.StageAssessment{StageRef: ref, IntegratedVersion: "tip", Evidence: "checked CRLF and LF"}
-	covered := work.Coverage{Version: "tip", Publications: map[string]string{"T": "published-T"}}
+	mainline := []string{"tip", "published-T"}
 	before, err := work.Stage(p, ref.Stage, ref.Revision)
 	must(err)
-	if len(before.Tickets) != 1 || before.Tickets[0].CompletedBy != "" || before.Tickets[0].CompletionEvidence != "on main at published-T" || before.Tickets[0].CompletedAt == "" {
+	if len(before.Tickets) != 1 || before.Tickets[0].CompletionEvidence != "on main at published-T" || before.Tickets[0].CompletedAt == "" {
 		t.Fatal("wrong coordinator evidence", before)
 	}
 	if !slices.Equal(before.Unassigned, []string{"I"}) || before.Acceptance != nil || len(before.RequiredReviews) != 0 {
 		t.Fatal(before)
 	}
-	if _, err = s.Assess(actor, assessment, covered); err == nil {
+	if _, err = s.Assess(actor, assessment, mainline); err == nil {
 		t.Fatal("undetailed planned work disappeared")
 	}
 	if earlyReview {
@@ -153,8 +153,8 @@ func checkAssessment(t *testing.T, earlyReview bool) {
 		fix, err := s.IssueFix(actor, req)
 		must(err)
 		deliverReader("I")
-		covered.Publications["I"] = "published-I"
-		if _, err = s.Assess(actor, assessment, covered); err == nil {
+		mainline = []string{"tip", "published-I", "published-T"}
+		if _, err = s.Assess(actor, assessment, mainline); err == nil {
 			t.Fatal("accepted with pending correction")
 		}
 		// A review that starts later still names only what is in its version.
@@ -164,13 +164,13 @@ func checkAssessment(t *testing.T, earlyReview bool) {
 			t.Fatal("tickets outside the reviewed version", call.Input().Tickets, err)
 		}
 		deliver("repair", work.DetailReceipt{Revision: fix.Revision})
-		if _, err = s.Assess(actor, assessment, covered); err == nil {
+		if _, err = s.Assess(actor, assessment, mainline); err == nil {
 			t.Fatal("accepted without publication of fix")
 		}
-		covered.Publications["repair"] = "published-repair"
+		mainline = slices.Insert(mainline, 1, "published-repair")
 		_, err = s.RecordRecheck(reviewer, work.Recheck{Decision: decision.Revision, IntegratedVersion: "published-repair", Result: "met", ConditionEvidence: "last line visible", AffectedBehavior: "original lines unchanged"})
 		must(err)
-		_, err = s.Assess(actor, assessment, covered)
+		_, err = s.Assess(actor, assessment, mainline)
 		must(err)
 		_, err = s.IssueFix(actor, req)
 		must(err)
@@ -194,24 +194,25 @@ func checkAssessment(t *testing.T, earlyReview bool) {
 	if due := starting(t, s, work.FunctionalQA, work.CodeReview); len(due) != 0 {
 		t.Fatal("review before acceptance", due)
 	}
-	if _, err = s.Assess(actor, assessment, covered); err == nil {
-		t.Fatal("missing publication")
+	if _, err = s.Assess(actor, assessment, mainline); err == nil || err.Error() != "assessed version does not contain ticket I" {
+		t.Fatal("a ticket that is not in the history:", err)
 	}
-	covered.Publications["I"] = "published-I"
-	if _, err = s.Assess(p.Manager, assessment, covered); !errors.Is(err, work.ErrAuthority) {
+	mainline = []string{"tip", "published-I", "published-T"}
+	if _, err = s.Assess(p.Manager, assessment, mainline); !errors.Is(err, work.ErrAuthority) {
 		t.Fatal(err)
 	}
-	unproven, elsewhere := assessment, work.Coverage{Version: "tip", Publications: map[string]string{"T": "published-T", "I": "another"}}
+	unproven, earlier := assessment, assessment
 	unproven.Evidence = ""
-	if _, err = s.Assess(actor, unproven, covered); err == nil {
+	if _, err = s.Assess(actor, unproven, mainline); err == nil {
 		t.Fatal("accepted without evidence")
 	}
-	if _, err = s.Assess(actor, assessment, elsewhere); err == nil {
-		t.Fatal("accepted another publication")
+	earlier.IntegratedVersion = "published-T"
+	if _, err = s.Assess(actor, earlier, mainline[2:]); err == nil || err.Error() != "assessed version does not contain ticket I" {
+		t.Fatal("a version from before a ticket:", err)
 	}
 	// The pause holds back the reviews, not the judgment.
 	must(s.Pause(p.Manager, true))
-	receipt, err := s.Assess(actor, assessment, covered)
+	receipt, err := s.Assess(actor, assessment, mainline)
 	must(err)
 	for _, due := range starting(t, s, work.FunctionalQA, work.CodeReview) {
 		if _, err = s.PrepareReview(due.Review, []string{"tip", "published-I", "published-T"}); !errors.Is(err, work.ErrPaused) {
@@ -222,13 +223,13 @@ func checkAssessment(t *testing.T, earlyReview bool) {
 	if due := starting(t, s, work.FunctionalQA, work.CodeReview); len(due) != 2 || len(judged(t, s, work.Assessable)) != 0 || len(judged(t, s, work.Accepted)) != 1 {
 		t.Fatal(due)
 	}
-	again, err := s.Assess(actor, assessment, covered)
+	again, err := s.Assess(actor, assessment, mainline)
 	must(err)
 	if again != receipt || receipt.Criteria != "preserve lines" || receipt.Assessor != actor.ID {
 		t.Fatal(receipt)
 	}
 	unproven.Evidence = "different"
-	if _, err = s.Assess(actor, unproven, covered); !errors.Is(err, work.ErrChanged) {
+	if _, err = s.Assess(actor, unproven, mainline); !errors.Is(err, work.ErrChanged) {
 		t.Fatal("changed acceptance", err)
 	}
 	after, err := work.Stage(p, ref.Stage, ref.Revision)
@@ -239,13 +240,12 @@ func checkAssessment(t *testing.T, earlyReview bool) {
 	t.Run("independent review duties", func(t *testing.T) { checkIndependentReviews(t, p, s, receipt) })
 	deliver("E", dependent)
 	editAssessment := work.StageAssessment{StageRef: work.StageRef{Stage: "edit", Revision: edit.Output}, IntegratedVersion: "next", Evidence: "checked editing"}
-	editCoverage := work.Coverage{Version: "next", Publications: map[string]string{"E": "published-E"}}
 	view, err := work.Stage(p, "edit", edit.Output)
 	must(err)
 	if len(view.Prerequisites) != 1 || view.Prerequisites[0].IntegratedVersion != "tip" {
 		t.Fatal(view.Prerequisites)
 	}
-	_, err = s.Assess(actor, editAssessment, editCoverage)
+	_, err = s.Assess(actor, editAssessment, []string{"next", "published-E"})
 	must(err)
 	reader.Previous = owner.Revision
 	reader.Tickets = append(reader.Tickets, work.PlannedTicket{Ticket: "N", Stage: "read", Title: "New scope", Description: "more", Size: "small"})

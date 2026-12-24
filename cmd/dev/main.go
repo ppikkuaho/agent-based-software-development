@@ -25,7 +25,8 @@ const usage = `dev submit         put the commit of your clean worktree on main;
                    the reason: you can end your turn. After a timeout, repeat the command
 dev run -- COMMAND...
                    any command with the files of your worktree as they are, also uncommitted ones, without .git: on a worker of
-                   the pool that is free or else on this Mac, from an empty environment with Go and the project's modules.
+                   the pool that is free or else on this Mac, from an empty environment with Go and its modules if the
+                   project has given the archives of them; in a Go project without them always on this Mac.
                    Prints what came out. It ends after three times the budget in pipeline.json and does not count for dev submit
 dev wait           after asking with gui2 message: you are not reminded of the ticket until you have taken a message
                    from another agent. Then end the turn; the message gives you a new one. You can submit all the same

@@ -1,6 +1,7 @@
 package work
 
 import (
+	"database/sql"
 	"errors"
 	"fmt"
 	"slices"
@@ -19,16 +20,19 @@ func (s *Store) Pause(manager project.Session, paused bool) error {
 	if manager != s.project.Manager {
 		return ErrAuthority
 	}
-	res, err := s.db.Exec(`UPDATE project_control SET paused=?
- WHERE EXISTS(SELECT 1 FROM production_entry)`, paused)
-	if err != nil {
+	return s.change(func(tx *sql.Tx) error {
+		if e, err := entry(tx, manager); err != nil {
+			return err
+		} else if e == nil {
+			return ErrAuthority
+		}
+		if _, err := tx.Exec(`INSERT INTO production_changes SELECT ?1,?2,(SELECT slots FROM production_allowance),?3,?4 FROM project_control
+ WHERE paused<>?2`, now(), paused, manager.Home, manager.ID); err != nil {
+			return err
+		}
+		_, err := tx.Exec(`UPDATE project_control SET paused=?`, paused)
 		return err
-	}
-	n, err := res.RowsAffected()
-	if err == nil && n == 0 {
-		return ErrAuthority
-	}
-	return err
+	})
 }
 
 // Release references retained design and review revisions.
@@ -47,11 +51,13 @@ type Order struct {
 	Planned                                                          *OrderBasis `json:",omitempty"`
 	Ticket, Stage, Revision                                          string
 	Title, Goal, Size, Boundaries, Sources, Acceptance, Verification string
+	ExpectedLines                                                    *uint `json:",omitempty"`
 	Requires                                                         []string
 	RequiresStages                                                   []StageRef  `json:",omitempty"`
 	BeforeAcceptance                                                 *Correction `json:",omitempty"`
 	PostAcceptance                                                   *Correction `json:",omitempty"`
 	Effort                                                           string      `json:",omitempty"` // empty for the role's own
+	FromTicket                                                       string      `json:",omitempty"` // the ticket that one without a design corrects
 }
 
 func checkEffort(level string) error {

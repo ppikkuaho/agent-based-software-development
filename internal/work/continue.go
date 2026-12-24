@@ -21,7 +21,7 @@ func (s *Store) Unfinished() ([]Outstanding, error) {
 }
 
 func underWay(tx *sql.Tx) ([]Outstanding, error) {
-	return unfinished(tx, map[string]bool{"waits": true, "taken": true}, `AND ticket NOT IN (SELECT ticket FROM withdrawn)`)
+	return unfinished(tx, ` AND ticket NOT IN (SELECT ticket FROM withdrawn)`)
 }
 
 // Refused says that a claim was considered and is not allowed now.
@@ -48,6 +48,7 @@ func (r DetailReceipt) Key() string { return r.Ticket + " " + r.Recorded }
 
 // Ready sorts the orders that nobody has started, leaving out the keys in skip.
 func (s *Store) Ready(skip map[string]bool) (supply Supply, problem error) {
+	defer func() { problem = nameFullDisk(s.project, problem) }() // the claims are written, then taken back
 	claims, err := s.tryClaims(skip)
 	if err != nil {
 		return Supply{}, err

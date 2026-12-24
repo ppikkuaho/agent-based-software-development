@@ -21,6 +21,8 @@ type TicketDetail struct {
 	Effort                                          string     `json:",omitempty"`
 	// Instead of plans, for a ticket without a design.
 	Title, Reason, Acceptance string `json:",omitempty"`
+	ExpectedLines             *uint  `json:",omitempty"`
+	FromTicket                string `json:",omitempty"` // the ticket it corrects, if any
 }
 
 type OrderStage struct {
@@ -52,10 +54,11 @@ CREATE TEMP VIEW IF NOT EXISTS taken_back AS SELECT ticket FROM ticket_details d
 func detailReceipt(q queryer, request string) (DetailReceipt, error) {
 	var r DetailReceipt
 	var back bool
-	err := q.QueryRow(`SELECT ticket,revision,previous,recorded,ticket IN (SELECT ticket FROM taken_back)
- AND rowid=(SELECT max(rowid) FROM ticket_details WHERE ticket=d.ticket) FROM ticket_details d WHERE request=?`, request).Scan(&r.Ticket, &r.Revision, &r.Previous, &r.Recorded, &back)
+	var latest string
+	err := q.QueryRow(`SELECT ticket,revision,previous,recorded,ticket IN (SELECT ticket FROM taken_back),
+ (SELECT revision FROM ticket_details WHERE ticket=d.ticket ORDER BY rowid DESC LIMIT 1) FROM ticket_details d WHERE request=?`, request).Scan(&r.Ticket, &r.Revision, &r.Previous, &r.Recorded, &back, &latest)
 	if err == nil && back {
-		return DetailReceipt{}, fmt.Errorf("this order of ticket %s was taken back; to put it in line again, record it with Previous %s", r.Ticket, r.Revision)
+		return DetailReceipt{}, fmt.Errorf("the order of ticket %s was taken back; to put it in line again, record it with Previous %s", r.Ticket, latest)
 	}
 	return r, err
 }
@@ -96,9 +99,6 @@ func (s *Store) Detail(actor project.Session, d TicketDetail) (DetailReceipt, er
 	if err != nil {
 		return DetailReceipt{}, err
 	}
-	if err = s.ensurePlanWaits(); err != nil {
-		return DetailReceipt{}, err
-	}
 	var receipt DetailReceipt
 	err = s.change(func(tx *sql.Tx) error {
 		old, err := detailReceipt(tx, request)
@@ -110,6 +110,9 @@ func (s *Store) Detail(actor project.Session, d TicketDetail) (DetailReceipt, er
 			return err
 		}
 		if err = checkOrderInputs(tx, actor, d.Ticket, d.Plans, inputs); err != nil {
+			return err
+		}
+		if err = checkFromTicket(tx, d.FromTicket, StageRef{}); err != nil {
 			return err
 		}
 		var current string
@@ -178,7 +181,7 @@ func (s *Store) TakeBack(actor project.Session, e Ended) error {
 
 func (s *Store) buildOrder(d TicketDetail) (Order, []PlanningRequest, error) {
 	o := Order{Effort: d.Effort, Ticket: d.Ticket, Goal: d.Goal, Boundaries: d.Boundaries, Sources: d.Sources, Verification: d.Verification, Planned: &OrderBasis{}}
-	if len(d.Plans) == 0 || d.Title+d.Reason+d.Acceptance != "" {
+	if len(d.Plans) == 0 || d.Title+d.Reason+d.Acceptance+d.FromTicket != "" || d.ExpectedLines != nil {
 		return s.directOrder(o, d)
 	}
 	var inputs []PlanningRequest
@@ -205,7 +208,7 @@ func (s *Store) buildOrder(d TicketDetail) (Order, []PlanningRequest, error) {
 				if o.Stage != "" {
 					return Order{}, nil, ErrChanged
 				}
-				o.Stage, o.Revision, o.Title, o.Size, o.Requires = t.Stage, plan.Output, t.Title, t.Size, t.Requires
+				o.Stage, o.Revision, o.Title, o.Size, o.ExpectedLines, o.Requires = t.Stage, plan.Output, t.Title, t.Size, t.ExpectedLines, t.Requires
 				o.Planned.Description = t.Description
 				names = append([]string{t.Stage}, t.Also...)
 			}

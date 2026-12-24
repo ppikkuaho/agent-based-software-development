@@ -26,34 +26,21 @@ type TicketEvidence struct {
 	Order              Order
 	Attempts           []AttemptEvidence
 	CompletionEvidence string `json:",omitempty"`
-	CompletedBy        string `json:",omitempty"`
 	CompletedAt        string `json:",omitempty"`
 }
 
 type AttemptEvidence struct {
-	Investigator string `json:",omitempty"`
-	Investigated string `json:",omitempty"`
-	Number       int
-	Started      string
-	SessionID    string       `json:",omitempty"`
-	Submission   *Receipt     `json:",omitempty"`
-	Observation  *Observation `json:",omitempty"`
-	Cause        string       `json:",omitempty"`
+	Number      int
+	Started     string
+	SessionID   string       `json:",omitempty"`
+	Submission  *Receipt     `json:",omitempty"`
+	Observation *Observation `json:",omitempty"`
 }
 
 // Stage reads one consistent revision, including attempts no longer visible
 // in the outstanding-work inventory. Counts alone cannot establish acceptance.
 func Stage(p project.Project, stage, revision string) (StageEvidence, error) {
-	dir, err := p.ExistingOperations()
-	if err != nil {
-		return StageEvidence{}, err
-	}
-	s, err := openStore(p, dir, false)
-	if err != nil {
-		return StageEvidence{}, err
-	}
-	defer s.Close()
-	return s.Stage(stage, revision)
+	return asked(p, func(s *Store) (StageEvidence, error) { return s.Stage(stage, revision) })
 }
 
 func (s *Store) Stage(stage, revision string) (StageEvidence, error) {
@@ -65,10 +52,6 @@ func (s *Store) Stage(stage, revision string) (StageEvidence, error) {
 	defer tx.Rollback()
 	// A single planned ticket may deliver multiple independently assessed
 	// capabilities. Resolve the visible pair without exposing its storage key.
-	tables, err := existingTables(tx)
-	if err != nil {
-		return view, err
-	}
 	view.Release = Release{Stage: stage, Revision: revision}
 	var key string
 	err = tx.QueryRow(`SELECT release_key,review,previous FROM normal_coverage c JOIN releases r ON r.stage=release_key AND r.revision=c.revision
@@ -102,38 +85,19 @@ func (s *Store) Stage(stage, revision string) (StageEvidence, error) {
 		return view, err
 	}
 	view.Current = err == nil
-	if tables["acceptances"] {
-		view.Acceptance, err = acceptance(tx, StageRef{key, revision})
-		if err != nil {
-			return view, err
-		}
-		if view.Acceptance != nil {
-			view.Acceptance.Stage = stage
-			view.RequiredReviews = requiredReviews()
-		}
+	view.Acceptance, err = acceptance(tx, StageRef{key, revision})
+	if err != nil {
+		return view, err
 	}
-	// A pre-queue submission has no landing evidence. Do not invent a
-	// publication or require a writable upgrade to read its original receipt.
-	fields, join := "NULL,NULL", ""
-	if tables["landings"] {
-		fields, join = "l.observation,l.cause", "LEFT JOIN landings l USING(ticket,attempt)"
+	if view.Acceptance != nil {
+		view.Acceptance.Stage = stage
+		view.RequiredReviews = requiredReviews()
 	}
-	if tables["investigations"] {
-		fields += ",i.session,i.recorded"
-		join += " LEFT JOIN investigations i USING(ticket,attempt)"
-	} else {
-		fields += ",NULL,NULL"
-	}
-	if tables["completions"] {
-		fields += ",done.session,done.recorded"
-		join += " LEFT JOIN completions done USING(ticket)"
-	} else {
-		fields += ",NULL,NULL"
-	}
-	rows, err := tx.Query(`SELECT t.ticket,t.details,t.completed,a.attempt,a.started,x.session,`+fields+`
+	rows, err := tx.Query(`SELECT t.ticket,t.details,t.completed,a.attempt,a.started,x.session,l.observation,done.recorded
 	 FROM tickets t LEFT JOIN attempts a USING(ticket)
-	 LEFT JOIN targets x USING(ticket,attempt) `+join+`
-	 WHERE `+stageTickets(tables["finding_fixes"])+` ORDER BY t.ticket,a.attempt`, stage, revision)
+	 LEFT JOIN targets x USING(ticket,attempt) LEFT JOIN landings l USING(ticket,attempt)
+	 LEFT JOIN completions done USING(ticket)
+	 WHERE `+stageTickets+` ORDER BY t.ticket,a.attempt`, stage, revision)
 	if err != nil {
 		return view, err
 	}
@@ -141,13 +105,13 @@ func (s *Store) Stage(stage, revision string) (StageEvidence, error) {
 	var ticket *TicketEvidence
 	for rows.Next() {
 		var id, details string
-		var completion, started, session, observation, cause, investigator, investigated, completedBy, completedAt sql.NullString
+		var completion, started, session, observation, completedAt sql.NullString
 		var number sql.NullInt64
-		if err = rows.Scan(&id, &details, &completion, &number, &started, &session, &observation, &cause, &investigator, &investigated, &completedBy, &completedAt); err != nil {
+		if err = rows.Scan(&id, &details, &completion, &number, &started, &session, &observation, &completedAt); err != nil {
 			return view, err
 		}
 		if ticket == nil || ticket.Order.Ticket != id {
-			evidence := TicketEvidence{CompletionEvidence: completion.String, CompletedBy: completedBy.String, CompletedAt: completedAt.String}
+			evidence := TicketEvidence{CompletionEvidence: completion.String, CompletedAt: completedAt.String}
 			if err = json.Unmarshal([]byte(details), &evidence.Order); err != nil {
 				return view, err
 			}
@@ -181,7 +145,7 @@ func (s *Store) Stage(stage, revision string) (StageEvidence, error) {
 		if !number.Valid {
 			continue
 		}
-		a := AttemptEvidence{Number: int(number.Int64), Started: started.String, SessionID: session.String, Cause: cause.String, Investigator: investigator.String, Investigated: investigated.String}
+		a := AttemptEvidence{Number: int(number.Int64), Started: started.String, SessionID: session.String}
 		if a.Submission, err = receipt(tx, Attempt{id, a.Number}); err != nil {
 			return view, err
 		}

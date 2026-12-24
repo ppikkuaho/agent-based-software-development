@@ -200,7 +200,16 @@
          return tool_specs(self.user, interactive=self._interactive)
 
      # ---- files -------------------------------------------------------------------------------------------------- #
-@@ -1197,7 +1204,11 @@
+@@ -931,6 +938,8 @@
+         if not data.get("api_key_env"):
+             # Not DEFAULT_CONFIG's OPENAI_API_KEY for a config that names none: key_env() decides, by the address.
+             cfg["api_key_env"] = None
++        if at := os.environ.get("GUI2_COMPACT_AT"):     # the role's, for this process; config.json stays as it is
++            cfg["compaction"] = {**(cfg["compaction"] or {}), "enabled": True, "threshold_tokens": int(at)}
+         self.cfg = cfg
+
+     def load_prompt(self) -> None:
+@@ -1197,7 +1206,11 @@
          self._response_started = False
          self._last_transport = "http"
          try:
@@ -213,7 +222,18 @@
          except BaseException as exc:
              self._outcome(False, latency_s=round(now() - t1, 3), error_type=type(exc).__name__,
                            status=getattr(exc, "status", None), code=getattr(exc, "code", None),
-@@ -1571,6 +1582,8 @@
+@@ -1557,7 +1570,9 @@
+             # Thinking is bound to the old prefix. Strip it only on copies: the archive and rollback need the original.
+             kept = [item.copy() for item in kept]
+             self.provider.strip_reasoning(kept)
+-        replacement = [self.provider.user([{"type": "input_text", "text":
++        # The first message had the role's instruction. The manager's stands in its prompt and is not in the environment.
++        lead = f"{words}\n\n" if (words := os.environ.get("GUI2_INSTRUCTION")) else ""
++        replacement = [self.provider.user([{"type": "input_text", "text": lead +
+                                            _compaction.PREFIX + summary + _compaction.SUFFIX}]), *kept]
+         if not summary or _compaction.estimate(replacement) >= _compaction.estimate(original):
+             self.compaction_event("compaction_failed", error="the summary would not reduce the context")
+@@ -1571,6 +1586,8 @@
          write_json(archive, {"items": original})
          self.trace.edit(self.meta["turn"], "compaction", original, replacement)
          self.items = replacement
@@ -222,7 +242,7 @@
          self.request_ends = []
          self.meta.pop("compaction_usage", None)
          self.context_est = _compaction.context_tokens(self)
-@@ -1586,10 +1599,13 @@
+@@ -1586,10 +1603,13 @@
      def out_path(self, k: int) -> Path:
          return self.out_dir / f"t{self.meta['turn']:03d}_c{k}.txt"
 
@@ -237,7 +257,7 @@
          cmd = str(args.get("command") or "")
          raw_timeout = args.get("timeout_s") if args.get("timeout_s") is not None else (
              self.cfg.get("bash_timeout_s") or 120)
-@@ -1614,6 +1630,8 @@
+@@ -1614,6 +1634,8 @@
              f.write(f"$ {cmd}\n".encode())
              f.flush()
              argv = [shell, "-lc", cmd]
@@ -246,7 +266,7 @@
              p = subprocess.Popen(argv, cwd=cwd, stdout=f, stderr=subprocess.STDOUT,
                                   stdin=subprocess.DEVNULL, start_new_session=True, env=env)
              with self._cancel_lock:
-@@ -1780,6 +1798,8 @@
+@@ -1780,6 +1802,8 @@
      def start(self) -> bool:
          """Load state, config and prompt. Returns whether an earlier run of this session was resumed."""
          resumed = self.load_state()
@@ -255,7 +275,7 @@
          self.state_loaded = True
          self.load_config()
          previous = getattr(self, "provider", None)
-@@ -1835,8 +1855,10 @@
+@@ -1835,8 +1859,10 @@
                  self._check_cancel()
                  self.load_transcript_if_edited(when="between turns")    # e.g. edited by the person with /context
                  self.flush_notes()
@@ -268,7 +288,7 @@
                  self.meta["status"] = "running"
                  self.save_transcript()
                  status, summary = self.run_turn(interactive=interactive)
-@@ -1846,6 +1868,8 @@
+@@ -1846,6 +1872,8 @@
                  # Saved while the lock is still held: once it is free another process may start a turn, and a save
                  # from here after that would put this process's older transcript over that turn's.
                  (on_cancel or self.interrupted)()
@@ -277,7 +297,7 @@
                  raise
              self.meta["status"] = "idle" if status in ("replied", "done") else status
              self.meta["finish_summary"] = None if status in ("replied", "done") else summary
-@@ -1877,6 +1901,7 @@
+@@ -1877,6 +1905,7 @@
          empty_replies = 0
          progress = _progress.Reminder() if self.cfg.get("progress_updates") is True else None
          rollback: tuple[list[dict[str, Any]], bool] | None = None
@@ -285,7 +305,7 @@
          while True:
              m = self.meta
              if m["turn"] - start_turn >= int(self.cfg.get("max_turns") or 10**9):
-@@ -1891,6 +1916,8 @@
+@@ -1891,6 +1920,8 @@
                  self.items = frozen
                  self.save_transcript()
              self.flush_notes()
@@ -294,14 +314,15 @@
              for text, images in self.take_pending():
                  message = self.provider.user([{"type": "input_text", "text": text}, *images])
                  self.items.append(message)
-@@ -1912,10 +1939,13 @@
+@@ -1912,10 +1943,13 @@
                      self.append_note(note)
                      self.journal("progress_reminder", count=progress.sent)
                      self.save_transcript()
 +            if self.gui2 is not None:
 +                self.gui2.notice(self)              # after a compaction, which brings the files themselves
              self.observe("model_call", turn=m["turn"])
-             checkpoint = _compaction.usage_checkpoint(self) if _compaction.settings(self.cfg)["enabled"] else None
+-            checkpoint = _compaction.usage_checkpoint(self) if _compaction.settings(self.cfg)["enabled"] else None
++            checkpoint = _compaction.usage_checkpoint(self)     # also without a limit: one set later needs the size
              try:
 -                resp = self.call_model()
 +                with receipt(self, taken, turn):
@@ -309,7 +330,7 @@
              except ModelError as exc:
                  # An effort validation error cannot be repaired by rewriting the conversation or dropping thinking.
                  if exc.status == 400 and re.search(r"\beffort\b|\breasoning_effort\b", exc.body, re.I):
-@@ -2045,6 +2075,9 @@
+@@ -2045,6 +2079,9 @@
                      try:
                          if name == "bash":
                              result = self.tool_bash(args, k)
@@ -319,3 +340,13 @@
                          else:
                              result = f"unknown tool {name}"
                      except Cancelled:
+--- a/src/freehand/runtime/compaction.py
++++ b/src/freehand/runtime/compaction.py
+@@ -174,6 +174,7 @@
+
+ def prepare(items: list[dict[str, Any]], keep_tokens: int) -> dict[str, Any] | None:
+     previous = text(items[0].get("content")) if items else ""
++    previous = previous[max(previous.find(PREFIX), 0):]     # GUI 2 puts the role's instruction before the summary
+     start = int(previous.startswith(PREFIX) and previous.endswith(SUFFIX))
+     previous = previous[len(PREFIX):-len(SUFFIX)] if start else ""
+     pending: set[str] = set()

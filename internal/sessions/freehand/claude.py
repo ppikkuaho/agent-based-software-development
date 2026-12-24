@@ -111,12 +111,16 @@ def used_up() -> Path:
     return auth.home() / "claude-plan-used-up-until"
 
 
-def environment(cfg: dict[str, Any]) -> dict[str, str]:
-    """Nothing is inherited except where things are, so no key and no setting from outside reaches the program."""
+def environment(cfg: dict[str, Any], once: bool) -> dict[str, str]:
+    """Nothing is inherited except where things are and how long the cache of this role lives, so no key and no other
+    setting from outside reaches the program."""
     env = {k: os.environ[k] for k in ("HOME", "PATH", "TMPDIR", "LANG", "LC_ALL", "LC_CTYPE", "TZ") if k in os.environ}
     # The Keychain entry of the login belongs to the account's name. GUI 2 gives its workers a neutral one.
     env["USER"] = env["LOGNAME"] = pwd.getpwuid(os.getuid()).pw_name
     env["CLAUDE_CONFIG_DIR"] = str(cfg["claude"]["config_dir"])
+    # Nobody reads Freehand's own summary from the cache again, and it writes the whole context.
+    if life := "5m" if once else os.environ.get("CLAUDE_CODE_PROMPT_CACHE_TTL"):
+        env["CLAUDE_CODE_PROMPT_CACHE_TTL"] = life
     if limit := cfg.get("max_output_tokens"):
         env["CLAUDE_CODE_MAX_OUTPUT_TOKENS"] = str(limit)
     return {**env, **SETTINGS}
@@ -316,8 +320,8 @@ class Run:
         alive = os.open(folder / "alive", os.O_RDWR)    # see watch()
         with (folder / "prompt.jsonl").open("rb") as given, errors.open("wb") as err:
             try:
-                proc = subprocess.Popen(argv, cwd=agent.cfg.get("workdir"), env=environment(agent.cfg), stdin=given,
-                                        stdout=subprocess.PIPE, stderr=err, start_new_session=True)
+                proc = subprocess.Popen(argv, cwd=agent.cfg.get("workdir"), env=environment(agent.cfg, agent._compacting),
+                                        stdin=given, stdout=subprocess.PIPE, stderr=err, start_new_session=True)
             except OSError as exc:
                 os.close(alive)
                 raise Unknown(f"it did not start ({exc})") from None

@@ -18,9 +18,11 @@ import (
 // Merger works in Dir, beside the project's records. Authority is the
 // repository that holds main. Inputs is the folder with what the checks need
 // from outside: Modules is an archive of Go modules in it, and SDK the Go for
-// Linux, of the version that is installed here. Workers are places of the pool.
+// Linux, of the version that is installed here. A project that does not use Go
+// has neither. Workers are places of the pool, the same ones for all projects
+// of this user, and Pool is the folder where they are kept.
 type Merger struct {
-	Workspace, Dir, Authority, Inputs, Modules, SDK, Path string
+	Workspace, Dir, Authority, Inputs, Modules, SDK, Path, Pool string
 
 	Workers []string
 
@@ -36,12 +38,20 @@ type Merger struct {
 	HandOver func() error
 }
 
+// New gets the workers that the project's own settings name. They count only as
+// long as no project has named any.
 func New(p project.Project, authority, modules, sdk, path string, workers []string) (Merger, error) {
 	dir, err := p.Operations()
 	if err != nil {
 		return Merger{}, err
 	}
-	return Merger{Workspace: p.Workspace, Dir: filepath.Join(dir, "merging"), Authority: authority, Inputs: filepath.Dir(modules), Modules: modules, SDK: sdk, Path: path, Workers: workers}, nil
+	inputs := filepath.Join(dir, "inputs")
+	if modules != "" {
+		inputs = filepath.Dir(modules)
+	}
+	pool := filepath.Join(dir, "..", "..", "workers") // beside the folder with the records of all projects
+	workers, err = shared(pool, workers)
+	return Merger{Workspace: p.Workspace, Dir: filepath.Join(dir, "merging"), Authority: authority, Inputs: inputs, Modules: modules, SDK: sdk, Path: path, Pool: pool, Workers: workers}, err
 }
 
 // GoCache is the one cache of compiled code of a project, for its checks and
@@ -50,8 +60,13 @@ func GoCache(dir string) string { return filepath.Join(dir, "merging", "gocache"
 
 // GoEnv makes a Go command in any folder of the project use that cache. Without
 // the flag the path of the folder is in the compiled code, so each folder would
-// compile and keep everything once more.
-func GoEnv(dir string) []string { return []string{"GOCACHE=" + GoCache(dir), "GOFLAGS=-trimpath"} }
+// compile and keep everything once more. What a killed command leaves lies in a
+// folder of the project too, where worker.sh can clear it.
+func GoEnv(dir string) []string {
+	tmp := filepath.Join(dir, "merging", "gotmp")
+	_ = os.MkdirAll(tmp, 0700) // Go does not make it, and says so itself if it is missing.
+	return []string{"GOCACHE=" + GoCache(dir), "GOTMPDIR=" + tmp, "GOFLAGS=-trimpath"}
+}
 
 // Submit puts the commit in line, has start look at the line, and waits until
 // something is known. It can be repeated after any interruption.
@@ -156,12 +171,10 @@ func (m Merger) follow() {
 		cmd.Dir = m.Workspace
 		return run(cmd)
 	}
-	main, err := m.git("rev-parse", "--verify", "refs/heads/main")
+	main, err := m.Base()
 	if on, _ := folder("symbolic-ref", "-q", "HEAD"); err == nil && on == "refs/heads/main" {
-		_, err = folder("fetch", "-q", "--no-tags", "--no-write-fetch-head", m.Authority, main)
-		if err == nil { // By itself Git overwrites ignored files, and may be set to stash.
-			_, err = folder("merge", "-q", "--ff-only", "--no-autostash", "--no-overwrite-ignore", main)
-		}
+		// By itself Git overwrites ignored files, and may be set to stash.
+		_, err = folder("merge", "-q", "--ff-only", "--no-autostash", "--no-overwrite-ignore", main)
 	} else if err == nil {
 		_, err = folder("fetch", "-q", "--no-tags", "--no-write-fetch-head", m.Authority, "refs/heads/main:refs/heads/main")
 	}

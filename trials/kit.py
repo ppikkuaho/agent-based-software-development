@@ -11,14 +11,13 @@
         t.begin()
         t.until("the architect has run pwd", lambda: t.said("architect", "pwd"))
 
-It runs in a home, a project and an authority.git of its own, all in one new folder, with the build's real Freehand and
+It runs in a home and a project of its own, all in one new folder, with the build's real Freehand and
 the scripted Claude of its tests. No model, pool or project in use is touched. It ends with 0 for a pass, 75 if it could
 not judge, anything else for a failure. After the build, `--keep` ends the processes but leaves the folder to look at."""
 import contextlib
 import ctypes
 import fcntl
 import http.server
-import io
 import json
 import os
 import re
@@ -27,7 +26,6 @@ import signal
 import sqlite3
 import subprocess
 import sys
-import tarfile
 import tempfile
 import threading
 import time
@@ -40,7 +38,7 @@ LIMIT = 300                                             # seconds for one wait o
 HERE = '"$GUI2_PROJECT"'
 # What only the order of this role has. The first that fits counts.
 ROLES = {"Kind": "reviewer", "CoordinatorAssignment": "coordinator", "Goal": "implementer", "Functional": "planner",
-         "Basis": "designer", "Assignment": "architect"}
+         "Basis": "designer", "Assignment": "architect", "Typed": "manager"}
 
 
 # Nothing that a trial starts, by whatever path, opens a window on the person's screen: macOS refuses it these programs.
@@ -129,18 +127,11 @@ class Way:
     """What the way to main needs from the project."""
     def __init__(self, trial):
         t = trial
-        modules = t.folder / "inputs/modules.tgz"
-        modules.parent.mkdir()
-        with tarfile.open(modules, "w:gz") as f:
-            f.addfile(tarfile.TarInfo("modules/list"), io.BytesIO())
-        t.env |= {"GUI2_AUTHORITY": str(t.authority), "GUI2_GO_MODULES": str(modules),
-                  "GUI2_GO_SDK": str(modules), "GUI2_QUEUE_STATE": str(modules.parent)}    # asked for, not used
         (t.project / "pipeline.json").write_text(json.dumps({"fast": {"check": {"run": "sh check.sh"}}}))
         # The project's own check: a change with the word "broken" does not pass.
         (t.project / "check.sh").write_text("! grep broken *.txt\n")
         t.git("add", "pipeline.json", "check.sh")
         t.git("commit", "-qm", "seed")
-        t.git("push", "-q", "origin", "main")
 
     @staticmethod
     def hand_in():
@@ -154,12 +145,14 @@ class Way:
 class Trial:
     def __init__(self, build, roles, folder):
         self.roles, self.folder, self.error = roles, folder, None
+        self.refuse, self.refused = None, []                # what the model says instead of an answer, and when it did
         self.agents, self.ran, self.heard = {}, [], {}      # by first text; (role, command, what it said); conversations
         self.bin, self.home, self.project = folder / "bin", folder / "home", folder / "home/project"
-        self.authority, self.freehand = folder / "authority.git", folder / "home/freehand"
+        self.freehand = self.home / ".local/share/gui2/freehand"
         shutil.copytree(build, self.bin, symlinks=True)
         for d in (self.project, self.home / "chat", folder / "tmp", folder / "claude/config", self.freehand / "sessions/manager/.state"):
             d.mkdir(parents=True)
+        # The home is GUI 2's own. It is named for switch.py: an earlier build looks for it elsewhere.
         self.env = {"HOME": str(self.home), "FREEHAND_HOME": str(self.freehand), "TMPDIR": str(folder / "tmp"), "TZ": "Europe/Helsinki",
                     "TERM": "xterm-256color", "LANG": "en_US.UTF-8", "PATH": f"{self.bin}:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin", "GUI2_PROJECT": str(self.project)}
         (self.home / ".gitconfig").write_text("[user]\n name = trial\n email = trial@example.invalid\n[gc]\n auto = 0\n[maintenance]\n auto = false\n")
@@ -168,8 +161,6 @@ class Trial:
         (session / "session.json").write_text(json.dumps({"id": MANAGER, "cwd": str(self.home / "chat"), "interactive": True}))
         (session / "config.json").write_text(json.dumps({"workdir": str(self.home / "chat")}))
         self.git("init", "-q", "-b", "main")
-        self.git("init", "-q", "--bare", "-b", "main", self.authority)
-        self.git("remote", "add", "origin", self.authority)
         self.manager("gui2", "establish", self.project)
         self.way = Way(self)
 
@@ -183,6 +174,12 @@ class Trial:
 
             def do_POST(self):
                 asked = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+                if trial.refuse:                            # an answer as fake_claude.py takes it; the script stays where it is
+                    trial.refused.append(time.time())
+                    self.send_response(200)
+                    self.end_headers()
+                    self.wfile.write(json.dumps(trial.refuse).encode())
+                    return
                 try:
                     say = trial.next(asked["messages"])
                 except (Exception, SystemExit) as exc:      # run() ends with the latter, also when a role calls it
@@ -208,6 +205,8 @@ class Trial:
             c = m["content"]
             return c if isinstance(c, str) else "\n".join(b.get("text") or text(b) for b in c if "text" in b or "content" in b)
         first = text(messages[0])                           # it has the job or the ticket, so no two agents share it
+        if first.startswith("The person wrote:"):           # Freehand wants a title for a conversation with a window
+            return None
         last = max((i for i, m in enumerate(messages) if m["role"] == "assistant"), default=-1)
         told = "\n".join(text(m) for m in messages[last + 1:])
         self.heard[first] = "\n".join(text(m) for m in messages if m["role"] != "assistant")
@@ -216,7 +215,8 @@ class Trial:
             if before:
                 self.ran.append((role, before, told))
         else:
-            order, told = answer(first), None
+            # A manager that began with gui2 start has no order. It is given what a person has typed.
+            order, told = answer(first) if re.search(r"^\{", first, re.M) else {"Typed": first}, None
             # The first result of a long test starts a test engineer, with an order like the architect's.
             role = "test-engineer" if order.get("Job") == "test-engineer" else next(r for mark, r in ROLES.items() if mark in order)
             script = self.roles.get(role, idle)(order)
@@ -249,10 +249,10 @@ class Trial:
             out = self.run(*args, stdin=text if text is not None else json.dumps(body), cwd=self.home / "chat")
         return json.loads(out) if out[:1] in ("{", "[") and out else out
 
-    def window(self, *args):
-        """Start a command as the person does in a terminal, for example gui2 start. What it shows is in window.log.
+    def window(self, *args, log="window.log"):
+        """Start a command as the person does in a terminal, for example gui2 start. What it shows is in that log.
         gui2 resume takes only a manager that began with gui2 start, not the made-up one of this kit."""
-        with open(self.folder / "window.log", "ab") as log:
+        with open(self.folder / log, "ab") as log:
             return subprocess.Popen(["/usr/bin/script", "-q", "/dev/null", *map(str, args)], cwd=self.home / "chat", env=self.env,
                                     stdin=subprocess.PIPE, stdout=log, stderr=log)
 
@@ -285,9 +285,14 @@ class Trial:
         """The folder with the project's records."""
         return next((self.home / ".local/share/gui2/projects").glob("*/work.sqlite")).parent
 
-    def sql(self, query, *args):
+    @property
+    def authority(self):
+        """The private repository, which begin() makes from what the project has committed, if none is named."""
+        return Path(json.loads((self.records() / "settings.json").read_text())["Authority"])
+
+    def sql(self, query, *args, records=None):
         # Not mode=ro: SQLite then fails if a journal is there that has to be rolled back, or seems to be for a moment.
-        with contextlib.closing(sqlite3.connect(f"file:{self.records()}/work.sqlite?mode=rw", uri=True, timeout=20)) as db:
+        with contextlib.closing(sqlite3.connect(f"file:{records or self.records()}/work.sqlite?mode=rw", uri=True, timeout=20)) as db:
             return db.execute(query, args).fetchall()
 
     def said(self, role, start):
@@ -326,14 +331,14 @@ def interrupted(number, _):
 
 
 @contextlib.contextmanager
-def trial(build, roles):
+def trial(build, roles, place="/tmp"):
     build = Path(build).resolve()
     if not (build / "commit").is_file():
         cannot_judge(f"{build} is no complete build")
     for number in (signal.SIGTERM, signal.SIGHUP):
         signal.signal(number, interrupted)
     began, load = time.monotonic(), os.getloadavg()[0]
-    folder = Path(tempfile.mkdtemp(prefix="gui2-trial-")).resolve()
+    folder = Path(tempfile.mkdtemp(prefix="gui2-trial-", dir=place)).resolve()       # short: the path of a socket has a limit
     print(f"build {(build / 'commit').read_text()[:12]} in {folder}", flush=True)
     try:
         t = Trial(build, roles, folder)

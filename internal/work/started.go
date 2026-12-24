@@ -35,8 +35,7 @@ type Ended struct{ Ticket, Reason string }
 
 // End takes a started ticket from its agent, for good or for another one. What
 // may already be on its way to main stays: it could get there twice, or be on
-// main and in work. A change that only waits is not on its way yet. What an
-// earlier build submitted to the merge queue can be on its way in there.
+// main and in work. A change that only waits is not on its way yet.
 func (s *Store) End(actor project.Session, e Ended, again bool) error {
 	if !completeRefs(e.Ticket, e.Reason) {
 		return errors.New("the ticket and the reason required")
@@ -46,18 +45,15 @@ func (s *Store) End(actor project.Session, e Ended, again bool) error {
 			return err
 		}
 		var attempt int
-		var submitted, merging, waits bool
-		err := tx.QueryRow(`SELECT attempt,submission IS NOT NULL AND coalesce(json_extract(observation,'$.Failure'),'')='',
- EXISTS(SELECT 1 FROM merges m WHERE m.ticket=a.ticket AND joined IS NOT NULL AND outcome IS NULL),NOT `+notTaken+`
- FROM attempts a JOIN tickets USING(ticket) LEFT JOIN landings USING(ticket,attempt)
- WHERE ticket=? AND completed IS NULL AND ticket NOT IN (SELECT ticket FROM withdrawn) ORDER BY attempt DESC LIMIT 1`, e.Ticket).Scan(&attempt, &submitted, &merging, &waits)
+		var merging, waits bool
+		err := tx.QueryRow(`SELECT attempt,EXISTS(SELECT 1 FROM merges m WHERE m.ticket=a.ticket AND joined IS NOT NULL AND outcome IS NULL),NOT `+notTaken+`
+ FROM attempts a JOIN tickets USING(ticket)
+ WHERE ticket=? AND completed IS NULL AND ticket NOT IN (SELECT ticket FROM withdrawn) ORDER BY attempt DESC LIMIT 1`, e.Ticket).Scan(&attempt, &merging, &waits)
 		switch {
 		case errors.Is(err, sql.ErrNoRows):
 			return fmt.Errorf("ticket %s has not started, or it is merged or withdrawn", e.Ticket)
 		case err != nil:
 			return err
-		case submitted:
-			return fmt.Errorf("ticket %s is submitted, and its merge has not ended", e.Ticket)
 		case merging:
 			return fmt.Errorf("the change of ticket %s is being merged", e.Ticket)
 		case again && waits:
@@ -127,6 +123,13 @@ func designsOf(outputs string) string {
 	return `(SELECT d.assignment FROM planning_reviews p JOIN design_reviews d ON d.ref=p.source WHERE p.output IN (` + outputs + `))`
 }
 
+// designDecisions are all about a design, and about the assignment behind it.
+const designDecisions = `(SELECT d.assignment,p.decision,p.reviewed FROM planning_reviews p JOIN design_reviews d ON d.ref=p.source
+ UNION ALL SELECT assignment,decision,reviewed FROM design_reviews)`
+
+// plannedOutputs are those that the tickets in the list ?1 are planned for.
+const plannedOutputs = `SELECT output FROM plan_waits JOIN effective_plans p ON p.revision=plan WHERE ticket IN (SELECT value FROM json_each(?1))`
+
 // ticketOutputs are those behind the ticket ?1.
 const ticketOutputs = `SELECT revision FROM tickets WHERE ticket=?1 UNION SELECT revision FROM normal_coverage WHERE ticket=?1`
 
@@ -151,9 +154,7 @@ func halted(tx *sql.Tx, ticket string) (*halt, error) {
 // the name stays, also that of a notice from an earlier build.
 func anew(q queryer, about, outputs, of string) (string, error) {
 	var holds int
-	err := q.QueryRow(`SELECT count(*) FROM (
- SELECT d.assignment,p.decision,p.reviewed FROM planning_reviews p JOIN design_reviews d ON d.ref=p.source
- UNION ALL SELECT assignment,decision,reviewed FROM design_reviews)
+	err := q.QueryRow(`SELECT count(*) FROM `+designDecisions+`
  WHERE decision IN ('hold','return') AND assignment IN `+designsOf(outputs)+`
  AND julianday(reviewed)>=(SELECT min(julianday(sent)) FROM messages WHERE about=?2)`, of, about).Scan(&holds)
 	if holds != 0 {
@@ -173,17 +174,6 @@ func mayGoOn(tx *sql.Tx, ticket string) error {
 		err = fmt.Errorf("%w; ticket %s goes on after the next release of %s", ErrHalted, ticket, h.design)
 	}
 	return err
-}
-
-// Halted says that a ticket stands still for a hold or a return.
-func (s *Store) Halted(ticket string) (bool, error) {
-	tx, err := s.db.Begin()
-	if err != nil {
-		return false, err
-	}
-	defer tx.Rollback()
-	h, err := halted(tx, ticket)
-	return h != nil, err
 }
 
 func isWithdrawn(q queryer, ticket string) (is bool, err error) {

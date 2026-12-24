@@ -31,25 +31,40 @@ var guidance = map[string]string{
 	"code":          principles + " A finding about the design names the principle that is broken and what that costs. A matter of taste is not a finding. Ask of every new test which fault it catches that nothing else would, and whether that is worth its time.",
 }
 
-// RoleSetting is what can be changed about a role without a new build. It
-// counts for sessions started afterwards. A session keeps its own.
-type RoleSetting struct{ Model, Effort string }
+// RoleSetting is what can be changed about a role without a new build. A
+// session keeps the model and the effort that it was started with. Cache, how
+// long Claude keeps what a turn has read, "5m" or "1h", counts from the next
+// turn of every session, and for the manager from its next process. So does
+// CompactAt, the number of tokens above which Freehand compacts the context.
+// Without it Freehand does so only when the model's window is nearly full.
+type RoleSetting struct {
+	Model, Effort, Cache string
+	CompactAt            int `json:",omitempty"`
+}
+
+// leastCompactAt has room for what a compaction leaves, and for some work after
+// it. The last 20,000 tokens that Freehand keeps are its own count, characters
+// divided by 4; as Claude counts, they are about 36,000. With a summary of up to
+// 16,384, the prompt and the instruction a trial had 54,463 left. At 50,000 each
+// turn compacted again.
+const leastCompactAt = 100000
 
 // standard is what production begins with, recorded in the project's settings
 // (effort: owner, 2026-12-23: xhigh for the architect, high to medium for
-// the rest).
+// the rest; cache: owner, 2026-12-24: an hour for those that wait long
+// between two turns).
 func standard() map[string]RoleSetting {
 	return map[string]RoleSetting{
-		"manager":       {model, "high"},
-		"architect":     {model, "xhigh"},
-		"coordinator":   {model, "medium"},
-		"delegate":      {model, "medium"},
-		"designer":      {model, "high"},
-		"planner":       {model, "high"},
-		"implementer":   {model, "medium"},
-		"test-engineer": {model, "high"},
-		"qa":            {model, "high"},
-		"code":          {model, "high"},
+		"manager":       {Model: model, Effort: "high", Cache: "1h"},
+		"architect":     {Model: model, Effort: "xhigh", Cache: "1h"},
+		"coordinator":   {Model: model, Effort: "medium", Cache: "1h"},
+		"delegate":      {Model: model, Effort: "medium", Cache: "5m"},
+		"designer":      {Model: model, Effort: "high", Cache: "5m"},
+		"planner":       {Model: model, Effort: "high", Cache: "1h"},
+		"implementer":   {Model: model, Effort: "medium", Cache: "1h"},
+		"test-engineer": {Model: model, Effort: "high", Cache: "1h"},
+		"qa":            {Model: model, Effort: "high", Cache: "5m"},
+		"code":          {Model: model, Effort: "high", Cache: "5m"},
 	}
 }
 
@@ -60,7 +75,9 @@ func (set Settings) role(name, instruction string) sessions.Role {
 		instruction += " "
 	}
 	r := standard()[name]
-	return sessions.Role{Model: cmp.Or(set.Roles[name].Model, r.Model), Effort: cmp.Or(set.Roles[name].Effort, r.Effort), Instruction: instruction + messaging}
+	own := set.Roles[name]
+	return sessions.Role{Name: name, Model: cmp.Or(own.Model, r.Model), Effort: cmp.Or(own.Effort, r.Effort),
+		Cache: cmp.Or(own.Cache, r.Cache), CompactAt: own.CompactAt, Instruction: instruction + messaging}
 }
 
 // Manager supplies the owner's words verbatim.

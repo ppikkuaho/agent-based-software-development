@@ -12,7 +12,7 @@ import (
 // at a worker begins when its files are there, and then it holds.
 func TestLimitBeginsAfterTheFiles(t *testing.T) {
 	dir := t.TempDir()
-	m := Merger{Dir: dir, SDK: filepath.Join(dir, "sdk"), Modules: filepath.Join(dir, "modules")}
+	m := Merger{Dir: dir, Pool: dir, SDK: filepath.Join(dir, "sdk"), Modules: filepath.Join(dir, "modules")}
 	// ask gives the worker a minute more than the limit, to say itself that it was late.
 	j := job{files: filepath.Join(dir, "sent", "files"), limit: time.Second - time.Minute}
 	must := func(err error) {
@@ -57,7 +57,7 @@ func TestFailedCheckNamesItsPlace(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	m := Merger{Dir: dir, SDK: filepath.Join(dir, "sdk"), Modules: filepath.Join(dir, "modules.tar.gz"), Path: os.Getenv("PATH"), Workers: []string{"any"}}
+	m := Merger{Dir: dir, Pool: dir, SDK: filepath.Join(dir, "sdk"), Modules: filepath.Join(dir, "modules.tar.gz"), Path: os.Getenv("PATH"), Workers: []string{"any"}}
 	j := job{definition: definition{Run: "printf broken; exit 1"}, files: filepath.Join(dir, "sent", "files"), home: filepath.Join(dir, "home"), limit: time.Minute}
 	must(os.MkdirAll(j.files, 0700))
 	must(os.Mkdir(filepath.Join(dir, "modules"), 0700))
@@ -79,7 +79,8 @@ func TestFailedCheckNamesItsPlace(t *testing.T) {
 
 // No merge brings a machine its files: it takes a check only when a first run
 // with the same inputs has ended there, passed or failed, also after its worker
-// has moved. Only what no other place can do goes there before that.
+// has moved. Only what no other place can do goes there before that. All of it
+// holds without the archives of Go too.
 func TestMachineIsReadyAfterItsFirstRun(t *testing.T) {
 	dir := t.TempDir()
 	must := func(err error) {
@@ -88,7 +89,7 @@ func TestMachineIsReadyAfterItsFirstRun(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	m := Merger{Dir: dir, SDK: filepath.Join(dir, "sdk"), Modules: filepath.Join(dir, "modules.tar.gz"), Path: os.Getenv("PATH"), Workers: []string{"any"}}
+	m := Merger{Dir: dir, Pool: dir, SDK: filepath.Join(dir, "sdk"), Modules: filepath.Join(dir, "modules.tar.gz"), Path: os.Getenv("PATH"), Workers: []string{"any"}}
 	j := job{files: filepath.Join(dir, "sent", "files"), home: filepath.Join(dir, "home"), inputs: filepath.Join(dir, "inputs"), limit: time.Minute}
 	bin, kept := filepath.Join(dir, "bin"), filepath.Join(dir, "kept")
 	for _, folder := range []string{j.files, j.inputs, bin, kept, filepath.Join(dir, "modules")} {
@@ -153,4 +154,10 @@ func TestMachineIsReadyAfterItsFirstRun(t *testing.T) {
 	defer func() { end() }()
 	input("a")
 	check("after the worker has moved", "", "true", passed, machine)
+	// A project that does not use Go gives neither archive, and no place needs one.
+	m.SDK, m.Modules = "", ""
+	const without = `test -z "$GOPROXY" && grep -q a "$OFFLOAD_INPUTS/input"`
+	check("without Go, on this Mac", "mac", without, passed, mac)
+	check("without Go, first", "linux", without, passed, machine)
+	check("without Go, ready", "", without, passed, machine)
 }

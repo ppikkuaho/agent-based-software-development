@@ -2,7 +2,6 @@ package merging
 
 import (
 	"errors"
-	"fmt"
 	"slices"
 	"strings"
 
@@ -49,30 +48,6 @@ func (m Merger) Published(version string) ([]string, error) {
 		return nil, err
 	}
 	return mainline, m.fetch(version)
-}
-
-// Coverage checks publication and ancestry, never whether a capability is
-// satisfactory. A later main tip does not change the version assessed.
-func (m Merger) Coverage(view work.StageEvidence, version string) (work.Coverage, error) {
-	history, err := m.MainlineAt(version)
-	if err != nil {
-		return work.Coverage{}, err
-	}
-	covered := make(map[string]string)
-	for _, ticket := range view.Tickets {
-		if ticket.CompletionEvidence == "" || len(ticket.Attempts) == 0 {
-			continue
-		}
-		last := ticket.Attempts[len(ticket.Attempts)-1].Observation
-		if last == nil || last.Failure != "" {
-			continue
-		}
-		if !slices.Contains(history, last.Combined) {
-			return work.Coverage{}, fmt.Errorf("assessed version does not contain ticket %s", ticket.Order.Ticket)
-		}
-		covered[ticket.Order.Ticket] = last.Combined
-	}
-	return work.Coverage{Version: version, Publications: covered}, nil
 }
 
 // MergeCheck is how a version of main was checked before it was published. Run

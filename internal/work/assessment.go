@@ -48,7 +48,9 @@ func (d FunctionalDesign) criteria(name string) (string, error) {
 	return "", ErrStale
 }
 
-func (s *Store) Assess(actor project.Session, a StageAssessment, covered Coverage) (Acceptance, error) {
+// Mainline is the published history up to the version assessed. A later main
+// tip does not change that version.
+func (s *Store) Assess(actor project.Session, a StageAssessment, mainline []string) (Acceptance, error) {
 	if err := coordinator(s.db, actor); err != nil {
 		return Acceptance{}, err
 	}
@@ -84,7 +86,7 @@ func (s *Store) Assess(actor project.Session, a StageAssessment, covered Coverag
 		if materialErr != nil {
 			return materialErr
 		}
-		if covered.Version != a.IntegratedVersion {
+		if len(mainline) == 0 || mainline[0] != a.IntegratedVersion {
 			return errors.New("different assessment version")
 		}
 		if err = released(tx, a.Revision); err != nil {
@@ -97,7 +99,7 @@ func (s *Store) Assess(actor project.Session, a StageAssessment, covered Coverag
 		if criteria != expected {
 			return ErrChanged
 		}
-		if err = checkPublications(tx, a.StageRef, covered.Publications); err != nil {
+		if err = checkPublications(tx, a.StageRef, mainline); err != nil {
 			return err
 		}
 		result = Acceptance{Assessment: Assessment{StageRef: a.StageRef, IntegratedVersion: a.IntegratedVersion, Criteria: criteria, Evidence: a.Evidence, Assessor: actor.ID}, Relay: actor, Accepted: now()}
@@ -160,7 +162,7 @@ func stageReady(tx *sql.Tx, ref StageRef) (string, error) {
 
 // Its tickets were withdrawn, or the plan leaves it out and none has started.
 func nothingOnMain(ref StageRef) error {
-	return fmt.Errorf("%w: nothing of stage %s is on main. It can be accepted once a ticket for it is planned and merged", ErrDependency, ref.Stage)
+	return fmt.Errorf("%w: nothing of stage %s of design %s is on main. It can be accepted once a ticket for it is planned and merged", ErrDependency, ref.Stage, ref.Revision)
 }
 
 // A shared implementation can satisfy an internal prerequisite without a

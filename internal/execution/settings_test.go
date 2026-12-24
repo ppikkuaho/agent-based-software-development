@@ -56,6 +56,29 @@ func TestEditedSettingsApply(t *testing.T) {
 	if set, err = edit(`"OrdersAhead": 4`, `"OrdersAhead": 7`); err != nil || set.OrdersAhead != 7 {
 		t.Fatal(set.OrdersAhead, err)
 	}
+	// A file from before the field has the standard; a slip is named, not ignored.
+	set, err = edit(`"Cache": "1h"`, `"Cache": ""`)
+	must(err)
+	if got := [2]string{set.role("architect", "").Cache, set.role("designer", "").Cache}; got != [2]string{"1h", "5m"} {
+		t.Fatal(got)
+	}
+	if set, err = edit(`"Cache": "5m"`, `"Cache": "1h"`); err != nil || set.role("code", "").Cache != "1h" {
+		t.Fatal(set.Roles, err)
+	}
+	if _, err = edit(`"Cache": "5m"`, `"Cache": "2h"`); err == nil || !strings.Contains(err.Error(), `"5m" or "1h"`) {
+		t.Fatal(err)
+	}
+	// Nobody's context is compacted earlier until somebody says so, and not at a number that would do it at every call.
+	if got := set.role("planner", "").CompactAt; got != 0 || strings.Contains(string(data), "CompactAt") {
+		t.Fatal(got, string(data))
+	}
+	set, err = edit(`"planner": {`, `"planner": {"CompactAt": 400000,`)
+	if got := [2]int{set.role("planner", "").CompactAt, set.role("designer", "").CompactAt}; err != nil || got != [2]int{400000, 0} {
+		t.Fatal(got, err)
+	}
+	if _, err = edit(`"planner": {`, `"planner": {"CompactAt": 16000,`); err == nil || !strings.Contains(err.Error(), "CompactAt of planner is 16000; it has to be at least 100000, because a compaction can leave more than half of that") {
+		t.Fatal(err)
+	}
 	set, err = edit(`"designer": {`, `"tester": {"Model": "x", "Patience": 1},
     "designer": {
       "Patience": 1,`)
