@@ -9,6 +9,7 @@ import subprocess
 import unicodedata
 import uuid
 from functools import lru_cache
+from itertools import groupby, product
 from typing import TYPE_CHECKING, Any, Callable
 
 from . import compaction, imagefiles, providers
@@ -25,45 +26,53 @@ SPELLINGS: tuple[Callable[[str], str], ...] = (
 # What the service itself reads, made or signed: with a word in it, it would refuse the request.
 FIXED = {"type", "role", "status", "phase", "name", "id", "call_id", "tool_use_id", "tool_call_id", "media_type", "data",
          "thought_signature"}
+# A run of letters and digits in a name has a word, here without its last digits, which say what was a capital. What is
+# between the runs has none and stays, so the model sees what the shell will treat specially. With it the small and the
+# capital form of each letter.
+Part = tuple[str, list[tuple[str, str]]]
 
 
 class Names:
     def __init__(self, agent: Agent) -> None:
         if GIVEN and agent.cfg.get("provider") in (providers.CLAUDE, providers.COPILOT):
             raise ValueError("names cannot be kept from a service whose own program makes the calls")
+        if "names" in agent.meta and not GIVEN:
+            raise ValueError("this conversation was begun with names to keep from the service, and GUI2_NAMES has none now")
         while GIVEN and "names" not in agent.meta:      # kept with the conversation: its words hold in every later turn
             chance = uuid.uuid4().hex
-            look = subprocess.run(["git", "grep", "--no-index", "-qF", *(f"-e{w}" for w in spelled(chance)), "."],
+            look = subprocess.run(["git", "-c", "core.hooksPath=/dev/null", "grep", "--no-index", "-qF",
+                                   *(f"-e{w}" for w in runs(spelled(chance))), "."],
                                   cwd=agent.cfg["workdir"], stderr=subprocess.PIPE)
             if look.returncode > 1:
                 raise ValueError(f"cannot look for the words in the project: {look.stderr.decode()}")
             if look.returncode:                         # no file has one of them
                 agent.meta["names"] = chance
-        self.words = spelled(agent.meta["names"]) if GIVEN else {}
-        self.order = [*self.words]
+        names = spelled(agent.meta["names"]) if GIVEN else {}
+        self.names, self.words = [*names.values()], runs(names)
         # A word that is there already comes first, so nothing in it is taken for a name.
-        self.find = re.compile("|".join([f"{w}[0-9a-f]{{{size(s)}}}" for w, (_, s) in self.words.items()] + [
-            "(" + (r"(?<=/[Uu][Ss][Ee][Rr][Ss]/)" if at_home else "")
-            + "".join(f"(?:{re.escape(a)}|{re.escape(b)})" for a, b in s) + ")" for at_home, s in self.words.values()]))
+        self.find = re.compile("|".join([f"{w}[0-9a-f]{{{size(s)}}}" for w, s in self.words.items()]
+                                        + [f"({pattern})" for pattern in names]))
         self.text = lru_cache(4096)(self._text)         # every call sends the whole conversation again
 
     def _text(self, text: str) -> str:
         def word(m: re.Match[str]) -> str:
             if not m.lastindex:
                 return m[0]
-            name, capitals, at = self.order[m.lastindex - 1], 0, 0
-            letters = self.words[name][1]
-            for small, capital in letters:
-                is_small = m[0].startswith(small, at)
-                capitals = capitals * 2 + (not is_small)
-                at += len(small if is_small else capital)
-            return f"{name}{capitals:0{size(letters)}x}"
+            made, at = "", 0
+            for name, letters in self.names[m.lastindex - 1]:
+                capitals, start = 0, at
+                for small, capital in letters:
+                    is_small = m[0].startswith(small, at)
+                    capitals = capitals * 2 + (not is_small)
+                    at += len(small if is_small else capital)
+                made += f"{name}{capitals:0{size(letters)}x}" if name else m[0][start:at]
+            return made
         return self.find.sub(word, text) if self.words else text
 
     def back(self, command: str) -> str:
         """The command with the names in the place of their words."""
         def name(m: re.Match[str]) -> str:
-            _, letters = self.words.get(m[1], (False, []))
+            letters = self.words.get(m[1], [])
             digits, rest = m[2][:size(letters)], m[2][size(letters):]
             if not letters or len(digits) < size(letters):
                 return m[0]
@@ -106,16 +115,33 @@ class Names:
         return request
 
 
-def spelled(chance: str) -> dict[str, tuple[bool, list[tuple[str, str]]]]:
-    """Each word without its last digits, which say what was a capital: whether its name counts only after /Users/,
-    and the small and the capital form of each letter. The longest names come first."""
-    words = {}
+def spelled(chance: str) -> dict[str, list[Part]]:
+    """What finds each name in each spelling, the longest first, and the parts of what it finds."""
+    names = {}
     for name in sorted(GIVEN, key=lambda n: (-len(n.removeprefix(HOME)), n)):
         for spell in SPELLINGS:
             letters = [(spell(c.lower()), spell(c.upper())) for c in unicodedata.normalize("NFC", name.removeprefix(HOME))]
-            at_home = name.startswith(HOME)
-            words["owner" + hashlib.sha256(f"{chance}{at_home}{letters}".encode()).hexdigest()[:6]] = at_home, letters
-    return words
+            # Escaped, a letter like ß has other parts than its capitals SS. Then each is a spelling of its own.
+            for form in product(*([(a, b)] if [k for k, _ in split(a)] == [k for k, _ in split(b)] else [(a, a), (b, b)]
+                                  for a, b in letters)):
+                pattern = "".join(f"(?:{re.escape(a)}|{re.escape(b)})" for a, b in form)
+                pairs = [(kept, a, b) for small, capital in form for (kept, a), (_, b) in zip(split(small), split(capital))]
+                parts: list[Part] = []
+                for kept, group in groupby(pairs, key=lambda p: bool(p[0])):
+                    run = [(a, b) for _, a, b in group]
+                    parts.append(("" if kept else "owner" + hashlib.sha256(f"{chance}{run}".encode()).hexdigest()[:6], run))
+                names[(r"(?<=/[Uu][Ss][Ee][Rr][Ss]/)" if name.startswith(HOME) else "") + pattern] = parts
+    return names
+
+
+def split(text: str) -> list[tuple[str, str]]:
+    """Its runs of letters, their accents and digits, each after an empty string, and what is between them, twice."""
+    return [("" if word else run, run) for word, group in groupby(text, lambda c: unicodedata.category(c)[0] in "LMN")
+            for run in ["".join(group)]]
+
+
+def runs(names: dict[str, list[Part]]) -> dict[str, list[tuple[str, str]]]:
+    return {word: letters for parts in names.values() for word, letters in parts if word}
 
 
 def size(letters: list[tuple[str, str]]) -> int:

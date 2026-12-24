@@ -1174,8 +1174,8 @@ func TestAPlannerAtWorkIsNotAskedAndKeepsItsShare(t *testing.T) {
 	for i, design := range designs {
 		worktest.Plan(t, p, s, jobs[i], design)
 	}
-	for i, ticket := range []string{"A", "B"} { // Until each planner may record its own.
-		_, err = s.RecordPlan(project.Session{Home: root, ID: work.Planner}, work.ImplementationPlan{PlanningRequest: designs[i], Sequence: "any", Verification: "show",
+	for i, ticket := range []string{"A", "B"} {
+		_, err = s.RecordPlan(project.Session{Home: root, ID: jobs[i]}, work.ImplementationPlan{PlanningRequest: designs[i], Sequence: "any", Verification: "show",
 			Tickets: []work.PlannedTicket{{Ticket: ticket, Stage: strings.ToLower(ticket), Title: ticket, Description: ticket, Size: "small"}}})
 		must(err)
 	}

@@ -54,13 +54,13 @@ func designPlanner(q queryer, release string) (job string, err error) {
 	return job, err
 }
 
-func planner(q queryer, actor project.Session) error {
-	var ok bool
-	err := q.QueryRow(`SELECT EXISTS(SELECT 1 FROM initial_launches WHERE job=? AND home=? AND session=?)`, Planner, actor.Home, actor.ID).Scan(&ok)
-	if err == nil && !ok {
-		return ErrAuthority
+// planner is the job of this conversation, which has to be a planner's.
+func planner(q queryer, actor project.Session) (job string, err error) {
+	err = q.QueryRow(`SELECT job FROM initial_launches WHERE home=? AND session=? AND (job=? OR job IN (SELECT planner FROM planner_assignments))`, actor.Home, actor.ID, Planner).Scan(&job)
+	if errors.Is(err, sql.ErrNoRows) {
+		err = ErrAuthority
 	}
-	return err
+	return job, err
 }
 
 type PlanningRequest struct{ Job, Output, Release string }

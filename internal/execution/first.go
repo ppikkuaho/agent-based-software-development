@@ -4,7 +4,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 
@@ -38,7 +37,7 @@ func FirstSettings(p project.Project) (Settings, error) {
 // nothing else has moved main.
 func makeAuthority(workspace, authority string) error {
 	git := func(args ...string) (string, error) {
-		cmd := exec.Command("git", args...)
+		cmd := project.Git(args...)
 		cmd.Dir = workspace
 		out, err := cmd.CombinedOutput()
 		text := strings.TrimSpace(string(out))

@@ -17,6 +17,7 @@ import (
 type sharing struct {
 	production
 	jobs       [2]string
+	whose      map[string]string // the planner of each planning job
 	a, b, c, d work.PlanningRequest
 	planA      string
 	planB      string
@@ -39,16 +40,13 @@ func share(t *testing.T, jobs [2]string) *sharing {
 		return work.FunctionalStage{Stage: name, Criteria: name, Requires: requires}
 	}
 	o := worktest.Offer(t, p, s, stage("a", "c"))
-	f := &sharing{production: production{t: t, p: p, s: s}, jobs: jobs}
+	f := &sharing{production: production{t: t, p: p, s: s}, jobs: jobs, whose: map[string]string{}}
 	f.a = worktest.Released(t, p, s, o.Output)
 	f.b = o.Another(t, p, s, "b", stage("b"))
 	f.c, f.d = o.Another(t, p, s, "c", stage("c")), o.Another(t, p, s, "d", stage("d"))
 	for i, design := range []work.PlanningRequest{f.a, f.b} {
-		worktest.Plan(t, p, s, jobs[i], design)
+		f.starts(jobs[i], design)
 	}
-	// Until each planner may record its own, `planner` writes for all. Whose
-	// it is follows from the assignment.
-	f.planner = f.session(work.Planner)
 	f.planA, f.planB = f.plan(f.a, "a", "", "A1", "A2", "A3"), f.plan(f.b, "b", "", "B1", "B2", "B3")
 	f.must(s.SetAllowance(p.Manager, "fixture", 5))
 	return f
@@ -56,6 +54,27 @@ func share(t *testing.T, jobs [2]string) *sharing {
 
 func (f *sharing) session(job string) project.Session {
 	return project.Session{Home: f.p.Manager.Home, ID: job}
+}
+
+func (f *sharing) starts(job string, design work.PlanningRequest) {
+	f.t.Helper()
+	worktest.Plan(f.t, f.p, f.s, job, design)
+	f.whose[design.Job] = job
+}
+
+// plan and order are by the planner whose it is.
+func (f *sharing) plan(r work.PlanningRequest, stage, previous string, tickets ...string) string {
+	f.t.Helper()
+	f.planner = f.session(f.whose[r.Job])
+	return f.production.plan(r, stage, previous, tickets...)
+}
+
+func (f *sharing) order(plan, ticket string, stages ...work.StageRef) string {
+	f.t.Helper()
+	job, err := f.s.TicketPlanner(ticket)
+	f.must(err)
+	f.planner = f.session(job)
+	return f.production.order(plan, ticket, stages...)
 }
 
 // look tells every request as Execution does and returns the planners who had
@@ -179,12 +198,12 @@ func TestEachPlannerIsAskedForItsShare(t *testing.T) {
 		lapses("its own plan", "A", nil, func(f *sharing) { f.plan(f.a, "a", f.planA, "A1", "A2") })
 		lapses("its own order", "A", nil, func(f *sharing) { f.orderA("A1") })
 		lapses("a first plan with the stage it needs", "A", nil, func(f *sharing) {
-			worktest.Plan(f.t, f.p, f.s, "planner-c", f.c)
+			f.starts("planner-c", f.c)
 			f.tells("", "before that plan")
 			f.recordFor(f.c, "c", "C1")
 		})
 		lapses("a first plan without it", "", nil, func(f *sharing) {
-			worktest.Plan(f.t, f.p, f.s, "planner-d", f.d)
+			f.starts("planner-d", f.d)
 			f.recordFor(f.d, "d", "D1")
 		})
 		lapses("release after a hold", "A", nil, func(f *sharing) {
@@ -208,7 +227,7 @@ func TestEachPlannerIsAskedForItsShare(t *testing.T) {
 		// What came between the request and the word, A may not have seen.
 		run("a first plan before the word", func(f *sharing) {
 			f.tells("AB", "at first")
-			worktest.Plan(f.t, f.p, f.s, "planner-c", f.c)
+			f.starts("planner-c", f.c)
 			f.recordFor(f.c, "c", "C1")
 			f.noMore(0)
 			f.tells("A", "after its word")
@@ -220,7 +239,7 @@ func TestEachPlannerIsAskedForItsShare(t *testing.T) {
 			f.look()
 			f.noMore(0)
 			f.tells("", "after its word")
-			_, err := f.s.RecordPlan(f.planner, work.ImplementationPlan{PlanningRequest: f.b, Previous: f.planB, Sequence: "any", Verification: "show",
+			_, err := f.s.RecordPlan(f.session(b), work.ImplementationPlan{PlanningRequest: f.b, Previous: f.planB, Sequence: "any", Verification: "show",
 				Shared:  []work.SharedCoverage{{Stage: "b", Ticket: "A1", Plan: f.planA}},
 				Tickets: []work.PlannedTicket{{Ticket: "B1", Stage: "b", Title: "B1", Description: "B1", Size: "small"}}})
 			f.must(err)

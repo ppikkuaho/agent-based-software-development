@@ -485,11 +485,7 @@ func (s *Store) Exhausted(actor project.Session, reason string, awaited ...strin
 		return errors.New("reason required")
 	}
 	return s.change(func(tx *sql.Tx) error {
-		var job string
-		err := tx.QueryRow(`SELECT job FROM initial_launches WHERE home=? AND session=? AND (job=? OR job IN (SELECT planner FROM planner_assignments))`, actor.Home, actor.ID, Planner).Scan(&job)
-		if errors.Is(err, sql.ErrNoRows) {
-			return ErrAuthority
-		}
+		job, err := planner(tx, actor)
 		if err != nil {
 			return err
 		}
