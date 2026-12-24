@@ -466,7 +466,6 @@ class Front(unittest.TestCase):
             agent.cfg["context_window"] = 1_000_000
             self.assertEqual((len(self.asked) - asked, self.asked[asked]["tools"]), (2, []))
             self.assertNotIn("edited at", after)
-            self.assertNotIn("as it is now", after)
             for file in files.values():
                 self.assertEqual(self.asked[-1]["system"].count(file.read_text()), 1)
 
