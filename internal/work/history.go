@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"slices"
+	"strings"
 	"time"
 
 	"gui2/internal/project"
@@ -60,7 +61,17 @@ type TicketHistory struct {
 	Why                string    // it was withdrawn
 	Attempts           []AttemptHistory
 	Questions          []Question
-	ExpectedLines      *uint `json:"-"` // of its order, once it was started; for the key figures
+	ExpectedLines      *uint          `json:"-"` // of its order, once it was started; for the key figures
+	FromTicket         string         `json:"-"` // the ticket that its order says it corrects; likewise
+	Orders             []OrderVersion `json:"-"` // Ordered is the last; for the key figures
+}
+
+// OrderVersion is what an order said that a ticket has to wait for, from when
+// until when: another version took its place, or it was taken back.
+type OrderVersion struct {
+	Recorded, Ended time.Time `json:"-"` // Ended is zero for one that still holds or was started
+	Requires        []string
+	RequiresStages  []StageRef
 }
 
 type AttemptHistory struct {
@@ -69,6 +80,7 @@ type AttemptHistory struct {
 	Taken                                 time.Time `json:",omitzero"` // from its implementer, for another one
 	Run                                   string    // the check it was submitted with
 	Evidence                              string
+	Refused                               bool `json:"-"` // judged and refused by the merge queue of an earlier build; now see Merges
 	session                               *project.Session
 }
 
@@ -88,6 +100,8 @@ type FindingHistory struct {
 	FindingProgress               // State is empty once a decision has ended it
 	Disposition, Reason string    // the latest decision
 	Reported, Decided   time.Time `json:",omitzero"` // Decided is the first decision
+	FromTicket          string    `json:"-"`         // that the reviewer named; for the key figures
+	Corrected           bool      `json:"-"`         // a correction was ordered and not withdrawn; likewise
 	last                time.Time // of its decisions and rechecks
 }
 
@@ -108,6 +122,7 @@ type MergeHistory struct {
 // reviewer's, every attempt in its implementer's.
 type Conversation struct {
 	Party
+	Ticket  string           `json:",omitempty"` // of an implementer
 	Began   time.Time        `json:",omitzero"`
 	Session *project.Session // nil if its start was never confirmed
 }
@@ -318,9 +333,9 @@ func (s *Store) pastDirection(tx *sql.Tx, h *History) (err error) {
 
 func (s *Store) pastTickets(tx *sql.Tx, h *History) (err error) {
 	h.Tickets, err = list(tx, func(r *sql.Rows, t *TicketHistory) error {
-		return r.Scan(&t.Ticket, moment{&t.Ordered}, &t.Correction, &t.Merged, moment{&t.Completed}, moment{&t.Withdrawn}, &t.Why, &t.ExpectedLines)
+		return r.Scan(&t.Ticket, moment{&t.Ordered}, &t.Correction, &t.Merged, moment{&t.Completed}, moment{&t.Withdrawn}, &t.Why, &t.ExpectedLines, &t.FromTicket)
 	}, `SELECT t.ticket,coalesce(f.ordered,(SELECT d.recorded FROM normal_claims c JOIN ticket_details d ON d.revision=c.detail WHERE c.ticket=t.ticket),''),f.ticket IS NOT NULL,
- t.completed IS NOT NULL,coalesce(c.recorded,''),coalesce(w.recorded,''),coalesce(w.reason,''),json_extract(t.details,'$.ExpectedLines')
+ t.completed IS NOT NULL,coalesce(c.recorded,''),coalesce(w.recorded,''),coalesce(w.reason,''),json_extract(t.details,'$.ExpectedLines'),coalesce(json_extract(t.details,'$.FromTicket'),'')
  FROM tickets t LEFT JOIN finding_fixes f USING(ticket) LEFT JOIN completions c USING(ticket) LEFT JOIN started_decisions w ON w.ticket=t.ticket AND w.decision='withdraw'
  WHERE t.ticket NOT IN `+superseded+` ORDER BY coalesce((SELECT min(rowid) FROM attempts WHERE ticket=t.ticket),1e18),t.rowid`)
 	if err != nil {
@@ -344,6 +359,9 @@ func (s *Store) pastTickets(tx *sql.Tx, h *History) (err error) {
 		if t.Correction {
 			t.Kind = repair
 		}
+		if t.Orders, err = s.orderVersions(tx, *t); err != nil {
+			return err
+		}
 		t.Stages, err = stageRefs(tx, `SELECT stage,revision FROM normal_coverage WHERE ticket=?1
  UNION SELECT c.stage,c.revision FROM finding_fixes f JOIN tickets t USING(ticket) JOIN normal_coverage c ON c.release_key=t.stage AND c.revision=t.revision WHERE t.ticket=?1
  UNION SELECT w.stage,w.output FROM plan_waits w JOIN effective_plans p ON p.revision=w.plan WHERE w.ticket=?1 AND w.ticket NOT IN (SELECT ticket FROM tickets)`, t.Ticket)
@@ -360,14 +378,36 @@ func (s *Store) pastTickets(tx *sql.Tx, h *History) (err error) {
 	return nil
 }
 
+func (s *Store) orderVersions(tx *sql.Tx, t TicketHistory) ([]OrderVersion, error) {
+	if t.Correction {
+		return []OrderVersion{{Recorded: t.Ordered}}, nil // It has one, which waits for nothing.
+	}
+	return list(tx, func(r *sql.Rows, v *OrderVersion) error {
+		var revision string
+		if err := r.Scan(&revision, moment{&v.Recorded}, moment{&v.Ended}); err != nil {
+			return err
+		}
+		text, err := s.project.Revision(revision)
+		if err != nil {
+			return err
+		}
+		return json.Unmarshal([]byte(text), v)
+	}, `SELECT revision,d.recorded,coalesce(b.recorded,lead(d.recorded) OVER (ORDER BY d.rowid),'') FROM ticket_details d LEFT JOIN orders_taken_back b USING(revision)
+ WHERE ticket=? ORDER BY d.rowid`, t.Ticket)
+}
+
 func pastAttempts(tx *sql.Tx, ticket string) ([]AttemptHistory, error) {
 	return list(tx, func(r *sql.Rows, a *AttemptHistory) error {
 		var observation, home, id sql.NullString
 		err := r.Scan(&a.Number, moment{&a.Started}, moment{&a.Submitted}, &a.Run, moment{&a.Offered}, moment{&a.Observed}, moment{&a.Taken}, &observation, &home, &id)
 		if err == nil && observation.Valid {
-			var o Observation
+			var o struct {
+				Observation
+				Failure string // of the earlier build
+			}
 			err = json.Unmarshal([]byte(observation.String), &o)
 			a.Evidence = o.Evidence
+			a.Refused = o.Failure != "" && !strings.HasPrefix(o.Evidence, "infrastructure:")
 		}
 		if id.Valid {
 			a.session = &project.Session{Home: home.String, ID: id.String}
@@ -472,7 +512,11 @@ func (s *Store) pastFinding(tx *sql.Tx, p FindingProgress) (f FindingHistory, er
 	if err != nil {
 		return f, err
 	}
-	f.FindingProgress, f.Condition = p, text.Condition
+	f.FindingProgress, f.Condition, f.FromTicket = p, text.Condition, text.FromTicket
+	if err = tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM finding_fixes x JOIN finding_decisions d ON d.revision=x.decision
+ WHERE d.report=? AND d.number=? AND x.ticket NOT IN (SELECT ticket FROM withdrawn) AND x.ticket NOT IN `+superseded+`)`, p.Report, p.Number).Scan(&f.Corrected); err != nil {
+		return f, err
+	}
 	if f.CorrectionTicket != "" {
 		if f.Correction, err = s.title(tx, f.CorrectionTicket); err != nil {
 			return f, err
@@ -536,7 +580,7 @@ func (s *Store) conversations(tx *sql.Tx, h *History) error {
 				}
 				seen = append(seen, *a.session)
 			}
-			h.Conversations = append(h.Conversations, Conversation{Party{Implementer, t.Title}, a.Started, a.session})
+			h.Conversations = append(h.Conversations, Conversation{Party{Implementer, t.Title}, t.Ticket, a.Started, a.session})
 		}
 	}
 	return nil

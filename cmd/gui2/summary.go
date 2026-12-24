@@ -51,12 +51,16 @@ func summary(args []string) error {
 		return printRecords(workspaces[0])
 	}
 	if !*all {
-		return printFigures(workspaces[0], by)
+		p, err := project.Open(workspaces[0])
+		if err != nil {
+			return err
+		}
+		return printFigures(p, by)
 	}
-	for b, err := range project.All() {
+	for p, err := range project.All() {
 		if err == nil {
-			fmt.Printf("%s, %s\n\n", b.Name, b.Workspace)
-			err = printFigures(b.Workspace, by)
+			fmt.Printf("%s, %s\n\n", p.Name, p.Workspace)
+			err = printFigures(p, by)
 		}
 		if err != nil {
 			fmt.Printf("Cannot be read: %v\n\n", err)
@@ -65,11 +69,7 @@ func summary(args []string) error {
 	return nil
 }
 
-func printFigures(workspace string, by []string) error {
-	p, err := project.Open(workspace)
-	if err != nil {
-		return err
-	}
+func printFigures(p project.Project, by []string) error {
 	set, err := execution.ReadSettings(p)
 	if err != nil && !errors.Is(err, os.ErrNotExist) { // without production there are none
 		return err

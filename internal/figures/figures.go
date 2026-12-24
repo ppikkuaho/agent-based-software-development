@@ -18,12 +18,16 @@ import (
 	"gui2/internal/work"
 )
 
-var all = []func(facts) Figure{throughput, components}
+var all = []func(facts) Figure{cost, ticketTime, throughput, quality, components, steering}
 
 type facts struct {
 	work.History
 	changes []work.ProductionChange
 	now     time.Time
+	calls   []call
+	models  map[string]string                                  // of each ticket, what the implementer of its latest attempt used
+	lost    []string                                           // what the journals do not say
+	partly  map[string]bool                                    // the tickets of which not every call has a price
 	main    func(file func(name string, content []byte)) error // the newest version
 }
 
@@ -33,6 +37,7 @@ type Figure struct {
 	Missing          []string
 	divides          bool // by kind, size and model
 	values           []value
+	ofTickets        []value // what is divided instead of values, if not all of them belong to tickets
 }
 
 type value struct {
@@ -46,10 +51,11 @@ type row struct {
 	value       float64
 	kind, model string // empty if not known
 	lines       *uint  // expected
+	ticket      string // Read fills in its model
 }
 
 func ofTicket(t work.TicketHistory, value float64) row {
-	return row{value: value, kind: t.Kind, lines: t.ExpectedLines}
+	return row{value: value, ticket: t.Ticket, kind: t.Kind, lines: t.ExpectedLines}
 }
 
 // Read gives all figures of a project whose production has begun.
@@ -69,9 +75,18 @@ func Read(p project.Project, m merging.Merger) ([]Figure, error) {
 	if f.changes, err = s.ProductionChanges(); err != nil {
 		return nil, err
 	}
+	f.readCalls(p.Manager)
 	var result []Figure
 	for _, figure := range all {
-		result = append(result, figure(f))
+		r := figure(f)
+		for _, v := range slices.Concat(r.values, r.ofTickets) {
+			for i := range v.rows {
+				if t := v.rows[i].ticket; t != "" {
+					v.rows[i].model = f.models[t]
+				}
+			}
+		}
+		result = append(result, r)
 	}
 	return result, nil
 }
@@ -82,7 +97,11 @@ func (f Figure) Values(by []string) (lines []string) {
 	if !f.divides {
 		by = nil
 	}
-	for _, v := range f.values {
+	values := f.values
+	if len(by) > 0 && f.ofTickets != nil {
+		values = f.ofTickets
+	}
+	for _, v := range values {
 		for _, g := range divide(v.rows, by) {
 			lines = append(lines, strings.Join(append([]string{v.name}, g.names...), ", ")+": "+show(v.put, g.rows))
 		}
