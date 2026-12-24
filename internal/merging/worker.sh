@@ -10,13 +10,16 @@ check) # FILES INPUTS CACHE MODULES HOME PATH COMMAND: MODULES is empty in a pro
 	# Tests write databases, and a disk would sync each write. The pool gives each job a /dev/shm of its own.
 	tmp=${OFFLOAD_NCPUS:+/dev/shm/check}
 	[ -z "$tmp" ] || { chmod -R u+rwx $tmp 2>/dev/null; rm -rf $tmp && mkdir $tmp; } || exit
+	work=${tmp:-$4/gotmp} && mkdir -p "$work" || exit
 	env -i HOME="$6" PATH="$7" TZ=Europe/Helsinki OFFLOAD_INPUTS="$3" \
 		GOCACHE="$4/gocache" GOMODCACHE="$4/gomodules" ${5:+GOPROXY="file://$5" GOSUMDB=off} GOTOOLCHAIN=local \
-		GOFLAGS=-trimpath ${tmp:+GOMAXPROCS="$OFFLOAD_NCPUS" TMPDIR=$tmp} sh -c "$8" </dev/null
+		GOTMPDIR="$work" GOFLAGS=-trimpath ${tmp:+GOMAXPROCS="$OFFLOAD_NCPUS" TMPDIR=$tmp} sh -c "$8" </dev/null
 	status=$?
 	# Go itself keeps for five days what nobody uses. It sets the time of what it uses if that is more than an hour old, so
 	# what this check needed stays, however long the last one is ago.
 	find "$4/gocache" -type f -name '*-[ad]' -mmin +180 -delete 2>/dev/null
+	# What a Go command leaves that was killed.
+	find "$4/gotmp" -mindepth 1 -maxdepth 1 -mmin +180 -exec rm -rf {} + 2>/dev/null
 	exit $status
 	;;
 work)

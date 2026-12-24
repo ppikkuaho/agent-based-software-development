@@ -60,8 +60,13 @@ func GoCache(dir string) string { return filepath.Join(dir, "merging", "gocache"
 
 // GoEnv makes a Go command in any folder of the project use that cache. Without
 // the flag the path of the folder is in the compiled code, so each folder would
-// compile and keep everything once more.
-func GoEnv(dir string) []string { return []string{"GOCACHE=" + GoCache(dir), "GOFLAGS=-trimpath"} }
+// compile and keep everything once more. What a killed command leaves lies in a
+// folder of the project too, where worker.sh can clear it.
+func GoEnv(dir string) []string {
+	tmp := filepath.Join(dir, "merging", "gotmp")
+	_ = os.MkdirAll(tmp, 0700) // Go does not make it, and says so itself if it is missing.
+	return []string{"GOCACHE=" + GoCache(dir), "GOTMPDIR=" + tmp, "GOFLAGS=-trimpath"}
+}
 
 // Submit puts the commit in line, has start look at the line, and waits until
 // something is known. It can be repeated after any interruption.
