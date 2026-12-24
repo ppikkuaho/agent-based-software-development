@@ -176,7 +176,8 @@ func (v *View) Stages() (closed, all int) {
 }
 
 // Unplanned names the first stage that no plan has, if such stages are all that
-// is left. Only a plan helps then. It is empty as long as anything else is open.
+// is left. Only a plan helps then. It is empty as long as anything else is open,
+// or gui2 continue has something to deliver. Only the user starts the manager.
 func (v *View) Unplanned() string {
 	var names []string
 	for _, a := range v.Progress {
@@ -186,7 +187,8 @@ func (v *View) Unplanned() string {
 			}
 		}
 	}
-	if len(names) == 0 || len(names) != len(v.Open) || !v.Quiet() { // Open has each of them once, and all that moves.
+	delivers := len(v.Untold) > 0 || slices.ContainsFunc(v.Pending, func(m work.Message) bool { return m.Recipient() != v.Project.Manager })
+	if len(names) == 0 || len(names) != len(v.Open) || v.Unread["presence"] != nil || v.Busy() > 0 || delivers { // Open has each of them once, and all that moves.
 		return ""
 	}
 	return names[0]

@@ -344,8 +344,12 @@ func TestFirstLineNamesTheStageThatNoPlanHas(t *testing.T) {
 		_, err = s.RecordReview(agent(r.Kind), work.ReviewReport{ReviewJob: r.ReviewJob, Evidence: "looked"})
 		must(err)
 	}
-	page("Production has stopped with unfinished work. The planner has to plan the stage write first. If the manager has questions")
-	_, err = s.Tell(p.Manager, "planner", "Plan the rest.")
+	unplanned := "Production has stopped with unfinished work. The planner has to plan the stage write first."
+	page(unplanned + " If the manager has questions")
+	_, err = s.Tell(p.Manager, "standstill", "Nothing moves.")
+	must(err)
+	page(unplanned) // Only the user starts the manager.
+	_, err = s.Tell(agent("planner"), "rest", "Plan the rest.")
 	must(err)
 	page("nothing is continuing it. To continue: gui2 continue") // It delivers the message.
 }
