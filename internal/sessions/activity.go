@@ -26,6 +26,25 @@ type Activity struct {
 // Gone begins the reason why nothing reaches a session that was deleted.
 const Gone = "this session no longer exists on this machine"
 
+// WasCutOff says that a turn of the session has begun and not ended, and that
+// no process has the session. A first turn without an answer has no status yet.
+// The turn can end meanwhile, so the lock comes before the status.
+func WasCutOff(ref project.Session) (bool, error) {
+	state := filepath.Join(ref.Home, "sessions", ref.ID, ".state")
+	if _, err := os.Stat(state); errors.Is(err, os.ErrNotExist) {
+		return false, nil // It was deleted.
+	}
+	busy, err := project.Held(filepath.Join(state, "session.lock"))
+	if busy || err != nil && !errors.Is(err, os.ErrNotExist) {
+		return false, err
+	}
+	var meta struct{ Status string }
+	if err = readJSON(filepath.Join(state, "meta.json"), &meta); errors.Is(err, os.ErrNotExist) {
+		err = nil
+	}
+	return err == nil && (meta.Status == "" || meta.Status == "running"), err
+}
+
 func Inspect(ref project.Session, root string) (Activity, error) {
 	var a Activity
 	dir := filepath.Join(ref.Home, "sessions", ref.ID)
