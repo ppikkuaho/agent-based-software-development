@@ -130,6 +130,11 @@ class Unknown(Exception):
     """The run went in a way this file does not know."""
 
 
+def not_ours(when: str, blocks: list[dict[str, Any]]) -> Unknown:
+    shown = json.dumps([{"type": b.get("type"), **b} for b in blocks])[:300]        # the kind first, so it is never cut
+    return Unknown(f"a tool was answered by something other than Freehand {when} Claude's answer: {shown}")
+
+
 class Claude(providers.Anthropic):
     """The transcript, and the name of its format, are those of the Messages API."""
 
@@ -404,10 +409,14 @@ class Run:
             if self.told or "".join(extra["content"]).strip() != str(self.new.get("context")).strip():
                 raise Unknown("it did not take the messages for Claude as they were given")
             self.told = True
+        unknown = []
         for b in e["message"]["content"] if e["type"] == "user" else []:
             if self.given or b.get("tool_use_id") != self.new.get("call") or b.get("is_error"):
-                raise Unknown("a tool was answered by something other than Freehand")
-            self.given = True
+                unknown.append(b)
+            else:
+                self.given = True
+        if unknown:
+            raise not_ours("before", unknown)
         if self.given:
             self.at = e["uuid"]
 
@@ -449,8 +458,8 @@ class Run:
         self.at = e["uuid"]
 
     def refusals(self, blocks: list[dict[str, Any]]) -> None:
-        if not all(b.get("type") == "tool_result" and b.get("is_error") for b in blocks):
-            raise Unknown("a tool was answered by something other than Freehand")
+        if unknown := [b for b in blocks if b.get("type") != "tool_result" or not b.get("is_error")]:
+            raise not_ours("after", unknown)
         said = {b["tool_use_id"]: compaction.text(b["content"]) for b in blocks}
         self.refused |= said
         if bad := {i: t for i, t in said.items() if "tool_use_error" in t}:    # the others are run by Freehand

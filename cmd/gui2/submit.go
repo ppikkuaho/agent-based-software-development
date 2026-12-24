@@ -3,7 +3,6 @@ package main
 import (
 	"errors"
 	"os"
-	"os/exec"
 	"slices"
 	"strings"
 
@@ -20,7 +19,7 @@ func submit(workspace, revision string) error {
 	if err != nil {
 		return err
 	}
-	cmd := exec.Command("git", "rev-parse", "--verify", "--end-of-options", revision+"^{commit}")
+	cmd := project.Git("rev-parse", "--verify", "--end-of-options", revision+"^{commit}")
 	cmd.Dir, cmd.Stderr = p.Workspace, os.Stderr
 	full, err := cmd.Output()
 	if err != nil {

@@ -48,7 +48,7 @@ func (m Merger) Files(file func(name string, content []byte)) error {
 }
 
 func (m Merger) fetch(commit string) error {
-	cmd := m.command("git", "fetch", "-q", "--no-tags", "--no-write-fetch-head", m.Authority, commit)
+	cmd := m.command("fetch", "-q", "--no-tags", "--no-write-fetch-head", m.Authority, commit)
 	cmd.Dir = m.Workspace
 	_, err := run(cmd)
 	return err

@@ -17,7 +17,7 @@ import (
 type Workspace struct{ Root, Base string }
 
 func git(dir string, args ...string) (string, error) {
-	cmd := exec.Command("git", args...)
+	cmd := project.Git(args...)
 	cmd.Dir = dir
 	out, err := cmd.Output()
 	if exit, ok := err.(*exec.ExitError); ok {

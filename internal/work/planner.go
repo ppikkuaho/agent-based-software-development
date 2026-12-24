@@ -27,11 +27,15 @@ CREATE TEMP VIEW IF NOT EXISTS design_planners AS SELECT r.source,r.output,a.pla
 CREATE TEMP VIEW IF NOT EXISTS ticket_planners AS SELECT t.ticket,d.planner FROM tickets t JOIN design_planners d ON d.output=t.revision
  UNION ALL SELECT t.ticket,a.planner FROM plan_tickets t JOIN effective_plans p USING(revision) JOIN planner_assignments a USING(job)
  WHERE t.ticket NOT IN (SELECT ticket FROM tickets);
+-- Who wrote an order that has Plans: the planner of the plan that had the ticket then, also if none has it now.
+CREATE TEMP VIEW IF NOT EXISTS order_planners AS SELECT d.revision,d.ticket,a.planner FROM ticket_details d JOIN detail_waits w USING(revision)
+ JOIN json_each(w.plans) j JOIN plan_tickets t ON t.revision=j.value AND t.ticket=d.ticket JOIN plans p ON p.revision=t.revision JOIN planner_assignments a USING(job);
 -- The planner still owes these a plan.
 CREATE TEMP VIEW IF NOT EXISTS open_planning AS SELECT a.*,(SELECT count(*) FROM planner_assignments n WHERE n.planner=a.planner)=1 AS first
  FROM planner_assignments a WHERE NOT EXISTS(SELECT 1 FROM plans p WHERE p.job=a.job);
--- The planner said that it can prepare no more. Demand says how long this holds.
-CREATE TABLE IF NOT EXISTS exhausted (reason TEXT NOT NULL, supply TEXT NOT NULL, recorded TEXT NOT NULL, awaited TEXT);`
+-- This planner said that it can prepare no more. Demands says how long this holds.
+CREATE TABLE IF NOT EXISTS exhausted (reason TEXT NOT NULL, supply TEXT NOT NULL, recorded TEXT NOT NULL, awaited TEXT,
+ planner TEXT NOT NULL DEFAULT 'planner');`
 
 // plannerOf is the job of whoever plans the ticket that this SQL expression names.
 func plannerOf(ticket string) string {
@@ -50,13 +54,13 @@ func designPlanner(q queryer, release string) (job string, err error) {
 	return job, err
 }
 
-func planner(q queryer, actor project.Session) error {
-	var ok bool
-	err := q.QueryRow(`SELECT EXISTS(SELECT 1 FROM initial_launches WHERE job=? AND home=? AND session=?)`, Planner, actor.Home, actor.ID).Scan(&ok)
-	if err == nil && !ok {
-		return ErrAuthority
+// planner is the job of this conversation, which has to be a planner's.
+func planner(q queryer, actor project.Session) (job string, err error) {
+	err = q.QueryRow(`SELECT job FROM initial_launches WHERE home=? AND session=? AND (job=? OR job IN (SELECT planner FROM planner_assignments))`, actor.Home, actor.ID, Planner).Scan(&job)
+	if errors.Is(err, sql.ErrNoRows) {
+		err = ErrAuthority
 	}
-	return err
+	return job, err
 }
 
 type PlanningRequest struct{ Job, Output, Release string }
