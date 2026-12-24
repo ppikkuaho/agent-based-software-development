@@ -59,12 +59,7 @@ func steering(f facts) Figure {
 			whole += *c.price
 		}
 	}
-	r.values = f.costs(func(c call) string { return purpose(c.role) + ", share of the cost" }, func(rows []row, few bool) string {
-		if few {
-			return ""
-		}
-		return sumBy(func([]row) float64 { return whole })(rows, few)
-	})
+	r.values = f.costs(func(c call) string { return purpose(c.role) + ", share of the cost" }, partOf(whole))
 	return r
 }
 

@@ -25,9 +25,10 @@ type carried struct {
 	cached, sizes, losses []row
 }
 
-// carriedBy also gives what is missing: in both figures, and in that of the cache.
-func (f facts) carriedBy() (roles []carried, missing, ofCache []string) {
-	unreported, unknownLife := 0, 0
+// carriedBy also gives what is missing, and how many calls do not say for how
+// long the cache keeps what they wrote.
+func (f facts) carriedBy() (roles []carried, missing []string, unknownLife int) {
+	unreported := 0
 	for _, h := range f.heard {
 		i := slices.IndexFunc(roles, func(c carried) bool { return c.role == h.role })
 		if i < 0 {
@@ -56,26 +57,20 @@ func (f facts) carriedBy() (roles []carried, missing, ofCache []string) {
 	if unreported > 0 {
 		missing = append(missing, fmt.Sprintf("the tokens of %d calls, which the service did not report", unreported))
 	}
-	if unknownLife > 0 {
-		ofCache = []string{fmt.Sprintf("for how long the cache keeps what %d calls wrote to it, so it counts as an hour", unknownLife)}
-	}
-	return roles, missing, ofCache
+	return roles, missing, unknownLife
 }
 
 func cache(f facts) Figure {
 	r := Figure{Number: 7, Name: "Cache",
 		Definition: "Share of the tokens in that came from the cache. A loss: a call that finds at least 20,000 tokens fewer there than the call before it had sent. " +
 			"Its cause is what stands between the two: compaction, own shortening of the context, a turn that ended with an error, a wait longer than the cache lives, otherwise \"not known\". By role."}
-	roles, missing, ofCache := f.carriedBy()
-	r.Missing = append(missing, ofCache...)
+	roles, missing, unknownLife := f.carriedBy()
+	if r.Missing = missing; unknownLife > 0 {
+		r.Missing = append(missing, fmt.Sprintf("for how long the cache keeps what %d calls wrote to it, so it counts as an hour", unknownLife))
+	}
 	for _, c := range roles {
 		r.values = append(r.values,
-			value{c.role + ", share from the cache", c.cached, func(rows []row, few bool) string {
-				if few {
-					return ""
-				}
-				return sumBy(func([]row) float64 { return c.in })(rows, few)
-			}},
+			value{c.role + ", share from the cache", c.cached, partOf(c.in)},
 			value{c.role + ", losses", c.losses, byCause})
 	}
 	return r
@@ -112,13 +107,10 @@ func lossesIn(events []sessions.Event) (losses []row) {
 			losses = append(losses, row{value: float64(between)})
 		}
 		sent, between = t.Input, len(causes)-1
-		switch w := t.Apart; {
-		case w == nil:
+		if w := t.Apart; w == nil || w.Hour > w.FiveMinutes {
 			life = time.Hour
-		case w.FiveMinutes > w.Hour:
+		} else if w.FiveMinutes > 0 { // else it wrote nothing, and what is there lives as before
 			life = 5 * time.Minute
-		case w.Hour > 0: // else it wrote nothing, and what is there lives as before
-			life = time.Hour
 		}
 	}
 	return losses

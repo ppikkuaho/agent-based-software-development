@@ -87,3 +87,67 @@ func TestThroughput(t *testing.T) {
 		t.Errorf("%q, %q", got, r.Missing)
 	}
 }
+
+// Protects: only a refusal that judged the ticket counts against it, and a fault
+// is given to a ticket only if that ticket is known. A wrong count would make a
+// model look better or worse than it is, and nobody could see it.
+func TestQuality(t *testing.T) {
+	var f facts
+	ticket := func(name, stage string, change func(*work.TicketHistory)) {
+		k := work.TicketHistory{Ticket: name, Kind: "part", Merged: true, Stages: []work.StageRef{{Stage: stage}}, Attempts: []work.AttemptHistory{{Number: 1}}}
+		if change != nil {
+			change(&k)
+		}
+		f.Tickets = append(f.Tickets, k)
+	}
+	try := func(name string, a work.MergeAnswer) {
+		f.Merges = append(f.Merges, work.MergeHistory{Ticket: name, MergeAnswer: a})
+	}
+	refused := func(last string) work.MergeAnswer {
+		return work.MergeAnswer{Outcome: work.NotMerged, Failed: []work.FailedCheck{{Last: last}}}
+	}
+	ticket("first", "alone", nil)
+	ticket("conflict", "several", nil)
+	try("conflict", work.MergeAnswer{Outcome: work.NotMerged, Conflicts: []string{"a.go"}})
+	ticket("failed", "several", nil)
+	try("failed", refused("--- FAIL: TestIt\n\nRan on srv1."))
+	ticket("late", "several", nil)
+	try("late", refused("The check did not end within 600 seconds.\nRan on srv1."))
+	ticket("main", "several", nil)
+	try("main", work.MergeAnswer{Outcome: work.StillWaits, Failed: []work.FailedCheck{{Last: "--- FAIL: TestMain"}}})
+	ticket("earlier", "several", func(k *work.TicketHistory) {
+		k.Attempts = []work.AttemptHistory{{Number: 1, Refused: true}, {Number: 2}}
+	})
+	for _, name := range []string{"first", "conflict", "failed", "late", "main", "earlier"} {
+		try(name, work.MergeAnswer{Outcome: work.Merged})
+	}
+	repairs := func(k *work.TicketHistory) { k.Kind = "repair" }
+	ticket("fix", "alone", func(k *work.TicketHistory) { repairs(k); k.Correction = true })
+	ticket("direct", "own", func(k *work.TicketHistory) { repairs(k); k.FromTicket = "failed" })
+	ticket("dropped", "alone", func(k *work.TicketHistory) { k.Merged, k.Withdrawn, k.FromTicket = false, time.Now(), "failed" })
+	ticket("open", "own", func(k *work.TicketHistory) { k.Merged = false })
+	try("open", refused("--- FAIL"))
+
+	found := func(stage, from string, corrected bool) {
+		f.Findings = append(f.Findings, work.FindingHistory{FindingProgress: work.FindingProgress{Stage: work.StageRef{Stage: stage}}, FromTicket: from, Corrected: corrected})
+	}
+	found("alone", "", true)       // of the only ticket that is neither a correction nor withdrawn
+	found("several", "late", true) // named
+	found("several", "", true)     // not known
+	found("nothing", "", true)     // not known
+	found("alone", "", false)      // dismissed
+
+	r := quality(f)
+	want := []string{"merged with the first submission: 62% (cases: 8)", "findings that led to a correction, for each merged ticket: 0.38 (cases: 8)"}
+	if got := r.Values(nil); !slices.Equal(got, want) {
+		t.Errorf("%q", got)
+	}
+	want = []string{"merged with the first submission, part: 50% (cases: 6)", "merged with the first submission, repair: (cases: 2)",
+		"findings that led to a correction, for each merged ticket, part: 0.50 (cases: 6)", "findings that led to a correction, for each merged ticket, repair: 0.00 (cases: 2)"}
+	if got := r.Values([]string{"kind"}); !slices.Equal(got, want) {
+		t.Errorf("%q", got)
+	}
+	if len(r.Missing) != 2 || !strings.Contains(r.Missing[1], "ticket not known: 2 findings") {
+		t.Errorf("%q", r.Missing)
+	}
+}

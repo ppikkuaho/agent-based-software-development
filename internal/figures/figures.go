@@ -18,7 +18,7 @@ import (
 	"gui2/internal/work"
 )
 
-var all = []func(facts) Figure{cost, ticketTime, throughput, components, cache, contextSize, steering}
+var all = []func(facts) Figure{cost, ticketTime, throughput, quality, components, cache, contextSize, steering}
 
 type facts struct {
 	work.History
@@ -182,6 +182,16 @@ func sumBy(number func([]row) float64) together {
 			sum += r.value
 		}
 		return fmt.Sprintf("%.2f", sum/by)
+	}
+}
+
+// partOf is the share that the sum has in a whole.
+func partOf(whole float64) together {
+	return func(rows []row, few bool) string {
+		if few {
+			return ""
+		}
+		return sumBy(func([]row) float64 { return whole })(rows, few)
 	}
 }
 
