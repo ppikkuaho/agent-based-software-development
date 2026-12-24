@@ -90,17 +90,11 @@ func (s *Store) preparePlanning(request PlanningRequest) (PlannerInput, DesignSt
 	if err != nil {
 		return input, DesignStart{}, err
 	}
-	if _, err = s.project.Revision(r.Ref); err != nil {
-		return input, DesignStart{}, err
-	}
 	input, err = s.planningMaterial(r, start)
 	if err == nil {
 		err = s.db.QueryRow(`SELECT revision FROM current_plans WHERE job=?`, request.Job).Scan(&input.PreviousPlan)
 		if errors.Is(err, sql.ErrNoRows) {
 			err = nil
-		}
-		if err == nil && input.PreviousPlan != "" {
-			_, err = s.project.Revision(input.PreviousPlan)
 		}
 	}
 	return input, start, err

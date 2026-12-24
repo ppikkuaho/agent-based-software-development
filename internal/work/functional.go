@@ -89,12 +89,6 @@ func (s *Store) OfferFunctional(actor project.Session, d FunctionalDesign) (Desi
 	if err != nil {
 		return DesignReceipt{}, err
 	}
-	// Read the previous version outside the transaction, but apply this
-	// check only to a new offer. A lost reply still has its original receipt.
-	var contentErr error
-	if d.Return != nil {
-		_, contentErr = s.project.Revision(d.Return.Output)
-	}
 	var receipt DesignReceipt
 	err = s.change(func(tx *sql.Tx) error {
 		prior, err := designer(tx, actor, d.Review)
@@ -111,9 +105,6 @@ func (s *Store) OfferFunctional(actor project.Session, d FunctionalDesign) (Desi
 		}
 		if prior.Output != "" {
 			return ErrChanged
-		}
-		if contentErr != nil {
-			return contentErr
 		}
 		if err = finishReturn(tx, d, output); err != nil {
 			return err
