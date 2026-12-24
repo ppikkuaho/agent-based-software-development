@@ -317,10 +317,13 @@ class ClaudeProgram(unittest.TestCase):
         original = self.program.read_text()
         foreign = '[{"text": "one\\ntwo " + "z" * 400, "type": "text"}]'
         says = {f"words {when} the answer": f"other than Freehand {when} Claude's answer: " + (
-            r'[{"type": "text", "text": "one\ntwo ' + "z" * 400)[:300] for when in ("before", "after")}
+            r'[{"type": "text", "text": "one\ntwo ' + "z" * 400)[:300] for when in (
+                "before", "after the request but before", "after")}
         for name, change, answers in (
                 ("words before the answer", script('self.emit("user", message={"role": "user", "content": [block]})',
                                                    f'self.emit("user", message={{"content": {foreign}}})'), None),
+                ("words after the request but before the answer", script('self.emit("status")', 'self.emit("status"); '
+                                                  f'self.emit("user", message={{"content": {foreign}}})'), None),
                 ("words after the answer", script('event("message_stop")', 'event("message_stop"); '
                                                   f'self.emit("user", message={{"content": {foreign}}})'), None),
                 ("tool run without us", script('if "defer" in word:', "if False:"), [call("true"), say("x")]),
