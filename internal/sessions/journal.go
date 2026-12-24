@@ -33,13 +33,16 @@ const (
 	// TurnEnded is missing if the journal does not say it: the process was
 	// killed, or a turn in a terminal stopped at a limit.
 	TurnEnded EventKind = "turn ended"
+	// Ran: a command or another tool of the agent has ended.
+	Ran EventKind = "command"
 )
 
 type Event struct {
 	Kind   EventKind
 	At     time.Time // of a call: when the answer was there. Zero if not known
 	Call   *Call     // of Called and Refreshed
-	Failed bool      // of TurnEnded: with an error
+	Failed bool      // of TurnEnded: with an error. Of Ran: with another exit code than 0
+	Text   string    // of TurnBegan: the message that began it, if one did. Of Ran: the command, or the name of the other tool
 }
 
 type Call struct {
@@ -106,6 +109,7 @@ type reader struct {
 	inTurn  bool
 	cutOff  bool   // the last answer was, so another call follows
 	replied *Event // the end of the turn, unless a command follows the text
+	command string // the one that runs; of several at once Freehand runs only the last
 }
 
 func (r *reader) event(e Event) {
@@ -144,6 +148,10 @@ func (r *reader) add(line []byte) {
 		FiveMinutes *int64 `json:"cache_write_5m_tokens"`
 		Hour        *int64 `json:"cache_write_1h_tokens"`
 		Output      int64  `json:"output_tokens"`
+		Text        string
+		Tool        string
+		Args        string // JSON
+		ExitCode    int    `json:"exit_code"`
 	}
 	if json.Unmarshal(line, &e) != nil {
 		r.Unreadable++
@@ -166,7 +174,7 @@ func (r *reader) add(line []byte) {
 	switch e.Kind {
 	case "user":
 		if !e.ContextOnly && (!e.Queued || !r.inTurn) {
-			r.event(Event{Kind: TurnBegan, At: at})
+			r.event(Event{Kind: TurnBegan, At: at, Text: e.Text})
 		}
 	case "model_call", "cache_keepalive":
 		if e.OK != nil && !*e.OK { // a refresh that failed has no usage
@@ -200,6 +208,14 @@ func (r *reader) add(line []byte) {
 		}
 	case "finish", "turn_end":
 		r.event(Event{Kind: TurnEnded, At: at, Failed: e.Status == "error"})
+	case "tool_call":
+		r.command = e.Tool
+		var args struct{ Command string }
+		if e.Tool == "bash" && json.Unmarshal([]byte(e.Args), &args) == nil {
+			r.command = args.Command
+		}
+	case "tool_result":
+		r.event(Event{Kind: Ran, At: at, Failed: e.ExitCode != 0, Text: r.command})
 	case "interrupt": // also of a turn that was stopped before it began
 		if r.inTurn {
 			r.event(Event{Kind: TurnEnded, At: at})
