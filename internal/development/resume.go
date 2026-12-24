@@ -237,11 +237,21 @@ func (c GoCheck) unfinished(run string) (Result, error) {
 	if err != nil {
 		return Result{}, err
 	}
-	if len(r.Parts) > 0 {
-		return c.unfinishedSet(r.Result)
+	f, err := c.failing(run)
+	if err != nil {
+		return Result{}, err
 	}
-	r.Outcome, r.Duration = "unfinished", time.Since(r.Started)
-	r.State, r.waits = r.progress()
+	if len(r.Parts) > 0 {
+		if r.Result, err = c.unfinishedSet(r.Result); err != nil {
+			return Result{}, err
+		}
+	} else {
+		r.Outcome, r.Duration = "unfinished", time.Since(r.Started)
+		r.State, r.waits = r.progress()
+	}
+	if f.Error != "" {
+		r.State += fmt.Sprintf("; the last attempt to collect it failed at %s: %s", f.Last.Format(time.RFC3339), f.Error)
+	}
 	return r.Result, nil
 }
 
