@@ -571,7 +571,7 @@ func list[T any](tx *sql.Tx, scan func(*sql.Rows, *T) error, query string, args 
 // designer, the stage of a reviewer or the title of an implementer's ticket.
 type Party struct{ Role, About string }
 
-// The other roles are Coordinator, Planner, FunctionalQA and CodeReview.
+// The other roles are Coordinator, Planner, FunctionalQA, CodeReview and the test engineer.
 const (
 	Manager     = "manager"
 	Architect   = "architect"
@@ -598,7 +598,7 @@ func (s *Store) party(q queryer, session project.Session) (Party, error) {
 }
 
 func partyOf(q queryer, job string) (p Party, err error) {
-	err = q.QueryRow(`SELECT CASE WHEN ?1=e.coordinator THEN 'coordinator' WHEN ?1=e.architecture THEN 'architect' WHEN ?1='planner' THEN 'planner'
+	err = q.QueryRow(`SELECT CASE WHEN ?1=e.coordinator THEN 'coordinator' WHEN ?1=e.architecture THEN 'architect' WHEN ?1='planner' THEN 'planner' WHEN ?1='test-engineer' THEN 'test engineer'
   WHEN ?1 LIKE 'design-%' THEN 'designer' WHEN ?1 LIKE 'functional-qa:%' THEN 'functional-qa' WHEN ?1 LIKE 'code-review:%' THEN 'code-review' ELSE 'interface designer' END,
  coalesce((SELECT assignment FROM design_reviews WHERE 'design-'||ref=?1),(SELECT stage FROM code_requests WHERE job=?1),
   (SELECT stage FROM normal_coverage WHERE release_key=substr(?1,instr(?1,':')+1)),'') FROM production_entry e`, job).Scan(&p.Role, &p.About)

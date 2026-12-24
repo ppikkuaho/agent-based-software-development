@@ -51,7 +51,7 @@ func (s *Store) ReserveInitial(candidate Entry, job, evidence string) (Reservati
 		}
 		made := candidate.AssignmentRevision
 		candidate.AssignmentRevision = e.AssignmentRevision
-		if *e != candidate || (job != e.CoordinatorJob && job != e.ArchitectureJob) {
+		if *e != candidate || (job != e.CoordinatorJob && job != e.ArchitectureJob && job != TestEngineer) {
 			return ErrAttempt
 		}
 		current, err := assignmentInForce(tx, *e)
