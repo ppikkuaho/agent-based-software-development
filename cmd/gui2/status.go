@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -9,6 +10,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
 
@@ -162,26 +164,35 @@ func (v *view) outside() {
 	q := integration.Queue{Authority: set.Authority, State: set.QueueState}
 	runs := development.GoCheck{Runs: filepath.Join(dir, "runs")}
 	read(v, "queue", &v.queue, func() (map[string]integration.Progress, error) { return within(q.Progress) })
-	read(v, "checks", &v.checks, func() (map[string][]development.Open, error) {
-		return within(func() (map[string][]development.Open, error) {
-			found := map[string][]development.Open{}
-			for _, t := range v.tickets {
-				var open []development.Open
-				var err error
-				if at := v.queue[t.Stream]; t.State == work.Submitted && at.State == integration.Checking {
-					open, err = runs.Merged(at.Tip)
-				} else if t.Target != nil && t.State != work.Submitted {
-					open, err = runs.Worktree(t.Target.Root)
-				}
-				if err != nil {
-					return nil, err
-				}
-				found[t.Ticket] = open
+	ctx, cancel := context.WithTimeout(context.Background(), patience)
+	defer cancel()
+	v.checks = map[string][]development.Open{}
+	var all sync.WaitGroup
+	var one sync.Mutex
+	for _, t := range v.tickets {
+		all.Add(1)
+		go func() {
+			defer all.Done()
+			var open []development.Open
+			var err error
+			if at := v.queue[t.Stream]; t.State == work.Submitted && at.State == integration.Checking {
+				open, err = runs.Merged(ctx, at.Tip)
+			} else if t.Target != nil && t.State != work.Submitted {
+				open, err = runs.Worktree(ctx, t.Target.Root, t.Number)
 			}
-			return found, nil
-		})
-	})
+			one.Lock()
+			defer one.Unlock()
+			if v.checks[t.Ticket] = open; err != nil {
+				v.unread["checks"] = err
+			}
+		}()
+	}
+	all.Wait()
 }
+
+// patience is how long the page waits for the pool, for all checks together.
+// With the rest of the page that stays within 15 s.
+var patience = 14 * time.Second
 
 func within[T any](question func() (T, error)) (T, error) {
 	const limit = 15 * time.Second
@@ -590,23 +601,40 @@ func check(w *writer, c development.Open) string {
 	} else if c.Typed {
 		what = "A command of its implementer"
 	}
-	since := w.moment("since", c.Since)
-	switch c.State {
-	case development.Running:
-		return what + " is running on another machine " + since + "."
-	case development.Waiting:
-		if c.Why != "" {
-			return what + " waits for a machine " + since + ": " + c.Why + "."
-		}
-		return what + " waits for a machine " + since + "."
-	case development.Starting:
-		return what + " is starting on another machine."
-	case development.Finishing:
-		return what + " has ended, and its result is being collected."
-	case development.Unknown:
-		return what + " was asked for " + w.moment("at", c.Since) + ". How far it is cannot be seen: " + c.Why + "."
+	place, machine := "another machine", c.Machine
+	if c.On == "mac" {
+		place, machine = "the Mac", "the Mac"
 	}
-	return what + " is being sent to another machine " + since + "."
+	asked := what + " was asked for " + w.moment("at", c.Asked)
+	switch c.State {
+	case development.Unsent:
+		return asked + " and is not sent yet."
+	case development.Running:
+		text := what + " is running on " + place + ", but since when cannot be seen"
+		if !c.Started.IsZero() {
+			text = what + " is running on " + machine + " " + w.moment("since", c.Started)
+		}
+		if c.On == "mac" {
+			text += ", unless the pool has paused it while the Mac is in use"
+		}
+		return text + "."
+	case development.Waiting:
+		text := what + " waits for a machine " + w.moment("since", c.Asked)
+		if c.Why != "" {
+			text += ": " + c.Why
+		}
+		return text + "."
+	case development.Starting:
+		return what + " is starting on " + place + "."
+	case development.Ended:
+		return what + " has ended, and its result is not collected yet."
+	case development.Unknown:
+		if !c.Started.IsZero() {
+			asked += " and started " + w.moment("at", c.Started) + " on " + machine
+		}
+		return asked + ". How far it is now cannot be seen: " + c.Why + "."
+	}
+	return asked + ". The pool of machines has not confirmed yet that it was sent."
 }
 
 func (v *view) ordered(w *writer) {
