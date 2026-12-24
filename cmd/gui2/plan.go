@@ -13,6 +13,12 @@ import (
 	"gui2/internal/work"
 )
 
+// modelHelp is what plan detail and review fix both say about Model.
+const modelHelp = `Model (one that
+           Models in the project's settings.json lists as {"Model": NAME}, or with "Sandbox": true; a second implementer gets the usual one. While Models lists one that
+           runs in the sandbox, every implementer sees only the code as it is now and the order, without the history. Put into
+           the order what it needs from anywhere else.)`
+
 const planUsage = `gui2 plan ACTION WORKSPACE [REVISION]
   Where an object goes on stdin, write it as plain text (gui2 --help says how) or as JSON.
   record   from the attached planner of this design, one JSON object on stdin:
@@ -37,10 +43,7 @@ const planUsage = `gui2 plan ACTION WORKSPACE [REVISION]
            Files, Effort and Sensitive, which JSON used to clear when they were left out.
            Leave Plans out: the plans in force that have the ticket or borrow it are taken, also anew with Previous.
            If given, they are all of these revisions. Optional: Effort
-           (low, medium, high, xhigh or max, if not the implementer's usual), Model (one that
-           Models in the project's settings.json lists as {"Model": NAME}, or with "Sandbox": true; a second implementer gets the usual one. While Models lists one that
-           runs in the sandbox, every implementer sees only the code as it is now and the order, without the history. Put into
-           the order what it needs from anywhere else.), Files (array of paths
+           (low, medium, high, xhigh or max, if not the implementer's usual), ` + modelHelp + `, Files (array of paths
            from the root of the repository: the implementer has these files in full from its first call, as they are when it starts) and RequiresStages
            (Stage, Revision pairs for external functional prerequisites only; Revision is the design output).
            RequiresTickets (optional, with and without a design: array of ticket names): the order starts by itself once all

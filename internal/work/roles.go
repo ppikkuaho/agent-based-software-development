@@ -54,7 +54,7 @@ func (s *Store) FirstStarts() (due []FirstStart, problem error) {
 	if err != nil {
 		return nil, err
 	}
-	tx, err := s.db.Begin()
+	tx, err := s.asking()
 	if err != nil {
 		return nil, err
 	}
@@ -105,7 +105,7 @@ func (s *Store) FirstStarts() (due []FirstStart, problem error) {
 // designer, and its new version to the planner of the design, once that one owes
 // no other plan. Owed has them from then on. Assign returns the roles that need a first start.
 func (s *Store) Assign() ([]FirstStart, error) {
-	tx, err := s.db.Begin()
+	tx, err := s.asking()
 	if err != nil {
 		return nil, err
 	}
@@ -248,7 +248,7 @@ const (
 // Judgments lists what each role has to be told once. It is no list of what is
 // still open: some of it stays here after the matter is settled.
 func (s *Store) Judgments() ([]Judgment, error) {
-	tx, err := s.db.Begin()
+	tx, err := s.asking()
 	if err != nil {
 		return nil, err
 	}
@@ -379,7 +379,7 @@ func supply(planner, awaited string) string {
 // planner has no part in it if it has nothing to order, owes a plan first or has
 // said that it can prepare no more yet. One at work has: whoever asks leaves it out.
 func (s *Store) Demands(have Supply) ([]Demand, error) {
-	tx, err := s.db.Begin()
+	tx, err := s.asking()
 	if err != nil {
 		return nil, err
 	}

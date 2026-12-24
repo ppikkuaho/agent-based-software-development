@@ -13,7 +13,10 @@
 
 It runs in a home and a project of its own, all in one new folder, with the build's real Freehand and
 the scripted Claude of its tests. No model, pool or project in use is touched. It ends with 0 for a pass, 75 if it could
-not judge, anything else for a failure. After the build, `--keep` ends the processes but leaves the folder to look at."""
+not judge, anything else for a failure. After the build, `--keep` ends the processes but leaves the folder to look at.
+
+With real={"claude-haiku-5-5"} every call for one of these models goes to the installed Claude, with GUI 2's own login and on
+the owner's plan. All others stay scripted. copy=FOLDER keeps the conversations, the records and the private repository there."""
 import contextlib
 import ctypes
 import fcntl
@@ -21,9 +24,12 @@ import http.server
 import itertools
 import json
 import os
+import pwd
 import re
+import shlex
 import shutil
 import signal
+import socket
 import sqlite3
 import subprocess
 import sys
@@ -35,6 +41,9 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parents[1]
 FAKE = REPO / "internal/sessions/freehand/tests/fake_claude.py"
 MANAGER = "manager"
+FREEHAND = Path.home() / ".local/share/gui2/freehand"     # GUI 2's own, with the login. Only real models use it
+USED_UP = "claude-plan-used-up-until"
+NOBODY = "Nobody can add anything in this trial. Decide by the order, and say in your report what was unclear."
 LIMIT = 300                                             # seconds for one wait or one command, generous on a busy machine
 HERE = '"$GUI2_PROJECT"'
 # What only the order of this role has. The first that fits counts.
@@ -120,6 +129,39 @@ def signal_all(pids, number):
             os.kill(pid, number)
 
 
+def installed():
+    """The program and the folder of the Claude that GUI 2 itself uses."""
+    return json.loads((FREEHAND / "config.json").read_text())["claude"]
+
+
+def signed_in():                                        # the login belongs to the account's name, and GUI 2 gives agents another
+    env = os.environ | {"USER": pwd.getpwuid(os.getuid()).pw_name, "CLAUDE_CONFIG_DIR": installed()["config_dir"]}
+    return subprocess.run([installed()["program"], "auth", "status"], env=env, capture_output=True).returncode == 0
+
+
+def reachable():
+    try:
+        socket.create_connection(("api.anthropic.com", 443), 10).close()
+        return True
+    except OSError:
+        return False
+
+
+def ours(said):
+    """Whether it is a fault of the build, and not one of the service, the plan, the login or the network."""
+    if "is not signed in" in said:
+        return signed_in()
+    return "something Freehand does not know" in said
+
+
+def answers(words, told=None):
+    """From here on a role answers every question of an agent with these words."""
+    asked = []                                          # the numbers of messages without an answer yet
+    while True:
+        asked += re.findall(r"^(?:.* hook additional context: )?\[Agent message from .* · message (\d+)", told or "", re.M)
+        told = yield f"echo {shlex.quote(words)} | gui2 message reply {asked.pop(0)}" if asked else None
+
+
 def planning(stages, tickets):
     """The roles before the first ticket, for a scenario that is about what comes after them."""
     def architect(order):
@@ -130,26 +172,19 @@ def planning(stages, tickets):
         answer((yield command(f"gui2 design offer {HERE}", Review=order["Review"], Design="d", Trace="t", Planning="p", Stages=stages)))
 
     def planner(order):
-        asked = []                                          # the numbers of messages without an answer yet
-
-        def hear(told):
-            asked.extend(re.findall(r"^(?:.* hook additional context: )?\[Agent message from .* · message (\d+)", told, re.M))
+        heard = []
 
         def run(line):
             """A command. A message can come with its result."""
-            told = yield line
-            hear(told)
-            return answer(told)
+            heard.append((yield line))
+            return answer(heard[-1])
 
         plan = yield from run(command(f"gui2 plan record {HERE}", Job=order["Job"], Output=order["Output"], Release=order["Release"],
                                       Verification="v", Tickets=tickets))
         for ticket in tickets:
             yield from run(command(f"gui2 plan detail {HERE}", Ticket=ticket["Ticket"], Plans=[plan["Revision"]], Goal="g", Boundaries="b",
                                    Sources="s", Verification="v"))
-        while True:
-            while asked:
-                yield from run(f"echo 'It says heron.' | gui2 message reply {asked.pop(0)}")
-            hear((yield))
+        yield from answers("It says heron.", "\n".join(heard))
 
     return {f.__name__: f for f in (architect, designer, planner)}
 
@@ -174,8 +209,9 @@ class Way:
 
 
 class Trial:
-    def __init__(self, build, roles, folder):
+    def __init__(self, build, roles, folder, real=()):
         self.roles, self.folder, self.error = roles, folder, None
+        self.real, self.silent, self.stopped = real, None, {}   # the models that are asked, why they answer nobody now, and whom
         self.refuse, self.refused = None, []                # what the model says instead of an answer, and when it did
         self.agents, self.ran, self.heard = {}, [], {}      # by first text; (role, command, what it said); conversations
         self.bin, self.home, self.project = folder / "bin", folder / "home", folder / "home/project"
@@ -188,6 +224,8 @@ class Trial:
                     "TERM": "xterm-256color", "LANG": "en_US.UTF-8", "PATH": f"{self.bin}:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin", "GUI2_PROJECT": str(self.project)}
         (self.home / ".gitconfig").write_text("[user]\n name = trial\n email = trial@example.invalid\n[gc]\n auto = 0\n[maintenance]\n auto = false\n")
         self.claude()
+        if real:
+            self.ask(installed())
         session = self.freehand / "sessions" / MANAGER
         (session / "session.json").write_text(json.dumps({"id": MANAGER, "cwd": str(self.home / "chat"), "interactive": True}))
         (session / "config.json").write_text(json.dumps({"workdir": str(self.home / "chat")}))
@@ -229,6 +267,66 @@ class Trial:
         (place / "claude").chmod(0o700)
         (self.freehand / "config.json").write_text(json.dumps(
             {"provider": "claude", "claude": {"program": str(place / "claude"), "config_dir": str(place / "config")}}))
+
+    def ask(self, real):
+        """The real models are asked through this program, all others stay with the scripted one."""
+        place = self.folder / "claude"
+        # All agents share the plan, and so the note that it is used up: nothing here may use paid credits.
+        (self.freehand / USED_UP).symlink_to(FREEHAND / USED_UP)
+        (place / "config/projects").symlink_to(Path(real["config_dir"]) / "projects")   # Freehand looks for its conversations there
+        (place / "claude").rename(place / "scripted")
+        (place / "claude").write_text(f"""#!/bin/sh
+for word; do
+	case "$before $word" in {"|".join(shlex.quote(f"--model {m}") for m in sorted(self.real))})
+		HOME={shlex.quote(str(Path.home()))} CLAUDE_CONFIG_DIR={shlex.quote(real["config_dir"])} exec {shlex.quote(real["program"])} "$@" ;;
+	esac
+	before=$word
+done
+exec {shlex.quote(str(place / "scripted"))} "$@"
+""")
+        (place / "claude").chmod(0o700)
+
+    def look(self):
+        """With real models: says when they answer nobody, which is no fault of a ticket, and answers for the manager."""
+        for meta in self.freehand.glob("sessions/*/.state/meta.json"):
+            with contextlib.suppress(OSError, ValueError):  # Freehand writes it just now
+                noted = json.loads(meta.read_text())
+                if noted.get("status") in ("stopped_usage_limit", "stopped_unanswered"):
+                    self.stopped[meta] = noted["model_calls"], noted["finish_summary"]
+                elif meta in self.stopped and noted["model_calls"] > self.stopped[meta][0]:     # not when it only tries again
+                    del self.stopped[meta]
+        silent = next((why for _, why in self.stopped.values()), None)
+        if silent != self.silent:
+            print(time.strftime("%H:%M"), f"Claude answers nobody, which counts for no ticket: {silent}" if silent else "Claude answers again", flush=True)
+            if silent and ours(silent):
+                raise SystemExit(silent)
+        self.silent = silent
+        for number, in self.sql("SELECT id FROM messages WHERE recipient=? AND sender<>'' AND accepted IS NULL", MANAGER):
+            self.manager("gui2", "session-input", text=f"[{number}]")
+            self.manager("gui2", "message", "reply", number, text=NOBODY)
+
+    def about(self):
+        """What has to stand beside every figure of a run with real models."""
+        silent = self.silent or (None if reachable() else "it cannot be reached")
+        return (f"Real: {', '.join(sorted(self.real))}. All other roles were scripted, also the reviews: nobody has looked at a change." +
+                f"\nAt the end Claude answered nobody: {silent}. What is not on main counts for no ticket." * bool(silent))
+
+    def copy(self, to):
+        """What a run is read from, without checks' compiled code. Afterwards, because then nobody writes any more."""
+        if not list(self.home.glob(".local/share/gui2/projects/*/settings.json")):
+            return print("nothing is copied: production has not begun")
+        records = self.records()
+        out = {self.authority, *(records / "merging" / n for n in ("gocache", "gomodules", "gotmp", "closed", "closed-checks"))}
+
+        def without(folder, names):                         # nor pipes and sockets
+            return [n for n in names if (f := Path(folder, n)) in out or not (f.is_symlink() or f.is_file() or f.is_dir())]
+        for source, name in ((self.freehand / "sessions", "freehand/sessions"), (records, "records"), (self.authority, "authority.git")):
+            shutil.copytree(source, to / name, symlinks=True, ignore=without if source != self.authority else None)
+        with contextlib.closing(sqlite3.connect(to / "records/work.sqlite")) as db, db:     # compare.py finds the models there
+            db.execute("UPDATE targets SET home=?", (str(to / "freehand"),))
+        if self.real:
+            (to / "about.txt").write_text(self.about() + "\n")
+        print(f"copied to {to}", flush=True)
 
     def next(self, messages):
         """The next command of the agent whose conversation this is, or None at the end of its turn."""
@@ -302,10 +400,15 @@ class Trial:
         self.manager("gui2", "session-input", text=f"[{number}]")
         return body
 
-    def begin(self, implementers=2, assignment="A trial."):
-        """The owner's go-ahead, as the manager records it."""
+    def begin(self, implementers=2, assignment="A trial.", **settings):
+        """The owner's go-ahead, as the manager records it. Settings of the project hold before anybody starts."""
         ref = self.manager("gui2", "production", "assignment", self.project, text=assignment)["AssignmentRevision"]
-        self.manager("gui2", "production", "begin", self.project, AssignmentRevision=ref, VerificationRef="trial", AuthorizationRef="trial")
+        records = next(self.home.glob(".local/share/gui2/projects/*/revisions")).parent     # the rest comes with begin
+        with open(records / "continue.lock", "a") as lock:              # nothing starts as long as somebody else looks
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            self.manager("gui2", "production", "begin", self.project, AssignmentRevision=ref, VerificationRef="trial", AuthorizationRef="trial")
+            file = records / "settings.json"
+            file.write_text(json.dumps(json.loads(file.read_text()) | settings))
         self.manager("gui2", "production", "allowance", self.project, Slots=implementers, Decision="trial")
 
     def compiled(self):
@@ -369,9 +472,13 @@ class Trial:
                 raise self.error
             if (refused := self.folder / "claude/refused").exists():
                 raise SystemExit(f"the scripted Claude refused a call: {refused.read_text()}")
+            if self.real:
+                self.look()
             if found := happened():
                 return found
             if time.monotonic() > end:
+                if self.real and (self.silent or not reachable()):
+                    cannot_judge(f"Claude answers nobody: {self.silent or 'it cannot be reached'}")
                 log = ""
                 with contextlib.suppress(StopIteration, OSError):
                     log = (self.records() / "continue.log").read_text()[-3000:]
@@ -393,8 +500,10 @@ def interrupted(number, _):
 
 
 @contextlib.contextmanager
-def trial(build, roles, place="/tmp"):
-    build = Path(build).resolve()
+def trial(build, roles, place="/tmp", real=(), copy=None):
+    build, copy, t = Path(build).resolve(), copy and Path(copy).resolve(), None
+    if copy and copy.exists():
+        raise SystemExit(f"{copy} is there already")
     if not (build / "commit").is_file():
         cannot_judge(f"{build} is no complete build")
     for number in (signal.SIGTERM, signal.SIGHUP):
@@ -403,7 +512,7 @@ def trial(build, roles, place="/tmp"):
     folder = Path(tempfile.mkdtemp(prefix="gui2-trial-", dir=place)).resolve()       # short: the path of a socket has a limit
     print(f"build {(build / 'commit').read_text()[:12]} in {folder}", flush=True)
     try:
-        t = Trial(build, roles, folder)
+        t = Trial(build, roles, folder, real)
         try:
             yield t
         finally:                                            # also if the scenario failed: this may be why
@@ -415,5 +524,12 @@ def trial(build, roles, place="/tmp"):
             signal.signal(number, signal.SIG_IGN)           # a second Ctrl-C must not leave half of it
         kill(folder)
         remove_sandboxes(folder)
+        if real:                                            # from here on nobody writes there any more
+            for left in (Path(installed()["config_dir"]) / "projects").glob(re.sub(r"[^a-zA-Z0-9]", "-", str(folder)) + "*"):
+                shutil.rmtree(left)
+            if t:
+                print(t.about(), flush=True)
+        if copy and t:
+            t.copy(copy)                                    # if this fails, the folder stays
         if "--keep" not in sys.argv:
             remove(folder)
