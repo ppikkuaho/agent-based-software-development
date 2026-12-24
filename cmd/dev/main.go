@@ -37,7 +37,11 @@ Ask with gui2 message send planner|coordinator|manager (order, routine operation
 Submit reads a JSON report on stdin: Changes, Verification, Tests (including prior rationale), Refactoring, Limits, OpenIssues.`
 
 func main() {
-	if err := run(os.Args[1:]); err != nil {
+	err := sessions.ThroughDoor("dev", os.Args[1:])
+	if err == nil {
+		err = run(os.Args[1:])
+	}
+	if err != nil {
 		fmt.Fprintln(os.Stderr, "dev:", err)
 		os.Exit(1)
 	}

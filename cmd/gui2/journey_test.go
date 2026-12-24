@@ -59,7 +59,7 @@ func session(home, id, directory string, config map[string]any) (string, *os.Fil
 }
 
 // freehand is one turn. An implementer commits a file and hands it in from
-// another folder, any other role does nothing.
+// another folder, the second one from behind a door. Any other role does nothing.
 func freehand() error {
 	option := func(name string) string {
 		i := slices.Index(os.Args, name)
@@ -92,7 +92,12 @@ func freehand() error {
 	if _, input, found := strings.Cut(string(task), "{"); found {
 		_ = json.NewDecoder(strings.NewReader("{" + input)).Decode(&order)
 	}
-	if order.Goal != "" {
+	if order.Ticket == "second" || replied.MatchString(string(task)) {
+		if err := behindDoor(path, directory, string(task)); err != nil {
+			err = fmt.Errorf("behind the door: %w", err)
+			return errors.Join(err, os.WriteFile(filepath.Join(os.Getenv("FREEHAND_HOME"), "failed"), []byte(err.Error()), 0600))
+		}
+	} else if order.Goal != "" {
 		// It hands in within milliseconds, which can be before the runner has
 		// recorded whose ticket this is. No real agent is that fast.
 		cmd := exec.Command("sh", "-ec", `for i in $(seq 100); do dev wait >/dev/null 2>&1 && break; sleep 0.1; done; echo fine > "$0.txt"; git add .; git commit -qm "$0 is made"; cd /; echo '{"Changes":"a file"}' | dev submit`, order.Ticket)
@@ -102,13 +107,19 @@ func freehand() error {
 			return errors.Join(err, os.WriteFile(filepath.Join(os.Getenv("FREEHAND_HOME"), "failed"), []byte(err.Error()), 0600))
 		}
 	}
+	// As Freehand notes the end of a turn. Without it the turn counts as cut off.
+	if err = errors.Join(os.MkdirAll(filepath.Join(path, "log"), 0700), os.WriteFile(filepath.Join(path, "log", "journal.jsonl"), nil, 0600),
+		os.WriteFile(filepath.Join(path, ".state", "meta.json"), []byte(`{"status":"done"}`), 0600)); err != nil {
+		return err
+	}
 	return out.Encode(map[string]any{"type": "result", "session": path, "model": option("--model"), "status": "done"})
 }
 
 // From an order to main and to the start of the next one, with nothing but the
 // built commands and the processes they start. Each part has tests of its own,
 // and none of them sees that one no longer sets off the next, or that something
-// outside is needed that no project has: this one has only a repository.
+// outside is needed that no project has: this one has only a repository. The
+// second implementer works through a door, see behindDoor.
 func TestOrderGetsToMainAndTheNextOneStarts(t *testing.T) {
 	must := func(err error) {
 		t.Helper()
@@ -137,6 +148,7 @@ func TestOrderGetsToMainAndTheNextOneStarts(t *testing.T) {
 	t.Setenv("HOME", root)
 	t.Setenv("FREEHAND_HOME", root)
 	must(os.WriteFile(filepath.Join(root, "config.json"), []byte(`{"provider":"claude"}`), 0600))
+	t.Setenv("GUI2_PROJECT", workspace)
 	must(os.WriteFile(filepath.Join(root, ".gitconfig"), []byte("[user]\n name = fixture\n email = fixture@example.invalid\n"), 0600))
 	run(root, "", "git", "init", "-q", "--bare", "-b", "main", authority)
 	run(root, "", "git", "init", "-q", "-b", "main", workspace)
@@ -185,6 +197,17 @@ func TestOrderGetsToMainAndTheNextOneStarts(t *testing.T) {
 		must(err)
 		run("/", string(order), filepath.Join(bin, "gui2"), "plan", "detail", workspace)
 	}
+	planner := project.Session{Home: root, ID: "planner"}
+	var asked []work.Message
+	until("the second implementer asks the planner", func() bool {
+		asked, err = s.Pending(planner)
+		must(err)
+		return len(asked) > 0
+	})
+	if asked[0].From == "planner" || !strings.Contains(asked[0].Text, "What does it say?") {
+		t.Fatal("the question came as", asked[0])
+	}
+	run("/", "It says fine.", filepath.Join(bin, "gui2"), "message", "reply", fmt.Sprint(asked[0].ID))
 	for _, ticket := range []string{"first", "second"} {
 		until(ticket+" is on main", func() bool {
 			return exec.Command("git", "-C", authority, "cat-file", "-e", "main:"+ticket+".txt").Run() == nil
