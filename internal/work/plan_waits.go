@@ -65,46 +65,6 @@ func indexPlanWaits(tx *sql.Tx, ref string, p ImplementationPlan, d FunctionalDe
 	return nil
 }
 
-// Older plans predate the stage edge index. Build it on writable use only,
-// from retained material outside the transaction. Never guess lost edges.
-func (s *Store) ensurePlanWaits() error {
-	for {
-		var ref string
-		err := s.db.QueryRow(`SELECT revision FROM effective_plans WHERE NOT EXISTS(SELECT 1 FROM plan_waits WHERE plan=revision)`).Scan(&ref)
-		if errors.Is(err, sql.ErrNoRows) {
-			return s.ensureDetailWaits()
-		}
-		if err != nil {
-			return err
-		}
-		text, err := s.project.Revision(ref)
-		if err != nil {
-			return err
-		}
-		var p ImplementationPlan
-		if err = json.Unmarshal([]byte(text), &p); err != nil {
-			return err
-		}
-		text, err = s.project.Revision(p.Output)
-		if err != nil {
-			return err
-		}
-		var d FunctionalDesign
-		if err = json.Unmarshal([]byte(text), &d); err != nil {
-			return err
-		}
-		if err = s.change(func(tx *sql.Tx) error {
-			var present bool
-			if err := tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM plan_waits WHERE plan=?)`, ref).Scan(&present); err != nil || present {
-				return err
-			}
-			return indexPlanWaits(tx, ref, p, d)
-		}); err != nil {
-			return err
-		}
-	}
-}
-
 // Distinguish identically named capabilities in different designs. Only
 // apply a binding while this exact set of plans still covers the ticket.
 func indexDetailWaits(tx *sql.Tx, ref string, d TicketDetail) error {
@@ -118,32 +78,6 @@ func indexDetailWaits(tx *sql.Tx, ref string, d TicketDetail) error {
 	}
 	_, err = tx.Exec(`INSERT INTO detail_waits(revision,plans,bindings) VALUES(?,?,?) ON CONFLICT DO NOTHING`, ref, string(plans), string(bindings))
 	return err
-}
-
-func (s *Store) ensureDetailWaits() error {
-	for {
-		var ref, request string
-		err := s.db.QueryRow(`SELECT revision,request FROM ticket_details d
-   WHERE NOT EXISTS(SELECT 1 FROM detail_waits w WHERE w.revision=d.revision)
-   AND NOT EXISTS(SELECT 1 FROM ticket_details n WHERE n.ticket=d.ticket AND n.previous=d.revision)`).Scan(&ref, &request)
-		if errors.Is(err, sql.ErrNoRows) {
-			return nil
-		}
-		if err != nil {
-			return err
-		}
-		raw, err := s.project.Revision(request)
-		if err != nil {
-			return err
-		}
-		var d TicketDetail
-		if err = json.Unmarshal([]byte(raw), &d); err != nil {
-			return err
-		}
-		if err = s.change(func(tx *sql.Tx) error { return indexDetailWaits(tx, ref, d) }); err != nil {
-			return err
-		}
-	}
 }
 
 // A stale detail must neither bind dependencies nor count as prepared work.

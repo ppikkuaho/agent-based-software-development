@@ -53,11 +53,13 @@ func current(interactive bool) (project.Session, error) {
 	return ref, nil
 }
 
+// freehandHome is GUI 2's own, where its login and provider are, unless another
+// one is named.
 func freehandHome() (string, error) {
 	home := os.Getenv("FREEHAND_HOME")
 	if home == "" {
 		user, err := os.UserHomeDir()
-		return filepath.Join(user, ".freehand"), err
+		return filepath.Join(user, ".local", "share", "gui2", "freehand"), err
 	}
 	if !filepath.IsAbs(home) {
 		return "", errors.New("Freehand home must be absolute")

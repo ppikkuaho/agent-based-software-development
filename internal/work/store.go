@@ -64,28 +64,19 @@ func Open(p project.Project) (*Store, error) {
 	if err != nil {
 		return nil, err
 	}
-	return openStore(p, dir, true)
-}
-
-func openStore(p project.Project, dir string, create bool) (*Store, error) {
 	u := url.URL{Scheme: "file", Path: filepath.Join(dir, "work.sqlite"), RawQuery: "_txlock=immediate&_foreign_keys=on"}
-	if !create {
-		u.RawQuery = "mode=ro"
-	}
 	db, err := sql.Open(driverName, u.String())
 	if err != nil {
 		return nil, err
 	}
-	return ownStore(p, db, create)
+	return ownStore(p, db)
 }
 
 // ownStore closes the database if it is not this project's.
-func ownStore(p project.Project, db *sql.DB, write bool) (*Store, error) {
-	if write {
-		if err := gain(db); err != nil {
-			db.Close()
-			return nil, err
-		}
+func ownStore(p project.Project, db *sql.DB) (*Store, error) {
+	if err := gain(db); err != nil {
+		db.Close()
+		return nil, err
 	}
 	var home, id string
 	err := db.QueryRow(`SELECT manager_home,manager_id FROM production_entry`).Scan(&home, &id)
@@ -210,8 +201,6 @@ func columnDefinition(table, column string) string {
 	}
 	return ""
 }
-
-func (s *Store) Workspace() string { return s.project.Workspace }
 
 func (s *Store) Close() error { return s.db.Close() }
 

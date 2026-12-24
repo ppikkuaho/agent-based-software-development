@@ -161,9 +161,6 @@ func (s *Store) RecordPlan(actor project.Session, p ImplementationPlan) (PlanRec
 	if err != nil {
 		return PlanReceipt{}, err
 	}
-	if err = s.ensurePlanWaits(); err != nil {
-		return PlanReceipt{}, err
-	}
 	var receipt PlanReceipt
 	err = s.change(func(tx *sql.Tx) error {
 		if err := plannerFor(tx, actor, p.PlanningRequest); err != nil {
