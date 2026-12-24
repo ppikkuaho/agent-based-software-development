@@ -36,6 +36,8 @@ func run(args []string) error {
        gui2 prepared --help             pause, resume and inspect production
        gui2 production --help           bound manager assignment and authorized entry
        gui2 continue WORKSPACE          look again for work to start or land; every recorded change does this too
+       gui2 submit WORKSPACE REVISION  put a commit without a ticket on main, the same way as dev submit, also during a pause
+       gui2 merge WORKSPACE            merge what was submitted; this starts by itself
        gui2 architecture --help         private architecture offer, review and retrieval
        gui2 design --help               private functional design handoff
        gui2 plan --help                 private implementation planning
@@ -91,6 +93,12 @@ func run(args []string) error {
 			return r.Follow(args[2], q.Checks)
 		}
 		return r.Watch(q.Land)
+	}
+	if args[0] == "submit" && len(args) == 3 {
+		return submit(args[1], args[2])
+	}
+	if args[0] == "merge" && len(args) == 2 {
+		return merge(args[1])
 	}
 	if args[0] == "production" {
 		return production(args[1:])

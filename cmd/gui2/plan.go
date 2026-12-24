@@ -37,7 +37,7 @@ const planUsage = `gui2 plan ACTION WORKSPACE [REVISION]
            withdraw: the ticket will not land or start again. The plan has to do without it: what is still
            needed is planned under a new name. A reassigned ticket can be withdrawn while its order waits.
            If the order itself is wrong, withdraw the ticket and have it planned anew.
-           Refused from the submission to the end of the merge, and when the ticket is merged or withdrawn.
+           Refused while its change is being merged, and when the ticket is merged or withdrawn.
            After a refused merge both are possible again.
   orders   latest detail receipts, not proof of current eligibility
   show     list assignments, current plan receipts and any release impact

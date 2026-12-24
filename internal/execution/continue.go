@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"gui2/internal/development"
+	"gui2/internal/merging"
 	"gui2/internal/project"
 	"gui2/internal/sessions"
 	"gui2/internal/work"
@@ -99,6 +100,15 @@ func Continue(p project.Project) {
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "gui2: recorded, but production does not continue yet:", err)
 	}
+}
+
+// Merge makes sure that a process looks at the commits in line for main.
+func Merge(p project.Project) error {
+	cmd, err := detach(p, "merge", p.Workspace)
+	if err == nil {
+		go func() { _ = cmd.Wait() }() // The looking process lives long enough to leave a zombie.
+	}
+	return err
 }
 
 // detach starts another gui2 command that outlives this one.
@@ -201,15 +211,22 @@ func (w *watcher) run(commits func() (int64, error)) (seen int64, err error) {
 			w.again = false
 			// A message that finds its conversation locked by tidy goes right after.
 			err = errors.Join(w.tidy(), notifyAll(w.Project, w.s))
+			// Main may pass by now, a pause may be over, or a merge was killed.
+			due, problem := merging.Waiting(w.s, w.dir)
+			if due && problem == nil {
+				problem = Merge(w.Project)
+			}
+			err = errors.Join(err, problem)
 		}
 		w.noted = runs(w.dir).Noted()
 		open, landing, problem := w.look()
 		held, unread := w.s.PendingRecipients()
-		err = errors.Join(err, problem, unread)
+		inLine, unasked := w.s.MergeDue()
+		err = errors.Join(err, problem, unread, unasked)
 		if err != nil {
 			fmt.Fprintln(os.Stderr, time.Now().Format(time.RFC3339), err)
 		}
-		if !open && !landing && !w.again && len(w.running) == 0 && len(held) == 0 {
+		if !open && !landing && !inLine && !w.again && len(w.running) == 0 && len(held) == 0 {
 			return seen, nil
 		}
 		for n := seen; n == seen; {
@@ -492,6 +509,9 @@ func idle(s *work.Store, dir string, a work.Outstanding) (bool, error) {
 	if err != nil {
 		return false, err
 	}
+	if inLine, err := s.InLine(a.Attempt); inLine || err != nil {
+		return false, err
+	}
 	message, err := s.Waiting(a.Attempt)
 	return message == 0, err
 }
@@ -761,7 +781,11 @@ func Unattended(p project.Project) error {
 		if err != nil {
 			return err
 		}
-		if landing := a.Receipt != nil && a.Observation == nil; !landing && !free {
+		inLine, err := s.InLine(a.Attempt)
+		if err != nil {
+			return err
+		}
+		if landing := a.Receipt != nil && a.Observation == nil; !landing && !inLine && !free {
 			continue
 		}
 		var worker *project.Session

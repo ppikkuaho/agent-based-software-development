@@ -7,9 +7,9 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"syscall"
 
 	"gui2/internal/development"
+	"gui2/internal/merging"
 	"gui2/internal/project"
 	"gui2/internal/sessions"
 	"gui2/internal/work"
@@ -55,18 +55,11 @@ func lockPath(dir, root string) string {
 }
 
 func lockJob(path string, occupied error) (*os.File, error) {
-	f, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0600)
-	if err != nil {
-		return nil, err
+	f, err := project.Lock(path)
+	if err == nil && f == nil {
+		err = occupied
 	}
-	if err = syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
-		f.Close()
-		if errors.Is(err, syscall.EWOULDBLOCK) {
-			return nil, occupied
-		}
-		return nil, err
-	}
-	return f, nil
+	return f, err
 }
 
 // Start claims the order before it asks for the base. What the claim waited for
@@ -143,7 +136,10 @@ func (r Runner) Start(ticket, revision string, base func() (string, error)) (Run
 		if run.Receipt == nil {
 			// A worker that waits has stopped in order. The answer gives the
 			// same session another turn; nobody has to stay for that.
-			if message, e := s.Waiting(run.Assignment.Attempt); e != nil || message == 0 {
+			// The same holds for one whose change is in line.
+			message, e := s.Waiting(run.Assignment.Attempt)
+			inLine, problem := s.InLine(run.Assignment.Attempt)
+			if e = errors.Join(e, problem); e != nil || message == 0 && !inLine {
 				err = errors.Join(e, errors.New("no submission: review blocker or follow up with original session"))
 			}
 		}
@@ -186,8 +182,8 @@ func (r Runner) launch(s *work.Store, run *Run) error {
 	}
 	defer log.Close()
 	h := r.headless(role, cmp.Or(a.Order.Effort, role.Effort), w.Root)
-	h.Env = append(h.Env, "GUI2_GO_SDK="+r.SDK, "GUI2_GO_MODULES="+r.Modules)
 	dir := filepath.Dir(run.Evidence)
+	h.Env = append(h.Env, "GUI2_GO_SDK="+r.SDK, "GUI2_GO_MODULES="+r.Modules, "GOCACHE="+merging.GoCache(dir))
 	order, err := json.MarshalIndent(struct {
 		work.Order
 		Earlier []work.Earlier `json:",omitempty"`

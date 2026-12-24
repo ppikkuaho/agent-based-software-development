@@ -22,6 +22,10 @@ import (
 
 const usage = `dev check [NAME] | dev check [--on mac] [--input NAME]... -- COMMAND... | dev check --background ... | dev result RUN
 dev submit REVISION RUN (full commit ID, not HEAD)
+dev submit         put the commit of your clean worktree on main; the report is JSON on stdin. It is checked together with
+                   the current main, and the command waits for the outcome: merged; refused, with the files in conflict
+                   or the failed check, and the ticket is still yours: correct, commit, submit again; or waiting, with
+                   the reason: you can end your turn. After a timeout, repeat the command
 dev check          every check that checks.json names at the commit, side by side; dev submit requires a pass of all of
                    them, and all run again before the commit is merged. Without that file: go build, vet and test ./...
                    on Linux. One request is one run; with several checks it lists the parts, each with a run of its own
@@ -140,6 +144,25 @@ func run(args []string) error {
 			return err
 		}
 		return out.Encode(r)
+	case args[0] == "submit" && len(args) == 1:
+		data, err := io.ReadAll(os.Stdin)
+		if err != nil {
+			return err
+		}
+		m := work.Merge{Attempt: a, Who: session.ID}
+		if m.Report, err = report(data); err != nil {
+			return err
+		}
+		if m.Report.Blank() {
+			return errors.New("submission report required")
+		}
+		if m.Revision, err = w.Pin(); err != nil {
+			return err
+		}
+		if m.Files, err = w.Changes(m.Revision); err != nil {
+			return err
+		}
+		return execution.Submit(p, store, m, os.Stdout)
 	case args[0] == "submit" && len(args) == 3:
 		sub := work.Submission{Attempt: a, Revision: args[1], Run: args[2]}
 		data, err := io.ReadAll(os.Stdin)

@@ -3,7 +3,6 @@ package integration
 
 import (
 	"errors"
-	"strings"
 
 	"gui2/internal/development"
 	"gui2/internal/work"
@@ -30,8 +29,7 @@ func Submit(store *work.Store, target work.Target, checks development.GoCheck, s
 		}
 		return prior, nil
 	}
-	r := sub.Report
-	if strings.TrimSpace(r.Changes+r.Verification+r.Tests+r.Refactoring+r.Limits+r.OpenIssues) == "" {
+	if sub.Report.Blank() {
 		return nil, errors.New("submission report required")
 	}
 	if err = checks.Passing(target.Root, sub.Run, sub.Revision); err != nil {
