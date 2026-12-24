@@ -17,7 +17,8 @@ not judge, anything else for a failure. After the build, `--keep` ends the proce
 
 With real={"claude-haiku-5-5"} every call for one of these models goes to the installed Claude, with GUI 2's own login and on
 the owner's plan. All others stay scripted. maker=NAME is for a list whose entry has this Maker: with real the login of that name in
-GUI 2's own Freehand home is used and no Claude, without it a stand-in that leads to this process. copy=FOLDER keeps the conversations, the records and the private repository there."""
+GUI 2's own Freehand home is used and no Claude, without it a made-up one that leads to this process. copy=FOLDER keeps the
+conversations, the records and the private repository there."""
 import contextlib
 import ctypes
 import fcntl
@@ -141,11 +142,13 @@ def signed_in():                                        # the login belongs to t
     return subprocess.run([installed()["program"], "auth", "status"], env=env, capture_output=True).returncode == 0
 
 
+def address(login):
+    return (login.get("gateway") or login).get("api_base")
+
+
 def reachable(login=None):
     """Whether there is a way to Claude, or to the service of this login."""
-    base = login and (login.get("gateway") or login).get("api_base")    # without one it is the provider's own
-    own = "openai" if login and "openai" in login.get("provider", "openai") else "anthropic"
-    at = urllib.parse.urlsplit(base or f"https://api.{own}.com")
+    at = urllib.parse.urlsplit(address(login) if login else "https://api.anthropic.com")
     try:
         socket.create_connection((at.hostname, at.port or (80 if at.scheme == "http" else 443)), 10).close()
         return True
@@ -312,6 +315,8 @@ class Trial:
         self.login = found[0]["config"]
         if self.login.get("auth") != "api_key":
             raise SystemExit(f"the login {self.maker!r} is not one with a key (auth is {self.login.get('auth')!r}): a trial cannot use a sign-in")
+        if not address(self.login):
+            raise SystemExit(f"the login {self.maker!r} does not say to which address it belongs")
         file.write_text(json.dumps(json.loads(file.read_text()) | {"connections": {"maker": found[0]}}))
         if self.real:
             self.search(Path(pwd.getpwuid(os.getuid()).pw_dir) / "Library/Keychains/login.keychain-db")
