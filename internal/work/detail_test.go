@@ -120,48 +120,80 @@ func TestDetailPreservesReviewedWork(t *testing.T) {
 	}
 }
 
-// The expected size reaches the order as a number, from the plan or, without a
-// design, from the planner's order. Texts without it stay as they were.
-func TestExpectedLines(t *testing.T) {
+// The expected size and the kind reach the order, and the kind the history, from
+// the plan or, without a design, from the planner's order. Texts without them
+// stay as they were.
+func TestExpectedLinesAndKind(t *testing.T) {
 	f := producing(t)
+	f.must(f.s.SetAllowance(f.p.Manager, "fixture", 1))
 	text := func(ref string) string {
 		raw, err := f.p.Revision(ref)
 		f.must(err)
 		return raw
 	}
-	expects := func(ref string, want *uint) {
+	expects := func(ref string, want *uint, kind string) {
 		t.Helper()
 		var o work.Order
 		f.must(json.Unmarshal([]byte(text(ref)), &o))
-		if !reflect.DeepEqual(o.ExpectedLines, want) || want == nil && strings.Contains(text(ref), "ExpectedLines") {
+		if !reflect.DeepEqual(o.ExpectedLines, want) || want == nil && strings.Contains(text(ref), "ExpectedLines") ||
+			o.Kind != kind || kind == "" && strings.Contains(text(ref), `"Kind"`) {
 			t.Fatal(text(ref))
 		}
 	}
 	lines := uint(35)
 	plain := f.plan(f.read, "read", "", "T")
-	if strings.Contains(text(plain), "ExpectedLines") {
+	if strings.Contains(text(plain), "ExpectedLines") || strings.Contains(text(plain), `"Kind"`) {
 		t.Fatal(text(plain))
 	}
 	old := f.order(plain, "T")
-	expects(old, nil)
+	expects(old, nil, "")
 	var plan work.ImplementationPlan
 	f.must(json.Unmarshal([]byte(text(plain)), &plan))
-	plan.Previous, plan.Tickets[0].ExpectedLines = plain, &lines
+	refused := func(err error) {
+		t.Helper()
+		if err == nil || !strings.Contains(err.Error(), "part, repair, removal, tests, documents") {
+			t.Fatal(err)
+		}
+	}
+	plan.Previous, plan.Tickets[0].ExpectedLines, plan.Tickets[0].Kind = plain, &lines, "feature"
+	_, err := f.s.RecordPlan(f.planner, plan)
+	refused(err)
+	plan.Tickets[0].Kind = "part"
 	sized, err := f.s.RecordPlan(f.planner, plan)
 	f.must(err)
 	d := work.TicketDetail{Ticket: "T", Plans: []string{sized.Revision}, Previous: old, Goal: "g", Boundaries: "b", Sources: "s", Verification: "v"}
 	r, err := f.s.Detail(f.planner, d)
 	f.must(err)
-	expects(r.Revision, &lines)
+	expects(r.Revision, &lines, "part")
 	d.Previous, d.ExpectedLines = r.Revision, &lines
 	if _, err = f.s.Detail(f.planner, d); err == nil {
 		t.Fatal("the number of a planned ticket has two sources")
 	}
+	d.ExpectedLines, d.Kind = nil, "tests"
+	if _, err = f.s.Detail(f.planner, d); err == nil {
+		t.Fatal("the kind of a planned ticket has two sources")
+	}
+	kinds := map[string]string{"D": "removal", "Z": "documents", "N": ""}
 	none := uint(0)
 	for ticket, want := range map[string]*uint{"D": &lines, "Z": &none, "N": nil} {
-		r, err = f.s.Detail(f.planner, work.TicketDetail{Ticket: ticket, Title: "Repair " + ticket, Reason: "r", Acceptance: "a", Goal: "g", Boundaries: "b", Sources: "s", Verification: "v", ExpectedLines: want})
+		d = work.TicketDetail{Ticket: ticket, Title: "Repair " + ticket, Reason: "r", Acceptance: "a", Goal: "g", Boundaries: "b", Sources: "s", Verification: "v", ExpectedLines: want, Kind: "feature"}
+		_, err = f.s.Detail(f.planner, d)
+		refused(err)
+		d.Kind = kinds[ticket]
+		r, err = f.s.Detail(f.planner, d)
 		f.must(err)
-		expects(r.Revision, want)
+		expects(r.Revision, want, kinds[ticket])
+		if ticket == "D" {
+			f.start(ticket, r.Revision)
+		}
+	}
+	kinds["T"] = "part"
+	got := map[string]string{}
+	for _, k := range ask(t, f.p, (*work.Store).History).Tickets {
+		got[k.Ticket] = k.Kind
+	}
+	if !reflect.DeepEqual(got, kinds) {
+		t.Fatal(got)
 	}
 	for _, v := range []any{&work.PlannedTicket{}, &work.TicketDetail{}} {
 		if json.Unmarshal([]byte(`{"ExpectedLines":-1}`), v) == nil {

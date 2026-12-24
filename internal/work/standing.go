@@ -526,12 +526,18 @@ func designName(q queryer, output string) (name string, err error) {
 
 // title is what the ticket is called where it was last ordered or planned.
 func (s *Store) title(q queryer, ticket string) (string, error) {
-	var title, order, plan string
-	err := q.QueryRow(`SELECT coalesce((SELECT json_extract(details,'$.Title') FROM tickets WHERE ticket=?1),''),
+	title, _, err := s.titleKind(q, ticket)
+	return title, err
+}
+
+func (s *Store) titleKind(q queryer, ticket string) (title, kind string, err error) {
+	var order, plan string
+	err = q.QueryRow(`SELECT coalesce((SELECT json_extract(details,'$.Title') FROM tickets WHERE ticket=?1),''),
+ coalesce((SELECT json_extract(details,'$.Kind') FROM tickets WHERE ticket=?1),''),
  coalesce((SELECT revision FROM ticket_details WHERE ticket=?1 ORDER BY rowid DESC LIMIT 1),''),
- coalesce((SELECT p.revision FROM plan_tickets t JOIN plans p USING(revision) WHERE t.ticket=?1 ORDER BY p.rowid DESC LIMIT 1),'')`, ticket).Scan(&title, &order, &plan)
+ coalesce((SELECT p.revision FROM plan_tickets t JOIN plans p USING(revision) WHERE t.ticket=?1 ORDER BY p.rowid DESC LIMIT 1),'')`, ticket).Scan(&title, &kind, &order, &plan)
 	if err != nil || title != "" {
-		return title, err
+		return title, kind, err
 	}
 	if order != "" {
 		var o Order
@@ -539,7 +545,7 @@ func (s *Store) title(q queryer, ticket string) (string, error) {
 		if err == nil {
 			err = json.Unmarshal([]byte(raw), &o)
 		}
-		return o.Title, err
+		return o.Title, o.Kind, err
 	}
 	var p ImplementationPlan
 	raw, err := s.project.Revision(plan)
@@ -548,10 +554,10 @@ func (s *Store) title(q queryer, ticket string) (string, error) {
 	}
 	for _, t := range p.Tickets {
 		if t.Ticket == ticket {
-			title = t.Title
+			title, kind = t.Title, t.Kind
 		}
 	}
-	return title, err
+	return title, kind, err
 }
 
 func list[T any](tx *sql.Tx, scan func(*sql.Rows, *T) error, query string, args ...any) ([]T, error) {
