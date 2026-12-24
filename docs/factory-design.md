@@ -110,7 +110,7 @@ A **stage** delivers a capability with acceptance criteria. A **ticket** gives a
 
 ## How jobs start
 
-Think of handing work to a capable colleague. **The assignment itself is the prompt**. Supply the relevant context and tools with it. Do not require a separate role prompt that repeats the work. Architect, functional designer, planner, test engineer, code review and implementer are also told at the start to read [the principles](principles.md); the words are in `internal/execution/roles.go`.
+Think of handing work to a capable colleague. **The assignment itself is the prompt**. Supply the relevant context and tools with it. Do not require a separate role prompt that repeats the work. Architect, functional designer, planner and test engineer are also told at the start to read [the principles](principles.md). A code reviewer has them behind its assignment, and an implementer has the files that the planner names in the order. The words are in `internal/execution/roles.go`.
 
 For example, the system launches the architect with the authorized assignment. The architect does the design work, compares the two interface proposals and ends the turn by handing the architecture and functional design assignments back to the system. The system records the handoff for manager review. When the manager releases an assignment, the runner can start the designer. It does not choose the better interface or direct the architect’s reasoning.
 

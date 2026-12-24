@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"unicode/utf8"
 
 	"gui2/internal/project"
 )
@@ -87,6 +88,13 @@ func checkoutAt(repository, root, base string) (Workspace, error) {
 		return Workspace{}, err
 	}
 	return Workspace{root, full}, nil
+}
+
+// File is a text as the worktree's base has it. There is none if the path is
+// missing, a folder or no text.
+func (w Workspace) File(path string) (text string, found bool) {
+	text, err := git(w.Root, "cat-file", "blob", w.Base+":"+path)
+	return text, err == nil && utf8.ValidString(text) && !strings.Contains(text, "\x00")
 }
 
 // Pin refuses uncommitted inputs. All subsequent operations name the full

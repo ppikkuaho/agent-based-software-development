@@ -201,3 +201,36 @@ func TestExpectedLinesAndKind(t *testing.T) {
 		}
 	}
 }
+
+// The implementer gets exactly the files that the planner names, whichever kind
+// of order it is, and a path that leads out of the repository is told to the
+// planner, who can still correct it. No other test has files in an order.
+func TestFilesReachTheOrder(t *testing.T) {
+	f := producing(t)
+	plan := f.plan(f.read, "read", "", "T")
+	for _, d := range []work.TicketDetail{
+		{Ticket: "T", Plans: []string{plan}},
+		{Ticket: "D", Title: "Repair", Reason: "r", Acceptance: "a"},
+	} {
+		d.Goal, d.Boundaries, d.Sources, d.Verification = "g", "b", "s", "v"
+		for _, path := range []string{"/etc/hosts", "../notes", "docs/../../notes", ""} {
+			d.Files = []string{"docs/page.md", path}
+			if _, err := f.s.Detail(f.planner, d); err == nil || !strings.Contains(err.Error(), "from the root of the repository") {
+				t.Fatal(d.Ticket, path, err)
+			}
+		}
+		for _, files := range [][]string{nil, {"docs/page.md", "a..b"}} {
+			d.Files = files
+			r, err := f.s.Detail(f.planner, d)
+			f.must(err)
+			d.Previous = r.Revision
+			raw, err := f.p.Revision(r.Revision)
+			f.must(err)
+			var o work.Order
+			f.must(json.Unmarshal([]byte(raw), &o))
+			if !slices.Equal(o.Files, files) || files == nil && strings.Contains(raw, "Files") {
+				t.Fatal(raw)
+			}
+		}
+	}
+}

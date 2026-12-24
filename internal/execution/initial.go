@@ -207,6 +207,9 @@ func (r Runner) runRole(job string, role sessions.Role, prepare func(*work.Store
 	if role.Instruction != "" {
 		task = role.Instruction + "\n\n" + task
 	}
+	if role.Name == "code" {
+		task += inFull(development.Workspace{Root: directory, Base: "HEAD"}, "docs/principles.md")
+	}
 	if err = os.WriteFile(filepath.Join(evidence, "order.txt"), []byte(task), 0600); err != nil {
 		return out, err
 	}

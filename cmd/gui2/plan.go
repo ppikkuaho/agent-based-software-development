@@ -28,7 +28,8 @@ const planUsage = `gui2 plan ACTION WORKSPACE [REVISION]
            counts for its stage. Its name cannot be used for another stage. An accepted stage gets no new ticket.
   detail   from the attached planner: Ticket, Plans (all current covering plan revisions), Goal,
            Boundaries, Sources, Verification, optional Previous (order revision), Effort
-           (low, medium, high, xhigh or max, if not the implementer's usual) and RequiresStages
+           (low, medium, high, xhigh or max, if not the implementer's usual), Files (array of paths from the root of the repository: the
+           implementer has these files in full from its first call, as they are when it starts) and RequiresStages
            (Stage, Revision pairs for external functional prerequisites only; Revision is the design output).
            Only if the manager asked for a ticket without a design: Title, Reason (why it is done) and
            Acceptance (what must hold afterwards) instead of Plans and RequiresStages. Its Ticket is a new
