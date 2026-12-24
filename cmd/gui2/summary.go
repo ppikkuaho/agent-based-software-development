@@ -205,9 +205,6 @@ func (p summaryPage) tickets(out io.Writer) {
 		if len(t.Attempts) > 1 {
 			for _, a := range t.Attempts {
 				worked, merged := p.attempt(t, a)
-				if a.Failure != "" {
-					merged += ", refused"
-				}
 				rows = append(rows, []string{fmt.Sprintf("    attempt %d", a.Number), "", worked, merged})
 			}
 		}
@@ -235,6 +232,8 @@ func (p summaryPage) attempt(t work.TicketHistory, a work.AttemptHistory) (worke
 	}
 	worked = p.span(a.Started, a.Submitted)
 	switch {
+	case a.Failure != "":
+		return worked, p.span(a.Submitted, a.Observed) + ", refused"
 	case !a.Observed.IsZero():
 		return worked, p.span(a.Submitted, a.Observed)
 	case t.Merged && last:
