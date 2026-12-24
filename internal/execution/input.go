@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"os"
 	"path/filepath"
 
@@ -136,7 +135,7 @@ func receive(p project.Project, s *work.Store, ref project.Session) error {
 // inputTurn resumes the session with its oldest pending message as the prompt,
 // as if it had been typed. The session takes any others itself at its next
 // model request. The outcome is nil when there was nothing to deliver.
-func inputTurn(s *work.Store, h sessions.Headless, log io.Writer) (*sessions.Outcome, error) {
+func inputTurn(s *work.Store, h sessions.Headless, log *os.File) (*sessions.Outcome, error) {
 	held, err := s.Pending(*h.Resume)
 	if err != nil || len(held) == 0 {
 		return nil, err
@@ -156,7 +155,7 @@ func inputTurn(s *work.Store, h sessions.Headless, log io.Writer) (*sessions.Out
 		return nil, err
 	}
 	m := held[0]
-	out, err := h.Start(sessions.Attributed(m.From, m.ID, m.ReplyTo, m.Text), log, func() error {
+	out, err := start(h, sessions.Attributed(m.From, m.ID, m.ReplyTo, m.Text), log, func() error {
 		// Pause may have arrived while the command was prepared.
 		held, err := s.Pending(*h.Resume)
 		if err == nil && len(held) == 0 {
