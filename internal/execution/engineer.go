@@ -28,7 +28,7 @@ func (w *watcher) long() (left bool, err error) {
 	if err != nil || !due {
 		return left, err
 	}
-	if next, err := w.s.NextMerge(); err != nil || next != nil {
+	if next, err := w.s.InLine(); err != nil || next != nil {
 		return left, err
 	}
 	return left, w.start("long", "", "long")

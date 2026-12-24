@@ -98,7 +98,7 @@ func (m Merger) offer(j job, log *os.File, avoid int) (status, place int, err er
 // machine has not had one, so that no merge has to bring the files there. Nobody
 // waits for it. One without an outcome is made again after a later merge.
 func (m Merger) FirstRuns(s *work.Store) error {
-	if next, err := s.NextMerge(); err != nil || next != nil || len(m.Workers) == 0 {
+	if next, err := s.InLine(); err != nil || next != nil || len(m.Workers) == 0 {
 		return err // Whoever merges that one comes here afterwards.
 	}
 	lock, err := project.Lock(filepath.Join(filepath.Dir(m.Dir), "first.lock"))

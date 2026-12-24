@@ -30,7 +30,7 @@ func safeguards(f facts) Figure {
 	r.Missing = append(reviews.notInCosts(),
 		"what a check or a long test costs in money: only its time is known",
 		alarms,
-		"the checks of a try that broke off, or that waited and was made again, and those of main alone after a failure")
+		"the checks of a try that broke off, or that waited and was made again, those of several changes together that did not pass, and those of main alone after a failure")
 	earlier, merges := 0, f.all().Merges
 	for _, t := range f.all().Tickets {
 		for _, a := range t.Attempts {
