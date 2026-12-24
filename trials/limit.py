@@ -1,7 +1,8 @@
-"""limit.py BUILD: in the middle of a production Claude answers nobody any more: because the plan is used up,
-because the login is gone, and because there is no connection. One implementer has committed, another has just asked the
-planner something. After 90 seconds, or two minutes without a connection, it is over, and nobody helps: every ticket has to get to main and
-every stage to its reviews. It prints how often Claude was asked meanwhile, and word for word what each was told. Nobody may hear that an agent is out of reach."""
+"""limit.py BUILD: in the middle of a production Claude answers nobody any more: because the plan is used up, because
+the login is gone, and because there is no connection. One implementer has committed, another has just asked the planner
+something. After 90 seconds, or two minutes without a connection, it is over, and nobody helps: every ticket has to get
+to main and every stage to its reviews. It prints how often Claude was asked meanwhile, and word for word what each was
+told. Nobody may hear that an agent is out of reach."""
 import re
 import sys
 import time
