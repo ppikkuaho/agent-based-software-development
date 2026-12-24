@@ -31,13 +31,14 @@ func run(args []string) error {
        gui2 status WORKSPACE           how the project stands: progress, what is under way, what waits and why, open findings
                                        and whose decision is needed; works in any terminal and changes nothing
        gui2 summary WORKSPACE          the figures of the work so far as one JSON object, to write a summary from: the history,
-                                       the tokens of each conversation and each change handed in for main; nothing is added up, what is
+                                       the tokens of each conversation, each change handed in for main and the runs of long tests; nothing is added up, what is
                                        not known is left out or has the reason, and nothing is changed
        gui2 prepared --help             pause, resume and inspect production
        gui2 production --help           bound manager assignment and authorized entry
        gui2 continue WORKSPACE          look again for work to start or merge; every recorded change does this too
        gui2 submit WORKSPACE REVISION  put a commit without a ticket on main, the same way as dev submit, also during a pause
        gui2 merge WORKSPACE            merge what was submitted; this starts by itself
+       gui2 long WORKSPACE             run the long tests that are due on the newest main; this starts by itself
        gui2 architecture --help         private architecture offer, review and retrieval
        gui2 design --help               private functional design handoff
        gui2 plan --help                 private implementation planning
@@ -94,6 +95,9 @@ func run(args []string) error {
 	}
 	if args[0] == "merge" && len(args) == 2 {
 		return merge(args[1])
+	}
+	if args[0] == "long" && len(args) == 2 {
+		return long(args[1])
 	}
 	if args[0] == "production" {
 		return production(args[1:])

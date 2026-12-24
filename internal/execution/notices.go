@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"gui2/internal/merging"
 	"gui2/internal/project"
 	"gui2/internal/work"
 )
@@ -141,6 +142,15 @@ func unreachable(what, reason string) string {
 
 func notStarted(what string, err error, workspace string) string {
 	return fmt.Sprintf("%s could not be started: %v. Nothing is running for it. It is tried again every minute while other work goes on, and at once with gui2 continue %s.", what, err, workspace)
+}
+
+// longFailed has the owner's words (2026-12-24). lastPass is empty if there is none.
+func longFailed(t work.Trial, lastPass string, merges []string) string {
+	before := "It has not passed before."
+	if lastPass != "" {
+		before = fmt.Sprintf("It last passed on %s; these merges lie between: %s.", lastPass, strings.Join(merges, ", "))
+	}
+	return fmt.Sprintf("The long test %s failed on %s. %s Its output: %s.", t.Test, t.Version, before, merging.Output(t))
 }
 
 // mainFails has the owner's words (2026-12-24).
