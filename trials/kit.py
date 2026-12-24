@@ -43,9 +43,12 @@ ROLES = {"Kind": "reviewer", "CoordinatorAssignment": "coordinator", "Goal": "im
 
 # Nothing that a trial starts, by whatever path, opens a window on the person's screen: macOS refuses it these programs.
 # ps is let out, because it runs as root and would be refused too. window() is a terminal that nobody sees.
+# macOS takes no second rules behind these. A scenario that needs GUI 2's own sandbox says SANDBOX = True before it imports
+# this. Then sandbox-exec is let out too, and what it runs has only its own rules, which let no program reach the screen.
+OUT = b'(literal "/bin/ps")' + b' (literal "/usr/bin/sandbox-exec")' * getattr(sys.modules["__main__"], "SANDBOX", False)
 if sys.platform == "darwin" and ctypes.CDLL(None).sandbox_init(b"""(version 1) (allow default)
         (deny process-exec (literal "/usr/bin/osascript") (literal "/usr/bin/open"))
-        (allow process-exec (with no-sandbox) (literal "/bin/ps"))""", ctypes.c_uint64(0), ctypes.byref(ctypes.c_char_p())):
+        (allow process-exec (with no-sandbox) """ + OUT + b")", ctypes.c_uint64(0), ctypes.byref(ctypes.c_char_p())):
     raise SystemExit("macOS does not take the rule against windows")
 
 
