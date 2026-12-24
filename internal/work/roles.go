@@ -277,7 +277,7 @@ func (s *Store) Judgments() ([]Judgment, error) {
  UNION ALL SELECT 'referred','manager',d.revision,r.job,'','',d.report,d.number FROM finding_decisions d JOIN review_reports r ON r.revision=d.report
   WHERE d.disposition='refer' AND NOT EXISTS(SELECT 1 FROM finding_decisions n WHERE n.previous=d.revision)
  UNION ALL SELECT 'correct','coordinator',d.revision,r.job,'','',d.revision,d.number FROM finding_decisions d JOIN review_reports r ON r.revision=d.report
-  WHERE d.disposition='correct' AND `+managersFinding+` AND d.revision NOT IN (SELECT decision FROM finding_fixes)
+  WHERE d.disposition='correct' AND d.decided_by=(SELECT manager_id FROM production_entry) AND d.revision NOT IN (SELECT decision FROM finding_fixes)
   AND NOT EXISTS(SELECT 1 FROM finding_decisions n WHERE n.previous=d.revision)
  UNION ALL SELECT 'unresolved',CASE WHEN `+managersFinding+` THEN 'manager' ELSE 'coordinator' END,k.decision,r.job,'','',k.revision,d.number FROM finding_rechecks k JOIN finding_decisions d ON d.revision=k.decision
   JOIN review_reports r ON r.revision=d.report WHERE k.result='unresolved'

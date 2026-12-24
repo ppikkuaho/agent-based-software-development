@@ -24,19 +24,6 @@ CREATE TABLE IF NOT EXISTS finding_fixes (
 CREATE TEMP VIEW IF NOT EXISTS fix_authority AS
  SELECT f.ticket,f.decision,t.revision FROM finding_fixes f JOIN tickets t USING(ticket);`
 
-// A superseded decision remains readable and its receipt replayable,
-// but cannot issue work or let an old, unstarted order into production.
-func currentFix(tx *sql.Tx, decision string) error {
-	var superseded bool
-	if err := tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM finding_decisions WHERE previous=?)`, decision).Scan(&superseded); err != nil {
-		return err
-	}
-	if superseded {
-		return ErrStale
-	}
-	return nil
-}
-
 func (s *Store) IssueFix(actor project.Session, req FixRequest) (Order, error) {
 	if err := s.CheckCoordinator(actor); err != nil {
 		return Order{}, err
@@ -108,15 +95,13 @@ func (s *Store) IssueFix(actor project.Session, req FixRequest) (Order, error) {
 			}
 			return nil
 		}
-		if err = currentFix(tx, req.Decision); err != nil {
+		var replaced, taken bool
+		if err = tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM finding_decisions WHERE previous=?2),
+ EXISTS(SELECT 1 FROM tickets WHERE ticket=?1) OR EXISTS(SELECT 1 FROM plan_tickets WHERE ticket=?1) OR EXISTS(SELECT 1 FROM ticket_details WHERE ticket=?1)`, req.Ticket, req.Decision).Scan(&replaced, &taken); err != nil {
 			return err
 		}
-		if _, err = productionRoom(tx); err != nil {
-			return err
-		}
-		var taken bool
-		if err = tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM tickets WHERE ticket=?1) OR EXISTS(SELECT 1 FROM plan_tickets WHERE ticket=?1) OR EXISTS(SELECT 1 FROM ticket_details WHERE ticket=?1)`, req.Ticket).Scan(&taken); err != nil {
-			return err
+		if replaced {
+			return ErrStale
 		}
 		if taken {
 			return ErrOwned
