@@ -23,7 +23,7 @@ func start(h sessions.Headless, task string, log *os.File, authorize func() erro
 		now, err := filepath.EvalSymlinks(filepath.Join(app, "current"))
 		return err == nil && now == build
 	}
-	noted := false
+	noted, made := false, false
 	out, err := h.Start(task, log, func() error {
 		if err := authorize(); err != nil {
 			return err
@@ -39,6 +39,7 @@ func start(h sessions.Headless, task string, log *os.File, authorize func() erro
 		f, err := os.OpenFile(starting, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
 		if err == nil {
 			_, err = fmt.Fprintln(f, log.Name())
+			made = true
 			err = errors.Join(err, f.Close())
 		}
 		if err != nil && !errors.Is(err, fs.ErrExist) {
@@ -53,6 +54,10 @@ func start(h sessions.Headless, task string, log *os.File, authorize func() erro
 		noted = false
 		return attach(ref)
 	})
+	var failed *sessions.StartFailure
+	if made && errors.As(err, &failed) && failed.Refusal {
+		os.Remove(starting) // Not the build's fault either.
+	}
 	// Read it before the line below. The log of a later turn has earlier turns.
 	if h.Resume == nil && errors.Is(err, sessions.ErrNoSession) {
 		if said := lastLine(log.Name()); said != "" {

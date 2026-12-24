@@ -40,7 +40,8 @@ func (s *Store) IssueFix(actor project.Session, req FixRequest) (Order, error) {
 	if !completeRefs(req.Decision, req.Ticket, req.Title, req.Goal, req.Boundaries, req.Sources, req.Verification) {
 		return Order{}, errors.New("complete corrective order required")
 	}
-	if err := errors.Join(checkEffort(req.Effort), s.CheckModel(req.Model, false), checkFiles(req.Files)); err != nil {
+	_, model := s.CheckModel(req.Model, req.Effort, false)
+	if err := errors.Join(checkEffort(req.Effort), model, checkFiles(req.Files)); err != nil {
 		return Order{}, err
 	}
 	raw, err := s.project.Revision(req.Decision)

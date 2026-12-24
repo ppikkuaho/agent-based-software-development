@@ -87,9 +87,13 @@ func (h Headless) identify(e event) (project.Session, error) {
 var ErrNoSession = errors.New("no session event")
 
 // StartFailure means that no process began: Refused, or cmd.Start itself
-// failed. It is not for a running process that returned an error or failed to
-// identify its session.
-type StartFailure struct{ cause error }
+// failed. Or Freehand refused, before it made a conversation or sent anything,
+// and said why: then Refusal is true, and the build is not at fault. It is not
+// for a running process that returned an error or failed to identify its session.
+type StartFailure struct {
+	cause   error
+	Refusal bool
+}
 
 func (e *StartFailure) Error() string { return e.cause.Error() }
 func (e *StartFailure) Unwrap() error { return e.cause }
@@ -113,7 +117,7 @@ func (h Headless) Refused() error {
 		err = fmt.Errorf("the active connection in %s is not Claude's", path)
 	}
 	if err != nil {
-		return &StartFailure{fmt.Errorf(Unanswered+": nothing starts until Freehand's active connection is Claude's again: %w", err)}
+		return &StartFailure{cause: fmt.Errorf(Unanswered+": nothing starts until Freehand's active connection is Claude's again: %w", err)}
 	}
 	return nil
 }
@@ -159,11 +163,15 @@ func (h Headless) Start(task string, log io.Writer, authorize func() error, atta
 		return Outcome{}, err
 	}
 	if err = cmd.Start(); err != nil {
-		return Outcome{}, &StartFailure{err}
+		return Outcome{}, &StartFailure{cause: err}
 	}
 	out, readErr := h.observe(json.NewDecoder(pipe), attach)
 	out.ProcessStarted = true
 	_, drainErr := io.Copy(io.Discard, pipe)
+	if failed := (*StartFailure)(nil); errors.As(readErr, &failed) {
+		_ = cmd.Wait() // Its status only says that it refused.
+		return Outcome{}, failed
+	}
 	return out, errors.Join(readErr, drainErr, cmd.Wait())
 }
 
@@ -171,6 +179,9 @@ func (h Headless) observe(events *json.Decoder, attach func(project.Session) err
 	var e event
 	if err := events.Decode(&e); err != nil {
 		return Outcome{}, fmt.Errorf("%w: %w", ErrNoSession, err)
+	}
+	if e.Type == "result" && e.Status == "error" && e.Session == "" {
+		return Outcome{}, &StartFailure{errors.New(e.Summary), true}
 	}
 	ref, err := h.identify(e)
 	if err != nil {

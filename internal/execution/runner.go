@@ -180,18 +180,32 @@ func (r Runner) headless(role sessions.Role, root, lock string) sessions.Headles
 func (r Runner) launch(s *work.Store, run *Run) (err error) {
 	a, w := run.Assignment, run.Workspace
 	role := r.Implementer()
-	role.Effort = cmp.Or(a.Order.Effort, role.Effort)
+	inside, err := development.OpenClosed(r.Project, w.Root) // The list can have changed since the folder was made.
+	if err != nil {
+		return err
+	}
+	var entry work.Listed
+	var not work.NotAllowed
 	listed := false
 	if len(a.Earlier) == 0 && a.Order.Model != "" { // A second implementer gets the role's own model.
-		inside, err := development.OpenClosed(r.Project, w.Root) // The list can have changed since the folder was made.
-		if err != nil {
-			return err
-		}
-		var not work.NotAllowed // Then the role's own can build it too, and nobody has to act.
-		if err := s.CheckModel(a.Order.Model, inside == nil); err == nil {
+		if entry, err = s.CheckModel(a.Order.Model, a.Order.Effort, inside == nil); err == nil {
 			role.Model, listed = a.Order.Model, true
 		} else if !errors.As(err, &not) {
 			return err
+		} // Otherwise the role's own can build it too, and nobody has to act.
+	}
+	if !listed { // That one needs no entry, but if it has one, that counts.
+		if entry, err = s.CheckModel(role.Model, "", inside == nil); err != nil && !(errors.As(err, &not) && not.Absent) {
+			return err
+		}
+	}
+	role.Effort = cmp.Or(a.Order.Effort, entry.Effort, role.Effort)
+	if entry.Maker != "" {
+		listed = true
+		if papers, err := (development.Workspace{Root: r.Project.Workspace, Base: w.Base}).Has(".gui2"); err != nil {
+			return err
+		} else if papers {
+			return errors.New(papersOnMain(entry.Maker))
 		}
 	}
 	log, err := os.Create(filepath.Join(run.Evidence, "stderr.log"))
@@ -202,6 +216,7 @@ func (r Runner) launch(s *work.Store, run *Run) (err error) {
 	dir := filepath.Dir(run.Evidence)
 	lock := lockPath(dir, w.Root)
 	h := r.headless(role, w.Root, lock)
+	h.Connection = entry.Maker
 	order, err := json.MarshalIndent(struct {
 		work.Order
 		Earlier []work.Earlier `json:",omitempty"`

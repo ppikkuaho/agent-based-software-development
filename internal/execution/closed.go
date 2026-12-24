@@ -33,7 +33,9 @@ func (r Runner) checkout(dir, root, base string) (development.Workspace, error) 
 // commands get nothing of the environment of h. serve opens the door for the
 // conversation, or closes it for good if its ticket could not be recorded for it,
 // which is the error that it gets and returns. leave ends the door and whatever
-// still runs inside, also in the sandboxes of dev runs that were killed. For any other folder nothing changes.
+// still runs inside, also in the sandboxes of dev runs that were killed. If the
+// model is of another maker, Freehand is told which names not to send, and what
+// comes through the door is not. For any other folder nothing changes.
 func (r Runner) enclose(h *sessions.Headless, read []string) (serve func(project.Session, error) error, leave func() error, err error) {
 	c, err := development.OpenClosed(r.Project, h.Directory)
 	if c == nil || err != nil {
@@ -67,12 +69,23 @@ func (r Runner) enclose(h *sessions.Headless, read []string) (serve func(project
 	if err != nil {
 		return nil, nil, errors.Join(err, in.Leave())
 	}
+	var names []string
+	if h.Connection != "" {
+		if names, err = sessions.Names(r.Project.Workspace); err != nil {
+			door.Close()
+			return nil, nil, errors.Join(err, in.Leave())
+		}
+	}
 	words, err := json.Marshal(in.Words)
 	if err != nil {
 		panic(err)
 	}
 	outside := *h // What comes through the door has the environment of any implementer.
 	h.Env = append(h.Env, "GUI2_COMMANDS="+strings.ReplaceAll(string(words), own, "GUI2_CONVERSATION"))
+	if h.Connection != "" {
+		given, _ := json.Marshal(names) // strings
+		h.Env = append(h.Env, "GUI2_NAMES="+string(given))
+	}
 	serve = func(ref project.Session, err error) error {
 		if err != nil {
 			door.Close()

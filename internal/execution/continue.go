@@ -384,9 +384,9 @@ func (w *watcher) anybody() (busy bool, err error) {
 }
 
 // arrives says whether a waiting message can still be taken by itself: nothing
-// has failed yet, or Claude answers nobody. Only the user starts the manager.
+// has failed yet, or its model answers nobody. Only the user starts the manager.
 func arrives(p project.Project, m work.Message) bool {
-	return m.Recipient() != p.Manager && (m.Problem == "" || strings.HasPrefix(m.Problem, sessions.Unanswered))
+	return m.Recipient() != p.Manager && (m.Problem == "" || sessions.IsUnanswered(m.Problem))
 }
 
 // startWorkers reads the settings each time, so that an edit counts.
@@ -724,7 +724,7 @@ func (w *watcher) attendRole(o work.Owed) error {
 }
 
 // attend reminds an agent that stopped once. If it stops again, or cannot be
-// reached, the coordinator decides, but not while Claude answers nobody. New help from an agent earns one new
+// reached, the coordinator decides, but not while its model answers nobody. New help from an agent earns one new
 // reminder, and so does a hold of the ticket's design. A notice never does. A
 // turn that was cut off is treated the same, with another text.
 // Its callers have asked whether the agent is at work.
@@ -773,7 +773,7 @@ func (w *watcher) attend(name, what string, agent *project.Session, text, ticket
 	words := stoppedAgain(what, *agent)
 	if len(held) != 0 {
 		if due, err := w.s.Wakes(*agent); err != nil || len(due) == 0 || arrives(w.Project, held[0]) {
-			return err // It is about to take this, or does so when Claude answers again. Or nobody has to decide.
+			return err // It is about to take this, or does so when its model answers again. Or nobody has to decide.
 		}
 		about, words = fmt.Sprintf("unreachable %s after %d", name, heard), unreachable(what, held[0].Problem)+" "+transcript(*agent)
 	}

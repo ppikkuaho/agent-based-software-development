@@ -171,6 +171,9 @@ func (r Runner) runRole(job string, role sessions.Role, prepare func(*work.Store
 	if err != nil {
 		return out, err
 	}
+	if err = work.CheckRole(dir, role.Name, role.Model); err != nil {
+		return out, err
+	}
 	lock, err := lockJob(initialLock(dir, job), work.ErrReserved)
 	if err != nil {
 		return out, err
