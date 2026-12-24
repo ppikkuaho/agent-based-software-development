@@ -126,6 +126,10 @@ func (s *Store) direction(tx *sql.Tx, output string) (direction, error) {
 	if d.inForce, err = assignmentInForce(tx, *e); err != nil {
 		return d, err
 	}
+	var direct bool
+	if err = tx.QueryRow(`SELECT ? IN `+undesigned, output).Scan(&direct); err != nil || direct {
+		return d, err
+	}
 	var released int64
 	if err = tx.QueryRow(`SELECT rowid FROM planning_reviews WHERE output=? AND decision='release' ORDER BY rowid DESC LIMIT 1`, output).Scan(&released); err != nil {
 		return d, fmt.Errorf("release of design %s: %w", output, err)

@@ -1,0 +1,46 @@
+package work
+
+import (
+	"database/sql"
+	"encoding/json"
+	"errors"
+)
+
+// A ticket without a design. What stands in for one is kept in the form of a
+// design with one stage, which is its own release. So its order, claim,
+// landing, review and corrections are those of any planned ticket.
+const undesigned = `(SELECT revision FROM releases WHERE review=revision)`
+
+// orderedUndesigned has the orders without a plan, also before they start. Only
+// the start records the release.
+const orderedUndesigned = `(SELECT revision FROM detail_waits WHERE json_array_length(plans)=0)`
+
+// directOrder is what buildOrder takes from the plans of any other ticket.
+// Retaining the same text again, when the order is rebuilt, changes nothing.
+func (s *Store) directOrder(o Order, d TicketDetail) (Order, []PlanningRequest, error) {
+	if len(d.Plans) != 0 || !completeRefs(d.Title, d.Reason, d.Acceptance) || len(d.RequiresStages) != 0 {
+		return Order{}, nil, errors.New("either the current Plans, or for a ticket without a design Title, Reason and Acceptance and no RequiresStages")
+	}
+	stage := FunctionalStage{Stage: d.Title, Criteria: d.Acceptance}
+	data, err := json.Marshal(struct {
+		Ticket string
+		FunctionalDesign
+	}{d.Ticket, FunctionalDesign{Design: d.Reason, Stages: []FunctionalStage{stage}}})
+	if err != nil {
+		return Order{}, nil, err
+	}
+	ref, err := s.project.Retain(string(data))
+	if err != nil {
+		return Order{}, nil, err
+	}
+	o.Stage, o.Revision, o.Title, o.Acceptance = d.Title, ref, d.Title, d.Acceptance
+	o.Planned = &OrderBasis{Description: d.Reason, Coverage: []OrderStage{{StageRef: StageRef{d.Title, ref}, Criteria: d.Acceptance}}}
+	return o, nil, nil
+}
+
+// reviewDirect asks for the code review of a merged ticket without a design.
+func reviewDirect(tx *sql.Tx, ticket, version string) error {
+	_, err := tx.Exec(`INSERT INTO code_requests(job,stage,revision,integrated,publication,assignment,requested)
+ SELECT ?1||ticket,stage,revision,?2,?2,revision,?3 FROM normal_coverage WHERE ticket=?4 AND revision IN `+undesigned, CodeReview+":direct:", version, now(), ticket)
+	return err
+}

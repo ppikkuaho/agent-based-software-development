@@ -109,7 +109,9 @@ func (s *Store) Stage(stage, revision string) (StageEvidence, error) {
 		if e = missing.Err(); e != nil {
 			return view, e
 		}
-		err = released(tx, revision)
+		if view.Release.Review != revision { // else its order, and that stands
+			err = released(tx, revision)
+		}
 	} else {
 		err = current(tx, stage, revision)
 	}

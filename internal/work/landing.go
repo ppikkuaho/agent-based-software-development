@@ -132,7 +132,10 @@ func (s *Store) Observe(a Attempt, o Observation) error {
 		if err != nil || !normal || o.Failure != "" {
 			return err
 		}
-		return complete(tx, a, "on main at "+o.Combined, project.Session{})
+		if err = complete(tx, a, "on main at "+o.Combined, project.Session{}); err != nil {
+			return err
+		}
+		return reviewDirect(tx, a.Ticket, o.Combined)
 	})
 }
 

@@ -82,7 +82,7 @@ type FindingHistory struct {
 	FindingProgress               // State is empty once a decision has ended it
 	Disposition, Reason string    // the latest decision
 	Reported, Decided   time.Time // Decided is the first decision
-	last                time.Time // of its decisions and rechecks
+	Last                time.Time // of its decisions and rechecks
 }
 
 type RecheckHistory struct {
@@ -122,7 +122,7 @@ func (s *Store) History() (h History, err error) {
 		}
 	}
 	// Those of replaced designs that are closed. Progress leaves them out.
-	earlier, err := s.stageRefs(`SELECT stage,revision FROM normal_coverage GROUP BY stage,revision ORDER BY min(rowid)`)
+	earlier, err := s.stageRefs(`SELECT stage,revision FROM normal_coverage WHERE revision NOT IN ` + undesigned + ` GROUP BY stage,revision ORDER BY min(rowid)`)
 	if err != nil {
 		return h, err
 	}
@@ -212,7 +212,7 @@ func (h *History) stageTimes() error {
 		}
 		for _, f := range h.Findings {
 			if f.Stage == p.StageRef {
-				later(&last, f.last)
+				later(&last, f.Last)
 			}
 		}
 		if p.State == Closed {
@@ -456,8 +456,8 @@ func (s *Store) pastFinding(tx *sql.Tx, p FindingProgress) (f FindingHistory, er
 	}
 	f.Decided = decisions[0].when
 	for _, d := range decisions {
-		later(&f.last, d.when)
-		later(&f.last, d.checked)
+		later(&f.Last, d.when)
+		later(&f.Last, d.checked)
 		f.Disposition = d.disposition
 	}
 	raw, err := s.project.Revision(decisions[len(decisions)-1].revision)

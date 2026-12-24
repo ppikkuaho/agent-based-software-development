@@ -274,8 +274,10 @@ func (s *Store) PrepareReview(job ReviewJob, mainline []string) (ReviewCall, err
 		if err != nil {
 			return ReviewCall{}, err
 		}
-		if in.Request, err = s.project.Revision(ref); err != nil {
-			return ReviewCall{}, err
+		if ref != job.Revision { // else the merge asked, and the order says it all
+			if in.Request, err = s.project.Revision(ref); err != nil {
+				return ReviewCall{}, err
+			}
 		}
 		if in.Criteria, err = d.criteria(job.Stage); err != nil {
 			return ReviewCall{}, err
@@ -284,10 +286,15 @@ func (s *Store) PrepareReview(job ReviewJob, mainline []string) (ReviewCall, err
 		in.Criteria = v.Acceptance.Criteria
 	}
 	var architecture, basis string
-	err = s.db.QueryRow(`SELECT r.revision,a.basis FROM design_reviews r
+	direct := v.Release.Review == job.Revision
+	if direct { // It was made for no architecture, so the newest counts.
+		err = s.db.QueryRow(`SELECT revision,'' FROM `+currentOffer).Scan(&architecture, &basis)
+	} else {
+		err = s.db.QueryRow(`SELECT r.revision,a.basis FROM design_reviews r
  JOIN design_assignments a USING(revision,assignment)
  JOIN architecture_offers o USING(revision) JOIN production_entry e ON e.architecture=o.job
  WHERE r.ref=? AND r.decision='release'`, d.Review).Scan(&architecture, &basis)
+	}
 	if err != nil {
 		return ReviewCall{}, err
 	}
@@ -306,7 +313,7 @@ func (s *Store) PrepareReview(job ReviewJob, mainline []string) (ReviewCall, err
 		if err != nil {
 			return ReviewCall{}, err
 		}
-		if stage.Architecture != architecture {
+		if !direct && stage.Architecture != architecture {
 			return ReviewCall{}, ErrChanged
 		}
 		in.Tickets = append(in.Tickets, ticket.Order.Ticket)
@@ -321,8 +328,10 @@ func (s *Store) PrepareReview(job ReviewJob, mainline []string) (ReviewCall, err
 		}
 		in.AssignmentWhenDesigned, in.ChangesSinceDesigned = &under, current.since
 	}
-	if in.DesignBasis, err = s.project.Revision(basis); err != nil {
-		return ReviewCall{}, fmt.Errorf("review design assignment: %w", err)
+	if !direct {
+		if in.DesignBasis, err = s.project.Revision(basis); err != nil {
+			return ReviewCall{}, fmt.Errorf("review design assignment: %w", err)
+		}
 	}
 	if job.Kind == CodeReview {
 		manifest, err := s.project.Revision(architecture)

@@ -19,6 +19,8 @@ type TicketDetail struct {
 	Previous                                        string     `json:",omitempty"`
 	RequiresStages                                  []StageRef `json:",omitempty"`
 	Effort                                          string     `json:",omitempty"`
+	// Instead of plans, for a ticket without a design.
+	Title, Reason, Acceptance string `json:",omitempty"`
 }
 
 type OrderStage struct {
@@ -56,8 +58,8 @@ func (s *Store) Detail(actor project.Session, d TicketDetail) (DetailReceipt, er
 	if !ok {
 		return DetailReceipt{}, ErrAuthority
 	}
-	if !completeRefs(d.Ticket, d.Goal, d.Boundaries, d.Sources, d.Verification) || len(d.Plans) == 0 {
-		return DetailReceipt{}, errors.New("ticket, current plans, goal, boundaries, relevant sources and verification required")
+	if !completeRefs(d.Ticket, d.Goal, d.Boundaries, d.Sources, d.Verification) {
+		return DetailReceipt{}, errors.New("ticket, goal, boundaries, relevant sources and verification required")
 	}
 	if err := checkEffort(d.Effort); err != nil {
 		return DetailReceipt{}, err
@@ -108,7 +110,7 @@ func (s *Store) Detail(actor project.Session, d TicketDetail) (DetailReceipt, er
 			return err
 		}
 		var started bool
-		if err = tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM normal_claims WHERE ticket=?)`, d.Ticket).Scan(&started); err != nil {
+		if err = tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM tickets WHERE ticket=?)`, d.Ticket).Scan(&started); err != nil {
 			return err
 		}
 		if started {
@@ -138,6 +140,9 @@ func (s *Store) Detail(actor project.Session, d TicketDetail) (DetailReceipt, er
 
 func (s *Store) buildOrder(d TicketDetail) (Order, []PlanningRequest, error) {
 	o := Order{Effort: d.Effort, Ticket: d.Ticket, Goal: d.Goal, Boundaries: d.Boundaries, Sources: d.Sources, Verification: d.Verification, Planned: &OrderBasis{}}
+	if len(d.Plans) == 0 || d.Title+d.Reason+d.Acceptance != "" {
+		return s.directOrder(o, d)
+	}
 	var inputs []PlanningRequest
 	var criteria []string
 	covered := map[string]string{}

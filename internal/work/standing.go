@@ -109,7 +109,7 @@ func (s *Store) Progress() ([]AssignmentProgress, error) {
 		}
 	}
 	old, err := list(tx, func(r *sql.Rows, ref *StageRef) error { return r.Scan(&ref.Stage, &ref.Revision) },
-		`SELECT stage,revision FROM normal_coverage GROUP BY stage,revision ORDER BY min(rowid)`)
+		`SELECT stage,revision FROM normal_coverage WHERE revision NOT IN `+undesigned+` GROUP BY stage,revision ORDER BY min(rowid)`)
 	if err != nil {
 		return nil, err
 	}
