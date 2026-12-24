@@ -55,7 +55,7 @@ func CheckoutClosed(p project.Project, root, base string) (Workspace, error) {
 	c := &Closed{p: p, root: root}
 	own, err := c.standIn(base)
 	if err == nil {
-		_, err = output(outside(p.Workspace, "update-ref", removedRef(root), own))
+		_, err = git(p.Workspace, "update-ref", removedRef(root), own)
 	}
 	if err == nil {
 		err = c.make()
@@ -64,21 +64,6 @@ func CheckoutClosed(p project.Project, root, base string) (Workspace, error) {
 		return Workspace{}, err
 	}
 	return Workspace{root, base}, nil
-}
-
-// outside is a Git command in a repository that the agent cannot write.
-func outside(dir string, args ...string) *exec.Cmd {
-	cmd := exec.Command("git", append([]string{"-c", "core.hooksPath=/dev/null"}, args...)...)
-	cmd.Dir = dir
-	return cmd
-}
-
-func output(cmd *exec.Cmd) (string, error) {
-	out, err := cmd.Output()
-	if exit, ok := err.(*exec.ExitError); ok {
-		return "", fmt.Errorf("%s: %s", strings.Join(cmd.Args, " "), strings.TrimSpace(string(exit.Stderr)))
-	}
-	return strings.TrimSuffix(string(out), "\n"), err
 }
 
 // Beside removedRef, which has the last commit that was handed in, these keep
@@ -96,14 +81,14 @@ func (c *Closed) standIn(main string) (string, error) {
 		}
 		parent = f.Commit
 	}
-	date, err := output(outside(c.p.Workspace, "rev-list", "-1", "--no-commit-header", "--date=raw", "--format=%cd", main))
+	date, err := git(c.p.Workspace, "rev-list", "-1", "--no-commit-header", "--date=raw", "--format=%cd", main)
 	if err != nil {
 		return "", err
 	}
 	own, err := c.commit(main, parent, "The files of main at "+main, date, "GIT_AUTHOR_NAME=GUI 2", "GIT_AUTHOR_EMAIL=gui2@localhost",
 		"GIT_COMMITTER_NAME=GUI 2", "GIT_COMMITTER_EMAIL=gui2@localhost")
 	if err == nil {
-		_, err = output(outside(c.p.Workspace, "update-ref", newestRef(c.root), own))
+		_, err = git(c.p.Workspace, "update-ref", newestRef(c.root), own)
 	}
 	if err != nil {
 		return "", err
@@ -124,13 +109,13 @@ func (c *Closed) standIn(main string) (string, error) {
 
 // commit makes a commit in the project's repository with the files of another.
 func (c *Closed) commit(files, parent, message, date string, env ...string) (string, error) {
-	cmd := outside(c.p.Workspace, "commit-tree", files+"^{tree}", "-F", "-")
+	cmd := project.Git("commit-tree", files+"^{tree}", "-F", "-")
 	if parent != "" {
 		cmd.Args = append(cmd.Args, "-p", parent)
 	}
-	cmd.Stdin = strings.NewReader(message)
+	cmd.Dir, cmd.Stdin = c.p.Workspace, strings.NewReader(message)
 	cmd.Env = append(append(os.Environ(), "GIT_AUTHOR_DATE=@"+date, "GIT_COMMITTER_DATE=@"+date), env...)
-	return output(cmd)
+	return output("commit-tree", cmd)
 }
 
 // run runs a command in the folder, in the sandbox, and ends what it leaves
@@ -170,9 +155,9 @@ func (c *Closed) bring(refs ...string) error {
 	}
 	defer os.Remove(bundle.Name())
 	defer bundle.Close()
-	cmd := outside(c.p.Workspace, append([]string{"bundle", "create", "-q", "-"}, refs...)...)
+	cmd := project.Git(append([]string{"bundle", "create", "-q", "-"}, refs...)...)
 	var said strings.Builder
-	cmd.Stdout, cmd.Stderr = bundle, &said
+	cmd.Dir, cmd.Stdout, cmd.Stderr = c.p.Workspace, bundle, &said
 	if err = cmd.Run(); err != nil {
 		return fmt.Errorf("git bundle: %w: %s", err, said.String())
 	}
@@ -185,7 +170,7 @@ func (c *Closed) bring(refs ...string) error {
 // make makes the folder with the last commit handed in, or else the first one.
 // It gets its name when it is complete.
 func (c *Closed) make() error {
-	head, err := output(outside(c.p.Workspace, "rev-parse", "--verify", removedRef(c.root)))
+	head, err := git(c.p.Workspace, "rev-parse", "--verify", removedRef(c.root))
 	if err != nil {
 		return err
 	}
@@ -221,8 +206,10 @@ func (c *Closed) takeOut(ref string, command ...string) (repository string, err 
 			os.RemoveAll(repository)
 		}
 	}()
-	if _, err = output(outside(repository, "init", "-q")); err != nil {
-		return "", err
+	for _, args := range [][]string{{"init", "-q"}, {"config", "fetch.fsckObjects", "true"}} {
+		if _, err = git(repository, args...); err != nil {
+			return "", err
+		}
 	}
 	path := filepath.Join(repository, ".git", "bundle")
 	bundle, err := os.Create(path)
@@ -230,7 +217,7 @@ func (c *Closed) takeOut(ref string, command ...string) (repository string, err 
 		return "", err
 	}
 	if err = errors.Join(c.run(nil, bundle, command...), bundle.Close()); err == nil {
-		_, err = output(outside(repository, "-c", "fetch.fsckObjects=true", "fetch", "-q", "--no-tags", "--no-write-fetch-head", "--no-recurse-submodules", path, ref+":refs/heads/out"))
+		_, err = git(repository, "fetch", "-q", "--no-tags", "--no-write-fetch-head", "--no-recurse-submodules", path, ref+":refs/heads/out")
 	}
 	return repository, err
 }
@@ -246,7 +233,7 @@ func (c *Closed) Files() (string, error) {
 	ref := fmt.Sprintf("refs/gui2/run-%d", os.Getpid())
 	folder, err := c.takeOut(ref, "/bin/bash", "-c", asItIs, ref)
 	if err == nil {
-		if _, err = output(outside(folder, "checkout", "-q", "--detach", "refs/heads/out")); err != nil {
+		if _, err = git(folder, "checkout", "-q", "--detach", "refs/heads/out"); err != nil {
 			os.RemoveAll(folder)
 		}
 	}
@@ -269,29 +256,29 @@ func (c *Closed) HandIn() (revision, changed string, err error) {
 		return "", "", err
 	}
 	defer os.RemoveAll(taken)
-	head, err := output(outside(taken, "rev-parse", "--verify", "refs/heads/out"))
+	head, err := git(taken, "rev-parse", "--verify", "refs/heads/out")
 	if err != nil {
 		return "", "", err
 	}
 	var base first
 	for _, f := range c.firsts {
 		// It is also an error if the agent has not merged it.
-		if _, err := output(outside(taken, "merge-base", "--is-ancestor", f.Commit, head)); err == nil {
+		if _, err := git(taken, "merge-base", "--is-ancestor", f.Commit, head); err == nil {
 			base = f
 		}
 	}
 	if base.Commit == "" {
 		return "", "", fmt.Errorf("not based on %s", c.firsts[0].Commit)
 	}
-	date, err := output(outside(taken, "rev-list", "-1", "--no-commit-header", "--date=raw", "--format=%cd", head))
+	date, err := git(taken, "rev-list", "-1", "--no-commit-header", "--date=raw", "--format=%cd", head)
 	if err != nil {
 		return "", "", err
 	}
-	messages, err := output(outside(taken, "rev-list", "--reverse", "--topo-order", "--no-commit-header", "--format=%B", base.Commit+".."+head))
+	messages, err := git(taken, "rev-list", "--reverse", "--topo-order", "--no-commit-header", "--format=%B", base.Commit+".."+head)
 	if err != nil {
 		return "", "", err
 	}
-	if _, err = output(outside(c.p.Workspace, "fetch", "-q", "--no-tags", "--no-write-fetch-head", "--no-recurse-submodules", taken, "refs/heads/out")); err != nil {
+	if _, err = git(c.p.Workspace, "fetch", "-q", "--no-tags", "--no-write-fetch-head", "--no-recurse-submodules", taken, "refs/heads/out"); err != nil {
 		return "", "", err
 	}
 	if revision, err = c.commit(head, base.Main, strings.TrimSpace(messages)+"\n", date); err != nil {
@@ -300,9 +287,9 @@ func (c *Closed) HandIn() (revision, changed string, err error) {
 	if changed, err = changes(c.p.Workspace, base.Main, revision); err != nil {
 		return "", "", err
 	}
-	cmd := outside(c.p.Workspace, "update-ref", "--stdin")
-	cmd.Stdin = strings.NewReader(fmt.Sprintf("update %s %s\nupdate %s %s\n", removedRef(c.root), head, submittedRef(c.root), revision))
-	_, err = output(cmd)
+	cmd := project.Git("update-ref", "--stdin")
+	cmd.Dir, cmd.Stdin = c.p.Workspace, strings.NewReader(fmt.Sprintf("update %s %s\nupdate %s %s\n", removedRef(c.root), head, submittedRef(c.root), revision))
+	_, err = output("update-ref", cmd)
 	return revision, changed, err
 }
 
@@ -319,14 +306,14 @@ func (c *Closed) Bring(main string) (string, error) {
 // remove is Remove. What was handed in is kept outside, and has to be on main.
 // Everything else would be lost, so there may be nothing else.
 func (c *Closed) remove(authority string) error {
-	submitted, err := output(outside(c.p.Workspace, "for-each-ref", "--format=%(objectname)", submittedRef(c.root)))
+	submitted, err := git(c.p.Workspace, "for-each-ref", "--format=%(objectname)", submittedRef(c.root))
 	if err == nil && submitted != "" {
-		_, err = output(outside(c.p.Workspace, "--git-dir="+authority, "merge-base", "--is-ancestor", submitted, "refs/heads/main"))
+		_, err = git(c.p.Workspace, "--git-dir="+authority, "merge-base", "--is-ancestor", submitted, "refs/heads/main")
 	}
 	if err != nil {
 		return nil
 	}
-	kept, err := output(outside(c.p.Workspace, "rev-parse", "--verify", removedRef(c.root)))
+	kept, err := git(c.p.Workspace, "rev-parse", "--verify", removedRef(c.root))
 	if err != nil {
 		return nil
 	}
