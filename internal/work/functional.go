@@ -13,6 +13,7 @@ import (
 type FunctionalStage struct {
 	Stage, Criteria string
 	Requires        []string `json:",omitempty"`
+	Small           bool     `json:",omitempty"` // shares its QA with the other small ones of the design
 }
 
 type FunctionalDesign struct {
@@ -23,7 +24,10 @@ type FunctionalDesign struct {
 
 // The stored output is an immutable reference. The planning identity is
 // derived from that output, not created by a second, interruptible action.
-type DesignReceipt struct{ Output, PlanningJob, Offered string }
+type DesignReceipt struct {
+	Output, PlanningJob, Offered string
+	Small                        []string `json:",omitempty"` // the names of the small stages
+}
 
 type PlanningHandoff struct {
 	DesignStart
@@ -113,6 +117,11 @@ func (s *Store) OfferFunctional(actor project.Session, d FunctionalDesign) (Desi
 			return err
 		}
 		receipt = DesignReceipt{Output: output, PlanningJob: "planning-" + output, Offered: now()}
+		for _, stage := range d.Stages {
+			if stage.Small {
+				receipt.Small = append(receipt.Small, stage.Stage)
+			}
+		}
 		encoded, err := json.Marshal(receipt)
 		if err != nil {
 			return err

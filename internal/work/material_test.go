@@ -3,6 +3,7 @@ package work_test
 import (
 	"errors"
 	"path/filepath"
+	"reflect"
 	"testing"
 
 	"gui2/internal/project"
@@ -120,7 +121,7 @@ func TestDesignerGetsTheReleasedMaterial(t *testing.T) {
 		t.Fatal(inv)
 	}
 	held := inv.HeldPlanning[0]
-	if held.DesignReceipt != receipt || held.DesignStart != start || !held.NeedsImpactReview || held.ReviewedRevision != input.Revision || held.PlanningJob == "" {
+	if !reflect.DeepEqual(held.DesignReceipt, receipt) || held.DesignStart != start || !held.NeedsImpactReview || held.ReviewedRevision != input.Revision || held.PlanningJob == "" {
 		t.Fatal(held)
 	}
 	must(client.Pause(manager, false))
@@ -131,7 +132,7 @@ func TestDesignerGetsTheReleasedMaterial(t *testing.T) {
 	defer restarted.Close()
 	old, err := restarted.OfferFunctional(designer, d)
 	must(err)
-	if old != receipt {
+	if !reflect.DeepEqual(old, receipt) {
 		t.Fatal("replay changed receipt")
 	}
 	d.Trace = "changed trace"
@@ -139,7 +140,7 @@ func TestDesignerGetsTheReleasedMaterial(t *testing.T) {
 	must(err)
 	inv, err = work.Inspect(p)
 	must(err)
-	if len(inv.Architecture.Active) != 1 || inv.Architecture.Active[0].DesignStart != other || len(inv.HeldPlanning) != 1 || inv.HeldPlanning[0] != held {
+	if len(inv.Architecture.Active) != 1 || inv.Architecture.Active[0].DesignStart != other || len(inv.HeldPlanning) != 1 || !reflect.DeepEqual(inv.HeldPlanning[0], held) {
 		t.Fatal("late offer disturbed the new designer", inv)
 	}
 
@@ -165,7 +166,7 @@ func TestDesignerGetsTheReleasedMaterial(t *testing.T) {
 	must(err)
 	inv, err = work.Inspect(p)
 	must(err)
-	if replay != prior || len(inv.Architecture.Active) != 0 || len(inv.HeldPlanning) != 2 || inv.HeldPlanning[1].NeedsImpactReview {
+	if !reflect.DeepEqual(replay, prior) || len(inv.Architecture.Active) != 0 || len(inv.HeldPlanning) != 2 || inv.HeldPlanning[1].NeedsImpactReview {
 		t.Fatal(inv)
 	}
 

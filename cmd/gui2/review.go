@@ -13,7 +13,8 @@ import (
 )
 
 const reviewUsage = `gui2 review ACTION WORKSPACE [REVISION]
-  show    independent jobs, reservations and report receipts
+  show    independent jobs, reservations and report receipts. The QA of small stages names the others
+          it covers in Also, and in ToCome those it still waits for
   request bound manager only: Key, Stage, Revision (design output), IntegratedVersion
           (any commit of main, also one with nothing of the stage), Assignment. Additional code review of
           a stage of which a ticket has started; not an acceptance. The review starts by itself.

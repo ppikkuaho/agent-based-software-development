@@ -2,6 +2,7 @@ package work_test
 
 import (
 	"errors"
+	"reflect"
 	"slices"
 	"testing"
 
@@ -80,7 +81,7 @@ func TestDesignReturnKeepsOriginalAuthority(t *testing.T) {
 	defer retry.Close()
 	inv, err := work.Inspect(p)
 	must(err)
-	if len(inv.Architecture.Active) != 2 || inv.Architecture.Active[0].Review != d.Review || len(inv.DesignRevisions) != 1 || inv.DesignRevisions[0].Prior != original {
+	if len(inv.Architecture.Active) != 2 || inv.Architecture.Active[0].Review != d.Review || len(inv.DesignRevisions) != 1 || !reflect.DeepEqual(inv.DesignRevisions[0].Prior, original) {
 		t.Fatal(inv)
 	}
 	owed := owedDesigner()
@@ -121,7 +122,7 @@ func TestDesignReturnKeepsOriginalAuthority(t *testing.T) {
 	must(err)
 	again, err := s.OfferFunctional(designer, d)
 	must(err)
-	if again != fixed {
+	if !reflect.DeepEqual(again, fixed) {
 		t.Fatal(again)
 	}
 	inv, err = work.Inspect(p)

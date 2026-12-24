@@ -185,6 +185,8 @@ Favor work across stages when it lets implementers proceed independently. Differ
 
 Small batches: make a ticket as small as it can be and still deliver something that can be shown and merged by itself. Small tickets let more agents work at once, hold others up for less time, and can go to smaller, cheaper models. Do not split what can only be understood together. A small project gets a small process.
 
+Mark a stage as Small if a user can only try it together with other small ones of the design. They get one QA, once the last is accepted.
+
 The coordinator handles operational settings. Changing the planner’s instructions requires user approval.
 
 Scale the design detail and work breakdown to the size of the project and the change. Keep acceptance criteria at the level of the work they assess. A stage can fit in one ticket.
@@ -311,7 +313,7 @@ Record landing, complete the ticket when its acceptance conditions hold, update 
 
 If a change does not pass, `dev submit` tells its implementer what failed. The implementer finds the cause.
 
-Initially, each completed stage triggers functional QA of the delivered capability and code review of the related changes. Run both independently and in parallel. The manager can request an earlier or additional code review. The completion of a planned ticket triggers neither check. A ticket without a design gets a code review after its merge. Adjust coverage based on what the checks find.
+Initially, each completed stage triggers functional QA of the delivered capability and code review of the related changes. The small stages of a design share one QA, once the last of them is completed. Run both independently and in parallel. The manager can request an earlier or additional code review. The completion of a planned ticket triggers neither check. A ticket without a design gets a code review after its merge. Adjust coverage based on what the checks find.
 
 QA considers the experience of whoever uses the capability, including another agent or software component. Distinguish speculative additions from behavior needed to meet a requirement, even if the requirement does not specify that supporting behavior.
 

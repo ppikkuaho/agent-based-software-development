@@ -15,7 +15,8 @@ import (
 const designUsage = `gui2 design ACTION WORKSPACE [OUTPUT]
   offer   from the attached designer, one JSON object on stdin:
           Review (assigned release reference), Design, Trace, Planning (assignment text),
-          Stages (array of Stage, Criteria and optional Requires: prerequisite stage names).
+          Stages (array of Stage, Criteria, optional Requires: prerequisite stage names, and optional Small: true).
+          The small stages of a design get one QA together, once the last of them is accepted.
           Returns a retained output and held planning job, not acceptance or a planner start.
           Until the manager has decided about it, another offer with the same Review replaces it.
           After a return, offer again with the same Review, also if the text is unchanged.

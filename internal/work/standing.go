@@ -280,7 +280,7 @@ func (s *Store) stageProgress(tx *sql.Tx, ref StageRef, reviews []ReviewStatus, 
 		}
 	}
 	for _, r := range reviews {
-		if r.StageRef == ref && r.Report == nil {
+		if r.covers(ref) && r.Report == nil {
 			p.Open = append(p.Open, OpenMatter{OpenReview, r.Kind, r.Reserved != ""})
 		}
 	}
