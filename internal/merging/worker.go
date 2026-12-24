@@ -310,7 +310,7 @@ func (j job) send(to io.Writer, kept string, missing []string, paths map[string]
 	return err
 }
 
-// worker is where the client of this entry in the settings writes, for as long
+// worker is where the client of this entry in the list writes, for as long
 // as its job is in the pool: also where the job is each time that it starts.
 func (m Merger) worker(i int) string { return filepath.Join(m.Pool, fmt.Sprintf("worker-%d.log", i)) }
 
