@@ -1,5 +1,7 @@
-"""story.py BUILD: a whole small production, from the manager's go-ahead to both reviews. Two tickets, the second needs
-the stage of the first. The first asks the planner something, the second is refused by the check and then corrected."""
+"""story.py BUILD: a small Python project from its setup to both reviews, with nothing but GUI 2 and without Go. Two
+tickets, the second needs the stage of the first and uses its code. The first asks the planner something, the second is
+refused by the project's tests and then corrected."""
+import json
 import re
 import sys
 
@@ -9,18 +11,26 @@ STAGES = [{"Stage": "one", "Criteria": "c"}, {"Stage": "two", "Criteria": "c", "
 TICKETS = [{"Ticket": f"ticket-{s}", "Stage": s, "Title": f"Ticket {s}", "Description": "d", "Size": "small"} for s in ("one", "two")]
 
 
+def module(name, says, first=""):
+    """Commands that write a module and its test, for the next commit."""
+    test = f"import unittest, {name}\nclass T(unittest.TestCase):\n def test(self): self.assertIn('heron', {name}.say())\n"
+    return f"cat > {name}.py <<'END'\n{first}\ndef say(): return {says}\nEND\ncat > test_{name}.py <<'END'\n{test}END\ngit add .; "
+
+
 def implementer(order):
-    ticket, word = order["Ticket"], "broken"
+    ticket, says, word = order["Ticket"], "len(5)", "broken"
     if ticket == "ticket-one":
         answer((yield "echo 'What does it say?' | gui2 message send planner"))
         told = yield "dev wait"
         while not (found := re.search(r"It says (\w+)", told)):     # the answer can come before the turn ends
             told = yield
         word = found[1]
-    yield f"echo {word} > {ticket}.txt; git add .; git commit -qm '{ticket} says {word}'"
+        says = f"'{word}'"
+    name = ticket.removeprefix("ticket-")
+    yield module(name, says) + f"git commit -qm '{ticket} says {word}'"
     if not (yield from t.way.hand_in()):
         refused.append(ticket)
-        yield f"echo mended > {ticket}.txt; git commit -qam '{ticket} says mended'"
+        yield module(name, "one.say() + ', mended'", "import one") + f"git commit -qm '{ticket} says mended'"
         assert (yield from t.way.hand_in()), "refused again"
 
 
@@ -39,6 +49,9 @@ def reviewer(order):
 refused = []
 with trial(sys.argv[1], planning(STAGES, TICKETS) | {
         "implementer": implementer, "coordinator": coordinator, "reviewer": reviewer}) as t:
+    t.git("rm", "-q", "check.sh")
+    (t.project / "pipeline.json").write_text(json.dumps({"fast": {"tests": {"run": "python3 -m unittest"}}}))
+    t.git("commit", "-qam", "a Python project")
     t.begin()
     design = t.plan()
     for stage in ("one", "two"):
@@ -51,8 +64,8 @@ with trial(sys.argv[1], planning(STAGES, TICKETS) | {
     subjects = t.git("log", "--format=%s", "main", cwd=t.authority).splitlines()
     for subject in ("ticket-one says heron", "ticket-two says broken", "ticket-two says mended"):
         assert subjects.count(subject) == 1, (subject, subjects)
-    for ticket, word in (("one", "heron"), ("two", "mended")):
-        assert t.git("show", f"main:ticket-{ticket}.txt", cwd=t.authority) == word
+    t.until("the project's folder has what is on main", lambda: t.git("rev-parse", "HEAD") == t.git("rev-parse", "main", cwd=t.authority))
+    assert t.run("python3", "-B", "-c", "import two; print(two.say())") == "heron, mended"
     assert refused == ["ticket-two"], refused
     assert t.sql("SELECT julianday(started) > (SELECT julianday(recorded) FROM completions WHERE ticket='ticket-one') FROM attempts WHERE ticket='ticket-two'") == [(1,)]
     for conversation in t.heard.values():

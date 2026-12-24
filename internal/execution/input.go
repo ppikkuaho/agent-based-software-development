@@ -1,11 +1,13 @@
 package execution
 
 import (
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"gui2/internal/development"
 	"gui2/internal/project"
@@ -216,8 +218,8 @@ func inputTurn(s *work.Store, h sessions.Headless, log *os.File) (*sessions.Outc
 	if errors.Is(err, work.ErrPaused) {
 		return nil, nil
 	}
-	if err == nil && out.Status != "done" && out.Status != "replied" {
-		err = fmt.Errorf("conversation turn ended with status %q", out.Status)
+	if out.Status != "" && out.Status != "done" && out.Status != "replied" {
+		err = failed(out) // Its exit status says less.
 	}
 	if err == nil {
 		if held, err = s.Pending(*h.Resume); err == nil && len(held) != 0 && held[0].ID == m.ID {
@@ -225,6 +227,14 @@ func inputTurn(s *work.Store, h sessions.Headless, log *os.File) (*sessions.Outc
 		}
 	}
 	return &out, err
+}
+
+// failed gives the reason of Freehand for a turn that ended without its work.
+func failed(out sessions.Outcome) error {
+	if out.Status == "stopped_usage_limit" || strings.HasPrefix(out.Summary, "Claude is not signed in") { // both from claude.py
+		return fmt.Errorf(sessions.Unanswered+": %s", out.Summary)
+	}
+	return errors.New(cmp.Or(out.Summary, "conversation turn ended with status "+out.Status))
 }
 
 // Resume lifts the pause, tells the conversations that have held input and

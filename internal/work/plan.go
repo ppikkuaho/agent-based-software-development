@@ -13,6 +13,8 @@ import (
 // the suggested sequence. The designer's stage prerequisites remain separate.
 type PlannedTicket struct {
 	Ticket, Stage, Title, Description, Size string
+	// Lines that come plus lines that go, without tests. Nil if not estimated.
+	ExpectedLines *uint `json:",omitempty"`
 	// Also covers the other named stages of this design with the same
 	// implementation. Each stage retains its own acceptance criteria.
 	Also     []string `json:",omitempty"`
