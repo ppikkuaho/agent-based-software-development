@@ -23,12 +23,15 @@ type Activity struct {
 	CutOff []string `json:",omitempty"`
 }
 
+// Gone begins the reason why nothing reaches a session that was deleted.
+const Gone = "this session no longer exists on this machine"
+
 func Inspect(ref project.Session, root string) (Activity, error) {
 	var a Activity
 	dir := filepath.Join(ref.Home, "sessions", ref.ID)
 	// Whoever wrote to this session reads this as the reason it was not taken.
 	if _, err := os.Lstat(dir); errors.Is(err, os.ErrNotExist) {
-		return a, fmt.Errorf("this session no longer exists on this machine: %s is gone", dir)
+		return a, fmt.Errorf(Gone+": %s is gone", dir)
 	}
 	actual, err := filepath.EvalSymlinks(dir)
 	if err != nil {

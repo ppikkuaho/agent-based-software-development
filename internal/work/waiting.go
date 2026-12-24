@@ -92,6 +92,13 @@ func (s *Store) Orders() (Orders, error) {
 	return o, nil
 }
 
+// orderedStillPlanned has the latest order of each ticket that nobody has
+// started and that a current plan still has. A plan can drop an ordered ticket.
+const orderedStillPlanned = `(SELECT rowid AS position,ticket,recorded FROM ticket_details d
+ WHERE rowid=(SELECT max(rowid) FROM ticket_details WHERE ticket=d.ticket) AND ticket NOT IN (SELECT ticket FROM tickets)
+ AND ticket IN (SELECT w.ticket FROM plan_waits w JOIN effective_plans p ON p.revision=w.plan))`
+
+// waitingClaims leaves out the orders that nobody waits for.
 func (s *Store) waitingClaims() ([]triedClaim, error) {
 	never, err := strs(s.db, `SELECT ticket FROM `+superseded)
 	if err != nil {
@@ -101,7 +108,12 @@ func (s *Store) waitingClaims() ([]triedClaim, error) {
 	for _, ticket := range never {
 		skip[ticket] = true
 	}
-	return s.tryClaims(skip)
+	planned, err := strs(s.db, `SELECT ticket FROM `+orderedStillPlanned)
+	if err != nil {
+		return nil, err
+	}
+	claims, err := s.tryClaims(skip)
+	return slices.DeleteFunc(claims, func(c triedClaim) bool { return !c.correction && !slices.Contains(planned, c.Ticket) }), err
 }
 
 func obstacle(refusal error) (needs, name, detail string) {

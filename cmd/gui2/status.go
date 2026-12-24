@@ -16,6 +16,7 @@ import (
 	"gui2/internal/execution"
 	"gui2/internal/integration"
 	"gui2/internal/project"
+	"gui2/internal/sessions"
 	"gui2/internal/work"
 )
 
@@ -52,6 +53,7 @@ type view struct {
 	begun     map[string]bool // by ticket: an unfinished check of it was begun in the background
 	followed  map[string]bool // and a process sees to it
 	continued bool
+	untold    bool // nobody works, and gui2 continue would tell or assign somebody something
 	queue     map[string]integration.Progress
 	checks    map[string][]development.Open // by ticket
 	unread    map[string]error              // the parts that could not be read
@@ -127,7 +129,21 @@ func look(p project.Project) (*view, error) {
 		v.ask(a.Job, here.Role)
 	}
 	read(v, "presence", &v.continued, here.Continued)
+	if v.unread["presence"] == nil && !v.orders.Paused && !v.continued && !v.anybody() {
+		read(v, "notices", &v.untold, func() (bool, error) { return execution.Untold(p, s) }) // It changes the snapshot.
+	}
 	return v, nil
+}
+
+// complete says that all of Work's own records could be read. Only then can the
+// page say whether something is unfinished.
+func (v *view) complete() bool {
+	for part := range v.unread {
+		if part != "presence" && part != "queue" && part != "checks" {
+			return false
+		}
+	}
+	return true
 }
 
 func read[T any](v *view, part string, into *T, question func() (T, error)) {
@@ -289,7 +305,7 @@ func (v *view) headline(w *writer) {
 			}
 		}
 	}
-	nothing := len(v.unread) == 0 && !v.moves() && len(v.tickets)+len(v.decisions)+len(v.findings)+len(v.orders.Orders)+len(v.orders.Unordered) == 0
+	nothing := v.complete() && !v.moves() && len(v.tickets)+len(v.decisions)+len(v.findings)+len(v.orders.Orders)+len(v.orders.Unordered) == 0
 	o := v.orders
 	switch {
 	case o.Paused:
@@ -309,10 +325,13 @@ func (v *view) headline(w *writer) {
 		return
 	case nothing && stages > 0 && closed == stages && unplanned == 0:
 		text := fmt.Sprintf("Everything planned is finished: %d of %d stages are closed.", closed, stages)
-		if !v.anybody() && len(v.untaken) == 0 {
+		if v.unread["presence"] == nil && !v.anybody() && len(v.untaken) == 0 && !v.untold {
 			text += " Nobody is working and nothing waits."
 		}
 		w.text(0, text)
+		if v.untold {
+			w.text(0, "Not everybody has been told of it yet. To tell them: "+v.command("continue"))
+		}
 		return
 	case v.continued || v.anybody() || v.unread["presence"] != nil:
 		text := "Production is running."
@@ -323,7 +342,10 @@ func (v *view) headline(w *writer) {
 			text += fmt.Sprintf(" Implementer places taken: %d of %d.", o.Taken, *o.Slots)
 		}
 		w.text(0, text)
-	case !v.moves() && len(v.decisions) > 0:
+	case !v.complete():
+		w.text(0, "Nobody is working. Some records could not be read, so this page cannot say whether everything is finished.")
+		w.text(0, "To look for work that can go on: "+v.command("continue"))
+	case !v.moves() && !v.untold && len(v.decisions) > 0:
 		w.text(0, "Nobody is working. Production goes on once somebody has decided what is listed next.")
 	default:
 		w.text(0, "Production has stopped with unfinished work, and nothing is continuing it.")
@@ -351,12 +373,13 @@ func (v *view) waiting(w *writer) {
 		w.row(2, 13, names[d.To], v.decision(w, d))
 	}
 	w.failed("Which messages are not delivered", v.unread["messages"])
+	w.failed("Whether everybody has been told", v.unread["notices"])
 	for _, m := range v.untaken {
 		messages := count(m.Count, "message")
 		if m.To.Role == work.Manager {
 			w.text(2, "The manager is not running and has not read "+messages+". To continue: "+v.command("resume"))
 		} else {
-			w.text(2, fmt.Sprintf("%s for %s cannot be delivered: %s", messages, who(m.To), plain(m.Problem)))
+			w.text(2, fmt.Sprintf("%s for %s cannot be delivered%s", messages, who(m.To), v.undelivered(m)))
 		}
 	}
 	questions := "If the manager has questions for you, they are in " + v.p.Records.CurrentWork
@@ -366,6 +389,25 @@ func (v *view) waiting(w *writer) {
 	}
 	w.heading = "" // Nobody has to decide anything.
 	w.text(0, questions)
+}
+
+// undelivered says why, and who has to act.
+func (v *view) undelivered(m work.Untaken) string {
+	switch {
+	case strings.HasPrefix(m.Problem, sessions.Gone):
+		decider := "The coordinator"
+		if m.To.Role == work.Coordinator {
+			decider = "The manager"
+		}
+		return ": its conversation was deleted from this computer. " + decider + " has to decide what becomes of its work."
+	case strings.Contains(m.Problem, "commands without a result"): // recorded by builds before 84fc7ac
+		text := " yet: that agent was stopped in the middle of a command. GUI 2 wakes it again and tells it so. Nobody has to decide anything."
+		if !v.continued {
+			text += " To do that now: " + v.command("continue")
+		}
+		return text
+	}
+	return fmt.Sprintf(". The reason that was recorded: %q", plain(m.Problem))
 }
 
 func (v *view) decision(w *writer, d work.Decision) string {
