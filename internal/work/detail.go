@@ -40,7 +40,14 @@ const detailSchema = `
 CREATE TABLE IF NOT EXISTS ticket_details (
  revision TEXT PRIMARY KEY NOT NULL, ticket TEXT NOT NULL, previous TEXT NOT NULL,
  request TEXT UNIQUE NOT NULL, recorded TEXT NOT NULL, UNIQUE(ticket,previous)
-);`
+);
+CREATE TABLE IF NOT EXISTS orders_taken_back (
+ revision TEXT PRIMARY KEY NOT NULL REFERENCES ticket_details(revision),
+ home TEXT NOT NULL, session TEXT NOT NULL, reason TEXT NOT NULL, recorded TEXT NOT NULL
+);
+-- Tickets that have not started and whose latest order was taken back. A new version puts one in line again.
+CREATE TEMP VIEW IF NOT EXISTS taken_back AS SELECT ticket FROM ticket_details d JOIN orders_taken_back USING(revision)
+ WHERE d.rowid=(SELECT max(rowid) FROM ticket_details WHERE ticket=d.ticket) AND ticket NOT IN (SELECT ticket FROM tickets);`
 
 func detailReceipt(q queryer, request string) (DetailReceipt, error) {
 	var r DetailReceipt
@@ -51,12 +58,8 @@ func detailReceipt(q queryer, request string) (DetailReceipt, error) {
 // Detail commits no start and grants no allowance. Reconcile a lost reply
 // even after a later plan or release has replaced its original inputs.
 func (s *Store) Detail(actor project.Session, d TicketDetail) (DetailReceipt, error) {
-	var ok bool
-	if err := s.db.QueryRow(`SELECT EXISTS(SELECT 1 FROM initial_launches WHERE job=? AND home=? AND session=?)`, Planner, actor.Home, actor.ID).Scan(&ok); err != nil {
+	if err := planner(s.db, actor); err != nil {
 		return DetailReceipt{}, err
-	}
-	if !ok {
-		return DetailReceipt{}, ErrAuthority
 	}
 	if !completeRefs(d.Ticket, d.Goal, d.Boundaries, d.Sources, d.Verification) {
 		return DetailReceipt{}, errors.New("ticket, goal, boundaries, relevant sources and verification required")
@@ -136,6 +139,36 @@ func (s *Store) Detail(actor project.Session, d TicketDetail) (DetailReceipt, er
 		return DetailReceipt{}, err
 	}
 	return receipt, nil
+}
+
+// TakeBack keeps the latest order of a ticket from starting. The name stays
+// free for a new version. A correction is decided anew instead.
+func (s *Store) TakeBack(actor project.Session, e Ended) error {
+	if !completeRefs(e.Ticket, e.Reason) {
+		return errors.New("the ticket and the reason required")
+	}
+	return s.change(func(tx *sql.Tx) error {
+		if planner(tx, actor) != nil {
+			if err := s.deliveryActor(tx, actor); err != nil {
+				return err
+			}
+		}
+		var refusal string
+		err := tx.QueryRow(`SELECT CASE WHEN ?1 IN (SELECT ticket FROM tickets WHERE completed IS NOT NULL) THEN 'is merged'
+ WHEN ?1 IN (SELECT ticket FROM withdrawn) THEN 'was withdrawn'
+ WHEN ?1 IN (SELECT ticket FROM finding_fixes) AND ?1 NOT IN (SELECT ticket FROM attempts) THEN 'corrects a finding; a new decision on the finding stops it'
+ WHEN ?1 IN (SELECT ticket FROM tickets) THEN 'has started; gui2 plan withdraw ends it, gui2 plan reassign gives it to another implementer'
+ WHEN ?1 IN (SELECT ticket FROM taken_back) THEN 'has no order in line; the last one was taken back'
+ WHEN ?1 NOT IN (SELECT ticket FROM ticket_details) THEN 'has no order' ELSE '' END`, e.Ticket).Scan(&refusal)
+		if err == nil && refusal != "" {
+			err = fmt.Errorf("ticket %s %s", e.Ticket, refusal)
+		}
+		if err == nil {
+			_, err = tx.Exec(`INSERT INTO orders_taken_back(revision,home,session,reason,recorded)
+ SELECT revision,?,?,?,? FROM ticket_details WHERE ticket=? ORDER BY rowid DESC LIMIT 1`, actor.Home, actor.ID, e.Reason, now(), e.Ticket)
+		}
+		return err
+	})
 }
 
 func (s *Store) buildOrder(d TicketDetail) (Order, []PlanningRequest, error) {
