@@ -73,10 +73,6 @@ func Snapshot(p project.Project) (*Store, error) {
 		s.Close()
 		return nil, err
 	}
-	if err = s.ensurePlanWaits(); err != nil {
-		s.Close()
-		return nil, err
-	}
 	return s, nil
 }
 

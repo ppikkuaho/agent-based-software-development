@@ -103,9 +103,6 @@ func (s *Store) normalOrder(ticket, revision string) (*normalOrder, error) {
 	if string(data) != stored {
 		return nil, ErrChanged
 	}
-	if err = s.ensurePlanWaits(); err != nil {
-		return nil, err
-	}
 	return &normalOrder{order, latest, orderInputs{planner, d.Plans, inputs}}, nil
 }
 

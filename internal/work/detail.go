@@ -96,9 +96,6 @@ func (s *Store) Detail(actor project.Session, d TicketDetail) (DetailReceipt, er
 	if err != nil {
 		return DetailReceipt{}, err
 	}
-	if err = s.ensurePlanWaits(); err != nil {
-		return DetailReceipt{}, err
-	}
 	var receipt DetailReceipt
 	err = s.change(func(tx *sql.Tx) error {
 		old, err := detailReceipt(tx, request)

@@ -211,8 +211,6 @@ func columnDefinition(table, column string) string {
 	return ""
 }
 
-func (s *Store) Workspace() string { return s.project.Workspace }
-
 func (s *Store) Close() error { return s.db.Close() }
 
 func (s *Store) change(apply func(*sql.Tx) error) error {

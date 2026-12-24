@@ -175,17 +175,6 @@ func mayGoOn(tx *sql.Tx, ticket string) error {
 	return err
 }
 
-// Halted says that a ticket stands still for a hold or a return.
-func (s *Store) Halted(ticket string) (bool, error) {
-	tx, err := s.db.Begin()
-	if err != nil {
-		return false, err
-	}
-	defer tx.Rollback()
-	h, err := halted(tx, ticket)
-	return h != nil, err
-}
-
 func isWithdrawn(q queryer, ticket string) (is bool, err error) {
 	err = q.QueryRow(`SELECT EXISTS(SELECT 1 FROM withdrawn WHERE ticket=?)`, ticket).Scan(&is)
 	return is, err

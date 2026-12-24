@@ -57,17 +57,6 @@ func target(q queryer, a Attempt) (Target, error) {
 	return t, err
 }
 
-func (s *Store) Target(a Attempt, session project.Session) (Target, error) {
-	t, err := target(s.db, a)
-	if err != nil {
-		return Target{}, err
-	}
-	if session != t.Session {
-		return Target{}, ErrAttempt
-	}
-	return t, nil
-}
-
 // Assigned is the ticket this session works on, at its latest attempt, unless
 // it was taken from it.
 func (s *Store) Assigned(session project.Session) (Target, error) {
