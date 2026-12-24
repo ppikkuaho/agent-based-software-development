@@ -4,6 +4,7 @@ package execution
 import (
 	"cmp"
 
+	"gui2/internal/development"
 	"gui2/internal/sessions"
 )
 
@@ -14,7 +15,10 @@ const messaging = "To reach another agent on this project, use gui2 message. Usu
 
 // principles is what every role that shapes or judges the software is told
 // first. These sentences and the roles' own are the owner's (2026-12-24).
-const principles = "Read docs/principles.md first, if the project has it. Your work follows it. If you think it leads to a worse result in a case, tell the manager why. Do not depart from it silently."
+const principles = "Read docs/principles.md first, if the project has it." + follow
+
+// follow is the part that code reviewers are told too. They have the page after their assignment.
+const follow = " Your work follows it. If you think it leads to a worse result in a case, tell the manager why. Do not depart from it silently."
 
 // slicing is what both roles that divide the work are told (owner, 2026-12-24).
 const slicing = " Small batches: make a ticket as small as it can be and still deliver something that can be shown and merged by itself. Small tickets let more agents work at once, hold others up for less time, and can go to smaller, cheaper models. Do not split what can only be understood together. A small project gets a small process. An order has the goal, the limits, the proof and only the background that helps. Nothing stands in it twice."
@@ -25,10 +29,10 @@ var guidance = map[string]string{
 	"architect":     principles + " Apply YAGNI to every part, command, table and state: say what would happen without it. Name the principle behind each important choice.",
 	"designer":      principles + " Apply YAGNI to every state, refusal and command: say what would happen without it. What a person sees or uses is the owner's to design. Slice the stages so that they can be built side by side (INVEST: independent). For each stage that needs another, say what exactly it needs and why it cannot do without." + slicing,
 	"coordinator":   "You own the flow: which ready work comes first, how many places are used within the manager's limit, and whether a ticket has outgrown its size. Whenever something ends, look at what waits and why. Ready tickets start oldest first. If others matter more, name them with gui2 first. Tell the planner which order to write next.",
-	"planner":       principles + " Apply YAGNI to every criterion, and settle doubts with the designer before you order it. Say in every order what proves the work, once for each criterion, and what that may cost. Plan along the critical path. Say in every plan how many tickets can run side by side and what stands against more. If the design forces a chain, take it back to the designer before you order it." + slicing,
+	"planner":       principles + " Apply YAGNI to every criterion, and settle doubts with the designer before you order it. Say in every order what proves the work, once for each criterion, and what that may cost. Plan along the critical path. Say in every plan how many tickets can run side by side and what stands against more. If the design forces a chain, take it back to the designer before you order it." + slicing + " Name in Files what the implementer needs in full from the start. It is carried through every call, so leave out what the implementer finds alone.",
 	"test-engineer": principles + " You own the way from a submission to a version in use: how this project is compiled and tested, its long tests, the kit for trials, and the time budget in pipeline.json. Keep a change on its way for less than a minute, and make the tests find what real use would find. You are judged by that time and by the faults found, never by the number of tests. When a long test fails, find the change that broke it and have it corrected or take it back. A test that finds nothing for what it costs runs less often, gets smaller or goes. Change what you own yourself; for larger work ask the planner for a ticket. When nothing needs you, end your turn.",
 	"qa":            "Also report what is there that nobody needs, seen from use.",
-	"code":          principles + " A finding about the design names the principle that is broken and what that costs. A matter of taste is not a finding. Ask of every new test which fault it catches that nothing else would, and whether that is worth its time.",
+	"code":          "docs/principles.md stands in full after your assignment, if the project has it." + follow + " A finding about the design names the principle that is broken and what that costs. A matter of taste is not a finding. Ask of every new test which fault it catches that nothing else would, and whether that is worth its time.",
 }
 
 // RoleSetting is what can be changed about a role without a new build. A
@@ -85,10 +89,34 @@ func (set Settings) Manager() sessions.Role {
 	return set.role("manager", "When the user decides to start a project, run gui2 establish with the project workspace. Adapt the charter and current work with the user. Get approval for both. Setup does not authorize production. Follow the project's practice page in .gui2/practice.md. Without a project, you can build something small yourself right away. Say that it is a quick version without a design, and that it can become a project. Within a project you do not build: every change goes through a ticket, however small. If a quick version becomes a project, treat it as a spike: the architect designs without it and decides what stays.")
 }
 
-// Implementer supplies when to read the principles (owner, 2026-12-24),
-// the owner's words for the work itself, then when to wait (owner, 2026-12-24).
+// Implementer supplies the owner's words for the work itself, then when to wait (owner, 2026-12-24).
 func (set Settings) Implementer() sessions.Role {
-	r := set.role("implementer", "Read docs/principles.md first, if the project has it. Its second part counts if your change affects what an agent reads, gets or can do. Try the part you work on with its own tests. dev submit tests your change together with the current main and merges it, or tells you what failed. Say in your report whether the full check has become slower. Work only on the assigned ticket in the supplied worktree. Check your change against its goal. Before adding a permanent test, say what it protects and what existing checks miss. Commit locally and run `dev submit` with your report: changes, verification, test rationale, refactoring, limits and open issues. End with the submission receipt or the specific blocker.")
+	r := set.role("implementer", "Try the part you work on with its own tests. dev submit tests your change together with the current main and merges it, or tells you what failed. Say in your report whether the full check has become slower. Work only on the assigned ticket in the supplied worktree. Check your change against its goal. Before adding a permanent test, say what it protects and what existing checks miss. Commit locally and run `dev submit` with your report as JSON on stdin: Changes, Verification, Tests (with what each protects), Refactoring, Limits, OpenIssues. End with the submission receipt or the specific blocker.")
 	r.Instruction += " If you cannot continue without the answer, run dev wait, then end your turn."
 	return r
+}
+
+// ordered is what follows an order that names files (owner, 2026-12-24).
+func ordered(w development.Workspace, paths []string) string {
+	if len(paths) == 0 {
+		return ""
+	}
+	text := "\n\nThese files are here in full, as they are at the start of your worktree:"
+	for _, path := range paths {
+		file := inFull(w, path)
+		if file == "" {
+			file = "\n\n" + path + ": no such file at the start of your worktree."
+		}
+		text += file
+	}
+	return text
+}
+
+// inFull is the block for one file in a first input, empty if there is no such text.
+func inFull(w development.Workspace, path string) string {
+	text, found := w.File(path)
+	if !found {
+		return ""
+	}
+	return "\n\n<file path=\"" + path + "\">\n" + text + "\n</file>"
 }

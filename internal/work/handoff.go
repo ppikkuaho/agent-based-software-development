@@ -59,6 +59,7 @@ type Order struct {
 	BeforeAcceptance                                                 *Correction `json:",omitempty"`
 	PostAcceptance                                                   *Correction `json:",omitempty"`
 	Effort                                                           string      `json:",omitempty"` // empty for the role's own
+	Files                                                            []string    `json:",omitempty"` // paths from the root of the repository
 	FromTicket                                                       string      `json:",omitempty"` // the ticket that one without a design corrects
 }
 
@@ -69,6 +70,15 @@ var kinds = []string{"part", repair, "removal", "tests", "documents"}
 func checkKind(kind string) error {
 	if kind != "" && !slices.Contains(kinds, kind) {
 		return fmt.Errorf("kind %q: use one of %s, or leave it out", kind, strings.Join(kinds, ", "))
+	}
+	return nil
+}
+
+func checkFiles(paths []string) error {
+	for _, path := range paths {
+		if path == "" || strings.HasPrefix(path, "/") || slices.Contains(strings.Split(path, "/"), "..") {
+			return fmt.Errorf("file %q: use a path from the root of the repository, without ..", path)
+		}
 	}
 	return nil
 }

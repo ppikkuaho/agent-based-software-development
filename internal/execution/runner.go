@@ -194,7 +194,7 @@ func (r Runner) launch(s *work.Store, run *Run) error {
 	if err != nil {
 		return err
 	}
-	task := role.Instruction + "\n\n" + string(order)
+	task := role.Instruction + "\n\n" + string(order) + ordered(w, a.Order.Files)
 	if err = os.WriteFile(filepath.Join(run.Evidence, "order.txt"), []byte(task), 0600); err != nil {
 		return err
 	}
