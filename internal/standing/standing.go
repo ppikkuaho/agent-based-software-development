@@ -25,7 +25,9 @@ type View struct {
 	Duties    []work.Duty
 	Agents    []work.Agent
 	Due       []work.Party
-	Untaken   []work.Untaken
+	Untaken   []work.Untaken  // somebody tried to deliver them
+	Pending   []work.Message  // the first for each conversation, also if nobody has tried
+	Untold    []work.Trial    // failures without a message yet
 	Working   map[string]bool // by ticket and by job
 	Continued bool
 	Unread    map[string]error // by part: open, progress, tickets, orders, decisions, findings, roles, messages, presence
@@ -76,6 +78,8 @@ func look(p project.Project) (*View, error) {
 	read(v, "roles", &v.Agents, s.Agents)
 	read(v, "roles", &v.Due, s.Due)
 	read(v, "messages", &v.Untaken, s.Untaken)
+	read(v, "messages", &v.Pending, s.PendingRecipients)
+	read(v, "messages", &v.Untold, s.UntoldFailures)
 	v.Orders.Paused = inv.Paused // also if the orders cannot be read
 	here, err := execution.Present(p)
 	if err != nil {
@@ -199,5 +203,5 @@ func (v *View) Conclusion() Conclusion {
 
 // Quiet says that nobody is working and nothing waits.
 func (v *View) Quiet() bool {
-	return v.Unread["presence"] == nil && v.Busy() == 0 && len(v.Untaken) == 0
+	return v.Unread["presence"] == nil && v.Busy() == 0 && len(v.Pending)+len(v.Untold) == 0
 }

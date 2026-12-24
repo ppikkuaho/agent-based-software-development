@@ -257,6 +257,16 @@ func TestFirstLineIsRightWhileWorkingAfterACrashAndAtTheEnd(t *testing.T) {
 	conclude("coordinator", 1, "dismiss")
 	conclude("manager", 2, "defer") // It is decided, so it is not open.
 	page(finished + " Nobody is working and nothing waits.")
+	// Nobody has tried yet to tell the failure, nor then to deliver the message.
+	const waits = finished + " If the manager has questions"
+	must(s.RecordTrial(work.Trial{Test: "story", Version: "main-U", Outcome: work.Fail}))
+	launch, err = s.ReserveInitial("test-engineer", t.TempDir())
+	must(err)
+	must(s.AttachInitial(launch, agent("engineer")))
+	page(waits)
+	_, err = s.Tell(agent("engineer"), "trial story main-U", "It failed.")
+	must(err)
+	page(waits)
 	// A design that is released again gives nobody anything to do.
 	draft.Previous = offer.Revision
 	draft.Assignments = append(draft.Assignments, work.DesignAssignment{ID: "editor", Basis: "b"})
