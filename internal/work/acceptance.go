@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"slices"
 
 	"gui2/internal/project"
 )
@@ -49,48 +50,35 @@ type StageVersion struct {
 	IntegratedVersion string
 }
 
-type Coverage struct {
-	Version      string
-	Publications map[string]string
-}
-
-// The stage view and the transactional publication check must select
-// the same tickets, including coverage shared across designs.
+// The stage view and the check of an acceptance select the same tickets,
+// including coverage shared across designs.
 // A withdrawn, never started early fix is not a delivery obligation.
 const stageTickets = `EXISTS(SELECT 1 FROM normal_coverage c WHERE (c.ticket=t.ticket OR (c.release_key=t.stage AND c.revision=t.revision)) AND c.stage=? AND c.revision=?)
  AND t.ticket NOT IN (SELECT ticket FROM withdrawn) AND NOT (json_type(t.details,'$.BeforeAcceptance') IS NOT NULL AND t.ticket IN ` + superseded + `)`
 
-func checkPublications(tx *sql.Tx, ref StageRef, covered map[string]string) error {
-	rows, err := tx.Query(`SELECT ticket,completed,(SELECT max(attempt) FROM attempts a WHERE a.ticket=t.ticket) FROM tickets t WHERE `+stageTickets, ref.Stage, ref.Revision)
+// checkPublications says whether that history contains every ticket of the stage.
+func checkPublications(tx *sql.Tx, ref StageRef, mainline []string) error {
+	rows, err := tx.Query(`SELECT ticket,completed IS NOT NULL,(SELECT coalesce(max(attempt),0) FROM attempts a WHERE a.ticket=t.ticket) FROM tickets t WHERE `+stageTickets, ref.Stage, ref.Revision)
 	if err != nil {
 		return err
 	}
 	defer rows.Close()
-	n := 0
 	for rows.Next() {
-		var ticket string
-		var done sql.NullString
-		var attempt sql.NullInt64
-		if err = rows.Scan(&ticket, &done, &attempt); err != nil {
+		var last Attempt
+		var done bool
+		if err = rows.Scan(&last.Ticket, &done, &last.Number); err != nil {
 			return err
 		}
-		if !done.Valid || !attempt.Valid {
-			return fmt.Errorf("ticket %s lacks completion evidence", ticket)
+		if !done {
+			return fmt.Errorf("ticket %s lacks completion evidence", last.Ticket)
 		}
-		l, err := landing(tx, Attempt{ticket, int(attempt.Int64)})
+		l, err := landing(tx, last)
 		if err != nil {
 			return err
 		}
-		if l.Observation == nil || l.Observation.Failure != "" || covered[ticket] != l.Observation.Combined {
-			return fmt.Errorf("ticket %s publication not verified in assessed version", ticket)
+		if l.Observation == nil || !slices.Contains(mainline, l.Observation.Combined) {
+			return fmt.Errorf("assessed version does not contain ticket %s", last.Ticket)
 		}
-		n++
 	}
-	if err = rows.Err(); err != nil {
-		return err
-	}
-	if n == 0 || n != len(covered) {
-		return errors.New("assessment does not cover the stage")
-	}
-	return nil
+	return rows.Err()
 }

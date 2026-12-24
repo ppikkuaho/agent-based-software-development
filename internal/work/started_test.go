@@ -20,9 +20,9 @@ func TestWithdrawnTicketLeavesItsStage(t *testing.T) {
 func checkWithdrawnTicket(t *testing.T, alone bool) {
 	f := producing(t)
 	f.must(f.s.SetAllowance(f.p.Manager, "fixture allowance", 2))
-	first, second, publications := []string{"wrong"}, []string{"right"}, map[string]string{"right": "main-right"}
+	first, second, mainline := []string{"wrong"}, []string{"right"}, []string{"main-right"}
 	if !alone {
-		first, second, publications["good"] = append(first, "good"), append(second, "good"), "main-good"
+		first, second, mainline = append(first, "good"), append(second, "good"), append(mainline, "main-good")
 	}
 	one := f.plan(f.read, "read", "", first...)
 	if !alone {
@@ -30,7 +30,7 @@ func checkWithdrawnTicket(t *testing.T, alone bool) {
 	}
 	f.start("wrong", f.order(one, "wrong"))
 	f.must(f.s.End(f.p.Manager, work.Ended{Ticket: "wrong", Reason: "the wrong way"}, false))
-	if err := f.accept(f.read, "read"); alone && (err == nil || !strings.Contains(err.Error(), "nothing of stage read is on main")) {
+	if err := f.accept(f.read, "read"); alone && (err == nil || !strings.Contains(err.Error(), "nothing of stage read of design "+f.read.Output+" is on main")) {
 		t.Fatal("a stage with only a withdrawn ticket:", err)
 	}
 	if d, err := f.s.Demand(work.Supply{}, 4); err != nil || d == nil || !slices.Equal(d.Unordered, []string{"wrong"}) {
@@ -48,8 +48,7 @@ func checkWithdrawnTicket(t *testing.T, alone bool) {
 	if ripe := judged(t, f.s, work.Assessable); len(ripe) != 1 || ripe[0].Version != "main-right" {
 		t.Fatal(ripe)
 	}
-	_, err := f.s.Assess(f.coordinator, work.StageAssessment{StageRef: work.StageRef{Stage: "read", Revision: f.read.Output}, IntegratedVersion: "main-right", Evidence: "shown"},
-		work.Coverage{Version: "main-right", Publications: publications})
+	_, err := f.s.Assess(f.coordinator, work.StageAssessment{StageRef: work.StageRef{Stage: "read", Revision: f.read.Output}, IntegratedVersion: "main-right", Evidence: "shown"}, mainline)
 	f.must(err)
 }
 
@@ -89,6 +88,6 @@ func TestSharedTicketCountsForEachDesignAlone(t *testing.T) {
 	if told := judged(t, s, work.Assessable); len(told) != 1 || told[0].Subject != "read" {
 		t.Fatal(told)
 	}
-	_, err = s.Assess(coordinator, work.StageAssessment{StageRef: work.StageRef{Stage: "read", Revision: read.Output}, IntegratedVersion: "main", Evidence: "shown"}, work.Coverage{Version: "main", Publications: map[string]string{"T": "main"}})
+	_, err = s.Assess(coordinator, work.StageAssessment{StageRef: work.StageRef{Stage: "read", Revision: read.Output}, IntegratedVersion: "main", Evidence: "shown"}, []string{"main"})
 	must(err)
 }

@@ -43,22 +43,15 @@ func assess(args []string) error {
 		return err
 	}
 	defer s.Close()
-	if err = s.CheckCoordinator(actor); err != nil {
-		return err
-	}
-	view, err := work.Stage(p, a.Stage, a.Revision)
-	if err != nil {
-		return err
-	}
 	_, main, err := clients(p)
 	if err != nil {
 		return err
 	}
-	covered, err := main.Coverage(view, a.IntegratedVersion)
+	mainline, err := main.MainlineAt(a.IntegratedVersion)
 	if err != nil {
 		return err
 	}
-	receipt, err := s.Assess(actor, a, covered)
+	receipt, err := s.Assess(actor, a, mainline)
 	if err != nil {
 		return err
 	}

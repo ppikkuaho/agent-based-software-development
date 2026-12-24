@@ -434,7 +434,7 @@ func TestStageIsClosedOnlyWhenNothingOfItIsOpen(t *testing.T) {
 	ripe(false) // Without a hold.
 	decisions(t, f.p, "coordinator: assessable read")
 	ref := work.StageRef{Stage: "read", Revision: f.read.Output}
-	_, err = f.s.Assess(f.coordinator, work.StageAssessment{StageRef: ref, IntegratedVersion: "main-T", Evidence: "shown"}, work.Coverage{Version: "main-T", Publications: map[string]string{"T": "main-T"}})
+	_, err = f.s.Assess(f.coordinator, work.StageAssessment{StageRef: ref, IntegratedVersion: "main-T", Evidence: "shown"}, []string{"main-T"})
 	f.must(err)
 	decisions(t, f.p)
 	stands(work.Accepted, "review functional-qa", "review code-review")
@@ -572,7 +572,7 @@ func TestEachOutcomeOfAFindingMeansTheSameEverywhere(t *testing.T) {
 	f.must(f.s.SetAllowance(f.p.Manager, "fixture", 1))
 	f.land(f.start("T", f.order(f.plan(f.read, "read", "", "T"), "T")).Attempt)
 	ref := work.StageRef{Stage: "read", Revision: f.read.Output}
-	_, err := f.s.Assess(f.coordinator, work.StageAssessment{StageRef: ref, IntegratedVersion: "main-T", Evidence: "shown"}, work.Coverage{Version: "main-T", Publications: map[string]string{"T": "main-T"}})
+	_, err := f.s.Assess(f.coordinator, work.StageAssessment{StageRef: ref, IntegratedVersion: "main-T", Evidence: "shown"}, []string{"main-T"})
 	f.must(err)
 	inv, err := work.Inspect(f.p)
 	f.must(err)
