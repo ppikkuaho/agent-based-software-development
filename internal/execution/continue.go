@@ -12,6 +12,7 @@ import (
 	"syscall"
 	"time"
 
+	"gui2/internal/development"
 	"gui2/internal/project"
 	"gui2/internal/work"
 )
@@ -178,6 +179,7 @@ type watcher struct {
 	ended          chan ended
 	again          bool      // what ended in order may have been refused and still be due
 	checked        time.Time // the last regular check
+	noted          time.Time // the last background check that a look can have seen
 }
 
 type ended struct {
@@ -197,6 +199,7 @@ func (w *watcher) run(commits func() (int64, error)) (seen int64, err error) {
 			w.again = false
 			err = notifyAll(w.Project, w.s)
 		}
+		w.noted = runs(w.dir).Noted()
 		open, landing, problem := w.look()
 		held, unread := w.s.PendingRecipients()
 		err = errors.Join(err, problem, unread)
@@ -224,6 +227,9 @@ func (w *watcher) run(commits func() (int64, error)) (seen int64, err error) {
 			}
 			if n, err = commits(); err != nil {
 				return seen, err
+			}
+			if !runs(w.dir).Noted().Equal(w.noted) {
+				break // Work does not hold it.
 			}
 		}
 	}
@@ -403,10 +409,78 @@ func (w *watcher) attendTicket(a work.Outstanding) error {
 			return err
 		}
 	}
-	if free, err := idle(w.s, w.dir, a); !free || err != nil {
+	// The lock before the checks: what an agent began, it began before it stopped.
+	free, err := idle(w.s, w.dir, a)
+	busy := false
+	if err == nil && worker != nil {
+		busy, err = w.background(a)
+	}
+	if busy || !free || err != nil {
 		return err
 	}
 	return w.attend(name(a.Attempt), fmt.Sprintf("ticket %s (attempt %d)", a.Ticket, a.Number), worker, reminder(a.Attempt))
+}
+
+func runs(dir string) development.GoCheck {
+	return development.GoCheck{Runs: filepath.Join(dir, "runs")}
+}
+
+// background sees to the checks that an implementer began in the background. As
+// long as one has not ended, or its end may still have to be told, the
+// assignment is not idle.
+func (w *watcher) background(a work.Outstanding) (busy bool, err error) {
+	begun, err := runs(w.dir).Background(a.Target.Root, a.Number)
+	if err != nil {
+		return true, err
+	}
+	for _, b := range begun {
+		if b.Outcome == "" {
+			busy = true
+			if !b.Followed {
+				err = errors.Join(err, w.start("follow", b.Run, "follow "+b.Run))
+			}
+			continue
+		}
+		if text := checkEnded(b); text != "" {
+			// The look can have read the ticket before it was submitted.
+			open := w.s.MayRun(a.Attempt)
+			if work.Refused(open) || errors.Is(open, work.ErrAttempt) {
+				return true, err
+			}
+			if open != nil && !errors.Is(open, work.ErrWaiting) {
+				return true, errors.Join(err, open)
+			}
+			told, e := tell(w.Project, w.s, a.Target.Session, "checked "+b.Run, text)
+			if told || e != nil {
+				busy, err = true, errors.Join(err, e)
+				continue // The next look finds it told, or repeats it after a pause.
+			}
+		}
+		err = errors.Join(err, runs(w.dir).Forget(a.Target.Root, b.Run))
+	}
+	return busy, err
+}
+
+// Follow runs a background check from where it is to its end. Another process
+// may do so already.
+func (r Runner) Follow(run string, checks development.GoCheck) error {
+	s, err := work.Open(r.Project)
+	if err != nil {
+		return err
+	}
+	paused, err := s.Paused()
+	s.Close()
+	if err != nil {
+		return err
+	}
+	if paused {
+		return refused("check "+run, work.ErrPaused)
+	}
+	followed, err := checks.Follow(r.Project.Workspace, run)
+	if followed {
+		Continue(r.Project) // The process that started this one can be gone.
+	}
+	return err
 }
 
 func (w *watcher) attendRole(o work.Owed) error {
@@ -576,6 +650,15 @@ func Unattended(p project.Project) error {
 		var worker *project.Session
 		if a.Target != nil {
 			worker = &a.Target.Session
+			begun, err := runs(dir).Background(a.Target.Root, a.Number)
+			if err != nil {
+				return err
+			}
+			// Nobody looks, so only a check that is followed is work under way. Its
+			// end continues production.
+			if a.Receipt == nil && slices.ContainsFunc(begun, func(b development.Begun) bool { return b.Followed }) {
+				continue
+			}
 		}
 		if err = add("ticket "+name(a.Attempt), worker); err != nil {
 			return err

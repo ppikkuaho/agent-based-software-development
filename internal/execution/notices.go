@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"gui2/internal/development"
 	"gui2/internal/project"
 	"gui2/internal/work"
 )
@@ -16,6 +17,11 @@ import (
 // SteeringEdited says which steering files were edited, and when. The words are
 // with the owner (2026-12-24). Without them the manager is not told.
 func SteeringEdited([]project.Edit) string { return "" }
+
+// checkEnded tells an implementer that its background check has ended, with the
+// commit, the outcome (pass, fail or unavailable) and the run. The words are with
+// the owner (2026-12-24). Without them nothing is sent.
+var checkEnded = func(development.Begun) string { return "" }
 
 func returned(t work.Attempt, l work.Landing, evidence string) string {
 	return fmt.Sprintf("Ticket %s is yours again, as attempt %d. The last one was not merged: %s. The investigation found: “%s”. %s", t.Ticket, t.Number, l.Observation.Failure, l.Cause, evidence)

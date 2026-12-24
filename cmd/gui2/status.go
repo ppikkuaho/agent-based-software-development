@@ -38,7 +38,7 @@ func status(workspace string) error {
 // view is what the owners said at about the same moment.
 type view struct {
 	p         project.Project
-	begun     bool
+	entered   bool // into production
 	progress  []work.AssignmentProgress
 	tickets   []work.TicketProgress
 	orders    work.Orders
@@ -49,6 +49,8 @@ type view struct {
 	due       []work.Party
 	untaken   []work.Untaken
 	working   map[string]bool // by ticket and by job
+	begun     map[string]bool // by ticket: an unfinished check of it was begun in the background
+	followed  map[string]bool // and a process sees to it
 	continued bool
 	queue     map[string]integration.Progress
 	checks    map[string][]development.Open // by ticket
@@ -70,7 +72,7 @@ func settled(p project.Project) (*view, error) {
 			break
 		}
 	}
-	if err == nil && v.begun {
+	if err == nil && v.entered {
 		v.outside()
 	}
 	return v, err
@@ -86,8 +88,8 @@ func look(p project.Project) (*view, error) {
 	if err != nil {
 		return nil, err
 	}
-	v := &view{p: p, begun: inv.Entry != nil, working: map[string]bool{}, unread: map[string]error{}}
-	if !v.begun {
+	v := &view{p: p, entered: inv.Entry != nil, working: map[string]bool{}, begun: map[string]bool{}, followed: map[string]bool{}, unread: map[string]error{}}
+	if !v.entered {
 		return v, nil
 	}
 	read(v, "progress", &v.progress, s.Progress)
@@ -101,12 +103,25 @@ func look(p project.Project) (*view, error) {
 	read(v, "messages", &v.untaken, s.Untaken)
 	v.orders.Paused = inv.Paused // also if the orders cannot be read
 	here, err := execution.Present(p)
+	dir, e := p.ExistingOperations()
+	err = errors.Join(err, e)
 	if err != nil {
 		v.unread["presence"] = err
 		return v, nil
 	}
 	for _, t := range v.tickets {
 		v.ask(t.Ticket, here.Ticket)
+		if t.Target == nil || t.State == work.Submitted {
+			continue
+		}
+		begun, err := development.GoCheck{Runs: filepath.Join(dir, "runs")}.Background(t.Target.Root, t.Number)
+		if err != nil {
+			v.unread["checks"] = err
+		}
+		for _, b := range begun {
+			v.begun[t.Ticket] = v.begun[t.Ticket] || b.Outcome == ""
+			v.followed[t.Ticket] = v.followed[t.Ticket] || b.Outcome == "" && b.Followed
+		}
 	}
 	for _, a := range v.agents {
 		v.ask(a.Job, here.Role)
@@ -188,13 +203,23 @@ func within[T any](question func() (T, error)) (T, error) {
 	}
 }
 
+// anybody says whether an agent works or a check is followed. The end of either
+// continues production.
 func (v *view) anybody() bool {
-	for _, busy := range v.working {
-		if busy {
-			return true
+	for _, busy := range []map[string]bool{v.working, v.followed} {
+		for _, yes := range busy {
+			if yes {
+				return true
+			}
 		}
 	}
 	return false
+}
+
+// checked says that an implementer may have ended its turn until its check has
+// ended. One that nobody follows yet is sent by whoever continues production.
+func (v *view) checked(ticket string) bool {
+	return v.followed[ticket] || v.begun[ticket] && (v.continued || v.orders.Paused)
 }
 
 // alone names the open assignments that nobody works on, and production itself
@@ -202,7 +227,7 @@ func (v *view) anybody() bool {
 func (v *view) alone() []string {
 	var all []string
 	for _, t := range v.tickets {
-		if (t.State == work.Assigned || t.State == work.Again) && !v.working[t.Ticket] {
+		if (t.State == work.Assigned || t.State == work.Again) && !v.working[t.Ticket] && !v.checked(t.Ticket) {
 			all = append(all, fmt.Sprint("ticket ", t.Attempt))
 		}
 	}
@@ -211,7 +236,7 @@ func (v *view) alone() []string {
 			all = append(all, d.Job+" "+d.Decision)
 		}
 	}
-	if v.begun && !v.orders.Paused && !v.continued && !v.anybody() {
+	if v.entered && !v.orders.Paused && !v.continued && !v.anybody() {
 		all = append(all, "production")
 	}
 	return all
@@ -233,7 +258,7 @@ func (v *view) page(now time.Time) string {
 	w.line("")
 	v.headline(w)
 	v.waiting(w)
-	if !v.begun {
+	if !v.entered {
 		return w.String()
 	}
 	v.stages(w)
@@ -244,7 +269,7 @@ func (v *view) page(now time.Time) string {
 }
 
 func (v *view) headline(w *writer) {
-	if !v.begun {
+	if !v.entered {
 		w.text(0, "Production has not begun. The manager and you are still agreeing on the work.")
 		w.text(0, "To talk to the manager: "+v.command("resume"))
 		return
@@ -499,6 +524,19 @@ func (v *view) nobody() string {
 	return " Nobody is working on it at the moment."
 }
 
+// rests is why no implementer works on a ticket that one has.
+func (v *view) rests(ticket string) string {
+	switch {
+	case !v.checked(ticket):
+		return v.nobody()
+	case v.followed[ticket]:
+		return " The implementer has stopped until its check has ended."
+	case v.orders.Paused:
+		return " The implementer has stopped until its check has ended. The check goes on after the pause."
+	}
+	return " The implementer has stopped until its check has ended. The check is about to be picked up."
+}
+
 func (v *view) ticket(w *writer, t work.TicketProgress) string {
 	attempt := ""
 	if t.Number > 1 {
@@ -509,13 +547,13 @@ func (v *view) ticket(w *writer, t work.TicketProgress) string {
 		if v.working[t.Ticket] {
 			return "An implementer is working on it " + w.since(t.Since) + "."
 		}
-		return "Given to an implementer " + w.at(t.Since) + " and not finished." + v.nobody()
+		return "Given to an implementer " + w.at(t.Since) + " and not finished." + v.rests(t.Ticket)
 	case work.Again:
 		text := fmt.Sprintf("Returned to its implementer %s for attempt %d: the one before was not merged, because %s.", w.at(t.Since), t.Number, because(t.Detail))
 		if v.working[t.Ticket] {
 			return text + " The implementer is working on it."
 		}
-		return text + v.nobody()
+		return text + v.rests(t.Ticket)
 	case work.Asking:
 		return "Its implementer waits for an answer from " + who(*t.WaitsFor) + ", asked " + w.at(t.Since) + "." + attempt
 	case work.Refusal:

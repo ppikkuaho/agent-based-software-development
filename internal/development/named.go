@@ -132,25 +132,34 @@ func parseCheck(entry []byte) (*Command, error) {
 // Check is the worker operation: it runs what is asked at the commit, or goes
 // on with the same request that was cut off. One request gives one run.
 func (c GoCheck) Check(w Workspace, what What) (Result, error) {
-	revision, err := w.Pin()
+	revision, checks, err := c.resolve(w, what)
+	if errors.Is(err, errWrongFile) {
+		return c.wrong(revision, err)
+	}
 	if err != nil {
 		return Result{}, err
+	}
+	return c.worker(w, revision, checks)
+}
+
+// resolve finds the commit and the checks that are asked for there.
+func (c GoCheck) resolve(w Workspace, what What) (string, []named, error) {
+	revision, err := w.Pin()
+	if err != nil {
+		return "", nil, err
 	}
 	if what.Command != nil {
 		command := *what.Command
 		command.Inputs = once(command.Inputs)
 		// Nobody has recorded this request, so refuse it without a run.
 		if _, err = c.inputs(&command); err != nil {
-			return Result{}, err
+			return "", nil, err
 		}
-		return c.worker(w, revision, []named{{Command: &command}})
+		return revision, []named{{Command: &command}}, nil
 	}
 	checks, err := checksAt(w.Root, revision)
-	if errors.Is(err, errWrongFile) {
-		return c.wrong(revision, err)
-	}
 	if err != nil {
-		return Result{}, err
+		return revision, nil, err
 	}
 	if what.Name != "" {
 		var one []named
@@ -160,11 +169,11 @@ func (c GoCheck) Check(w Workspace, what What) (Result, error) {
 			}
 		}
 		if one == nil {
-			return Result{}, fmt.Errorf("the project names no check %q at %s, only %s; dev check -- COMMAND runs any command", what.Name, revision, names(checks))
+			return "", nil, fmt.Errorf("the project names no check %q at %s, only %s; dev check -- COMMAND runs any command", what.Name, revision, names(checks))
 		}
 		checks = one
 	}
-	return c.worker(w, revision, checks)
+	return revision, checks, nil
 }
 
 // Gate runs every check named at the merged commit, always anew. The first
