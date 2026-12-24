@@ -227,6 +227,23 @@ func TestMachineIsReadyAfterItsFirstRun(t *testing.T) {
 	check("without Go, on this Mac", "mac", without, passed, mac)
 	check("without Go, first", "linux", without, passed, machine)
 	check("without Go, ready", "", without, passed, machine)
+	// Without a border nothing of a closed command runs at a worker, and the machine is not ready for one.
+	j.Run, j.closed = "touch "+filepath.Join(dir, "ran"), "closed"
+	for _, c := range []struct {
+		bwrap, word string
+		status      int
+	}{{"exit 1", "first", 0}, {`while [ "$1" != --chdir ]; do shift; done; shift 2; exec "$@"`, "first", passed}, {"exit 1", "ask", 0}} {
+		_ = os.Remove(filepath.Join(dir, "ran"))
+		must(os.WriteFile(filepath.Join(bin, "bwrap"), []byte("#!/bin/sh\n"+c.bwrap+"\n"), 0700))
+		log, err := os.Create(filepath.Join(dir, "output"))
+		must(err)
+		status, err := m.ask(machine, c.word, j, log)
+		log.Close()
+		_, ran := os.Stat(filepath.Join(dir, "ran"))
+		if err != nil || status != c.status || (ran == nil) != (status == passed) {
+			t.Fatalf("closed, bwrap %q: status %d, %v, ran: %v\n%s", c.bwrap, status, err, ran == nil, tail(log.Name()))
+		}
+	}
 }
 
 // Protects: the key figures do not count a submission against its ticket if its
