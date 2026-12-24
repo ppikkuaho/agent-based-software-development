@@ -158,8 +158,8 @@ func wasTurnedBack(b back) string {
 }
 
 // cameIntoUse has the owner's words (2026-12-24). since is a recorded local time.
-func cameIntoUse(since string, versions []string) string {
-	return fmt.Sprintf("Since %s these versions came into use: %s. The one in use now is %s. Tell the user.", since[:len(time.DateOnly)], strings.Join(versions, ", "), versions[len(versions)-1])
+func cameIntoUse(since string, versions []string, now string) string {
+	return fmt.Sprintf("Since %s these versions came into use: %s. The one in use now is %s. Tell the user.", since[:len(time.DateOnly)], strings.Join(versions, ", "), now)
 }
 
 // overBudget has the owner's words (2026-12-24).
