@@ -21,10 +21,16 @@
   (literal "/opt/homebrew/etc/gitconfig") (literal "/opt/homebrew/etc/gitattributes")
   (subpath "/opt/homebrew/etc/ca-certificates") (subpath "/opt/homebrew/etc/clang")
   (require-all (regex #"^/opt/homebrew/etc/openssl@[^/]+(/|$)") (require-not (regex #"^/opt/homebrew/etc/openssl@[^/]+/private(/|$)")))
-  (subpath "/private/etc") (subpath "/private/var/select") (subpath "/private/var/db/timezone")
+  ; Of /etc only this. The rest names this Mac, like the SSH host keys, or is settings of the person's programs. Without hosts localhost has no
+  ; address, and Apple's Git stops if it may not look for gitconfig, also where there is none.
+  (literal "/private/etc/hosts") (literal "/private/etc/services") (literal "/private/etc/protocols") (literal "/private/etc/localtime")
+  (literal "/private/etc/gitconfig") (literal "/private/etc/profile") (literal "/private/etc/bashrc") (literal "/private/etc/bashrc_Apple_Terminal")
+  (literal "/private/etc/zshenv") (literal "/private/etc/zprofile") (literal "/private/etc/zshrc")
+  (literal "/private/etc/ssl/openssl.cnf") (literal "/private/etc/ssl/cert.pem")
+  (subpath "/private/var/select") (subpath "/private/var/db/timezone")
   (literal "/Library/Preferences/com.apple.dt.Xcode.plist")))                   ; that the licence of the compiler was accepted
 (allow file-read* file-test-existence file-map-executable process-exec* (tools) READ WRITE)
-(allow file-read-metadata file-test-existence ABOVE (literal "/private") (literal "/private/var") (literal "/private/var/db") (literal "/opt") (literal "/opt/homebrew/etc")
+(allow file-read-metadata file-test-existence ABOVE (literal "/private") (literal "/private/etc") (literal "/private/etc/ssl") (literal "/private/var") (literal "/private/var/db") (literal "/opt") (literal "/opt/homebrew/etc")
   (literal "/Library") (literal "/Library/Preferences") (literal "/Applications") (literal "/Applications/Xcode.app"))
 (allow file-read* file-test-existence (literal "/tmp") (literal "/var") (literal "/etc"))    ; links, which lead to closed folders too
 (allow file-test-existence (subpath "/etc") (subpath "/var/select") (subpath "/var/db/timezone"))    ; asked before a link is followed
