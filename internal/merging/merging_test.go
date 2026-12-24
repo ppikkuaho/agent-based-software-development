@@ -285,6 +285,32 @@ func TestLostPlaceNeverRefuses(t *testing.T) {
 	}
 }
 
+// Without the archives only this Mac has a Go. A worker would refuse every
+// change of a project that needs no pipeline.json.
+func TestGoWithoutArchivesRunsOnThisMac(t *testing.T) {
+	f := newFixture(t)
+	f.git(f.workspace, "rm", "-q", "pipeline.json")
+	f.must(os.WriteFile(filepath.Join(f.workspace, "go.mod"), []byte("module fixture\n"), 0600))
+	f.must(os.WriteFile(filepath.Join(f.workspace, "fixture.go"), []byte("package fixture\n"), 0600))
+	f.git(f.workspace, "add", ".")
+	f.git(f.workspace, "commit", "-qm", "go")
+	p, err := project.Open(f.workspace)
+	f.must(err)
+	m, err := merging.New(p, f.authority, "", "", os.Getenv("PATH"), []string{"any"})
+	f.must(err)
+	f.must(os.MkdirAll(m.Dir, 0700))
+	f.must(os.WriteFile(filepath.Join(m.Dir, "worker-0.log"), []byte("worker: machine /job /kept\n"), 0600))
+	f.must(os.WriteFile(filepath.Join(f.root, "bin", "ssh"), []byte("#!/bin/sh\necho; cat >/dev/null; echo no go; exit 42\n"), 0700))
+	t.Setenv("PATH", filepath.Join(f.root, "bin")+":"+os.Getenv("PATH"))
+	change := f.submit("go", f.git(f.workspace, "rev-parse", "HEAD"))
+	f.must(m.Run(f.s))
+	change, err = f.s.Merge(change.ID)
+	f.must(err)
+	if a := change.Answer; a == nil || a.Outcome != work.Merged {
+		t.Fatalf("%+v", a)
+	}
+}
+
 // The project's folder follows main, and nobody loses work by it: where Git
 // cannot move it without touching what is there, it stays exactly as it is, the
 // change is merged all the same, and a later merge takes the folder along.

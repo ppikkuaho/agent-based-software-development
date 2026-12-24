@@ -60,7 +60,11 @@ func (m Merger) checks(commit string) (p pipeline, wrong, err error) {
 		if !slices.Contains(files, "go.mod") {
 			return p, errNoChecks, nil
 		}
-		p.Fast = map[string]definition{"go": {Run: "go vet ./... && go test -count=1 ./..."}}
+		d := definition{Run: "go vet ./... && go test -count=1 ./..."}
+		if m.SDK == "" {
+			d.On = "mac" // No worker has a Go.
+		}
+		p.Fast = map[string]definition{"go": d}
 		return p, nil, nil
 	}
 	text, err := m.git("show", commit+":pipeline.json")

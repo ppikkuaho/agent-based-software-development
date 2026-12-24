@@ -78,7 +78,11 @@ func (r Runner) Start(ticket, revision string, base func() (string, error)) (Run
 	if err != nil {
 		return run, err
 	}
-	for _, p := range []string{filepath.Join(r.Bin, "gui2-freehand"), filepath.Join(r.Bin, "dev"), r.SDK, r.Modules} {
+	needed := []string{filepath.Join(r.Bin, "gui2-freehand"), filepath.Join(r.Bin, "dev")}
+	if r.SDK != "" {
+		needed = append(needed, r.SDK, r.Modules)
+	}
+	for _, p := range needed {
 		info, e := os.Stat(p)
 		if e != nil {
 			return run, e
