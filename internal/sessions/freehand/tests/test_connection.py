@@ -76,7 +76,13 @@ class Connection(unittest.TestCase):
                 "c5": {"name": "twice", "config": login("other", "OTHER_KEY", auth="api_key")},
                 "c6": {"name": "twice", "config": login("this", "THE_KEY", auth="api_key")},
                 "c7": {"name": "gateway", "config": {"provider": "openai-responses", "auth": "chatgpt", "gateway": {
-                    "api_base": f"{at}/other", "api_key_env": "OTHER_KEY"}}}}}))
+                    "api_base": f"{at}/other", "api_key_env": "OTHER_KEY"}}},
+                "c8": {"name": "keyless", "config": login("this", "NO_KEY", auth="api_key")},
+                "c9": {"name": "plan", "config": {"provider": "openai-responses", "auth": "chatgpt"}},
+                "c10": {"name": "elsewhere", "config": login("this", None, auth="chatgpt")},
+                "c11": {"name": "google", "config": login("this", None, auth="google")},
+                "c12": {"name": "on-this-mac", "config": login("this", None, auth="none")}}}))
+        (self.home / "models.json").write_text(json.dumps({"efforts": {"127.0.0.1": {"simple": "low max"}}}))
 
     def freehand(self, text: str, *args: str, **env: str) -> subprocess.CompletedProcess[str]:
         program = Path(os.environ["GUI2_TEST_BIN"]).with_name("gui2-freehand")
@@ -117,11 +123,32 @@ class Connection(unittest.TestCase):
 
     def test_unclear_login_is_refused_before_anything_is_sent(self) -> None:
         # Protects the choice of who pays: Freehand itself would go to the active login, or take a plan or a key as it finds them.
-        for name, reason in {"nobody": "There is no login 'nobody'.", "": "There is no login ''.", "c1": "There is no login 'c1'.",
+        for name, reason in {"nobody": "GUI 2 has no login with the name nobody.", "": "GUI 2 has no login with the name .",
+                             "c1": "GUI 2 has no login with the name c1.", "keyless": "The login keyless has no saved key.",
+                             **{n: f"The login {n} is not signed in." for n in ("plan", "elsewhere", "google")},
                              "twice": "There are 2 logins with the name 'twice'.",
                              **{n: f"The login {n} does not say whether it is a sign-in or a key." for n in ("unsaid", "auto", "gateway", "claude")},
                              }.items():
             with self.subTest(name):
                 said = self.freehand("begin", "--connection", name)
-                self.assertEqual((said.returncode, said.stdout, said.stderr.strip()), (2, "", reason))
+                self.refused(said, reason)
+        # The nearest effort would do another thing than the order says, and GUI 2 would not know its conversation again.
+        self.refused(self.freehand("begin", "--connection", "maker-key", "--model", "simple"), "simple takes the reasoning effort low, max.")
         self.assertEqual((self.asked, list(self.home.glob("sessions/*"))), ([], []))
+
+    def refused(self, said: subprocess.CompletedProcess[str], reason: str) -> None:
+        # GUI 2 reads the line on stdout as a start that failed. Without it the ticket would stand, with no reason told.
+        self.assertEqual((said.returncode, json.loads(said.stdout), said.stderr.strip()),
+                         (2, {"type": "result", "status": "error", "summary": reason}, reason))
+
+    def test_a_login_that_is_gone_is_waited_for(self) -> None:
+        # Unsigned, a later turn would still bring the maker the text, and nobody would see it. One that needs no login is asked.
+        self.answers = [{"role": "assistant", "content": "ok"}] * 3
+        for name in ("maker-key", "on-this-mac"):
+            begun = self.freehand("begin", "--connection", name)
+            self.assertEqual(begun.returncode, 0, begun.stdout[-2000:] + begun.stderr)
+            auth.Store(self.home).path.unlink()
+            last = json.loads(self.freehand("go on", "--resume", json.loads(begun.stdout.splitlines()[0])["id"]).stdout.splitlines()[-1])
+            self.assertEqual((last["status"], last["summary"]), ("stopped_unanswered", "The login maker-key has no saved key.")
+                             if name == "maker-key" else ("done", "ok"))
+        self.assertEqual([key for _, key, _ in self.asked], [f"Bearer {KEY}", None, None])

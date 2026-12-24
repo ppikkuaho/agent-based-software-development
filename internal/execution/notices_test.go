@@ -64,6 +64,17 @@ func TestOnlyDutiesWithACommandSayHowTheyEnd(t *testing.T) {
 	architect := project.Session{Home: root, ID: "architect"}
 	due, err := s.FirstStarts()
 	must(err)
+	// With a model of another maker a role would send it the records of the project.
+	dir, err := p.Operations()
+	must(err)
+	settings := filepath.Join(dir, "settings.json")
+	must(os.WriteFile(settings, []byte(`{"Models":[{"Model":"`+model+`","Maker":"other","Later":1}]}`), 0600))
+	for _, f := range due {
+		if _, err := r.firstTurn(f); err == nil || !strings.Contains(err.Error(), "which Models gives to the maker other") {
+			t.Fatal(f.Kind, err)
+		}
+	}
+	must(os.Remove(settings))
 	for _, f := range due {
 		if out, err := r.firstTurn(f); err == nil || out.ProcessStarted {
 			t.Fatal(f.Kind, "started", err)
@@ -77,8 +88,6 @@ func TestOnlyDutiesWithACommandSayHowTheyEnd(t *testing.T) {
 	if err = r.Delegate(architect, pair); err == nil {
 		t.Fatal("a proposal started")
 	}
-	dir, err := p.Operations()
-	must(err)
 	inputs, err := filepath.Glob(filepath.Join(dir, "execution-*", "order.txt"))
 	must(err)
 	found := map[string]int{}

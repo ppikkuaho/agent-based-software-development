@@ -24,6 +24,17 @@ func TestNamesHasEveryAuthorAndTheAccount(t *testing.T) {
 	if err = os.WriteFile(ordinary, []byte("Mark\nwill\nliisa\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
+	defer func(old func(string, ...string) (string, error)) { system = old }(system)
+	called := map[string]string{"ComputerName": "Rose's MacBook Pro", "LocalHostName": "Roses-MacBook-Pro"}
+	system = func(_ string, args ...string) (string, error) {
+		if args[0] == "-q" {
+			return "name: _www\nuid: 70\ngecos: World Wide Web Server\n\nname: anna\npassword: ********\nuid: 502\ngid: 20\ngecos: Anna Virtanen\n\nname: nobody\nuid: -2\ngecos: Unprivileged User\n", nil
+		}
+		if name := called[args[1]]; name != "" {
+			return name, nil
+		}
+		return "", &exec.ExitError{} // It is not set.
+	}
 	dir := t.TempDir()
 	git := func(args ...string) {
 		t.Helper()
@@ -32,7 +43,7 @@ func TestNamesHasEveryAuthorAndTheAccount(t *testing.T) {
 		}
 	}
 	git("init", "-q")
-	for _, author := range []string{"GUI 2 <gui2@localhost>", "Mark J. Will <will@example.org>", "Anna-Liisa Mäki <12+alm@users.noreply.github.com>"} {
+	for _, author := range []string{"GUI 2 <gui2@localhost>", "Mark J. Will <will@example.org>", "Anna-Liisa Mäki <12+alm@users.noreply.github.com>", "Implementer <implementer@localhost>"} {
 		git("-c", "user.name=GUI 2", "-c", "user.email=gui2@localhost", "commit", "-q", "--allow-empty", "-m", "x", "--author", author)
 	}
 	names, err := Names(dir)
@@ -41,14 +52,20 @@ func TestNamesHasEveryAuthorAndTheAccount(t *testing.T) {
 	}
 	account := strings.TrimSpace(string(id))
 	for _, want := range []string{account, "/Users/" + account, "Mark J. Will", "will@example.org",
-		"Anna-Liisa Mäki", "Anna", "Mäki", "12+alm@users.noreply.github.com", "12+alm", "alm"} {
+		"Anna-Liisa Mäki", "Anna", "Mäki", "12+alm@users.noreply.github.com", "12+alm", "alm",
+		"Rose's MacBook Pro", "Roses-MacBook-Pro", "anna", "/Users/anna", "Anna Virtanen", "Virtanen"} {
 		if !slices.Contains(names, want) {
 			t.Errorf("%q is missing in %q", want, names)
 		}
 	}
-	for _, not := range []string{"Mark", "Will", "will", "Liisa", "J", "12", "2", "GUI", "GUI 2", "gui2", "nobody-here", "/Users/nobody-here"} {
+	for _, not := range []string{"Mark", "Will", "will", "Liisa", "J", "12", "2", "GUI", "GUI 2", "gui2", "nobody-here", "/Users/nobody-here", "Implementer", "implementer",
+		"MacBook", "Pro", "Rose", "Roses", "_www", "World Wide Web Server", "nobody"} {
 		if slices.Contains(names, not) {
 			t.Errorf("%q is in %q", not, names)
 		}
+	}
+	called = map[string]string{"ComputerName": "Will"} // one ordinary word, and one that is not set
+	if names, err = Names(dir); err != nil || slices.Contains(names, "Will") || slices.Contains(names, "") {
+		t.Fatal(names, err)
 	}
 }
