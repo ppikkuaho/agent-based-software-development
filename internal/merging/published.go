@@ -24,7 +24,8 @@ func (m Merger) Base() (string, error) {
 // Files reads each file of the newest main from the repository and leaves
 // nothing anywhere. It needs only Authority.
 func (m Merger) Files(file func(name string, content []byte)) error {
-	out, err := m.git("--git-dir", m.Authority, "archive", "--format=tar", "refs/heads/main")
+	// The attributes of a worktree, which a bare repository lacks: export-ignore would leave files out.
+	out, err := m.git("--git-dir", m.Authority, "archive", "--worktree-attributes", "--format=tar", "refs/heads/main")
 	if err != nil {
 		return err
 	}
