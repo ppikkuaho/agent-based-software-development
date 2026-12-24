@@ -1,7 +1,7 @@
 """limit.py BUILD: in the middle of a production Claude answers nobody any more, once because the plan is used up and once
 because the login is gone. One implementer has committed, another has just asked the planner something. After 90 seconds
 it is over, and nobody helps: every ticket has to get to main and every stage to its reviews. It prints how often Claude
-was asked meanwhile, and word for word what each was told."""
+was asked meanwhile, and word for word what each was told. Nobody may hear that an agent is out of reach."""
 import re
 import sys
 import time
@@ -67,3 +67,7 @@ for case in ("the plan is used up", "the login is gone"):
             for sent, taken, to, sender, problem, body in t.sql("SELECT (julianday(sent)-2440587.5)*86400, (julianday(accepted)-2440587.5)*86400, recipient, sender, problem, body FROM messages ORDER BY id"):
                 if sent > began - 1:
                     print(f"{sent - began:6.0f} {'-' if taken is None else round(taken - began):>5} {'GUI 2' if not sender else 'agent'} to {roles.get(to, to)[:24]}: {body[:260]!r} {problem or ''}")
+        reported = t.sql("SELECT body FROM messages WHERE instr(body, 'could not be reached')")
+        assert not reported, reported
+        reasons = {p for p, in t.sql("SELECT DISTINCT problem FROM messages WHERE problem<>''")}
+        assert any(p.startswith("Claude cannot answer now: ") for p in reasons) and not any("exit status" in p for p in reasons), reasons
