@@ -85,6 +85,12 @@ func checkFindingDecisions(t *testing.T, p project.Project, s *work.Store, recei
 	if _, err = s.IssueFix(p.Manager, req); !errors.Is(err, work.ErrAuthority) {
 		t.Fatal(err)
 	}
+	// The coordinator names files as the planner does: a wrong path is refused, the others reach the implementer's order.
+	req.Files = []string{"../notes"}
+	if _, err = s.IssueFix(coordinator, req); err == nil || !strings.Contains(err.Error(), "from the root of the repository") {
+		t.Fatal(err)
+	}
+	req.Files = []string{"docs/page.md"}
 	order, err := s.IssueFix(coordinator, req)
 	must(err)
 	replay, err := s.IssueFix(coordinator, req)
@@ -107,6 +113,9 @@ func checkFindingDecisions(t *testing.T, p project.Project, s *work.Store, recei
 	}
 	a, err := s.Take("F", order.Revision)
 	must(err)
+	if !slices.Equal(a.Order.Files, req.Files) {
+		t.Fatal(a.Order.Files)
+	}
 	must(s.MayRun(a.Attempt))
 	if a.Number != 1 || a.Order.PostAcceptance == nil {
 		t.Fatal(a)

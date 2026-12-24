@@ -27,7 +27,9 @@ const reviewUsage = `gui2 review ACTION WORKSPACE [REVISION]
           A new decision does not stop a correction that has started, and its reviewer is not asked to check it;
           gui2 plan withdraw stops it. A correction that has not started does not start any more.
   fix     attached coordinator, also during a pause: Decision (correction revision), new Ticket, Title, Goal,
-          Boundaries, Sources, Verification and optional Size and Effort. Uses the original finding and closing condition.
+          Boundaries, Sources, Verification and optional Size, Effort and Files (array of paths from the root of the repository:
+          the implementer has these files in full from its first call, as they are when it starts).
+          Uses the original finding and closing condition.
   checkout  original reviewer: Decision. Return the order and separate published fix checkout.
   recheck   original reviewer: Decision, IntegratedVersion, Result (met or unresolved),
             ConditionEvidence, AffectedBehavior. Check the returned checkout, not the original.
