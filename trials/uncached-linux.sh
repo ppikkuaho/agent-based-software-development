@@ -29,11 +29,16 @@ within 5400 offload any --project gui2 -n uncached-linux --class background --nc
 	-- bash -c "$job" 2>"$work/offload"
 ended=$?
 cat "$work/offload"
+id=$(grep -o '[^ ]*-uncached-linux-[0-9]*-[0-9]*-[0-9a-f]*' "$work/offload" | head -n 1)
+if [ -n "$id" ] && [ ! -f "$work/result/out/status" ]; then
+	# A slow answer at the end can leave the outcome of a finished job behind: seen on 2026-12-24, after all had passed.
+	sleep 10
+	within 120 offload fetch "$id" -o "$work/result"
+	# If the job has not ended, it would still take a machine, for nobody.
+	[ -f "$work/result/out/status" ] || within 60 offload stop "$id"
+fi
 case $(cat "$work/result/out/status" 2>/dev/null) in
 0) echo "uncached-linux: passed"; exit 0 ;;
 [1-9]*) echo "uncached-linux: failed"; exit 1 ;;
 esac
-# If only the connection was lost or the time was up, the job would still take a machine, for nobody.
-id=$(grep -o '[^ ]*-uncached-linux-[0-9]*-[0-9]*-[0-9a-f]*' "$work/offload" | head -n 1)
-[ -z "$id" ] || within 60 offload stop "$id"
 unknown "the job in the pool has no outcome (offload ended with $ended)"
