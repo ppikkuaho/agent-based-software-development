@@ -7,6 +7,7 @@ import shutil
 import signal
 import sys
 import time
+from pathlib import Path
 
 from kit import REPO, answer, planning, trial
 
@@ -104,9 +105,9 @@ with trial(sys.argv[1], planning([{"Stage": "one", "Criteria": "c"}], TICKETS) |
     digest = "(cd \"$1\"; find . -type f | sort | tr '\\n' '\\0' | xargs -0 shasum | shasum)"
     (t.project / "digest.sh").write_text(digest + "\n")
     (t.project / "make.sh").write_text(f"""set -e
-cp -Rc '{app / old}' "$GUI2_BUILD"
+cp -Rc '{Path(sys.argv[1]).resolve()}' "$GUI2_BUILD"
 git rev-parse HEAD > "$GUI2_BUILD/commit"
-! grep -q dead freehand.txt || printf '#!/bin/sh\\necho no module named freehand; exit 1\\n' > "$GUI2_BUILD/gui2-freehand"
+! grep -q dead freehand.txt || printf '#!/bin/sh\\necho no module named freehand >&2; exit 1\\n' > "$GUI2_BUILD/gui2-freehand"
 """)
     (t.project / "start.sh").write_text(f"cp \"$GUI2_BUILD/commit\" '{t.folder}/judging'\n{wait.replace('NAME', 'start')}\n"
                                         f"sh digest.sh \"$GUI2_BUILD\" > '{t.folder}/tested'\ngrep good start.txt\n")
@@ -192,15 +193,19 @@ echo "$(cat '{app}/trying') $(sh digest.sh '{app}/current/')" > '{t.folder}/used
     in_use(dead)
     ask_planner()
     starting = app / "starting"
-    t.until("the start has failed", lambda: starting.exists())
+    t.until("the start has failed", lambda: starting.exists()
+            and "no module named freehand" in Path(starting.read_text().strip()).read_text())
     keep()
     assert current() == dead[:12]
     os.utime(starting, (time.time() - 121,) * 2)        # instead of two minutes
     keep()
-    assert current() == killed[:12] and "no module named freehand" in (app / f"bad-{dead[:12]}").read_text()
+    assert current() == killed[:12], current()
+    bad = (app / f"bad-{dead[:12]}").read_text()
+    assert "no module named freehand" in bad, bad
     t.until("the planner has answered", lambda: not t.sql("SELECT 1 FROM messages WHERE accepted IS NULL AND body='What does it say?'"))
     judge()
     assert current() == killed[:12]
+    t.until("it is told that the version was turned back", lambda: t.sql("SELECT 1 FROM messages WHERE about=?", f"trial use {dead}"))
     good = version(**{"freehand.txt": "good"})
     judge()
     in_use(good)
