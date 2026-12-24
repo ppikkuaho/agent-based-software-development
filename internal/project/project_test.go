@@ -21,6 +21,44 @@ func establish(t *testing.T) project.Project {
 	return p
 }
 
+// Agents follow the project's docs/principles.md only if it is there, and would not notice that it is missing.
+func TestEstablishGivesThePrinciplesUnlessTheProjectHasItsOwn(t *testing.T) {
+	p := establish(t)
+	ours, err := os.ReadFile("../../docs/principles.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	file := filepath.Join(p.Workspace, "docs", "principles.md")
+	if text, err := os.ReadFile(file); err != nil || string(text) != string(ours) {
+		t.Fatalf("a new project has %q, %v", text, err)
+	}
+	if err := os.WriteFile(file, []byte("adapted"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	own := filepath.Join(t.TempDir(), "own")
+	if err := os.MkdirAll(filepath.Join(own, "docs"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(own, "docs", "principles.md"), []byte("its own"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	other := project.Session{Home: p.Manager.Home, ID: "other"}
+	for _, c := range []struct {
+		manager         project.Session
+		workspace, text string
+	}{{p.Manager, p.Workspace, "adapted"}, {other, own, "its own"}} {
+		if _, err := project.Establish(c.manager, "Example", c.workspace); err != nil {
+			t.Fatal(err)
+		}
+		if text, err := os.ReadFile(filepath.Join(c.workspace, "docs", "principles.md")); err != nil || string(text) != c.text {
+			t.Errorf("instead of %q there is %q, %v", c.text, text, err)
+		}
+		if left, _ := os.ReadDir(filepath.Join(c.workspace, "docs")); len(left) != 1 {
+			t.Errorf("docs has %v", left)
+		}
+	}
+}
+
 func TestEstablishRepairsGapsButKeepsOriginalManagerAndEdits(t *testing.T) {
 	p := establish(t)
 	if err := os.WriteFile(p.Records.Charter, []byte("my revision"), 0600); err != nil {

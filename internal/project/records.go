@@ -6,6 +6,8 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+
+	"gui2/docs"
 )
 
 type Records struct{ Charter, CurrentWork, Design, Decisions, Practice, Archive string }
@@ -39,17 +41,27 @@ func (p Project) prepare() error {
 		if !errors.Is(err, fs.ErrNotExist) {
 			return err
 		}
-		tmp, err := stage(dir, []byte(draft.text))
-		if err != nil {
-			return err
-		}
-		err = os.Link(tmp, draft.path)
-		os.Remove(tmp)
-		if err != nil {
+		if err := create(draft.path, draft.text); err != nil {
 			return err
 		}
 	}
-	return nil
+	principles := filepath.Join(p.Workspace, "docs", "principles.md")
+	if err := os.MkdirAll(filepath.Dir(principles), 0755); err != nil {
+		return err
+	}
+	if err := create(principles, docs.Principles); !errors.Is(err, fs.ErrExist) {
+		return err
+	}
+	return nil // the project has its own
+}
+
+func create(path, text string) error {
+	tmp, err := stage(filepath.Dir(path), []byte(text))
+	if err != nil {
+		return err
+	}
+	defer os.Remove(tmp)
+	return os.Link(tmp, path)
 }
 
 func checkDir(dir string) error {

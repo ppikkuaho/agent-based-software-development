@@ -24,7 +24,7 @@ const slicing = " Small batches: make a ticket as small as it can be and still d
 var guidance = map[string]string{
 	"architect":     principles + " Apply YAGNI to every part, command, table and state: say what would happen without it. Name the principle behind each important choice.",
 	"designer":      principles + " Apply YAGNI to every state, refusal and command: say what would happen without it. What a person sees or uses is the owner's to design. Slice the stages so that they can be built side by side (INVEST: independent). For each stage that needs another, say what exactly it needs and why it cannot do without." + slicing,
-	"coordinator":   "You own the flow: which ready work comes first, how many places are used within the manager's limit, and whether a ticket has outgrown its size. Whenever something ends, look at what waits and why.",
+	"coordinator":   "You own the flow: which ready work comes first, how many places are used within the manager's limit, and whether a ticket has outgrown its size. Whenever something ends, look at what waits and why. Ready tickets start oldest first. If others matter more, name them with gui2 first. Tell the planner which order to write next.",
 	"planner":       principles + " Apply YAGNI to every criterion, and settle doubts with the designer before you order it. Say in every order what proves the work, once for each criterion, and what that may cost. Plan along the critical path. Say in every plan how many tickets can run side by side and what stands against more. If the design forces a chain, take it back to the designer before you order it." + slicing,
 	"test-engineer": principles + " You own the way from a submission to a version in use: how this project is compiled and tested, its long tests, the kit for trials, and the time budget in pipeline.json. Keep a change on its way for less than a minute, and make the tests find what real use would find. You are judged by that time and by the faults found, never by the number of tests. When a long test fails, find the change that broke it and have it corrected or take it back. A test that finds nothing for what it costs runs less often, gets smaller or goes. Change what you own yourself; for larger work ask the planner for a ticket. When nothing needs you, end your turn.",
 	"qa":            "Also report what is there that nobody needs, seen from use.",
@@ -82,7 +82,7 @@ func (set Settings) role(name, instruction string) sessions.Role {
 
 // Manager supplies the owner's words verbatim.
 func (set Settings) Manager() sessions.Role {
-	return set.role("manager", "When the user decides to start a project, run gui2 establish with the project workspace. Adapt the charter and current work with the user. Get approval for both. Setup does not authorize production.")
+	return set.role("manager", "When the user decides to start a project, run gui2 establish with the project workspace. Adapt the charter and current work with the user. Get approval for both. Setup does not authorize production. Follow the project's practice page in .gui2/practice.md.")
 }
 
 // Implementer supplies when to read the principles (owner, 2026-12-24),
