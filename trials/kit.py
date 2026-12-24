@@ -37,7 +37,7 @@ MANAGER = "manager"
 LIMIT = 300                                             # seconds for one wait or one command, generous on a busy machine
 HERE = '"$GUI2_PROJECT"'
 # What only the order of this role has. The first that fits counts.
-ROLES = {"Kind": "reviewer", "CoordinatorAssignment": "coordinator", "Goal": "implementer", "Functional": "planner",
+ROLES = {"Goal": "implementer", "Kind": "reviewer", "CoordinatorAssignment": "coordinator", "Functional": "planner",
          "Basis": "designer", "Assignment": "architect", "Typed": "manager"}
 
 
