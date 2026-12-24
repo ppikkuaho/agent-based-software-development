@@ -73,6 +73,9 @@ def refused(port):
     yield SHARE.replace("{pid}", str(os.getpid()))
     yield f"kill -0 {os.getpid()}"
     yield "/bin/ps"
+    # The device registry: numbers of this Mac, who is logged in, the programs outside. ioreg says nothing of a refusal and leaves them out.
+    for key in ("IOPlatformSerialNumber", "IOPlatformUUID", "IOMACAddress", "kCGSSessionUserNameKey", "IOUserClientCreator"):
+        yield f"ioreg -l | grep -q {key} || ! echo {NO} >&2"
     yield TRUST                                          # it fetches the address that a certificate names for its issuer, from outside
     brew = Path("/opt/homebrew")                         # the databases of the person's services, their settings and keys
     for place in (*brew.glob("var"), *brew.glob("etc/openssl@*/private")):
