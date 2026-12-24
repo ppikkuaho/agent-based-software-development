@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 )
 
@@ -121,6 +122,53 @@ func (s *Store) MergedAs(version string) (id int64, err error) {
 	return id, err
 }
 
+// Slow says that the last ten merges took longer than the budget in the middle,
+// how long, and what a notice of it is about. It says so until somebody was
+// told since they became slow. All times are in seconds, from submission to main.
+// It asks for the budget only when there are ten.
+func (s *Store) Slow(budget func() (float64, error)) (about string, middle, allowed float64, err error) {
+	rows, err := s.db.Query(`SELECT ended,(julianday(ended)-julianday(submitted))*86400 FROM merges WHERE outcome='merged' ORDER BY julianday(ended) DESC,id DESC`)
+	if err != nil {
+		return "", 0, 0, err
+	}
+	defer rows.Close()
+	var ends []string
+	var took []float64
+	since := ""
+	for rows.Next() { // Back to the merge that made them slow.
+		var end string
+		var seconds float64
+		if err = rows.Scan(&end, &seconds); err != nil {
+			return "", 0, 0, err
+		}
+		if ends, took = append(ends, end), append(took, seconds); len(took) < 10 {
+			continue
+		} else if len(took) == 10 {
+			if allowed, err = budget(); err != nil {
+				return "", 0, 0, err
+			}
+		}
+		ten := slices.Sorted(slices.Values(took[len(took)-10:]))
+		now := (ten[4] + ten[5]) / 2
+		if now <= allowed {
+			break
+		}
+		if since == "" {
+			middle = now
+		}
+		since = ends[len(ends)-10]
+	}
+	if err = errors.Join(rows.Err(), rows.Close()); since == "" || err != nil {
+		return "", 0, 0, err
+	}
+	var told bool
+	err = s.db.QueryRow(`SELECT EXISTS(SELECT 1 FROM messages WHERE about LIKE 'slow %' AND julianday(sent)>=julianday(?))`, since).Scan(&told)
+	if told || err != nil {
+		return "", 0, 0, err
+	}
+	return "slow " + since, middle, allowed, nil
+}
+
 // NextMerge is the oldest commit in line that nobody has looked at yet.
 func (s *Store) NextMerge() (*Merge, error) {
 	return readMerge(s.db, `WHERE outcome IS NULL AND result IS NULL ORDER BY id LIMIT 1`)
@@ -137,12 +185,6 @@ func (s *Store) MergeDue() (due bool, err error) {
 func (s *Store) RetryMerges() error {
 	_, err := s.db.Exec(`UPDATE merges SET result=NULL WHERE outcome IS NULL AND result IS NOT NULL`)
 	return err
-}
-
-// InLine says that a commit of this assignment waits or is being merged.
-func (s *Store) InLine(a Attempt) (in bool, err error) {
-	err = s.db.QueryRow(`SELECT EXISTS(SELECT 1 FROM merges WHERE ticket=? AND attempt=? AND outcome IS NULL)`, a.Ticket, a.Number).Scan(&in)
-	return in, err
 }
 
 // MayMerge asks whether the ticket still allows it. ErrPaused and ErrHalted

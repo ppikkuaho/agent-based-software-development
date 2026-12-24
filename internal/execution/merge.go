@@ -14,7 +14,11 @@ import (
 // check.
 func MainFails(p project.Project, s *work.Store) func(commit, check, output string) error {
 	return func(commit, check, output string) error {
-		return Runner{Project: p}.tellTestEngineer(s, "main "+commit+" "+check, mainFails(commit, check, output))
+		to, err := Runner{Project: p}.testEngineer(s)
+		if err == nil {
+			_, err = tell(p, s, to, "main "+commit+" "+check, mainFails(commit, check, output))
+		}
+		return err
 	}
 }
 

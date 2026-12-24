@@ -1,12 +1,15 @@
 package execution
 
 import (
+	"database/sql"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 	"testing"
+	"time"
 
 	"gui2/internal/project"
 	"gui2/internal/work"
@@ -15,7 +18,8 @@ import (
 
 // A failed long test is told once, with exactly the merges that can be its
 // cause. With a wrong list somebody searches in the wrong change, and nothing
-// else would show that: the message is all that its reader gets.
+// else would show that: the message is all that its reader gets. A round that
+// cannot run leaves no result, so without a message it looks like success.
 func TestAFailedLongTestIsToldOnceWithItsMerges(t *testing.T) {
 	must := func(err error) {
 		t.Helper()
@@ -55,12 +59,14 @@ func TestAFailedLongTestIsToldOnceWithItsMerges(t *testing.T) {
 		must(s.RecordTrial(work.Trial{Test: "story", Version: version, Began: "b", Ended: "e", Outcome: outcome, Folder: "/out"}))
 		var texts []string
 		for range 2 { // The second look finds it told.
-			must(w.tellFailures())
+			must(w.tellDue())
 		}
 		all, err := s.Pending(p.Manager)
 		must(err)
 		for _, m := range all {
-			texts = append(texts, m.Text)
+			if strings.HasPrefix(m.Text, "The long test ") {
+				texts = append(texts, m.Text)
+			}
 		}
 		return texts
 	}
@@ -87,6 +93,41 @@ func TestAFailedLongTestIsToldOnceWithItsMerges(t *testing.T) {
 	last := merge("last")
 	third := "The long test story failed on " + last + ". It last passed on " + pass + between + ", Merge unsure (" + short(unsure) + "), Merge last (" + short(last) + "). Its output: /out/story.log."
 	is(told(last, work.Fail), first, second, third)
+
+	must(os.WriteFile(filepath.Join(repo, "pipeline.json"), []byte(`{"fast": {"x": {"run": "true"}}, "long": {"story": {"run": "true", "every": "merge"}}}`), 0600))
+	git("add", ".")
+	m, err := w.Merger(p)
+	must(err)
+	m.LongFails = LongFails(p, s)
+	records, err := p.Operations()
+	must(err)
+	place := filepath.Join(records, "long")
+	var want []string
+	stopped := func(version, obstacle string) {
+		t.Helper()
+		must(os.WriteFile(obstacle, nil, 0600))
+		want = append(want, notStarted("The round of long tests on "+version, &os.PathError{Op: "mkdir", Path: obstacle, Err: syscall.ENOTDIR}, repo))
+		for range 2 {
+			if m.Long(s) == nil {
+				t.Fatal("the round ran")
+			}
+		}
+		all, err := s.Pending(p.Manager)
+		must(err)
+		var got []string
+		for _, m := range all {
+			if strings.HasPrefix(m.Text, "The round ") {
+				got = append(got, m.Text)
+			}
+		}
+		is(got, want...)
+	}
+	stopped(merge("long"), place)
+	next := merge("next")
+	stopped(next, place)
+	must(os.Remove(place))
+	must(os.Mkdir(place, 0700))
+	stopped(next, filepath.Join(place, next)) // another reason
 }
 
 // A project without long tests must not pay for a test engineer, and one with
@@ -161,4 +202,146 @@ func TestTestEngineerStartsOnceAndOwesNothing(t *testing.T) {
 	if slices.ContainsFunc(owed, func(o work.Owed) bool { return o.Job == "test-engineer" }) {
 		t.Fatal("it would be reminded", owed)
 	}
+}
+
+// Slow merges are told when they become slow, and not at every merge after it.
+// Nothing is stored for this, so only a run of merges shows a repeated or a
+// missing message.
+func TestSlowMergesAreToldOnceUntilTheyWereFastAgain(t *testing.T) {
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	must(err)
+	t.Setenv("HOME", root)
+	repo := filepath.Join(root, "project")
+	must(os.Mkdir(repo, 0700))
+	must(os.WriteFile(filepath.Join(repo, "pipeline.json"), []byte(`{"fast": {"x": {"run": "true"}}, "budget": 30}`), 0600))
+	for _, args := range [][]string{{"init", "-q", "-b", "main"}, {"add", "."}, {"-c", "user.name=f", "-c", "user.email=f@example.invalid", "commit", "-q", "-m", "first"}} {
+		cmd := exec.Command("git", args...)
+		cmd.Dir = repo
+		must(cmd.Run())
+	}
+	p, err := project.Establish(project.Session{Home: root, ID: "manager"}, "test", repo)
+	must(err)
+	s, err := work.Open(p)
+	must(err)
+	defer s.Close()
+	worktest.Production(t, p, s, 1)
+	dir, err := p.Operations()
+	must(err)
+	db, err := sql.Open("sqlite3", filepath.Join(dir, "work.sqlite"))
+	must(err)
+	defer db.Close()
+	w := &watcher{Runner: Runner{Project: p, Settings: Settings{Authority: filepath.Join(repo, ".git"), Modules: filepath.Join(root, "modules")}}, s: s}
+	merges := func(n int, took time.Duration, messages int) {
+		t.Helper()
+		for range n {
+			time.Sleep(2 * time.Millisecond) // The records compare milliseconds.
+			ended := time.Now()
+			_, err := db.Exec(`INSERT INTO merges(who,revision,report,files,submitted,outcome,ended) VALUES('w','r','{}','',?,'merged',?)`, ended.Add(-took).Format(time.RFC3339Nano), ended.Format(time.RFC3339Nano))
+			must(err)
+		}
+		for range 2 { // The second look finds it told.
+			must(w.tellDue())
+		}
+		told, err := s.Pending(p.Manager)
+		must(err)
+		told = slices.DeleteFunc(told, func(m work.Message) bool { return !strings.HasPrefix(m.Text, "The last ten merges ") })
+		if len(told) != messages {
+			t.Fatalf("%d messages, want %d: %v", len(told), messages, told)
+		}
+		for _, m := range told {
+			if m.Text != "The last ten merges took 40.0 seconds in the middle. The budget is 30 seconds." {
+				t.Fatal(m.Text)
+			}
+		}
+	}
+	const fast, slow = 10 * time.Second, 40 * time.Second
+	merges(9, slow, 0) // fewer than ten
+	merges(1, slow, 1)
+	merges(12, slow, 1) // still above
+	merges(10, fast, 1) // below again
+	merges(4, slow, 1)  // not yet the middle
+	merges(6, slow, 2)
+}
+
+// keeper.sh turns a version back without a word to anybody, so this message is
+// all that says it. It must come once, also when a test engineer takes over,
+// and only in the project that put the version into use: all share the folder.
+func TestAVersionTurnedBackIsToldOnceWhereItWasPutIntoUse(t *testing.T) {
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	must(err)
+	t.Setenv("HOME", root)
+	repo := filepath.Join(root, "project")
+	must(os.Mkdir(repo, 0700))
+	must(exec.Command("git", "init", "-q", "-b", "main", repo).Run())
+	p, err := project.Establish(project.Session{Home: root, ID: "manager"}, "test", repo)
+	must(err)
+	s, err := work.Open(p)
+	must(err)
+	defer s.Close()
+	worktest.Production(t, p, s, 1)
+	w := &watcher{Runner: Runner{Project: p, Settings: Settings{Authority: repo, Modules: filepath.Join(root, "modules")}}, s: s}
+	self, err := os.Executable()
+	must(err)
+	self, err = filepath.EvalSymlinks(self)
+	must(err)
+	own := filepath.Dir(self)
+	bad := func(commit string) string {
+		t.Helper()
+		file := filepath.Join(filepath.Dir(own), "bad-"+commit)
+		t.Cleanup(func() { os.Remove(file) })
+		must(os.WriteFile(file, []byte("why\n"), 0600))
+		return file
+	}
+	used := func(short, outcome string) string {
+		t.Helper()
+		version := short + strings.Repeat("0", 28)
+		must(s.RecordTrial(work.Trial{Test: "use", Version: version, Began: "b", Ended: "e", Outcome: outcome, Folder: "/out"}))
+		return version
+	}
+	told := func(to project.Session, want ...string) {
+		t.Helper()
+		for range 2 { // The second look finds it told.
+			must(w.tellDue())
+		}
+		all, err := s.Pending(to)
+		must(err)
+		var texts []string
+		for _, m := range all {
+			if strings.HasPrefix(m.Text, "Version ") {
+				texts = append(texts, m.Text)
+			}
+		}
+		if !slices.Equal(texts, want) {
+			t.Fatalf("%s was told %q, want %q", to.ID, texts, want)
+		}
+	}
+
+	file := bad("aaaaaaaaaaaa")
+	told(p.Manager)
+	used("bbbbbbbbbbbb", work.Pass) // in use and sound
+	bad("cccccccccccc")
+	used("cccccccccccc", work.Unknown) // never came into use from here
+	told(p.Manager)
+	version := used("aaaaaaaaaaaa", work.Pass)
+	text := "Version " + version + " could not start an agent and was turned back to " + filepath.Base(own) + ". What it said: " + file + "."
+	told(p.Manager, text)
+
+	r, err := s.ReserveInitial("test-engineer", t.TempDir())
+	must(err)
+	engineer := project.Session{Home: root, ID: "engineer"}
+	must(s.AttachInitial(r, engineer))
+	told(engineer)
+	told(p.Manager, text)
 }

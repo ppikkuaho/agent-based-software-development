@@ -1,6 +1,6 @@
 # Sessions: architecture
 
-Part of the [technical architecture](../../docs/architecture.md). Its index names the file of each letter.
+Part of the [technical architecture](../../docs/architecture.md). Its index names the file of each letter, and the calls named here are logical ones.
 
 ## S. Delivery to the manager
 
@@ -9,6 +9,8 @@ This is the part of delivery. `Steering.read`, `Steering.forRequest` and the wri
 For user approval, propose a Freehand extension that calls this operation at final request preparation, after pending input and any compaction. Check again on retry. Do not count title generation, a summary or a cache operation as delivery. Keep only the known revisions with the active conversation. Advance them for the items included in an accepted request and still present in the continuing context. Reuse an attached item on retry instead of appending the same item again. On rejection or rollback, restore the prior knowledge or request both after a reset. If either required file cannot be read consistently or the full context cannot fit, report it and withhold the stale request.
 
 **Notice of an edit during work.** Before each model call that does not bring both files in full, after queued input and any compaction, `gui2.py` gives the bridge the revision of each file that the manager knows: the last one it was given, saved or was told about. Project compares, `internal/execution/notices.go` has the words, and Python knows neither. The time in it is the file's own, as local time without a date. A notice joins the conversation as a message from GUI 2, without the file's text and without a message number, because it is not in Work's table: an edit must not start a turn. It counts as told only while the conversation has it. If Freehand goes back to an earlier conversation, the next call brings it again. If the files cannot be read during work, that is logged and the work goes on. A file that the manager writes with a shell command counts as edited by somebody else.
+
+**Return on another build.** `gui2 resume` compares `GUI2_BRIDGE` of the manager's tmux session with the build folder that something is started from now (`StartFolder`). If they differ, it asks that Freehand through its input pipe to end, waits up to two seconds and starts the same conversation from that folder. Freehand ends only between turns, with nothing typed and the manager's conversation open: only it knows all three. Otherwise the person gets the running terminal as it is, still of its earlier build, and the next `gui2 resume` asks again. The signals in the pipe are shared by two builds, so they only gain; a Freehand that does not know one looks for messages and stays.
 
 ## M. Delegation and messages
 

@@ -135,12 +135,10 @@ func (r Runner) Start(ticket, revision string, base func() (string, error)) (Run
 	run.Receipt, lookup = s.Receipt(run.Assignment.Attempt)
 	if err == nil && lookup == nil {
 		if run.Receipt == nil {
-			// A worker that waits has stopped in order. The answer gives the
-			// same session another turn; nobody has to stay for that.
-			// The same holds for one whose change is in line.
-			message, e := s.Waiting(run.Assignment.Attempt)
-			inLine, problem := s.InLine(run.Assignment.Attempt)
-			if e = errors.Join(e, problem); e != nil || message == 0 && !inLine {
+			// A worker whose ticket stands for a reason has stopped in order.
+			// What it waits for gives the same session another turn.
+			left, e := s.WithImplementer(run.Assignment.Attempt)
+			if e != nil || left {
 				err = errors.Join(e, errors.New("no submission: review blocker or follow up with original session"))
 			}
 		}
