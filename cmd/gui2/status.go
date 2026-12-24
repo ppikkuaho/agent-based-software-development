@@ -102,10 +102,10 @@ func look(p project.Project) (*view, error) {
 		return v, nil
 	}
 	for _, t := range v.tickets {
-		v.ask(t.Ticket, func(string) (bool, error) { return here.Ticket(t) })
+		v.ask(t.Ticket, func() (bool, error) { return here.Ticket(t) })
 	}
 	for _, a := range v.agents {
-		v.ask(a.Job, here.Role)
+		v.ask(a.Job, func() (bool, error) { return here.Role(a) })
 	}
 	read(v, "presence", &v.continued, here.Continued)
 	if v.unread["presence"] == nil && !v.orders.Paused && !v.continued && !v.anybody() {
@@ -134,8 +134,8 @@ func read[T any](v *view, part string, into *T, question func() (T, error)) {
 	*into = answer
 }
 
-func (v *view) ask(what string, held func(string) (bool, error)) {
-	busy, err := held(what)
+func (v *view) ask(what string, atWork func() (bool, error)) {
+	busy, err := atWork()
 	if err != nil {
 		v.unread["presence"] = err
 	}

@@ -59,5 +59,3 @@ func Inspect(p project.Project) (Inspection, error) {
 	}
 	return out, nil
 }
-
-func ownerLive(path string) (bool, error) { return project.Held(path) }
