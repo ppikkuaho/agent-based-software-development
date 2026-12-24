@@ -3,6 +3,16 @@
 # one after the other in its folder there, and "ask" brings it one from the Mac and waits for the outcome, but only if
 # one with the same Go, modules and inputs has ended on this machine before. "first" brings that one, and nothing once
 # it has ended. Whatever ends without the status of a check, ends without an outcome: then the next place does it.
+
+clear_up() { # CACHE
+	# Go itself keeps for five days what nobody uses. It sets the time of what it uses if that is more than an hour old, so
+	# what goes here has been unused for at least 40 minutes.
+	find "$1/gocache" -type f -name '*-[ad]' -mmin +100 -delete
+	local status=$?
+	# What a Go command leaves that was killed. A long test can be at work in there, so this waits longer.
+	find "$1/gotmp" -mindepth 1 -maxdepth 1 -mmin +180 -exec rm -rf {} + && return $status
+}
+
 case $1 in
 check) # FILES INPUTS CACHE MODULES HOME PATH COMMAND: MODULES is empty in a project without that archive
 	chmod -R u+rwx "$6" 2>/dev/null
@@ -17,12 +27,11 @@ check) # FILES INPUTS CACHE MODULES HOME PATH COMMAND: MODULES is empty in a pro
 		GOCACHE="$4/gocache" GOMODCACHE="$4/gomodules" ${5:+GOPROXY="file://$5" GOSUMDB=off} GOTOOLCHAIN=local \
 		GOTMPDIR="$work" GOFLAGS=-trimpath ${tmp:+GOMAXPROCS="$OFFLOAD_NCPUS" TMPDIR=$tmp} sh -c "$8" </dev/null
 	status=$?
-	# Go itself keeps for five days what nobody uses. It sets the time of what it uses if that is more than an hour old, so
-	# what this check needed stays, however long the last one is ago.
-	find "$4/gocache" -type f -name '*-[ad]' -mmin +180 -delete 2>/dev/null
-	# What a Go command leaves that was killed.
-	find "$4/gotmp" -mindepth 1 -maxdepth 1 -mmin +180 -exec rm -rf {} + 2>/dev/null
+	clear_up "$4" 2>/dev/null
 	exit $status
+	;;
+clear) # - - CACHE: only what "check" does at its end, for a Mac whose checks run elsewhere
+	mkdir -p "$4/gocache" "$4/gotmp" && clear_up "$4"
 	;;
 work)
 	cd "$OFFLOAD_JOB_DIR" && touch alive lock request || exit

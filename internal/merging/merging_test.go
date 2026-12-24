@@ -437,6 +437,61 @@ func TestLostPlaceNeverRefuses(t *testing.T) {
 	}
 }
 
+// Protects: the disk of this Mac. Old compiled code goes after a merge also if a
+// worker made its checks, new code stays, and if that fails, the merge does not.
+func TestMergeClearsTheCache(t *testing.T) {
+	if merging.Apart(t) {
+		return
+	}
+	f := newFixture(t)
+	bin := filepath.Join(f.root, "bin")
+	t.Setenv("PATH", bin+":"+os.Getenv("PATH"))
+	p, err := project.Open(f.workspace)
+	f.must(err)
+	archive := filepath.Join(f.root, "modules.tar.gz")
+	m, err := merging.New(p, f.authority, archive, archive, os.Getenv("PATH"), []string{"any"})
+	f.must(err)
+	f.must(os.WriteFile(filepath.Join(m.Pool, "worker-0.log"), []byte("worker: machine /job /kept\n"), 0600))
+	f.must(os.WriteFile(filepath.Join(bin, "ssh"), []byte("#!/bin/sh\necho; cat >/dev/null; exit 41\n"), 0700))
+	cache := filepath.Join(m.Dir, "gocache", "00")
+	f.must(os.MkdirAll(cache, 0700))
+	for name, minutes := range map[string]time.Duration{"old-a": 110, "old-d": 110, "new-a": 90, "new-d": 90} {
+		f.must(os.WriteFile(filepath.Join(cache, name), nil, 0600))
+		then := time.Now().Add(-minutes * time.Minute)
+		f.must(os.Chtimes(filepath.Join(cache, name), then, then))
+	}
+	merge := func(name string) (log string) {
+		t.Helper()
+		change := f.submit(name, f.commit(name))
+		file, err := os.Create(filepath.Join(f.root, "log"))
+		f.must(err)
+		defer file.Close()
+		real := os.Stderr
+		os.Stderr = file
+		err = m.Run(f.s)
+		os.Stderr = real
+		f.must(err)
+		change, err = f.s.Merge(change.ID)
+		f.must(err)
+		if a := change.Answer; a == nil || a.Outcome != work.Merged {
+			t.Fatalf("%s: %+v", name, a)
+		}
+		text, err := os.ReadFile(file.Name())
+		f.must(err)
+		return string(text)
+	}
+	log := merge("c")
+	left, err := filepath.Glob(filepath.Join(cache, "*"))
+	f.must(err)
+	if len(left) != 2 || filepath.Base(left[0]) != "new-a" || filepath.Base(left[1]) != "new-d" || log != "" {
+		t.Error("left in the cache:", left, log)
+	}
+	f.must(os.WriteFile(filepath.Join(bin, "find"), []byte("#!/bin/sh\necho no find >&2; exit 1\n"), 0700))
+	if log = merge("b"); !strings.Contains(log, "no find") {
+		t.Error("the failure is not in the log:", log)
+	}
+}
+
 // Without the archives only this Mac has a Go. A worker would refuse every
 // change of a project that needs no pipeline.json.
 func TestGoWithoutArchivesRunsOnThisMac(t *testing.T) {
