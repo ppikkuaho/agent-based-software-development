@@ -86,8 +86,8 @@ class ClaudeProgram(unittest.TestCase):
         quick.start()
         self.addCleanup(quick.stop)
 
-    def agent(self, **config: Any) -> Agent:
-        agent = Agent(session.create(self.work, interactive=False, overrides={
+    def agent(self, interactive: bool = False, **config: Any) -> Agent:
+        agent = Agent(session.create(self.work, interactive=interactive, overrides={
             "provider": "claude", "model": MODEL, "reasoning_effort": "high", "status_line": False,
             "claude": {"program": str(self.program), "config_dir": str(self.config)}, **config}))
         agent.log_to_stderr = False
@@ -353,12 +353,12 @@ class ClaudeProgram(unittest.TestCase):
                                 "print": compaction.fingerprint(agent.items[:-1])}
         self.assertIn("ended without a result (exit 0)", self.error_without_new_text(agent))
         self.answers = [say("done")]
-        self.assertEqual(agent.submit("again")[1], "done")
+        self.assertEqual(agent.submit("again", interactive=False)[1], "done")
         self.assertEqual(self.flags(), ["--session-id"])
 
     def error_without_new_text(self, agent: Agent) -> str:
         with agent._session_lock():
-            status, summary = agent.run_turn(interactive=True)
+            status, summary = agent.run_turn()
         self.assertEqual(status, "error")
         return summary
 

@@ -421,7 +421,7 @@ class Front(unittest.TestCase):
         # Protects the cache: a changed beginning is read anew with everything after it, and nothing shows it but the
         # used up allowance. And it protects that the manager still works on the current files, whatever brought them.
         binary = str(Path(os.environ["GUI2_TEST_BIN"]).resolve(strict=True))
-        workspace, agent = self.dir / "project", self.agent()
+        workspace, agent = self.dir / "project", self.agent(interactive=True)
         agent.gui2 = Manager(binary, "fixture", False)
         agent.start()
         files: dict[str, Path] = {}
