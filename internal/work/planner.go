@@ -3,6 +3,8 @@ package work
 import (
 	"database/sql"
 	"errors"
+
+	"gui2/internal/project"
 )
 
 // The process key is project-local, not the identity of a planning job. A
@@ -19,6 +21,15 @@ CREATE TEMP VIEW IF NOT EXISTS open_planning AS SELECT a.*,(SELECT count(*) FROM
 -- The planner said that it can prepare no more. This holds until a ticket is
 -- finished or a plan changes.
 CREATE TABLE IF NOT EXISTS exhausted (reason TEXT NOT NULL, supply TEXT NOT NULL, recorded TEXT NOT NULL);`
+
+func planner(q queryer, actor project.Session) error {
+	var ok bool
+	err := q.QueryRow(`SELECT EXISTS(SELECT 1 FROM initial_launches WHERE job=? AND home=? AND session=?)`, Planner, actor.Home, actor.ID).Scan(&ok)
+	if err == nil && !ok {
+		return ErrAuthority
+	}
+	return err
+}
 
 type PlanningRequest struct{ Job, Output, Release string }
 

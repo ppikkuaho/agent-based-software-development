@@ -111,8 +111,12 @@ func (s *Store) normalOrder(ticket, revision string) (*normalOrder, error) {
 
 func (in orderInputs) current(tx *sql.Tx, ticket, detail string) error {
 	var latest string
-	if err := tx.QueryRow(`SELECT revision FROM ticket_details WHERE ticket=? ORDER BY rowid DESC LIMIT 1`, ticket).Scan(&latest); err != nil {
+	var back bool // since the line was read
+	if err := tx.QueryRow(`SELECT revision,ticket IN (SELECT ticket FROM taken_back) FROM ticket_details WHERE ticket=? ORDER BY rowid DESC LIMIT 1`, ticket).Scan(&latest, &back); err != nil {
 		return err
+	}
+	if back {
+		return fmt.Errorf("%w: the order of ticket %s was taken back", ErrStale, ticket)
 	}
 	if detail != latest {
 		return ErrStale

@@ -272,7 +272,7 @@ func (s *Store) Judgments() ([]Judgment, error) {
 	result, err := judgments(tx, `SELECT 'accepted','manager',a.stage,c.stage,a.revision,a.integrated,'',0 FROM acceptances a
   JOIN (SELECT DISTINCT release_key,stage FROM normal_coverage) c ON c.release_key=a.stage
  UNION ALL SELECT 'slots','manager',coalesce(a.decision,''),coalesce(a.slots,'not set'),'','','',0 FROM production_entry LEFT JOIN production_allowance a USING(singleton)
-  WHERE coalesce(a.slots,0)=0 AND EXISTS(SELECT 1 FROM ticket_details WHERE ticket NOT IN (SELECT ticket FROM tickets))
+  WHERE coalesce(a.slots,0)=0 AND EXISTS(SELECT 1 FROM ticket_details WHERE ticket NOT IN (SELECT ticket FROM tickets UNION SELECT ticket FROM taken_back))
  UNION ALL SELECT 'findings','coordinator',job,job,'','',revision,findings FROM review_reports WHERE findings>0
  UNION ALL SELECT 'referred','manager',d.revision,r.job,'','',d.report,d.number FROM finding_decisions d JOIN review_reports r ON r.revision=d.report
   WHERE d.disposition='refer' AND NOT EXISTS(SELECT 1 FROM finding_decisions n WHERE n.previous=d.revision)
@@ -400,7 +400,7 @@ func (s *Store) Demand(have Supply, reserve int) (*Demand, error) {
 		return nil, err
 	}
 	d.Unordered, err = strs(tx, `WITH prepared AS (`+currentDetails+`) SELECT t.ticket FROM plan_waits t JOIN effective_plans p ON p.revision=t.plan
- WHERE CASE WHEN t.ticket IN (SELECT ticket FROM normal_claims) THEN t.ticket IN (SELECT ticket FROM withdrawn)
+ WHERE t.ticket NOT IN (SELECT ticket FROM taken_back) AND CASE WHEN t.ticket IN (SELECT ticket FROM normal_claims) THEN t.ticket IN (SELECT ticket FROM withdrawn)
   ELSE t.ticket NOT IN (SELECT ticket FROM prepared) OR t.ticket IN (SELECT value FROM json_each(?)) END
  GROUP BY t.ticket HAVING min(p.job IN (SELECT json_extract(value,'$.Job') FROM json_each(?))) ORDER BY t.ticket`, string(stale), string(released))
 	if err != nil || len(d.Unordered) == 0 {
@@ -416,12 +416,8 @@ func (s *Store) Exhausted(actor project.Session, reason string) error {
 		return errors.New("reason required")
 	}
 	return s.change(func(tx *sql.Tx) error {
-		var allowed bool
-		if err := tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM initial_launches WHERE job=? AND home=? AND session=?)`, Planner, actor.Home, actor.ID).Scan(&allowed); err != nil {
+		if err := planner(tx, actor); err != nil {
 			return err
-		}
-		if !allowed {
-			return ErrAuthority
 		}
 		_, err := tx.Exec(`INSERT INTO exhausted(reason,supply,recorded) SELECT ?,`+supply+`,?`, reason, now())
 		return err

@@ -82,7 +82,7 @@ type triedClaim struct {
 // Each order is claimed again when it starts.
 func (s *Store) tryClaims(skip map[string]bool) ([]triedClaim, error) {
 	rows, err := s.db.Query(`SELECT * FROM (SELECT ticket,revision,recorded,0 FROM ticket_details d
-  WHERE rowid=(SELECT max(rowid) FROM ticket_details WHERE ticket=d.ticket) AND ticket NOT IN (SELECT ticket FROM tickets)
+  WHERE rowid=(SELECT max(rowid) FROM ticket_details WHERE ticket=d.ticket) AND ticket NOT IN (SELECT ticket FROM tickets UNION SELECT ticket FROM taken_back)
  UNION ALL SELECT ticket,revision,ordered,1 FROM finding_fixes JOIN tickets USING(ticket) WHERE ticket NOT IN (SELECT ticket FROM attempts) AND ticket NOT IN ` + superseded + `
  UNION ALL SELECT a.ticket,'',k.recorded,a.ticket IN (SELECT ticket FROM finding_fixes) FROM taken k JOIN attempts a USING(ticket,attempt) JOIN tickets USING(ticket)
   WHERE completed IS NULL AND ticket NOT IN (SELECT ticket FROM withdrawn) AND attempt=(SELECT max(attempt) FROM attempts WHERE ticket=a.ticket))

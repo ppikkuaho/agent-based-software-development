@@ -43,6 +43,11 @@ const planUsage = `gui2 plan ACTION WORKSPACE [REVISION]
            If the order itself is wrong, withdraw the ticket and have it planned anew.
            Refused while its change is being merged, and when the ticket is merged or withdrawn.
            After a refused merge both are possible again.
+  takeback  from the bound manager, the coordinator or the attached planner, about an order that has not started,
+           one JSON object on stdin: Ticket, Reason. This version of the order does not start and is no longer
+           in line. The name stays free: to put the ticket in line again, the planner records a new version with
+           detail, whose Previous is the order taken back. Nobody is told or asked for one, so write to the
+           planner if it should. Refused once the ticket has started, and for the correction of a finding.
   orders   latest detail receipts, not proof of current eligibility
   show     list assignments, current plan receipts and any release impact
   read     retrieve the retained plan at a revision`
@@ -73,7 +78,7 @@ func plan(args []string) error {
 			return enc.Encode(inv.Details)
 		}
 		return enc.Encode(inv.PlannerAssignments)
-	case "withdraw", "reassign":
+	case "withdraw", "reassign", "takeback":
 		actor, err := sessions.Worker()
 		if err != nil {
 			actor, err = sessions.Current()
@@ -90,7 +95,12 @@ func plan(args []string) error {
 			return err
 		}
 		defer s.Close()
-		if err = s.End(actor, e, args[0] == "reassign"); err != nil {
+		if args[0] == "takeback" {
+			err = s.TakeBack(actor, e)
+		} else {
+			err = s.End(actor, e, args[0] == "reassign")
+		}
+		if err != nil {
 			return err
 		}
 		execution.Continue(p)
