@@ -2,6 +2,7 @@
 deleted and restored: code and records are the same, and production goes on to its end. ssh is a stand-in that works on
 a folder in place of srv1; df and date say what the scenario wants. Nothing is installed."""
 import hashlib
+import plistlib
 import re
 import shutil
 import sqlite3
@@ -163,6 +164,21 @@ echo Filesystem 1024-blocks Used Available Capacity Mounted; echo "/dev/x 1 1 $(
     done = copy("2026-01-10 03:10")
     assert done.returncode and nights() == ["2026-01-09"] and says()[0] == "last good copy: 2026-01-09", (done, nights())
     print("seven stayed, unchanged files are shared, and for space the oldest went but never the last")
+
+    agents, app = t.home / "Library/LaunchAgents", share / "app"
+    app.mkdir()
+    (app / "current").symlink_to(t.bin)
+    stand_in("launchctl", f"""echo "$*" >> '{t.folder}/launchctl'; test "$1" = bootstrap""")
+    assert copy("2026-01-10 12:00", "install").returncode == 0
+    assert (share / "copy.sh").read_bytes() == (REPO / "copy.sh").read_bytes() and (share / "gui2-helper").exists()
+    assert f"{agents}/local.gui2.copy.plist" in (t.folder / "launchctl").read_text().splitlines()[-1]
+    program = plistlib.loads((agents / "local.gui2.copy.plist").read_bytes())["ProgramArguments"]
+    assert [p.split("/.local/")[1] for p in program] == ["share/gui2/gui2-helper", "share/gui2/copy.sh"]
+    (agents / "local.gui2.keeper.plist").write_text(f"{share}/gui2-helper")
+    assert copy("2026-01-10 12:00", "remove").returncode == 0
+    assert [p.name for p in agents.iterdir()] == ["local.gui2.keeper.plist"] and (share / "gui2-helper").exists()
+    assert not list(share.glob("copy*")), list(share.glob("copy*"))
+    print("install and remove leave what they should, with a stand-in for launchctl")
 
     refused = copy("2026-01-10 12:00", "restore", "2026-01-09")
     assert refused.returncode and "is there already" in refused.stderr and not differ(before, state()), refused

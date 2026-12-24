@@ -84,6 +84,8 @@ restore() { # DATE
 			echo "$w is there already. Nothing was restored." >&2; rm -rf "$NEW"; exit 1
 		fi
 	done
+	rsync -rlpt --ignore-existing "$NEW/freehand/sessions/" "$G/freehand/sessions/"
+	test ! -d "$NEW/setup" || rsync -rlpt --ignore-existing "$NEW/setup/" "$G/setup/"
 	for f in "$NEW"/projects/.*.json; do
 		w=$(value Workspace "$f"); r=$(sum "$w"); from=$NEW/projects/$r
 		if test -e "$from/authority.bundle"; then
@@ -101,10 +103,8 @@ restore() { # DATE
 		fi
 		mv "$from" "$G/projects/"
 		for s in "$G/projects/$r"/session-*.json; do test ! -e "$s" || : >> "$(value Lock "$s")"; done # it has to be there to be free
-		mv "$f" "$G/projects/"
+		mv "$f" "$G/projects/" # the last step: from here on keeper.sh finds the project
 	done
-	rsync -rlpt --ignore-existing "$NEW/freehand/sessions/" "$G/freehand/sessions/"
-	test ! -d "$NEW/setup" || rsync -rlpt --ignore-existing "$NEW/setup/" "$G/setup/"
 	rm -rf "$NEW"
 	echo "Everything of $1 is where it was. README.md says what else this Mac needs."
 }
