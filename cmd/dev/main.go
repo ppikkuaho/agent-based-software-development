@@ -39,7 +39,7 @@ A check can wait long for a free machine; after a timeout, the same command goes
 dev check --background ...
                    any of these forms: records the commit and the request, prints the run and returns. Go on, or end your
                    turn: while the check waits or runs you are not reminded of the ticket. dev result RUN shows how far it is.
-                   Once it has ended, the usual reminder gives you a turn if you have stopped.
+                   Once it has ended, a message tells you, with a new turn if you have stopped.
                    What you edit or commit meanwhile is not in that check. The same command, with or without --background,
                    names the same run while it is unfinished. It counts for dev submit like any other.
                    A project pause holds back a check that was not sent yet

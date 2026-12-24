@@ -105,9 +105,6 @@ func TestEndOfABackgroundCheckIsToldOnce(t *testing.T) {
 	command := filepath.Join(filepath.Dir(self), "gui2")
 	t.Cleanup(func() { os.Remove(command) })
 	must(os.WriteFile(command, []byte("#!/bin/sh\n"), 0700))
-	words := checkEnded
-	t.Cleanup(func() { checkEnded = words })
-	checkEnded = func(b development.Begun) string { return "TEST " + b.Run + " " + b.Outcome }
 
 	checks := development.GoCheck{SDK: filepath.Join(root, "a"), Modules: filepath.Join(root, "b"), Runs: filepath.Join(dir, "runs")}
 	begin := func() string {
@@ -148,8 +145,7 @@ func TestEndOfABackgroundCheckIsToldOnce(t *testing.T) {
 	must(s.Pause(p.Manager, true))
 	said()
 	must(s.Pause(p.Manager, false))
-	notice := "TEST " + first + " unavailable"
-	said(notice)
+	said("Your check of " + strings.TrimSpace(string(base)) + " has finished: unavailable. dev result " + first + " shows it.")
 	held, err := s.Pending(a.Target.Session)
 	must(err)
 	must(s.Accept(a.Target.Session, []int64{held[0].ID}))
