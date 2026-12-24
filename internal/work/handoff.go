@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 
 	"gui2/internal/project"
 )
@@ -51,13 +52,25 @@ type Order struct {
 	Planned                                                          *OrderBasis `json:",omitempty"`
 	Ticket, Stage, Revision                                          string
 	Title, Goal, Size, Boundaries, Sources, Acceptance, Verification string
-	ExpectedLines                                                    *uint `json:",omitempty"`
+	ExpectedLines                                                    *uint  `json:",omitempty"`
+	Kind                                                             string `json:",omitempty"`
 	Requires                                                         []string
 	RequiresStages                                                   []StageRef  `json:",omitempty"`
 	BeforeAcceptance                                                 *Correction `json:",omitempty"`
 	PostAcceptance                                                   *Correction `json:",omitempty"`
 	Effort                                                           string      `json:",omitempty"` // empty for the role's own
 	FromTicket                                                       string      `json:",omitempty"` // the ticket that one without a design corrects
+}
+
+const repair = "repair"
+
+var kinds = []string{"part", repair, "removal", "tests", "documents"}
+
+func checkKind(kind string) error {
+	if kind != "" && !slices.Contains(kinds, kind) {
+		return fmt.Errorf("kind %q: use one of %s, or leave it out", kind, strings.Join(kinds, ", "))
+	}
+	return nil
 }
 
 func checkEffort(level string) error {

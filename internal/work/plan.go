@@ -14,7 +14,8 @@ import (
 type PlannedTicket struct {
 	Ticket, Stage, Title, Description, Size string
 	// Lines that come plus lines that go, without tests. Nil if not estimated.
-	ExpectedLines *uint `json:",omitempty"`
+	ExpectedLines *uint  `json:",omitempty"`
+	Kind          string `json:",omitempty"` // one of kinds, or empty
 	// Also covers the other named stages of this design with the same
 	// implementation. Each stage retains its own acceptance criteria.
 	Also     []string `json:",omitempty"`
@@ -85,6 +86,9 @@ func (p ImplementationPlan) validate(design FunctionalDesign) error {
 	for _, t := range p.Tickets {
 		if !completeRefs(t.Ticket, t.Stage, t.Title, t.Description, t.Size) || seen[t.Ticket] {
 			return errors.New("distinct, complete planned tickets required")
+		}
+		if err := checkKind(t.Kind); err != nil {
+			return err
 		}
 		seen[t.Ticket] = true
 		stages := map[string]bool{}
