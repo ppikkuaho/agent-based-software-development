@@ -1,7 +1,7 @@
 // Package figures works out the key figures of a project from what others
 // recorded. It only reads, and nobody else asks it.
 //
-// A figure is a function in a file of its own and a line in all. It gives rows
+// A figure is a function in a file of its own, which adds it. It gives rows
 // and says how their values are put together. The rest is done here, once.
 package figures
 
@@ -9,6 +9,7 @@ import (
 	"cmp"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"time"
@@ -18,21 +19,32 @@ import (
 	"gui2/internal/work"
 )
 
-var all = []func(facts) Figure{cost, ticketTime, throughput, quality, components, steering, independence, planning}
+var all = map[int]func(facts) Figure{}
+
+// add is called by the init of each figure's file, so that a new one changes
+// no line that others change too.
+func add(number int, figure func(facts) Figure) {
+	if all[number] != nil {
+		panic(fmt.Sprintf("two figures have the number %d", number))
+	}
+	all[number] = figure
+}
 
 type facts struct {
 	work.History
 	changes []work.ProductionChange
 	now     time.Time
 	calls   []call
+	heard   []heard
 	models  map[string]string                                  // of each ticket, what the implementer of its latest attempt used
 	lost    []string                                           // what the journals do not say
 	partly  map[string]bool                                    // the tickets of which not every call has a price
 	main    func(file func(name string, content []byte)) error // the newest version
 	open    []work.Span
-	turns   []work.Span                                                   // of all agents
-	cutOff  int                                                           // turns of which the end is not known
-	typed   int                                                           // texts to the manager
+	turns   []work.Span // of all agents
+	cutOff  int         // turns of which the end is not known
+	typed   int         // texts to the manager
+	trials  []trial
 	changed func(version string, file func(name string, lines int)) error // with a version of main
 }
 
@@ -83,10 +95,14 @@ func Read(p project.Project, m merging.Merger) ([]Figure, error) {
 	if f.open, err = s.OpenWork(); err != nil {
 		return nil, err
 	}
+	if f.trials, err = readTrials(s); err != nil {
+		return nil, err
+	}
 	f.readCalls(p.Manager)
 	var result []Figure
-	for _, figure := range all {
-		r := figure(f)
+	for _, number := range slices.Sorted(maps.Keys(all)) {
+		r := all[number](f)
+		r.Number = number
 		for _, v := range slices.Concat(r.values, r.ofTickets) {
 			for i := range v.rows {
 				if t := v.rows[i].ticket; t != "" {
@@ -171,13 +187,31 @@ func divide(rows []row, by []string) []group {
 // if few, and leaves out what says something about a part of them if few.
 type together func(rows []row, few bool) string
 
+// fewest is how many cases a share needs, and a rate by time cases and hours.
+const fewest = 5
+
 // show is the one place that says how many cases a number rests on, and that
-// fewer than five have no share.
+// a few have no share.
 func show(put together, rows []row) string {
-	return strings.TrimSpace(fmt.Sprintf("%s (cases: %d)", put(rows, len(rows) < 5), len(rows)))
+	return strings.TrimSpace(fmt.Sprintf("%s (cases: %d)", put(rows, len(rows) < fewest), len(rows)))
+}
+
+// perHour is for every figure that divides by time. It says how long the clock
+// ran without a pause meanwhile, and gives no rate for a short time. by can be
+// longer than clock, as several implementers have an hour each.
+func perHour(by, clock time.Duration) together {
+	return func(rows []row, few bool) string {
+		// Cut and not rounded, so that no 5.0 stands without a rate.
+		over := fmt.Sprintf("over %.1f hours of the clock", clock.Truncate(6*time.Minute).Hours())
+		if few || clock < fewest*time.Hour {
+			return over
+		}
+		return sumBy(func([]row) float64 { return by.Hours() })(rows, few) + ", " + over
+	}
 }
 
 // sumBy divides the sum by a number, which can depend on the rows of a group.
+// If the number is a time, use perHour.
 func sumBy(number func([]row) float64) together {
 	return func(rows []row, _ bool) string {
 		by := number(rows)
@@ -189,6 +223,16 @@ func sumBy(number func([]row) float64) together {
 			sum += r.value
 		}
 		return fmt.Sprintf("%.2f", sum/by)
+	}
+}
+
+// partOf is the share that the sum has in a whole.
+func partOf(whole float64) together {
+	return func(rows []row, few bool) string {
+		if few {
+			return ""
+		}
+		return sumBy(func([]row) float64 { return whole })(rows, few)
 	}
 }
 

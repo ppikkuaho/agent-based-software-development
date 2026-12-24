@@ -19,20 +19,26 @@ func (f facts) placeLeft(t work.TicketHistory, a work.AttemptHistory) time.Time 
 	return end
 }
 
+func init() { add(3, throughput) }
+
 func throughput(f facts) Figure {
-	r := Figure{Number: 3, Name: "Throughput",
-		Definition: "Merged tickets for each hour in which production was not paused; and for each hour that an implementer had a ticket."}
-	var open, held time.Duration
-	for i, c := range f.changes {
-		end := f.now
-		if i+1 < len(f.changes) {
-			end = f.changes[i+1].When
+	r := Figure{Name: "Throughput",
+		Definition: "Merged tickets for each hour in which production was not paused and work was open; and for each hour that an implementer had a ticket."}
+	since := f.changes[0].When          // Work writes the first with the table.
+	var open, held, clock time.Duration // clock without the pauses, while anybody had a ticket
+	for _, s := range f.stretches() {
+		d := s.to.Sub(s.from)
+		held += time.Duration(s.held) * d // Several implementers at once count several times.
+		if s.paused {
+			continue
 		}
-		if !c.Paused {
-			open += max(0, end.Sub(c.When))
+		if s.held > 0 {
+			clock += d
+		}
+		if s.held+s.open > 0 && !s.from.Before(since) {
+			open += d
 		}
 	}
-	since := f.changes[0].When // Work writes the first with the table.
 	var merged, later []row
 	for _, t := range f.Tickets {
 		if t.Merged {
@@ -41,20 +47,13 @@ func throughput(f facts) Figure {
 				later = append(later, ofTicket(t, 1))
 			}
 		}
-		for _, a := range t.Attempts {
-			// Several implementers at once count several times.
-			held += max(0, f.placeLeft(t, a).Sub(a.Started))
-		}
-	}
-	hours := func(d time.Duration) together {
-		return sumBy(func([]row) float64 { return d.Hours() })
 	}
 	r.values = []value{
-		{"for each hour not paused", later, hours(open)},
-		{"for each hour that an implementer had a ticket", merged, hours(held)},
+		{"for each hour not paused with work open", later, perHour(open, open)},
+		{"for each hour that an implementer had a ticket", merged, perHour(held, clock)},
 	}
 	if n := len(merged) - len(later); n > 0 {
-		r.Missing = append(r.Missing, fmt.Sprintf("when production was paused before %s, so the first value leaves out that time and the %d tickets merged in it",
+		r.Missing = append(r.Missing, fmt.Sprintf("when production was paused before %s, so the first value leaves out that time and the %d tickets merged in it, and the hours of the clock of the second can have pauses from then",
 			since.Local().Format("2006-01-02 15:04"), n))
 	}
 	return r

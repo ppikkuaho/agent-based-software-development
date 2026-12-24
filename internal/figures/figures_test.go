@@ -36,6 +36,9 @@ func TestValuesOfRows(t *testing.T) {
 		{middle("min"), made("", 0, 9, 1, 3, 2, 4), "the middle 3.0 min, the slowest tenth from 9.0 min (cases: 5)"},
 		{middle("min"), made("", 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20), "the middle 10.5 min, the slowest tenth from 19.0 min (cases: 20)"},
 		{share, made("", 0, 1, 0, 1, 1), "(cases: 4)"},
+		{perHour(20*time.Hour, 5*time.Hour), made("", 0, 1, 1, 1, 1, 1), "0.25, over 5.0 hours of the clock (cases: 5)"},
+		{perHour(20*time.Hour, 5*time.Hour-time.Second), made("", 0, 1, 1, 1, 1, 1), "over 4.9 hours of the clock (cases: 5)"},
+		{perHour(20*time.Hour, 5*time.Hour), made("", 0, 1, 1, 1, 1), "over 5.0 hours of the clock (cases: 4)"},
 		{share, made("", 0, 1, 0, 1, 1, 0), "60% (cases: 5)"},
 	} {
 		if got := show(c.put, c.rows); got != c.want {
@@ -61,13 +64,15 @@ func TestValuesOfRows(t *testing.T) {
 	}
 }
 
-// Protects: a pause is not counted as time to work in, nor is what was merged
+// Protects: neither a pause nor a time without work is counted as time to work
+// in, but one in which the last planned ticket is at work is; nor what was merged
 // when nobody recorded pauses. An implementer's time ends when its change is on main.
 func TestThroughput(t *testing.T) {
 	at := func(h float64) time.Time {
 		return time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC).Add(time.Duration(h * float64(time.Hour)))
 	}
-	f := facts{now: at(10), changes: []work.ProductionChange{{When: at(2)}, {When: at(4), Paused: true}, {When: at(8)}}}
+	f := facts{now: at(20), changes: []work.ProductionChange{{When: at(2)}, {When: at(4), Paused: true}, {When: at(8)}},
+		open: []work.Span{{From: at(5), To: at(6)}, {From: at(14), To: at(15)}}}
 	ticket := func(merged float64, attempts ...work.AttemptHistory) {
 		k := work.TicketHistory{Merged: merged > 0, Attempts: attempts}
 		if k.Merged {
@@ -78,11 +83,14 @@ func TestThroughput(t *testing.T) {
 	ticket(1, work.AttemptHistory{Started: at(0), Submitted: at(1)})
 	ticket(3, work.AttemptHistory{Started: at(1), Taken: at(2)}, work.AttemptHistory{Started: at(2), Submitted: at(3)})
 	ticket(9, work.AttemptHistory{Started: at(3), Submitted: at(8.5)})
-	ticket(0, work.AttemptHistory{Started: at(9)})
 	ticket(0, work.AttemptHistory{Started: at(8)})
-	f.Tickets[4].Withdrawn = at(8.5)
+	f.Tickets[3].Withdrawn = at(10)
+	ticket(16, work.AttemptHistory{Started: at(15)})
+	ticket(17, work.AttemptHistory{Started: at(15)})
+	ticket(17, work.AttemptHistory{Started: at(15)})
 	r := throughput(f)
-	want := []string{"for each hour not paused: 0.50 (cases: 2)", "for each hour that an implementer had a ticket: 0.29 (cases: 3)"}
+	want := []string{"for each hour not paused with work open: 0.71, over 7.0 hours of the clock (cases: 5)", // 2 to 4, 8 to 10, 14 to 17
+		"for each hour that an implementer had a ticket: 0.38, over 8.0 hours of the clock (cases: 6)"} // 16 hours, of the clock 0 to 4, 8 to 10, 15 to 17
 	if got := r.Values(nil); !slices.Equal(got, want) || len(r.Missing) != 1 || !strings.Contains(r.Missing[0], "the 1 tickets") {
 		t.Errorf("%q, %q", got, r.Missing)
 	}

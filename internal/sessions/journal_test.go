@@ -20,12 +20,16 @@ func TestJournalGivesCallsAndWhatStandsBetweenThem(t *testing.T) {
 	if err := os.MkdirAll(log, 0700); err != nil {
 		t.Fatal(err)
 	}
-	const text = `{"ts":1,"kind":"user","queued":true}
+	const text = `{"ts":1,"kind":"user","queued":true,"text":"Go"}
 {"ts":5.5,"kind":"model_call","model":"m","status":"completed","latency_s":3.5,"input_tokens":100,"cached_tokens":40,"cache_write_tokens":50,"cache_write_5m_tokens":0,"cache_write_1h_tokens":50,"output_tokens":5}
 {"ts":6,"kind":"assistant"}
-{"ts":6,"kind":"tool_call"}
+{"ts":6,"kind":"tool_call","tool":"bash","args":"{\"command\": \"one\"}"}
+{"ts":6,"kind":"tool_call","tool":"bash","args":"{\"command\": \"two\"}"}
 {"ts":7,"kind":"cache_keepalive","ok":true,"input_tokens":100,"cached_tokens":100,"output_tokens":0}
 {"ts":7,"kind":"cache_keepalive","ok":false,"status":500}
+{"ts":7.5,"kind":"tool_result","tool":"bash","exit_code":-9}
+{"ts":7.6,"kind":"tool_call","tool":"save_steering","args":"{}"}
+{"ts":7.7,"kind":"tool_result","tool":"save_steering","exit_code":0}
 {"ts":8,"kind":"transcript_edit","when":"mid-turn","tokens_before":100,"tokens_after_est":60}
 {"ts":8,"kind":"transcript_edit","when":"mid-turn","tokens_before":60,"tokens_after_est":90}
 {"ts":8,"kind":"user","queued":true,"images":0,"text":"typed"}
@@ -56,9 +60,11 @@ not a record
 	at := func(s float64) time.Time { return time.UnixMilli(int64(s * 1000)) }
 	written := int64(50)
 	want := Journal{Unreadable: 1, Typed: 4, Events: []Event{
-		{Kind: TurnBegan, At: at(1)},
+		{Kind: TurnBegan, At: at(1), Text: "Go"},
 		{Kind: Called, At: at(5.5), Call: &Call{Sent: at(2), Model: "m", Tokens: &Tokens{Input: 100, Cached: 40, Written: &written, Apart: &Writes{Hour: 50}, Output: 5}}},
 		{Kind: Refreshed, At: at(7), Call: &Call{Tokens: &Tokens{Input: 100, Cached: 100}}},
+		{Kind: Ran, At: at(7.5), Failed: true, Text: "two"},
+		{Kind: Ran, At: at(7.7), Text: "save_steering"},
 		{Kind: Shortened, At: at(8)},
 		{Kind: Called, At: at(9), Call: &Call{Compaction: true, Tokens: &Tokens{Input: 70, Written: &written, Output: 7}}},
 		{Kind: Compacted, At: at(10)},
@@ -67,11 +73,11 @@ not a record
 		{Kind: TurnEnded, At: at(13)},
 		{Kind: TurnBegan, At: at(16)},
 		{Kind: TurnEnded, At: at(17), Failed: true},
-		{Kind: TurnBegan, At: at(18)},
+		{Kind: TurnBegan, At: at(18), Text: "[Agent message from planner · message 3]\nyes"},
 		{Kind: TurnEnded, At: at(19)},
-		{Kind: TurnBegan, At: at(20)},
+		{Kind: TurnBegan, At: at(20), Text: "<context>\n[a]\n</context>\n\n[Message from GUI 2, not from an agent or the user · message 4]\ngo"},
 		{Kind: TurnEnded, At: at(21)},
-		{Kind: TurnBegan, At: at(22)},
+		{Kind: TurnBegan, At: at(22), Text: "<context>\n[a]\n</context>\n\ntyped"},
 		{Kind: TurnEnded, At: at(23)},
 	}}
 	got, err := ReadJournal(ref)
