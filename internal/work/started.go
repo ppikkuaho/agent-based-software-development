@@ -21,7 +21,13 @@ CREATE TABLE IF NOT EXISTS taken (
  ticket TEXT NOT NULL, attempt INTEGER NOT NULL, reason TEXT NOT NULL, recorded TEXT NOT NULL,
  PRIMARY KEY(ticket,attempt), FOREIGN KEY(ticket,attempt) REFERENCES attempts(ticket,attempt)
 );
-CREATE TEMP VIEW IF NOT EXISTS withdrawn AS SELECT ticket FROM started_decisions WHERE decision='withdraw';`
+CREATE TEMP VIEW IF NOT EXISTS withdrawn AS SELECT ticket FROM started_decisions WHERE decision='withdraw';
+-- What a stage consists of: what the current plan has for it, in that order, and
+-- what has started for it, also if a later plan left it out. A ticket can be there twice.
+CREATE TEMP VIEW IF NOT EXISTS stage_work AS SELECT w.ticket,w.stage,w.output,w.rowid AS position
+  FROM plan_waits w JOIN effective_plans p ON p.revision=w.plan
+ UNION ALL SELECT ticket,stage,revision,NULL FROM normal_coverage WHERE ticket NOT IN (SELECT ticket FROM withdrawn)
+  AND revision IN (SELECT output FROM plan_waits JOIN effective_plans e ON e.revision=plan);`
 
 const notTaken = `(a.ticket,a.attempt) NOT IN (SELECT ticket,attempt FROM taken)`
 

@@ -137,11 +137,6 @@ func TestPlannedOrderAdmission(t *testing.T) {
 		}
 	}
 	reader.Previous = owner.Revision
-	reader.Tickets[0].Description = "replace started work"
-	if _, err = s.RecordPlan(planner, reader); err == nil {
-		t.Fatal("changed started work")
-	}
-	reader.Tickets[0].Description = "Read text"
 	// An order stands or falls with its own ticket. If any edit of the plan
 	// made it stale, every new ticket would send the planner back to redo
 	// orders that did not change.
@@ -184,5 +179,16 @@ func TestPlannedOrderAdmission(t *testing.T) {
 	must(err)
 	if !view.Current || view.Tickets[0].Attempts[0].Started != win.a.Started || len(inspect().Attempts) != 1 {
 		t.Fatal("lost claim or decision", view)
+	}
+	// What a later plan says about a started ticket changes nothing for it.
+	reader.Previous = updated.Revision
+	reader.Tickets[0].Title, reader.Tickets[0].Description = "Fetch", "said differently"
+	_, err = s.RecordPlan(planner, reader)
+	must(err)
+	if v, err := work.Stage(p, "read", read.Output); err != nil || v.Tickets[0].Order.Title != "Load" || v.Tickets[0].Order.Goal != win.a.Order.Goal {
+		t.Fatal("a plan changed the order of a started ticket", v, err)
+	}
+	if all := ask(t, p, (*work.Store).Tickets); len(all) != 1 || all[0].Title != "Load" {
+		t.Fatal("a plan changed the title of a started ticket", all)
 	}
 }

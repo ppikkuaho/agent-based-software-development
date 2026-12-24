@@ -19,7 +19,11 @@ const planUsage = `gui2 plan ACTION WORKSPACE [REVISION]
            Tickets (array of Ticket, Stage, Title, Description, Size, optional Also: other covered stages,
            and optional Requires: implementation ticket IDs).
            Shared (optional array of Stage, Ticket, Plan: link a local stage to a ticket in another current plan).
-           A plan is not an executable order or approval.
+           A plan is not an executable order or approval. It has at least one ticket and can leave out whole
+           stages. Nobody is reminded of a stage left out, and an order that needs it waits until a later plan
+           has it. Plan a stage completely: once all its planned tickets are on main, it counts as ready to be
+           judged. A started ticket keeps its order if a later plan words it differently or leaves it out, and
+           counts for its stage. Its name cannot be used for another stage. An accepted stage gets no new ticket.
   detail   from the attached planner: Ticket, Plans (all current covering plan revisions), Goal,
            Boundaries, Sources, Verification, optional Previous (order revision), Effort
            (low, medium, high, xhigh or max, if not the implementer's usual) and RequiresStages
