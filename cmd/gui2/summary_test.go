@@ -41,7 +41,7 @@ func TestWhatIsNotKnownIsNotZero(t *testing.T) {
 	}
 
 	// One of everything that has times, and none of them is known.
-	text, err := json.Marshal(figures{
+	text, err := json.Marshal(records{
 		History: work.History{
 			Designs:   []work.Step{{}},
 			Decisions: []work.DesignDecision{{}},

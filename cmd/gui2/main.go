@@ -30,9 +30,14 @@ func run(args []string) error {
        gui2 open [--] WORKSPACE        show the association and record paths without starting a session
        gui2 status WORKSPACE           how the project stands: progress, what is under way, what waits and why, open findings
                                        and whose decision is needed; works in any terminal and changes nothing
-       gui2 summary WORKSPACE          the figures of the work so far as one JSON object, to write a summary from: the history,
-                                       the tokens of each conversation, each change handed in for main and the runs of long tests; nothing is added up, what is
-                                       not known is left out or has the reason, and nothing is changed
+       gui2 summary WORKSPACE [--by kind,size,model]
+                                       the key figures: each with its definition, its values and what is missing; --by divides those
+                                       that can be divided, by one of the three or several; nothing is changed
+       gui2 summary --all [--by ...]   the same for every project
+       gui2 summary WORKSPACE --records
+                                       what is recorded, as one JSON object, to check the figures against: the history, the tokens
+                                       of each conversation, each change handed in for main and the runs of long tests; nothing is
+                                       added up, and what is not known is left out or has the reason
        gui2 prepared --help             pause, resume and inspect production
        gui2 production --help           bound manager assignment and authorized entry
        gui2 continue WORKSPACE          look again for work to start or merge; every recorded change does this too
@@ -120,6 +125,9 @@ func run(args []string) error {
 	if args[0] == "plan" {
 		return plan(args[1:])
 	}
+	if args[0] == "summary" && args[len(args)-1] != "--help" {
+		return summary(args[1:])
+	}
 	if args[0] == "design" {
 		return design(args[1:])
 	}
@@ -164,9 +172,6 @@ func run(args []string) error {
 	workspace := flags.Arg(0)
 	if args[0] == "status" {
 		return status(workspace)
-	}
-	if args[0] == "summary" {
-		return summary(workspace)
 	}
 	var p project.Project
 	var err error

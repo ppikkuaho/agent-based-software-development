@@ -2,18 +2,93 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
+	"flag"
 	"fmt"
+	"io"
 	"os"
+	"slices"
+	"strings"
 
+	"gui2/internal/figures"
 	"gui2/internal/project"
 	"gui2/internal/sessions"
 	"gui2/internal/work"
 )
 
-// figures are what the records, journals and long tests hold about the work
-// so far. An agent writes a summary from them. A time or number that is not
+const summaryUsage = "usage: gui2 summary WORKSPACE|--all [--by kind,size,model], or gui2 summary WORKSPACE --records"
+
+// summary only reads.
+func summary(args []string) error {
+	flags := flag.NewFlagSet("summary", flag.ContinueOnError)
+	flags.SetOutput(io.Discard) // The error says it, with the usage.
+	all, raw, division := flags.Bool("all", false, ""), flags.Bool("records", false, ""), flags.String("by", "", "")
+	var workspaces []string
+	for {
+		if err := flags.Parse(args); err != nil {
+			return fmt.Errorf("%w\n%s", err, summaryUsage)
+		}
+		if flags.NArg() == 0 {
+			break
+		}
+		workspaces, args = append(workspaces, flags.Arg(0)), flags.Args()[1:]
+	}
+	var by []string
+	if *division != "" {
+		by = strings.Split(*division, ",")
+	}
+	if *all == (len(workspaces) == 1) || len(workspaces) > 1 || *raw && (*all || by != nil) {
+		return errors.New(summaryUsage)
+	}
+	for i, b := range by {
+		if !slices.Contains(figures.Divisions, b) || slices.Contains(by[:i], b) {
+			return fmt.Errorf("--by %s: use %s, each at most once", *division, strings.Join(figures.Divisions, ", "))
+		}
+	}
+	if *raw {
+		return printRecords(workspaces[0])
+	}
+	if !*all {
+		return printFigures(workspaces[0], by)
+	}
+	for b, err := range project.All() {
+		if err == nil {
+			fmt.Printf("%s, %s\n\n", b.Name, b.Workspace)
+			err = printFigures(b.Workspace, by)
+		}
+		if err != nil {
+			fmt.Printf("Cannot be read: %v\n\n", err)
+		}
+	}
+	return nil
+}
+
+func printFigures(workspace string, by []string) error {
+	p, err := project.Open(workspace)
+	if err != nil {
+		return err
+	}
+	list, err := figures.Read(p)
+	if err != nil {
+		return err
+	}
+	for _, f := range list {
+		fmt.Printf("%d %s\n%s\n", f.Number, f.Name, f.Definition)
+		for _, line := range f.Values(by) {
+			fmt.Println("- " + line)
+		}
+		for _, m := range f.Missing {
+			fmt.Println("Missing: " + m)
+		}
+		fmt.Println()
+	}
+	return nil
+}
+
+// records are what the records, journals and long tests hold about the work so
+// far. The key figures can be checked against them. A time or number that is not
 // known is left out or has the reason beside it. It is never 0.
-type figures struct {
+type records struct {
 	work.History
 	Conversations []spent      // those of History, with their tokens
 	Trials        []work.Trial // the runs of long tests
@@ -25,8 +100,7 @@ type spent struct {
 	Missing string          `json:",omitempty"` // why there is no usage
 }
 
-// summary only reads.
-func summary(workspace string) error {
+func printRecords(workspace string) error {
 	p, err := project.Open(workspace)
 	if err != nil {
 		return err
@@ -36,7 +110,7 @@ func summary(workspace string) error {
 		return err
 	}
 	defer s.Close()
-	var f figures
+	var f records
 	if f.History, err = s.History(); err != nil {
 		return err
 	}

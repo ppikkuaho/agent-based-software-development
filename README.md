@@ -10,7 +10,7 @@ The guiding question for every change, from [How we build here](docs/principles.
 |---|---|
 | `cmd/gui2` | The command the person and most agents use. `gui2 --help`; `--help` works after every action |
 | `cmd/gui2/status.go` | `gui2 status WORKSPACE`: one page for a person on how the project stands now. It works in any terminal, also with the manager stopped or production paused, and changes nothing |
-| `cmd/gui2/summary.go` | `gui2 summary WORKSPACE`: the figures of the work so far as one JSON object: the history, the tokens of each conversation and each change handed in for main. An agent writes a summary from them when somebody wants one. It reads the project's records and journals, and changes nothing |
+| `cmd/gui2/summary.go` | `gui2 summary WORKSPACE`: prints the key figures of a project, or with `--all` of every project. With `--records` it gives what they rest on as one JSON object: the history, the tokens of each conversation and each change handed in for main. It changes nothing |
 | `cmd/dev` | The command of an implementer: submit, wait for an answer |
 | `cmd/gui2-helper` | The program that macOS starts for `keeper.sh`. It only runs a script and waits, so that a permission of macOS is GUI 2's own |
 | `internal/project` | A project, its manager and its documents |
@@ -18,10 +18,11 @@ The guiding question for every change, from [How we build here](docs/principles.
 | `internal/sessions` | Starting and resuming conversations in Freehand, the agent program |
 | `internal/sessions/freehand` | Our changes to Freehand 5415e45: two patches, `gui2.py` (messages, steering files) and `claude.py` (Claude through the installed `claude` program) |
 | `internal/execution` | Runs agents and decides who is told what, and when. `notices.go` has every automatic message, `roles.go` every role |
+| `internal/figures` | The key figures, each in a file of its own with its definition |
 | `internal/development` | The worktrees of tickets and reviews |
 | `internal/merging` | The one way to main: joins a submitted commit with main, runs the checks that `pipeline.json` names, moves main and records it |
 
-Imports go one way: work → project; sessions → project; development → project; merging → project, work; execution → development, merging, project, sessions, work.
+Imports go one way: work → project; sessions → project; development → project; merging → project, work; figures → project, work; execution → development, merging, project, sessions, work.
 
 ## Build and test
 

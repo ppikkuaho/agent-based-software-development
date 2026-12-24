@@ -47,7 +47,7 @@ type row struct {
 }
 
 func ofTicket(t work.TicketHistory, value float64) row {
-	return row{value: value, lines: t.ExpectedLines}
+	return row{value: value, kind: t.Kind, lines: t.ExpectedLines}
 }
 
 // Read gives all figures of a project whose production has begun.
@@ -145,17 +145,7 @@ type together func(rows []row, few bool) string
 // show is the one place that says how many cases a number rests on, and that
 // fewer than five have no share.
 func show(put together, rows []row) string {
-	few := len(rows) < 5
-	text := put(rows, few)
-	switch {
-	case len(rows) == 1:
-		text += " (1 case)"
-	case few:
-		text += fmt.Sprintf(" (only %d cases)", len(rows))
-	default:
-		text += fmt.Sprintf(" (%d cases)", len(rows))
-	}
-	return strings.TrimSpace(text)
+	return strings.TrimSpace(fmt.Sprintf("%s (cases: %d)", put(rows, len(rows) < 5), len(rows)))
 }
 
 // sumBy divides the sum by a number, which can depend on the rows of a group.
