@@ -43,7 +43,7 @@ class Service(http.server.BaseHTTPRequestHandler):
             except (Exception, SystemExit) as exc:      # as in the kit
                 t.error, say = t.error or exc, None
             call = {"id": f"call_{len(got)}", "type": "function", "function": {"name": "bash", "arguments": json.dumps({"command": say})}}
-            data = {"choices": [{"index": 0, "finish_reason": "tool_calls" if say else "stop", "message": {
+            data = {"model": asked["model"], "choices": [{"index": 0, "finish_reason": "tool_calls" if say else "stop", "message": {
                 "role": "assistant", "content": None if say else "done", **({"tool_calls": [call]} if say else {})}}],
                 "usage": {"prompt_tokens": 1000, "completion_tokens": 10}}
         self.send_response(status)
