@@ -284,3 +284,109 @@ func TestLostPlaceNeverRefuses(t *testing.T) {
 		}
 	}
 }
+
+// The project's folder follows main, and nobody loses work by it: where Git
+// cannot move it without touching what is there, it stays exactly as it is, the
+// change is merged all the same, and a later merge takes the folder along.
+func TestFolderFollowsMain(t *testing.T) {
+	f := newFixture(t)
+	beside := filepath.Join(f.root, "beside")
+	f.git(f.workspace, "worktree", "add", "-q", "--detach", beside, "start")
+	write := func(dir, name, text string) { f.must(os.WriteFile(filepath.Join(dir, name), []byte(text), 0600)) }
+	// merged has a change with one file merged, and gives main as it is then.
+	merged := func(ticket, name string) string {
+		t.Helper()
+		f.git(beside, "fetch", "-q", f.authority, "main")
+		f.git(beside, "checkout", "-q", "--detach", "FETCH_HEAD")
+		write(beside, name, ticket)
+		f.git(beside, "add", "-f", name)
+		f.git(beside, "commit", "-qm", ticket)
+		m := f.submit(ticket, f.git(beside, "rev-parse", "HEAD"))
+		f.merge("")
+		m, err := f.s.Merge(m.ID)
+		f.must(err)
+		main := f.git(f.authority, "rev-parse", "main")
+		if m.Answer == nil || m.Answer.Outcome != work.Merged || m.Answer.Main != main {
+			t.Fatalf("%s: %+v", ticket, m.Answer)
+		}
+		return main
+	}
+	state := func() string {
+		out := f.git(f.workspace, "rev-parse", "--symbolic-full-name", "HEAD") + "\n" + f.git(f.workspace, "rev-parse", "HEAD") + "\n" +
+			f.git(f.workspace, "status", "--porcelain", "--ignored") + "\n" + f.git(f.workspace, "diff", "HEAD") + "\n" + f.git(f.workspace, "stash", "list")
+		for _, name := range []string{"shared", "new", "private"} {
+			text, _ := os.ReadFile(filepath.Join(f.workspace, name))
+			out += "\n" + name + ": " + string(text)
+		}
+		return out
+	}
+	follows := func(ticket, name string) {
+		t.Helper()
+		if main, head := merged(ticket, name), f.git(f.workspace, "rev-parse", "main"); head != main {
+			t.Fatalf("%s: the folder is at %s, main at %s", ticket, head, main)
+		}
+	}
+	stays := func(ticket, name string) {
+		t.Helper()
+		before := state()
+		merged(ticket, name)
+		if after := state(); after != before {
+			t.Fatalf("%s: before\n%s\nafter\n%s", ticket, before, after)
+		}
+	}
+	f.git(f.workspace, "config", "merge.autostash", "true")
+	f.git(f.workspace, "config", "user.name", "fixture")
+	f.git(f.workspace, "config", "user.email", "fixture@example.invalid")
+
+	follows("clean", "shared")
+	follows("another", "other")
+
+	write(f.workspace, "other", "mine")
+	write(f.workspace, "staged", "mine")
+	f.git(f.workspace, "add", "staged")
+	follows("changed elsewhere", "shared")
+	if s := f.git(f.workspace, "status", "--porcelain", "-uno"); s != "M other\nA  staged" {
+		t.Fatalf("the changes are now %q", s)
+	}
+	f.git(f.workspace, "reset", "-q", "--hard")
+
+	write(f.workspace, "shared", "mine")
+	stays("changed here", "shared")
+	f.git(f.workspace, "add", "shared")
+	stays("staged here", "shared")
+	f.git(f.workspace, "reset", "-q", "--hard")
+	follows("changed no more", "shared")
+
+	write(f.workspace, "new", "mine")
+	stays("untracked", "new")
+	f.must(os.Remove(filepath.Join(f.workspace, "new")))
+	write(f.workspace, ".git/info/exclude", "private\n")
+	write(f.workspace, "private", "mine")
+	stays("ignored", "private")
+	f.must(os.Remove(filepath.Join(f.workspace, "private")))
+	follows("nothing in the way", "shared")
+
+	f.git(f.workspace, "checkout", "-q", "-b", "elsewhere")
+	stays("another branch", "shared") // Its files; the branch main moves.
+	if main := f.git(f.workspace, "rev-parse", "main"); main != f.git(f.authority, "rev-parse", "main") {
+		t.Fatal("beside another branch, main stays at", main)
+	}
+	f.git(f.workspace, "checkout", "-q", "main")
+	f.git(f.workspace, "commit", "-q", "--allow-empty", "-m", "own")
+	stays("own commit", "shared")
+	own := f.git(f.workspace, "rev-parse", "main")
+	f.git(f.workspace, "checkout", "-q", "elsewhere")
+	stays("own commit on main, another branch", "shared")
+	if main := f.git(f.workspace, "rev-parse", "main"); main != own {
+		t.Fatal("the folder's own commit is no longer on its main")
+	}
+
+	// It goes away while the change is being checked.
+	gone := f.workspace + "-gone"
+	write(beside, "pipeline.json", fmt.Sprintf(`{"fast": {"gone": {"run": "mv '%s' '%s'"}}}`, f.workspace, gone))
+	f.git(beside, "add", "pipeline.json")
+	merged("gone", "shared")
+	if _, err := os.Stat(gone); err != nil {
+		t.Fatal(err)
+	}
+}
