@@ -204,25 +204,26 @@ func removedRef(root string) string {
 }
 
 // Remove takes away a worktree that nobody needs. It stays, without an error, if
-// something in it is not on main in the authority or that cannot be told.
-func Remove(p project.Project, root, authority string) error {
+// something in it is not on main in the authority or that cannot be told. Stays
+// says that a look in the sandbox found that, which only its agent can change.
+func Remove(p project.Project, root, authority string) (stays bool, err error) {
 	if c, err := OpenClosed(p, root); c != nil || err != nil {
 		if err == nil {
-			err = c.remove(authority)
+			stays, err = c.remove(authority)
 		}
-		return err
+		return stays, err
 	}
 	head, err := onlyCommitted(root)
 	if err == nil {
 		_, err = git(root, "--git-dir="+authority, "merge-base", "--is-ancestor", head, "refs/heads/main")
 	}
 	if err != nil {
-		return nil
+		return false, nil
 	}
 	if _, err = git(p.Workspace, "update-ref", removedRef(root), head); err == nil {
 		_, err = git(p.Workspace, "worktree", "remove", root)
 	}
-	return err
+	return false, err
 }
 
 // Restore makes a removed worktree again, at the same commit. Any other folder

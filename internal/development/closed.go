@@ -305,17 +305,17 @@ func (c *Closed) Bring(main string) (string, error) {
 
 // remove is Remove. What was handed in is kept outside, and has to be on main.
 // Everything else would be lost, so there may be nothing else.
-func (c *Closed) remove(authority string) error {
+func (c *Closed) remove(authority string) (stays bool, err error) {
 	submitted, err := git(c.p.Workspace, "for-each-ref", "--format=%(objectname)", submittedRef(c.root))
 	if err == nil && submitted != "" {
 		_, err = git(c.p.Workspace, "--git-dir="+authority, "merge-base", "--is-ancestor", submitted, "refs/heads/main")
 	}
 	if err != nil {
-		return nil
+		return false, nil
 	}
 	kept, err := git(c.p.Workspace, "rev-parse", "--verify", removedRef(c.root))
 	if err != nil {
-		return nil
+		return false, nil
 	}
 	empty := func(args ...string) bool {
 		said, err := c.says(args...)
@@ -323,12 +323,12 @@ func (c *Closed) remove(authority string) error {
 	}
 	if !empty("status", "--porcelain", "--ignored", "--untracked-files=normal") ||
 		!empty("rev-list", "-1", "--ignore-missing", "--all", "HEAD", "--not", kept, c.firsts[len(c.firsts)-1].Commit) {
-		return nil
+		return c.words != nil, nil // Without words there was no look.
 	}
 	// The commits of a nested repository are only in it.
 	files, err := c.says("ls-files", "--stage")
 	if err != nil || strings.Contains("\n"+files, "\n160000 ") {
-		return nil
+		return true, nil
 	}
 	// Renamed first, so that a removal that is cut off leaves no half folder in its place.
 	gone := c.root + ".gone"
@@ -338,5 +338,5 @@ func (c *Closed) remove(authority string) error {
 	if err == nil {
 		err = os.RemoveAll(gone)
 	}
-	return err
+	return false, err
 }

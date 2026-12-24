@@ -184,7 +184,7 @@ func (r Runner) Watch() error {
 		return err
 	}
 	name := filepath.Join(dir, "continue.lock")
-	w := &watcher{Runner: r, dir: dir, s: s, running: map[string]bool{}, tried: map[string]bool{}, ended: make(chan ended)}
+	w := &watcher{Runner: r, dir: dir, s: s, running: map[string]bool{}, tried: map[string]bool{}, stayed: map[work.Done]time.Time{}, ended: make(chan ended)}
 	for {
 		lock, err := lockJob(name, errLooking)
 		if errors.Is(err, errLooking) {
@@ -213,7 +213,8 @@ type watcher struct {
 	Runner
 	dir            string
 	s              *work.Store
-	running, tried map[string]bool // what this process has started
+	running, tried map[string]bool         // what this process has started
+	stayed         map[work.Done]time.Time // what a look in the sandbox left, and sessions.Noted then
 	ended          chan ended
 	again          bool      // what ended in order may have been refused and still be due
 	checked        time.Time // the last regular check
@@ -239,7 +240,7 @@ func (w *watcher) run(commits func() (int64, error)) (seen int64, err error) {
 			w.checked = time.Now()
 			w.again, asked = false, false
 			// A message that finds its conversation locked by tidy goes right after.
-			err = errors.Join(w.lostStarts(), w.tidy(), w.resumeCut(), notifyAll(w.Project, w.s))
+			err = errors.Join(w.lostStarts(), w.tidy(development.Remove), w.resumeCut(), notifyAll(w.Project, w.s))
 			clear(w.tried)
 			// Main may pass by now, a pause may be over, or a merge was killed.
 			due, problem := merging.Waiting(w.s, w.dir)
@@ -418,8 +419,9 @@ func (w *watcher) lostStarts() error {
 }
 
 // tidy removes the worktrees of finished work, except where an agent has its
-// turn. A message brings one back.
-func (w *watcher) tidy() error {
+// turn. A message brings one back. One that stays after a look in the sandbox
+// waits for another turn of its agent, because such a look takes over a second.
+func (w *watcher) tidy(remove func(p project.Project, root, authority string) (stays bool, err error)) error {
 	done, problem := w.s.Done()
 	for _, d := range done {
 		root, lock := development.ReviewRoot(d.Evidence), initialLock(w.dir, d.Job)
@@ -436,7 +438,12 @@ func (w *watcher) tidy() error {
 			continue
 		}
 		if err == nil {
-			err = development.Remove(w.Project, root, w.Authority)
+			noted, stays := sessions.Noted(d.Implementer), false
+			if before, stayed := w.stayed[d]; !stayed || !before.Equal(noted) {
+				if stays, err = remove(w.Project, root, w.Authority); stays {
+					w.stayed[d] = noted
+				}
+			}
 			held.Close()
 		}
 		if err != nil {

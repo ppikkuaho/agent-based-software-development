@@ -74,7 +74,7 @@ func TestTicketWithoutADesign(t *testing.T) {
 	done("not rechecked")
 	_, err = f.s.RecordRecheck(project.Session{Home: f.p.Manager.Home, ID: "reviewer"}, work.Recheck{Decision: decided.Revision, IntegratedVersion: "main-F", Result: "met", ConditionEvidence: "seen", AffectedBehavior: "none"})
 	f.must(err)
-	roots := []work.Done{{Root: target.Root}, {Root: fixing.Root}}
+	roots := []work.Done{{Root: target.Root, Implementer: target.Session}, {Root: fixing.Root, Implementer: fixing.Session}}
 	slices.SortFunc(roots, func(a, b work.Done) int { return strings.Compare(a.Root, b.Root) })
 	done("finished", append(roots, work.Done{Job: job.Job, Evidence: "review"}, work.Done{Job: job.Job, Decision: decided.Revision})...)
 	if len(starting(t, f.s, work.CodeReview)) != 0 || len(judged(t, f.s, work.Assessable)) != 0 || len(ask(t, f.p, (*work.Store).OpenFindings)) != 0 {
