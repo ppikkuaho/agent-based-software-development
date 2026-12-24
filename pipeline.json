@@ -8,6 +8,11 @@
       "run": "sh internal/sessions/freehand/check.sh",
       "uses": ["cmd", "internal", "go.mod", "go.sum", "build.sh"],
       "inputs": ["FreeHand-5415e45.zip", "freehand-python.tar.gz"]
+    },
+    "use": {
+      "run": "python3 trials/use.py",
+      "uses": ["use.sh", "keeper.sh", "trials/use.py"],
+      "on": "mac"
     }
   },
   "build": "FREEHAND=$OFFLOAD_INPUTS/FreeHand-5415e45.zip PYTHON=$OFFLOAD_INPUTS/python/bin/python ./build.sh \"$GUI2_BUILD\"",
