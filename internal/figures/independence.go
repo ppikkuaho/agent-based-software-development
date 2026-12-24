@@ -27,8 +27,8 @@ func independence(f facts) Figure {
 	merges := f.all().Merges
 	for _, m := range merges {
 		told = told || m.Ticket == "" && m.Who != work.Outside
+		recorded[m.Ticket] = recorded[m.Ticket] || m.Outcome == work.Merged
 		if m.Outcome == work.Merged && f.in(m.Ended) {
-			recorded[m.Ticket] = true
 			if m.Ticket == "" && m.Who == work.Outside && told {
 				outside++
 				by[work.Outside]++

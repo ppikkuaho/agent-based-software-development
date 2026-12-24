@@ -34,7 +34,7 @@ func run(args []string) error {
                                        the key figures: each with its definition, its values and what is missing; --by divides those
                                        that can be divided, by one of the three or several; nothing is changed.
                                        --since takes only what happened from then until now, or until --until, and leaves out what
-                                       cannot be told for a span; TIME is "2026-12-24 15:04" or 2026-12-24, in local time
+                                       cannot be told for a span; TIME is "2026-12-24 15:04", in local time
        gui2 summary --all [...]        the same for every project
        gui2 summary WORKSPACE --records
                                        what is recorded, as one JSON object, to check the figures against: the history, the tokens

@@ -58,8 +58,7 @@ func summary(args []string) error {
 		return err
 	}
 	if !from.IsZero() {
-		const form = "2006-01-02 15:04:05"
-		fmt.Printf("From %s until %s\n\n", from.Local().Format(form), to.Local().Format(form))
+		fmt.Printf("From %s until %s\n\n", from.Format(timeForm), to.Format(timeForm))
 	}
 	if !*all {
 		p, err := project.Open(workspaces[0])
@@ -99,20 +98,22 @@ func span(since, until string) (from, to time.Time, err error) {
 		}
 	}
 	if !from.Before(to) {
-		return from, to, fmt.Errorf("the span has to begin before it ends, and before now: --since %s, until %s. %s", since, cmp.Or(until, "now"), timeForm)
+		return from, to, fmt.Errorf("the span has to begin before it ends, and before now: --since %s, until %s. %s", since, cmp.Or(until, "now"), timeHelp)
 	}
 	return from, to, nil
 }
 
-const timeForm = `Write a time as "2026-12-24 15:04", 2026-12-24 for the beginning of that day, or 2026-12-24T15:04:05+01:00`
+const (
+	timeForm = "2006-01-02 15:04"
+	timeHelp = `Write a time as "2026-12-24 15:04", in local time`
+)
 
 func moment(name, text string) (time.Time, error) {
-	for _, form := range []string{"2006-01-02 15:04", time.DateOnly, time.RFC3339} {
-		if t, err := time.ParseInLocation(form, text, time.Local); err == nil {
-			return t, nil
-		}
+	t, err := time.ParseInLocation(timeForm, text, time.Local)
+	if err != nil {
+		err = fmt.Errorf("%s %q cannot be read. %s", name, text, timeHelp)
 	}
-	return time.Time{}, fmt.Errorf("%s %q cannot be read. %s", name, text, timeForm)
+	return t, err
 }
 
 func printFigures(p project.Project, by []string, from, to time.Time) error {
