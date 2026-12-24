@@ -227,6 +227,7 @@ func TestTurnCutOffIsTakenUpOnce(t *testing.T) {
 	must(remember(dir, lockPath(dir, root), sessions.Headless{Home: root, Directory: root}, worker))
 	w := &watcher{Runner: Runner{Project: p}, dir: dir, s: s, running: map[string]bool{}, tried: map[string]bool{}}
 	// look says what each was told since the last one, and takes it.
+	words := "Your process was stopped in the middle of your turn. Go on where you were."
 	look := func(name string, agent, coordinator int) {
 		t.Helper()
 		for range 3 {
@@ -240,7 +241,7 @@ func TestTurnCutOffIsTakenUpOnce(t *testing.T) {
 				t.Fatalf("%s: %s was told %v, want %d", name, to.ID, held, want)
 			}
 			for _, m := range held {
-				if to == worker && m.Text != "Your process was stopped in the middle of your turn. Go on where you were." {
+				if to == worker && m.Text != words {
 					t.Fatal(name, m.Text)
 				}
 				must(s.Accept(to, []int64{m.ID}))
@@ -265,6 +266,61 @@ func TestTurnCutOffIsTakenUpOnce(t *testing.T) {
 	m, err = s.Send(p.Manager, worker.ID, 0, "go on")
 	must(err)
 	must(s.Accept(worker, []int64{m.ID}))
+
+	// Another message sets off the next turn before the look. After that turn
+	// nothing on disk shows the cut any more.
+	session := filepath.Dir(state)
+	output := filepath.Join(session, "log", "outputs", "t001_c1.txt")
+	must(os.MkdirAll(filepath.Dir(output), 0700))
+	for name, text := range map[string]string{
+		output:                                    "$ sleep 100\n",
+		filepath.Join(state, "session.lock"):      "",
+		filepath.Join(session, "session.json"):    `{"id":"worker","cwd":"` + root + `","interactive":false}`,
+		filepath.Join(session, "config.json"):     `{"model":"m","reasoning_effort":"e","workdir":"` + root + `"}`,
+		filepath.Join(session, "transcript.json"): `{"items":[{}]}`,
+		filepath.Join(root, "freehand"): `#!/bin/sh
+d=$FREEHAND_HOME/sessions/worker
+echo '{"status":"idle"}' > "$d/.state/meta.json"
+echo '{"type":"session","id":"worker","resumed":true,"path":"'"$d"'"}'
+echo '{"type":"result","session":"'"$d"'","model":"m","status":"done"}'
+`,
+	} {
+		must(os.WriteFile(name, []byte(text), 0700))
+	}
+	h := sessions.Headless{Binary: filepath.Join(root, "freehand"), Home: root, Directory: root, Model: "m", Effort: "e", Env: os.Environ(), Resume: &worker}
+	cut := func() {
+		t.Helper()
+		must(os.WriteFile(filepath.Join(state, "meta.json"), []byte(`{"status":"running"}`), 0600))
+		must(os.WriteFile(filepath.Join(session, "log", "journal.jsonl"), []byte(`{"kind":"model_call"}{"kind":"tool_call","tool":"bash","turn":1}`), 0600))
+	}
+	turn := func(name string, want ...string) {
+		t.Helper()
+		cut()
+		_, err := s.Tell(worker, name, "news")
+		must(err)
+		// This stand-in for Freehand leaves its messages to the test.
+		if out, err := inputTurn(s, h, os.Stderr); out == nil || out.Status != "done" {
+			t.Fatal(name, out, err)
+		}
+		held, err := s.Pending(worker)
+		must(err)
+		var got []string
+		for _, m := range held {
+			got = append(got, m.Text)
+			must(s.Accept(worker, []int64{m.ID}))
+		}
+		if !slices.Equal(got, want) {
+			t.Fatalf("%s: was told %q, want %q", name, got, want)
+		}
+	}
+	turn("a message was waiting", "news", words+" A command was running, and it may still be. "+output+" has its output so far.")
+	must(w.resumeCut()) // The turn has ended, and there is nothing more to say.
+	cut()
+	look("that was the one restart", 0, 1)
+	m, err = s.Send(p.Manager, worker.ID, 0, "go on")
+	must(err)
+	must(s.Accept(worker, []int64{m.ID}))
 	must(s.End(p.Manager, work.Ended{Ticket: a.Ticket, Reason: "not needed"}, false))
 	look("withdrawn", 0, 0)
+	turn("a message was waiting after the withdrawal", "news")
 }
