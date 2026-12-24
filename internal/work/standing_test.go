@@ -15,6 +15,7 @@ import (
 
 	"gui2/internal/project"
 	"gui2/internal/work"
+	"gui2/internal/work/worktest"
 )
 
 // production is a project with a planner and a coordinator, the released
@@ -78,14 +79,9 @@ func (f production) start(ticket, revision string) work.Target {
 	return target
 }
 
-func (f production) land(a work.Attempt, failure string) {
+func (f production) land(a work.Attempt) {
 	f.t.Helper()
-	_, err := f.s.Record(work.Submission{Attempt: a, Revision: "commit", Run: "run"}, "notes")
-	f.must(err)
-	_, _, err = f.s.BeginLanding(a)
-	f.must(err)
-	o := work.Observation{Base: "base", QueueID: "queue", Combined: "main-" + a.Ticket, Evidence: "check", Failure: failure}
-	f.must(f.s.Observe(a, o))
+	worktest.Land(f.t, f.s, a, "main-"+a.Ticket)
 }
 
 func (f production) review(r work.PlanningRequest, previous, decision string) string {
@@ -399,15 +395,29 @@ func TestStageIsClosedOnlyWhenNothingOfItIsOpen(t *testing.T) {
 	ticket(work.Assigned, "")
 	decisions(t, f.p)
 
-	f.land(target.Attempt, "checks")
-	ticket(work.Refusal, "checks")
-	decisions(t, f.p, "coordinator: not merged Title T")
-	next, err := f.s.Correct(f.coordinator, target.Attempt, "a mistake")
+	// While the change is in line the ticket is submitted. Refused, it is still
+	// with its implementer, and nobody has to decide.
+	change, err := f.s.Submit(work.Merge{Attempt: target.Attempt, Who: "worker", Revision: "commit"})
 	f.must(err)
-	ticket(work.Again, "checks")
+	ticket(work.Submitted, "")
+	f.must(f.s.EndTry(*change, work.MergeAnswer{Outcome: work.NotMerged, Commit: "commit"}))
+	ticket(work.Assigned, "")
 	decisions(t, f.p)
-	f.land(next.Attempt, "")
+	f.land(target.Attempt)
+	// The page must not ask for a judgment that would be refused.
+	held = f.review(f.read, release, "hold")
+	stands(work.InWork, "acceptance")
+	if told := judged(t, f.s, work.Assessable); len(told) != 0 {
+		t.Fatal(told)
+	}
+	if h := ask(t, f.p, (*work.Store).History); h.Stages[0].Merged.IsZero() {
+		t.Fatal("a hold hides when the stage was merged")
+	}
+	release = f.review(f.read, held, "release")
 	stands(work.Ripe, "acceptance")
+	if told := judged(t, f.s, work.Assessable); len(told) != 1 {
+		t.Fatal(told)
+	}
 	decisions(t, f.p, "coordinator: assessable read")
 	ref := work.StageRef{Stage: "read", Revision: f.read.Output}
 	_, err = f.s.Assess(f.coordinator, work.StageAssessment{StageRef: ref, IntegratedVersion: "main-T", Evidence: "shown"}, work.Coverage{Version: "main-T", Publications: map[string]string{"T": "main-T"}})
@@ -460,7 +470,7 @@ func TestStageIsClosedOnlyWhenNothingOfItIsOpen(t *testing.T) {
 	decision, revision := fix("F")
 	decisions(t, f.p)
 	stands(work.Accepted, "ticket Title F", "finding last line")
-	f.land(f.start("F", revision).Attempt, "")
+	f.land(f.start("F", revision).Attempt)
 	stands(work.Accepted, "finding last line") // The reviewer has to look first.
 	if d := ask(t, f.p, (*work.Store).Duties); !slices.ContainsFunc(d, func(d work.Duty) bool {
 		return d.Party == work.Party{Role: work.CodeReview, About: "read"} && d.Decision == decision && d.Since != ""
@@ -472,7 +482,7 @@ func TestStageIsClosedOnlyWhenNothingOfItIsOpen(t *testing.T) {
 	decisions(t, f.p, "coordinator: correction did not meet the condition read")
 	decide(f.coordinator, "correct")
 	decision, revision = fix("G")
-	f.land(f.start("G", revision).Attempt, "")
+	f.land(f.start("G", revision).Attempt)
 	recheck(decision, "G", "met")
 	stands(work.Closed)
 	decisions(t, f.p)
@@ -525,14 +535,17 @@ func TestStageIsClosedOnlyWhenNothingOfItIsOpen(t *testing.T) {
 		got = append(got, k.Kind+" "+k.Name+" "+k.Decision)
 	}
 	if want := []string{
-		"Title T correction=false merged=true withdrawn=false 1:checks 2: answered=true",
+		"Title T correction=false merged=true withdrawn=false 1: answered=true",
 		"Title F correction=true merged=true withdrawn=false 1:",
 		"Title G correction=true merged=true withdrawn=false 1:",
 		"Title K correction=true merged=false withdrawn=true 1:",
 		"Title F unresolved", "Title G met", "last line dismiss",
-		"design reader hold", "design reader release", "design reader hold", "design reader release",
+		"design reader hold", "design reader release", "design reader hold", "design reader release", "design reader hold", "design reader release",
 	}; !slices.Equal(got, want) {
 		t.Fatalf("history\n got %q\nwant %q", got, want)
+	}
+	if m := h.Merges; len(m) != 4 || m[0].Outcome != work.NotMerged || m[0].Ended.IsZero() || m[1].Ticket != "T" || m[1].Main != "main-T" {
+		t.Fatalf("tries to get to main: %+v", m)
 	}
 	if k := h.Stages[0]; k.First.IsZero() || !k.Merged.After(k.First) || !k.Judged.After(k.Merged) || !k.Ended.After(k.Judged) {
 		t.Fatalf("times of the stage: %+v", k)
@@ -543,7 +556,7 @@ func TestStageIsClosedOnlyWhenNothingOfItIsOpen(t *testing.T) {
 func TestEachOutcomeOfAFindingMeansTheSameEverywhere(t *testing.T) {
 	f := producing(t)
 	f.must(f.s.SetAllowance(f.p.Manager, "fixture", 1))
-	f.land(f.start("T", f.order(f.plan(f.read, "read", "", "T"), "T")).Attempt, "")
+	f.land(f.start("T", f.order(f.plan(f.read, "read", "", "T"), "T")).Attempt)
 	ref := work.StageRef{Stage: "read", Revision: f.read.Output}
 	_, err := f.s.Assess(f.coordinator, work.StageAssessment{StageRef: ref, IntegratedVersion: "main-T", Evidence: "shown"}, work.Coverage{Version: "main-T", Publications: map[string]string{"T": "main-T"}})
 	f.must(err)

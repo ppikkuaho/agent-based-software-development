@@ -18,7 +18,7 @@ func TestTicketHasOneOwner(t *testing.T) {
 	f := producing(t)
 	f.must(f.s.SetAllowance(f.p.Manager, "fixture", 1))
 	plan := f.plan(f.read, "read", "", "S", "T S", "U T")
-	f.land(f.start("S", f.order(plan, "S")).Attempt, "")
+	f.land(f.start("S", f.order(plan, "S")).Attempt)
 	revision := f.order(plan, "T")
 	first := f.start("T", revision)
 	take := func(actor project.Session, reason string, again bool, refused string) {
@@ -35,7 +35,7 @@ func TestTicketHasOneOwner(t *testing.T) {
 	lost := func(target work.Target, why string) {
 		t.Helper()
 		_, assigned := f.s.Assigned(target.Session)
-		_, submitted := f.s.Record(work.Submission{Attempt: target.Attempt, Revision: "late", Run: "run"}, "notes")
+		_, submitted := f.s.Submit(work.Merge{Attempt: target.Attempt, Who: "late", Revision: "late"})
 		for _, err := range []error{assigned, submitted, f.s.MayRun(target.Attempt)} {
 			if !errors.Is(err, work.ErrAttempt) || !strings.Contains(err.Error(), why) {
 				t.Fatal("the earlier agent goes on", err)
@@ -54,10 +54,7 @@ func TestTicketHasOneOwner(t *testing.T) {
 		f.must(f.s.Attach(target))
 		return target
 	}
-	// Returned after a refused merge, it is still its implementer's alone.
-	f.land(first.Attempt, "checks")
-	first, err := f.s.Correct(f.coordinator, first.Attempt, "a mistake")
-	f.must(err)
+	var err error
 	if _, err = f.s.Take("T", revision); !errors.Is(err, work.ErrOwned) {
 		t.Fatal("a second implementer beside the first", err)
 	}
@@ -65,23 +62,19 @@ func TestTicketHasOneOwner(t *testing.T) {
 	take(f.coordinator, "twice", true, "waits for another")
 	lost(first, "it hangs")
 	one := work.Earlier{Worktree: first.Root, Reason: "it hangs"}
-	second := next(3, "second", one)
+	second := next(2, "second", one)
 
-	// From the submission to the end of the merge it is nobody's to take.
-	_, err = f.s.Record(work.Submission{Attempt: second.Attempt, Revision: "commit", Run: "run"}, "notes")
+	// While its change is being merged it is nobody's to take. One that only
+	// waits, or was refused, does not hold it.
+	change, err := f.s.Submit(work.Merge{Attempt: second.Attempt, Who: "second", Revision: "commit"})
 	f.must(err)
-	take(f.p.Manager, "now", true, "is submitted")
-	take(f.p.Manager, "now", false, "is submitted")
-	_, _, err = f.s.BeginLanding(second.Attempt)
-	f.must(err)
-	take(f.p.Manager, "now", true, "is submitted")
-	f.must(f.s.Observe(second.Attempt, work.Observation{Base: "base", QueueID: "queue", Failure: "checks", Evidence: "check"}))
+	f.must(f.s.NoteJoined(*change, "joined"))
+	take(f.p.Manager, "now", true, "is being merged")
+	take(f.p.Manager, "now", false, "is being merged")
+	f.must(f.s.EndTry(*change, work.MergeAnswer{Outcome: work.NotMerged, Commit: "commit"}))
 	take(f.p.Manager, "it does not see why", true, "")
-	if _, err = f.s.Correct(f.coordinator, second.Attempt, "a mistake"); !errors.Is(err, work.ErrAttempt) {
-		t.Fatal("returned to the earlier agent", err)
-	}
-	third := next(4, "third", one, work.Earlier{Worktree: second.Root, Reason: "it does not see why"})
-	f.land(third.Attempt, "")
+	third := next(3, "third", one, work.Earlier{Worktree: second.Root, Reason: "it does not see why"})
+	f.land(third.Attempt)
 	take(f.p.Manager, "now", false, "is merged")
 
 	// An implementer whose start is still under way loses it without a fault. A
@@ -101,7 +94,7 @@ func TestTicketHasOneOwner(t *testing.T) {
 		t.Fatal("told", told)
 	}
 	h := ask(t, f.p, (*work.Store).History)
-	if a := h.Tickets[1].Attempts; len(a) != 4 || !a[0].Taken.IsZero() || a[1].Taken.IsZero() || a[2].Taken.IsZero() || !a[3].Taken.IsZero() {
+	if a := h.Tickets[1].Attempts; len(a) != 3 || a[0].Taken.IsZero() || a[1].Taken.IsZero() || !a[2].Taken.IsZero() {
 		t.Fatalf("%+v", a)
 	}
 }
@@ -110,13 +103,11 @@ func TestTicketHasOneOwner(t *testing.T) {
 // hold that does not stop it lets work reach main on a design in question.
 func TestOnlyAHoldStopsStartedWork(t *testing.T) {
 	f := producing(t)
-	f.must(f.s.SetAllowance(f.p.Manager, "fixture", 3))
+	f.must(f.s.SetAllowance(f.p.Manager, "fixture", 4))
 	plan := f.plan(f.read, "read", "", "T", "V", "W", "X")
 	revision := f.order(plan, "W")
-	running, submitted, refused := f.start("T", f.order(plan, "T")), f.start("V", f.order(plan, "V")), f.start("X", f.order(plan, "X"))
-	f.land(refused.Attempt, "checks")
-	sub := work.Submission{Attempt: submitted.Attempt, Revision: "commit", Run: "run"}
-	_, err := f.s.Record(sub, "notes")
+	running, submitted, other := f.start("T", f.order(plan, "T")), f.start("V", f.order(plan, "V")), f.start("X", f.order(plan, "X"))
+	change, err := f.s.Submit(work.Merge{Attempt: submitted.Attempt, Who: "worker", Revision: "commit"})
 	f.must(err)
 	quiet := func() {
 		t.Helper()
@@ -136,9 +127,7 @@ func TestOnlyAHoldStopsStartedWork(t *testing.T) {
 
 	latest = f.review(f.read, latest, "hold")
 	f.waits("W", revision, work.NeedsNewOrder, "", work.ErrStale)
-	_, _, landing := f.s.BeginLanding(submitted.Attempt)
-	_, submitting := f.s.Record(work.Submission{Attempt: running.Attempt, Revision: "commit", Run: "run"}, "notes")
-	for _, err := range []error{f.s.MayRun(running.Attempt), landing, submitting} {
+	for _, err := range []error{f.s.MayRun(running.Attempt), f.s.MayRun(other.Attempt), f.s.NoteJoined(*change, "joined")} {
 		if !errors.Is(err, work.ErrHalted) {
 			t.Fatal("went on during the hold", err)
 		}
@@ -150,8 +139,7 @@ func TestOnlyAHoldStopsStartedWork(t *testing.T) {
 	f.review(f.read, latest, "release")
 	quiet()
 	f.must(f.s.MayRun(running.Attempt))
-	_, _, err = f.s.BeginLanding(submitted.Attempt)
-	f.must(err)
+	f.must(f.s.NoteJoined(*change, "joined"))
 	if ready, err := f.s.Ready(nil); err != nil || len(ready.Ready) != 2 {
 		t.Fatal(ready, err)
 	}
@@ -180,11 +168,11 @@ func TestOrderStartsWhenWhatItNeedsIsOnMain(t *testing.T) {
 	plan, ref := f.plan(f.edit, "edit", "", "E", "G"), work.StageRef{Stage: "read", Revision: f.read.Output}
 	before := f.order(plan, "E", ref)
 	f.waits("E", before, work.NeedsTicket, "Title T", work.ErrDependency)
-	f.land(f.start("T", f.order(reader, "T")).Attempt, "")
+	f.land(f.start("T", f.order(reader, "T")).Attempt)
 	f.waits("E", before, work.NeedsTicket, "Title I", work.ErrDependency) // Nobody has ordered it yet.
-	f.land(f.start("I", f.order(reader, "I")).Attempt, "")
+	f.land(f.start("I", f.order(reader, "I")).Attempt)
 	f.waits("E", "", "", "", nil)
-	f.land(f.start("E", before).Attempt, "")
+	f.land(f.start("E", before).Attempt)
 
 	_, err := f.s.Assess(f.coordinator, work.StageAssessment{StageRef: ref, IntegratedVersion: "main-I", Evidence: "shown"}, work.Coverage{Version: "main-I", Publications: map[string]string{"T": "main-T", "I": "main-I"}})
 	f.must(err)

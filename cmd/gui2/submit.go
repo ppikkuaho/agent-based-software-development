@@ -6,7 +6,6 @@ import (
 	"strings"
 
 	"gui2/internal/execution"
-	"gui2/internal/merging"
 	"gui2/internal/project"
 	"gui2/internal/work"
 )
@@ -41,7 +40,7 @@ func merge(workspace string) error {
 	if err != nil {
 		return err
 	}
-	m, err := merging.New(p, set.Authority, set.Modules, set.Path)
+	m, err := set.Merger(p)
 	if err != nil {
 		return err
 	}
@@ -50,6 +49,7 @@ func merge(workspace string) error {
 		return err
 	}
 	defer s.Close()
+	m.MainFails = execution.MainFails(p, s)
 	err = m.Run(s)
 	execution.Continue(p) // What needed the merged tickets can start.
 	return err

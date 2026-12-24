@@ -7,6 +7,7 @@ import (
 
 	"gui2/internal/project"
 	"gui2/internal/work"
+	"gui2/internal/work/worktest"
 )
 
 func checkFindingDecisions(t *testing.T, p project.Project, s *work.Store, receipt work.ReviewReceipt) {
@@ -117,11 +118,7 @@ func checkFindingDecisions(t *testing.T, p project.Project, s *work.Store, recei
 		t.Fatal(a)
 	}
 	must(s.Attach(work.Target{Attempt: a.Attempt, Root: t.TempDir(), Base: "tip", Session: project.Session{Home: p.Manager.Home, ID: "worker-F"}}))
-	_, err = s.Record(work.Submission{Attempt: a.Attempt, Revision: "fixed", Run: "verify"}, "index")
-	must(err)
-	_, _, err = s.BeginLanding(a.Attempt)
-	must(err)
-	must(s.Observe(a.Attempt, work.Observation{Base: "tip", QueueID: "queue-F", Combined: "published-F", Evidence: "checked"}))
+	worktest.Land(t, s, a.Attempt, "published-F")
 	after, err := work.Stage(p, order.Stage, order.Revision)
 	must(err)
 	if *after.Acceptance != *stage.Acceptance || len(after.PostAcceptance[0].Attempts) != 1 || after.PostAcceptance[0].CompletionEvidence == "" {
@@ -263,14 +260,7 @@ func checkFindingDecisions(t *testing.T, p project.Project, s *work.Store, recei
 		must(s.Attach(work.Target{Attempt: a.Attempt, Root: t.TempDir(), Base: "tip", Session: project.Session{Home: p.Manager.Home, ID: "worker-" + ticket}}))
 		return r, a.Attempt
 	}
-	land := func(a work.Attempt) {
-		t.Helper()
-		_, err := s.Record(work.Submission{Attempt: a, Revision: "commit-" + a.Ticket, Run: "run"}, "reader")
-		must(err)
-		_, _, err = s.BeginLanding(a)
-		must(err)
-		must(s.Observe(a, work.Observation{Base: "tip", QueueID: "queue-" + a.Ticket, Combined: "published-" + a.Ticket, Evidence: "checked"}))
-	}
+	land := func(a work.Attempt) { t.Helper(); worktest.Land(t, s, a, "published-"+a.Ticket) }
 	owedFor := func(decision string) bool {
 		t.Helper()
 		all, err := s.Owed()

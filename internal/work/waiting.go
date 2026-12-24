@@ -131,9 +131,7 @@ func obstacle(refusal error) (needs, name, detail string) {
 const (
 	Assigned  = "with its implementer"
 	Asking    = "waiting for an answer" // WaitsFor is who was asked
-	Submitted = "submitted"             // Stream is set once it was offered to the merge queue
-	Refusal   = "not merged"            // Detail is the failure
-	Again     = "returned"              // with its implementer once more, after the failure in Detail
+	Submitted = "submitted"             // its change is in line for main
 	Halted    = "halted"                // Detail says what happened to its design
 )
 
@@ -141,7 +139,6 @@ type TicketProgress struct {
 	Attempt
 	Title, State, Since, Detail string
 	WaitsFor                    *Party  `json:",omitempty"`
-	Stream                      string  `json:",omitempty"`
 	Target                      *Target `json:",omitempty"` // nil if its start was never confirmed
 }
 
@@ -161,11 +158,19 @@ func (s *Store) tickets(tx *sql.Tx) ([]TicketProgress, error) {
 	}
 	var result []TicketProgress
 	for _, u := range open {
-		t := TicketProgress{Attempt: u.Attempt, State: Assigned, Since: u.Started, Stream: u.Stream, Target: u.Target}
+		t := TicketProgress{Attempt: u.Attempt, State: Assigned, Since: u.Started, Target: u.Target}
 		if t.Title, err = s.title(tx, t.Ticket); err != nil {
 			return nil, err
 		}
-		if u.WaitingFor != 0 {
+		var submitted string
+		var merging bool
+		err = tx.QueryRow(`SELECT submitted,joined IS NOT NULL FROM merges WHERE ticket=? AND attempt=? AND outcome IS NULL`, t.Ticket, t.Number).Scan(&submitted, &merging)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return nil, err
+		}
+		if submitted != "" {
+			t.State, t.Since = Submitted, submitted
+		} else if u.WaitingFor != 0 {
 			m := Message{ID: u.WaitingFor}
 			if err = tx.QueryRow(`SELECT recipient_home,recipient,sent FROM messages WHERE id=?`, m.ID).Scan(&m.recipient.Home, &m.recipient.ID, &m.Sent); err != nil {
 				return nil, err
@@ -176,22 +181,12 @@ func (s *Store) tickets(tx *sql.Tx) ([]TicketProgress, error) {
 			}
 			t.WaitsFor = &asked
 			t.State, t.Since = Asking, m.Sent
-		} else if u.Observation != nil {
-			t.State, t.Detail = Refusal, u.Observation.Failure
-			err = tx.QueryRow(`SELECT observed FROM landings WHERE ticket=? AND attempt=?`, t.Ticket, t.Number).Scan(&t.Since)
-		} else if u.Receipt != nil {
-			t.State, t.Since = Submitted, u.Receipt.Submitted
-		} else if err = tx.QueryRow(`SELECT coalesce((SELECT json_extract(observation,'$.Failure') FROM landings WHERE ticket=?1 AND attempt=?2 AND (ticket,attempt) NOT IN (SELECT ticket,attempt FROM taken)),'')`, t.Ticket, t.Number-1).Scan(&t.Detail); t.Detail != "" {
-			t.State = Again
-		}
-		if err != nil {
-			return nil, err
 		}
 		h, err := halted(tx, t.Ticket)
 		if err != nil {
 			return nil, err
 		}
-		if merging := u.Stream != "" && u.Observation == nil; h != nil && !merging { // A merge under way finishes.
+		if h != nil && !merging { // A merge under way finishes.
 			t.State, t.Since = Halted, h.since
 			t.Detail = `the design "` + h.design + `" ` + map[string]string{"hold": "is held", "return": "was returned"}[h.decision]
 		}
@@ -203,7 +198,7 @@ func (s *Store) tickets(tx *sql.Tx) ([]TicketProgress, error) {
 // Decision is something that To has to decide now. Kind is one of
 //   - for the manager: Undecided or Held (an assignment of the architecture),
 //     Designed or DesignHeld (a design) and Unstaffed;
-//   - for the coordinator: Assessable (a stage) and Refusal (a ticket);
+//   - for the coordinator: Assessable (a stage);
 //   - for whoever decides about a finding, named by its stage: the states of a
 //     finding that have a decider. Detail is its condition.
 type Decision struct{ To, Kind, Name, Detail, Since string }
@@ -228,15 +223,6 @@ func (s *Store) Decisions() ([]Decision, error) {
 	for _, a := range assignments {
 		if slices.Contains([]string{Undecided, Held, Designed, DesignHeld}, a.State) {
 			open = append(open, Decision{To: Manager, Kind: a.State, Name: a.Name, Since: a.Since})
-		}
-	}
-	tickets, err := s.tickets(tx)
-	if err != nil {
-		return nil, err
-	}
-	for _, t := range tickets {
-		if t.State == Refusal {
-			open = append(open, Decision{Coordinator, Refusal, t.Title, t.Detail, t.Since})
 		}
 	}
 	var slots int
