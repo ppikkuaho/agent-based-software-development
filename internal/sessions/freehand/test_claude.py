@@ -484,7 +484,11 @@ class ClaudeProgram(unittest.TestCase):
                 self.assertEqual(self.flags(), ["--resume"] if where == "tool" else ["--resume", "--resume-session-at"])
 
     def test_compaction_leaves_no_session(self) -> None:
-        # Protects the summary, which must not see tools or the project's prompt, and the window it is decided by.
+        # Protects the summary, which must not see tools or the project's prompt, and the window it is decided by. Its
+        # context is not written for an hour, which costs more and which nobody uses.
+        role = patch.dict(os.environ, CLAUDE_CODE_PROMPT_CACHE_TTL="1h")
+        role.start()
+        self.addCleanup(role.stop)
         agent = self.agent(compaction={"enabled": True, "keep_recent_tokens": 0})
         self.answers = [say("answer " * 400, window=400000, usage={"input_tokens": 5, "cache_read_input_tokens": 300})]
         agent.submit("question " * 400)
@@ -495,6 +499,7 @@ class ClaudeProgram(unittest.TestCase):
         self.assertEqual(agent.submit("next")[1], "done")
         summary, after = self.runs()[-2:]
         self.assertIn("--no-session-persistence", summary["argv"])
+        self.assertEqual([r["env"].get("CLAUDE_CODE_PROMPT_CACHE_TTL") for r in (summary, after)], ["5m", "1h"])
         self.assertEqual((self.asked[-2]["tools"], self.flags()), ([], ["--session-id"]))
         self.assertIn("the summary", self.heard(self.asked[-1]))
         self.assertEqual(len(list(self.config.rglob("*.jsonl"))), 2)

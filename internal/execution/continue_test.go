@@ -273,7 +273,7 @@ func TestTurnCutOffIsTakenUpOnce(t *testing.T) {
 	state := filepath.Join(root, "sessions", worker.ID, ".state")
 	must(os.MkdirAll(state, 0700))
 	must(os.WriteFile(lockPath(dir, root), nil, 0600))
-	must(remember(dir, lockPath(dir, root), sessions.Headless{Home: root, Directory: root}, worker))
+	must(remember(dir, lockPath(dir, root), "implementer", sessions.Headless{Home: root, Directory: root}, worker))
 	w := &watcher{Runner: Runner{Project: p}, dir: dir, s: s, running: map[string]bool{}, tried: map[string]bool{}}
 	// look says what each was told since the last one, and takes it.
 	words := "Your process was stopped in the middle of your turn. Go on where you were."
@@ -418,7 +418,7 @@ func TestAgentThatOutlivesItsRunnerHasNotStopped(t *testing.T) {
 			must(os.MkdirAll(state, 0700))
 			must(os.WriteFile(filepath.Join(state, "meta.json"), []byte(`{"status":"`+status+`"}`), 0600))
 			must(os.WriteFile(lockPath(dir, root), nil, 0600))
-			must(remember(dir, lockPath(dir, root), sessions.Headless{Home: root, Directory: root}, worker))
+			must(remember(dir, lockPath(dir, root), "implementer", sessions.Headless{Home: root, Directory: root}, worker))
 			w := &watcher{Runner: Runner{Project: p}, dir: dir, s: s, running: map[string]bool{}, tried: map[string]bool{}}
 			look := func(want ...string) {
 				t.Helper()
