@@ -24,9 +24,10 @@ func independence(f facts) Figure {
 	outside, unclear, recorded := 0, 0, map[string]bool{}
 	by := map[string]int{}           // the changes without a ticket, of each role and from outside
 	told, last := false, time.Time{} // An agent in who shows that its build told agents from outsiders.
-	for _, m := range f.Merges {
+	merges := f.all().Merges
+	for _, m := range merges {
 		told = told || m.Ticket == "" && m.Who != work.Outside
-		if m.Outcome == work.Merged {
+		if m.Outcome == work.Merged && f.in(m.Ended) {
 			recorded[m.Ticket] = true
 			if m.Ticket == "" && m.Who == work.Outside && told {
 				outside++
@@ -48,17 +49,19 @@ func independence(f facts) Figure {
 	for _, t := range f.Tickets {
 		if t.Merged && !recorded[t.Ticket] { // An earlier build merged it, and kept no list of what came to main.
 			until := "now"
-			if len(f.Merges) > 0 {
-				until = f.Merges[0].Submitted.Local().Format("2006-01-02 15:04")
+			if len(merges) > 0 {
+				until = merges[0].Submitted.Local().Format("2006-01-02 15:04")
 			}
 			r.Missing = append(r.Missing, "commits from outside until "+until+", as merges were not recorded")
 			break
 		}
 	}
 	since := f.changes[0].When // Work writes the first with the table.
-	r.Missing = append(r.Missing, "pauses before "+since.Local().Format("2006-01-02 15:04")+", so the hours leave out that time")
-	if f.cutOff > 0 {
-		r.Missing = append(r.Missing, fmt.Sprintf("when %d turns ended that were cut off, so each counts until the last sign of it", f.cutOff))
+	if f.from.Before(since) {
+		r.Missing = append(r.Missing, "pauses before "+since.Local().Format("2006-01-02 15:04")+", so the hours leave out that time")
+	}
+	if len(f.cutOff) > 0 {
+		r.Missing = append(r.Missing, fmt.Sprintf("when %d turns ended that were cut off, so each counts until the last sign of it", len(f.cutOff)))
 	}
 	for _, l := range f.lost {
 		r.Missing = append(r.Missing, l+". Their turns and texts are missing here too")
@@ -81,7 +84,7 @@ func independence(f facts) Figure {
 	r.values = []value{
 		{"commits put on main from outside", make([]row, outside), ifTold("")},
 		{"changes on main that came from no ticket, and by whom", make([]row, without), ifTold(strings.Join(whose, ", "))},
-		{"texts typed to the manager", make([]row, f.typed), count},
+		{"texts typed to the manager", make([]row, len(f.typed)), count},
 		{"hours in which no agent had a turn, a case is a time without a break", idle, func(rows []row, _ bool) string {
 			if open == 0 {
 				return notKnown
@@ -142,7 +145,7 @@ func (f *facts) addTurns(ref project.Session, j sessions.Journal) {
 	}
 	cut := func() {
 		if inTurn {
-			f.cutOff++
+			f.cutOff = append(f.cutOff, last)
 			end(last)
 		}
 	}

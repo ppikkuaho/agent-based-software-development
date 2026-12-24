@@ -17,7 +17,7 @@ func quality(f facts) Figure {
 	// What merged on its own has no refusal that judged it. If only main did not
 	// pass, the submission waits and is not refused.
 	refused := map[string]bool{}
-	for _, m := range f.Merges {
+	for _, m := range f.all().Merges {
 		if m.Outcome == work.NotMerged && !merging.Unjudged(m.MergeAnswer) {
 			refused[m.Ticket] = true
 		}
@@ -56,6 +56,10 @@ func quality(f facts) Figure {
 	}
 	if unknown > 0 {
 		r.Missing = append(r.Missing, fmt.Sprintf("ticket not known: %d findings that led to a correction. No ticket has them, so the second value is too low", unknown))
+	}
+	if f.whole != nil {
+		r.Definition, r.values = "Share of tickets that were merged with their first submission.", r.values[:1]
+		r.Missing = []string{"faults found afterwards: those of the tickets merged in the span are not found yet"}
 	}
 	return r
 }
