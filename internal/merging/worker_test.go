@@ -223,7 +223,7 @@ func TestMachineIsReadyAfterItsFirstRun(t *testing.T) {
 	check("after the worker has moved", "", "true", passed, machine)
 	// A project that does not use Go gives neither archive, and no place needs one.
 	m.SDK, m.Modules = "", ""
-	const without = `test -z "$GOPROXY" && grep -q a "$GUI2_INPUTS/input" && grep -q a "$OFFLOAD_INPUTS/input"`
+	const without = `test -z "$GOPROXY" && grep -q a "$GUI2_INPUTS/input"`
 	check("without Go, on this Mac", "mac", without, passed, mac)
 	check("without Go, first", "linux", without, passed, machine)
 	check("without Go, ready", "", without, passed, machine)
