@@ -15,7 +15,8 @@ import (
 
 // modelHelp is what plan detail and review fix both say about Model.
 const modelHelp = `Model (one that
-           Models in the project's settings.json lists as {"Model": NAME}, or with "Sandbox": true; a second implementer gets the usual one. While Models lists one that
+           Models in the project's settings.json lists as {"Model": NAME}, or with "Sandbox": true, or "Maker": LOGIN for a model of another
+           maker; with "Efforts": [...] Effort is one of these, and the first if it is empty; a second implementer gets the usual one. While Models lists one that
            runs in the sandbox, every implementer sees only the code as it is now and the order, without the history. Put into
            the order what it needs from anywhere else.)`
 

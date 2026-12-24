@@ -253,3 +253,38 @@ case "$*" in *"worktree add"*) mv "$HOME/between" "`+dir+`/settings.json";; esac
 		})
 	}
 }
+
+// The conversation of a listed model keeps its login. If the entry names
+// another maker by then, or none, the next turn would go to one that the
+// project does not allow any more. The folder is one of a sandbox, as always
+// with a maker, so nothing but the maker is a reason here.
+func TestAnotherMakerGetsNoTurn(t *testing.T) {
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	must(err)
+	p, s, a := working(t, root)
+	dir, err := p.Operations()
+	must(err)
+	freehand(t, "touch \"$FREEHAND_HOME/ran\"\n")
+	worker := a.Target.Session
+	conversation(t, dir, root, worker.ID, "implementer", lockPath(dir, root))
+	must(remember(dir, lockPath(dir, root), "implementer", true, sessions.Headless{Home: root, Directory: root, Model: "m", Effort: "e", Connection: "first"}, worker))
+	must(os.WriteFile(root+".closed", []byte("[]"), 0600))
+	t.Cleanup(func() { os.Remove(root + ".closed") })
+	_, err = s.Send(p.Manager, worker.ID, 0, "news")
+	must(err)
+	for _, list := range []string{`{"Model":"m","Maker":"second"}`, `{"Model":"m","Sandbox":true}`, ``} {
+		must(os.WriteFile(filepath.Join(dir, "settings.json"), []byte(`{"Models":[`+list+`]}`), 0600))
+		if err = Receive(p, worker.ID); err == nil || err.Error() != "The project's list no longer allows m of first. Give the ticket to another implementer with gui2 plan reassign, or allow the model again" {
+			t.Fatal(list, err)
+		}
+	}
+	if _, err = os.Stat(filepath.Join(root, "ran")); !os.IsNotExist(err) {
+		t.Fatal("Freehand was started", err)
+	}
+}

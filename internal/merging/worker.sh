@@ -2,7 +2,7 @@
 # The places of a check. "check" runs one, the same way on Linux and on the Mac. "work" is a job of the pool that runs
 # one after the other in its folder there, and "ask" brings it one from the Mac and waits for the outcome, but only if
 # one with the same Go, modules and inputs has ended on this machine before. "first" brings that one, and nothing once
-# it has ended. Whatever ends without the status of a check, ends without an outcome: then the next place does it.
+# it has ended. "run" brings a dev run, if the Go and the modules are there. Whatever ends without the status of a check, ends without an outcome: then the next place does it.
 
 clear_up() { # CACHE
 	local status=0
@@ -98,13 +98,18 @@ work)
 		last=$r idle=$SECONDS
 	done
 	;;
-ask | first) # KEPT GO MODULES INPUT...: the last three by their digests, or "none" for both archives
+ask | first | run) # KEPT GO MODULES INPUT...: the last three by their digests, or "none" for both archives
 	word=$1 kept=$2 go=$3 modules=$4
 	cd "$(dirname "$0")/.." || exit 1
 	lives() { [ -n "$(find alive -newermt '-4 seconds' 2>/dev/null)" ]; }
 	shift 2
 	mark=$kept/ready.$(echo "$@" | sha256sum | cut -c 1-64)
-	if [ -e "$mark" ]; then [ $word = ask ]; else [ $word = first ]; fi || exit 1
+	there() { [ "$1" = none ] || [ -d "$kept/$1" ]; }
+	case $word in
+	ask) [ -e "$mark" ] ;;
+	first) [ ! -e "$mark" ] ;;
+	run) there "$go" && there "$modules" ;;
+	esac || exit 1
 	# If old compiled code does not make room, the next place does it.
 	if ! room "$kept"; then
 		for cache in "$kept" "$kept/closed" "$kept/closed-checks"; do clear_up "$cache"; done
@@ -117,7 +122,7 @@ ask | first) # KEPT GO MODULES INPUT...: the last three by their digests, or "no
 	r=$(mktemp -d r.XXXXXX) && mkdir "$r/files" "$r/inputs" "$r/new" && tar -xf - -C "$r" || exit 1
 	for f in "$r"/new/*; do [ ! -e "$f" ] || mv "$f" "$kept/inputs/" || exit 1; done
 	for sum in "$go" "$modules"; do
-		[ "$sum" = none ] || [ -d "$kept/$sum" ] && continue
+		there "$sum" && continue
 		new=$(mktemp -d "$kept/new.XXXXXX") && tar -xzf "$kept/inputs/$sum" -C "$new" && mv "$new" "$kept/$sum" || exit 1
 	done
 	echo "$go" >"$r/go" && echo "$modules" >"$r/modules" && echo "$r" >new && mv new request || exit 1
@@ -126,8 +131,9 @@ ask | first) # KEPT GO MODULES INPUT...: the last three by their digests, or "no
 		sleep 0.2
 	done
 	status=$(cat "$r/status")
-	# Too late is no end: the compiled code is not all there. And without a border nothing has run.
-	[ "$status" = 43 ] || [ "$status" = 1 ] || touch "$mark"
+	# Too late is no end: the compiled code is not all there. And without a border nothing has run. A dev run says nothing
+	# about the checks: with the mark their first run would never be made.
+	[ $word = run ] || [ "$status" = 43 ] || [ "$status" = 1 ] || touch "$mark"
 	cat "$r/output" && exit "$status"
 	exit 1
 	;;

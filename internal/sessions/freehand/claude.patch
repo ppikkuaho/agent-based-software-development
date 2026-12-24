@@ -1,15 +1,18 @@
 --- a/src/freehand/runtime/agent.py
 +++ b/src/freehand/runtime/agent.py
-@@ -1157,6 +1157,8 @@
+@@ -1157,6 +1157,11 @@
          """The secret for the next call and which credential it is: "chatgpt", "google", "api_key" or "none"."""
          if self.provider.name == _providers.COPILOT:
              return None, "copilot"
 +        if self.cfg.get("provider") == _providers.CLAUDE:
 +            return None, "claude"                   # the program signs its own calls
++        from .gui2 import login_problem
++        if problem := login_problem(self.cfg):
++            raise _auth.NeedLogin(problem)
          mode = str(self.cfg.get("auth") or "auto")
          if mode == "google":
              return _auth.google_token(force_refresh), "google"
-@@ -1471,7 +1473,7 @@
+@@ -1471,7 +1476,7 @@
          self.journal("model_call", request=self._req, model=resp.get("model"), request_model=priced,
                       **({"purpose": "compaction"} if self._compacting else {}),
                       status=resp.get("status"), input_tokens=inp, cached_tokens=cached,
@@ -18,7 +21,7 @@
                       output_tokens=out, reasoning_tokens=reasoning, cost_usd=round(cost, 6) if has_cost else None,
                       latency_s=round(float(resp.get("_latency_s") or 0), 1), incomplete=resp.get("incomplete_details"))
  
-@@ -1803,7 +1805,7 @@
+@@ -1803,7 +1808,7 @@
          if hasattr(previous, "close"):
              previous.close()
          self.provider = _providers.get(self.cfg.get("provider"))
@@ -27,7 +30,7 @@
              self.provider.apply_window(self)
          self.load_prompt()
          self.meta["src_hash"] = src_hash(RUNTIME_DIR)   # the code running now is what is on disk
-@@ -1826,7 +1828,7 @@
+@@ -1826,7 +1831,7 @@
                  self.log(f"resumed at turn {self.meta['turn']} ({len(self.items)} items)")
              status, summary = self.run_turn(interactive=False)
              self.finish(status, summary)
@@ -36,7 +39,7 @@
  
      def add_user_context(self, text: str) -> None:
          """Interactive, between turns: something the person shares without asking for a turn (e.g. `!command`).
-@@ -1870,7 +1872,7 @@
+@@ -1870,7 +1875,7 @@
                  raise
              self.meta["status"] = "idle" if status in ("replied", "done") else status
              self.meta["finish_summary"] = None if status in ("replied", "done") else summary
@@ -45,7 +48,7 @@
                  self.journal("turn_end", status=status, summary=summary)
              self.save_meta()
              return status, summary
-@@ -1995,6 +1997,8 @@
+@@ -1995,6 +2000,8 @@
                      self.save_transcript()
                      self.save_meta()
                      continue
@@ -54,21 +57,21 @@
                  if exc.code == USAGE_LIMIT_CODE:
                      return "stopped_usage_limit", ("Usage limit reached on your ChatGPT plan (or on Freehand's share "
                                                     f"of it). Manage usage: {_auth.USAGE_URL}")
-@@ -2005,9 +2009,12 @@
+@@ -2005,9 +2012,12 @@
                      window = f" of {int(self.cfg['context_window']):,}" if self.cfg.get("context_window") else ""
                      return "context_full", (f"the context no longer fits the model's window{window} tokens "
                                              f"(last request: {m['last_context_tokens']:,} tokens before this turn)")
 +                from .gui2 import unavailable
-+                if self.cfg.get("provider") == _providers.CLAUDE and unavailable(exc):
++                if unavailable(exc):
 +                    return "stopped_unanswered", self.failure_text(exc)
                  return "error", self.failure_text(exc)
              except _auth.NeedLogin as exc:
 -                return "error", f"{exc}"
-+                return "stopped_unanswered" if self.cfg.get("provider") == _providers.CLAUDE else "error", f"{exc}"
++                return "stopped_unanswered", f"{exc}"
              self.edited_pending = False      # the API accepted what we sent
              if resp.get("_steered"):
                  self.steered(list(resp["_steered"]))
-@@ -2057,6 +2064,9 @@
+@@ -2057,6 +2067,9 @@
                  self.journal("assistant", text=reply)
              if resp.get("input_transformations"):        # Anthropic: thinking blocks the API dropped (e.g. after edits)
                  self.journal("input_transformations", entries=resp["input_transformations"])
@@ -122,17 +125,19 @@
  RETRY_BUDGET_S = None
  PROVIDER_SETTINGS = ("model", "api_base", "auth", "api_key_env", "request_extra", "context_window",
                       "max_output_tokens", "image_max_bytes", "model_options", "service_tier")
-@@ -399,6 +399,9 @@
+@@ -399,6 +399,11 @@
          if not copilot.available():
              return copilot.INSTALL
          return None if copilot.ready() else "Not signed in with GitHub Copilot. Run `freehand login copilot`."
 +    if name == providers.CLAUDE:
 +        from freehand.runtime import claude
 +        return claude.problem(cfg)
++    if cfg.get("connection"):                           # login_problem() says it, for a later turn as one that waits
++        return None
      mode = str(cfg.get("auth") or "auto")
      env = str(providers.key_env(cfg, prov) or "")
      if mode == "google":
-@@ -540,6 +540,9 @@
+@@ -540,6 +545,9 @@
  def new_config(cwd: Path, *, interactive: bool, overrides: dict[str, Any] | None = None) -> dict[str, Any]:
      """The config.json a session started in *cwd* now would get: the settings, the gateway's route, the overrides."""
      settings = load_settings()
@@ -182,7 +187,7 @@
              stopped()
 --- a/src/freehand/runtime/agent.py
 +++ b/src/freehand/runtime/agent.py
-@@ -1210,9 +1210,13 @@
+@@ -1213,9 +1213,13 @@
          try:
              if self.gui2 is not None and self._summary_request is None:
                  with self.gui2.request(self):
@@ -198,7 +203,7 @@
 +                    exc.body = exc.body.replace(token, "[the key]")
              self._outcome(False, latency_s=round(now() - t1, 3), error_type=type(exc).__name__,
                            status=getattr(exc, "status", None), code=getattr(exc, "code", None),
-@@ -1612,7 +1616,7 @@
+@@ -1615,7 +1619,7 @@
  
      def tool_bash(self, args: dict[str, Any], k: int) -> str:
          self._wait_for_snapshot()
@@ -207,7 +212,7 @@
          raw_timeout = args.get("timeout_s") if args.get("timeout_s") is not None else (
              self.cfg.get("bash_timeout_s") or 120)
          try:
-@@ -1688,7 +1692,7 @@
+@@ -1691,7 +1695,7 @@
          text = text[len(prefix):] if text.startswith(prefix) else text
          self.meta["bash_calls"] += 1
          self.journal("tool_result", tool="bash", exit_code=rc, killed=killed, duration_s=round(dur, 1), chars=len(text), output=str(outfile))
@@ -216,7 +221,7 @@
          tail = f"[killed after {timeout}s timeout]" if killed else f"[exit {rc}, {dur:.1f}s]"
          return (shown.rstrip("\n") + "\n" if shown.strip() else "") + tail
  
-@@ -1814,6 +1818,8 @@
+@@ -1817,6 +1821,8 @@
          self.provider = _providers.get(self.cfg.get("provider"))
          if self.cfg.get("provider") in (_providers.COPILOT, _providers.CLAUDE):
              self.provider.apply_window(self)
@@ -236,7 +241,17 @@
          if bound:                                    # a session keeps the API it was started with
              flags = ", ".join("--" + k.replace("_", "-") for k in bound)
              print(f"Ignored for a resumed session: {flags}.", file=sys.stderr)
-@@ -635,7 +635,7 @@
+@@ -614,7 +614,8 @@
+         d = session.create(cwd, interactive=False, overrides=overrides)
+         agent = runtime.Agent(d)
+         agent.load_config()
+-        problem = session.credentials_problem(agent.cfg)
++        from freehand.runtime import gui2
++        problem = gui2.login_problem(agent.cfg) or session.credentials_problem(agent.cfg)
+         if problem:                                  # before any request: the service would only answer 401
+             from freehand.runtime import calltrace
+             shutil.rmtree(d, ignore_errors=True)
+@@ -635,7 +636,7 @@
      return rc
  
  
@@ -245,7 +260,7 @@
  
  
  def first_message(argv: list[str], commands: set[str]) -> tuple[list[str], str | None]:
-@@ -733,7 +733,7 @@
+@@ -733,7 +734,7 @@
          app.agent.gui2 = Manager(bridge, instruction, exact)
          app.gui2 = (d, app.agent.gui2)
      if resumed:
@@ -254,7 +269,7 @@
          if bound:                                    # the transcript is in the session's provider format
              print(f"Ignored for a resumed session: {', '.join('--' + k.replace('_', '-') for k in bound)}.", file=sys.stderr)
          for key, value in overrides.items():         # model and effort apply to it, without becoming defaults
-@@ -1275,6 +1275,7 @@
+@@ -1275,6 +1276,7 @@
                               "(--api-base)")
      parser.add_argument("--api-base", help="API base URL, e.g. https://openrouter.ai/api/v1 for --provider openai-chat")
      parser.add_argument("--api-key-env", help="environment variable that holds the API key")
@@ -262,7 +277,7 @@
      sub = parser.add_subparsers(dest="command")
      p = sub.add_parser("login", help="Continue with ChatGPT (your ChatGPT plan), or save an API key: "
                                       "`login openai`, `login anthropic`, or sign in with `login copilot`")
-@@ -1401,7 +1402,14 @@
+@@ -1401,7 +1403,13 @@
      cwd = Path.cwd()
      overrides = {k: v for k, v in (("model", args.session_model), ("reasoning_effort", args.session_effort),
                                      ("provider", args.provider), ("api_base", args.api_base),
@@ -273,8 +288,20 @@
 +        try:
 +            gui2.connection(session.read_settings(), args.connection)
 +        except ValueError as exc:
-+            print(exc, file=sys.stderr)
-+            return 2
++            return gui2.refused(exc, args.json)
      if args.provider == "openai-chat" and not (args.api_base and args.session_model):
          print("--provider openai-chat needs --api-base and --model (for example --api-base https://openrouter.ai/api/v1 "
                "--model <model id> --api-key-env OPENROUTER_API_KEY).", file=sys.stderr)
+@@ -1411,9 +1419,9 @@
+                                    overrides={k: v for k, v in overrides.items() if k != "reasoning_effort"})
+         offered = session.model_efforts(probe)
+         if args.session_effort not in offered:
+-            print(f"{probe.get('model')} takes the reasoning effort {', '.join(offered)}." if offered else
+-                  f"The reasoning effort of {probe.get('model')} cannot be set.", file=sys.stderr)
+-            return 2
++            from freehand.runtime import gui2
++            return gui2.refused(f"{probe.get('model')} takes the reasoning effort {', '.join(offered)}." if offered else
++                                f"The reasoning effort of {probe.get('model')} cannot be set.", args.json)
+     if args.task is not None:
+         return run_print(args.task, cwd, overrides, args.json, cont=args.cont, resume=args.resume)
+     return run_interactive(cwd, args, overrides)

@@ -136,8 +136,59 @@ echo '{"type":"result","session":"'"$d"'","model":"m","status":"done"}'
 	turn("designer", "1h", "400000", designer)
 }
 
+// The files of conversations from earlier builds have the program and the
+// environment of a turn. A turn from such a file has to be of this build all the
+// same, and a new file has neither. The other tests have no file with them.
+func TestTurnIsNotOfTheBuildInItsFile(t *testing.T) {
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	for name, old := range map[string]string{
+		"new":     "{",
+		"earlier": `{"Binary": "/earlier/gui2-freehand", "Env": ["GUI2_GO_SDK=/earlier/go", "GUI2_GO_MODULES=/earlier/modules"],`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			root, err := filepath.EvalSymlinks(t.TempDir())
+			must(err)
+			p, s, a := working(t, root)
+			dir, err := p.Operations()
+			must(err)
+			must(Settings{Home: root, SDK: "/go", Modules: "/modules"}.Record(p))
+			freehand(t, `env > "$d/given"
+echo '{"type":"result","session":"'"$d"'","model":"m","status":"done"}'
+`)
+			must(os.Mkdir(filepath.Join(root, ".git"), 0700))
+			worker := a.Target.Session
+			conversation(t, dir, root, worker.ID, "implementer", lockPath(dir, root))
+			h := sessions.Headless{Binary: "/a/program", Home: root, Directory: root, Model: "m", Effort: "e", Env: []string{"A=b"}}
+			must(remember(dir, lockPath(dir, root), "implementer", false, h, worker))
+			file := recallPath(dir, worker.ID)
+			data, err := os.ReadFile(file)
+			must(err)
+			if strings.Contains(string(data), `"Binary"`) || strings.Contains(string(data), `"Env"`) {
+				t.Fatalf("the file has the program or the environment: %s", data)
+			}
+			must(os.WriteFile(file, []byte(strings.Replace(string(data), "{", old, 1)), 0600))
+			_, err = s.Send(p.Manager, worker.ID, 0, "news")
+			must(err)
+			// This stand-in for Freehand does not take its message.
+			if err = receive(p, s, worker); err == nil || !strings.Contains(err.Error(), "without taking message") {
+				t.Fatal(err)
+			}
+			given, err := os.ReadFile(filepath.Join(root, "sessions", worker.ID, "given"))
+			must(err)
+			if !strings.Contains(string(given), "GUI2_PROJECT="+p.Workspace) || strings.Contains(string(given), "GUI2_GO_") {
+				t.Fatalf("the turn has the environment %s", given)
+			}
+		})
+	}
+}
+
 // The coordinator can take a ticket from an agent that it hears is out of reach.
-// While Claude answers nobody it must not hear that, and otherwise it has to,
+// While its model answers nobody it must not hear that, and otherwise it has to,
 // once, with the reason: nobody else sees it. No other test has a turn that
 // fails; trials/limit.py has no failure of one agent alone.
 func TestOnlyAnAgentOutOfReachIsReported(t *testing.T) {

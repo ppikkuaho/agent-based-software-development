@@ -149,6 +149,24 @@ class Names(unittest.TestCase):
                   lambda _: ["cat a.go"], edit, lambda _: "ok")
         self.assertEqual((self.dir / "a.go").read_text(), code + "// more\n")
 
+    def test_the_computer_and_other_accounts(self) -> None:
+        # As Names() gives them. A command, an error or a message brings them in, and their words alone stand in code.
+        line = "Rose's MacBook Pro, Roses-MacBook-Pro, ssh roses-macbook-pro.local, Anna Virtanen, /Users/anna, anna"
+        code = "MacBook Pro rose MacBook-Pro"
+        (self.dir / "a").write_text(f"{line}\n{code}\n")
+
+        def copy(request: str) -> list[str]:
+            out, = re.findall(r"^.*, ssh .*$", request, re.M)
+            self.assertIn(f"\n{code}\n", request)
+            self.assertRegex(request, r"ssh owner\w+-owner\w+-owner\w+\.local")
+            for name in ("rose", "macbook", "anna", "virtanen"):
+                self.assertNotIn(name, out.lower())
+            return [f"cat > b <<'EOF'\n{out}\n{code}\nEOF"]
+
+        self.turn("openai-chat", self.dir, ["Rose's MacBook Pro", "Roses-MacBook-Pro", "Anna Virtanen", "Virtanen", "anna", "/Users/anna"],
+                  "Copy a to b", lambda _: ["cat a"], copy, lambda _: "ok")
+        self.assertEqual((self.dir / "b").read_text(), (self.dir / "a").read_text())
+
     def test_a_name_in_a_command_is_quoted_as_it_looks(self) -> None:
         # Unseen, a space in a name made "rm -r" delete two other files, with exit 0.
         names = ["Aino Virta", "Aino", "Virta", "Sean O'Brien", "Mäki"]

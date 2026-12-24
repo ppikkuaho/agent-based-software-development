@@ -108,6 +108,12 @@ func (w Workspace) File(path string) (text string, found bool) {
 	return text, err == nil && utf8.ValidString(text) && !strings.Contains(text, "\x00")
 }
 
+// Has says whether the worktree's base has a file or folder at the path.
+func (w Workspace) Has(path string) (bool, error) {
+	found, err := git(w.Root, "ls-tree", "--name-only", w.Base, "--", path)
+	return found != "", err
+}
+
 // Here is the checkout that a command is called in. A reviewer has one for each
 // version it judges, and its shell starts in the first.
 func Here() (string, error) { return git(".", "rev-parse", "--show-toplevel") }

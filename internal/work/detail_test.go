@@ -267,18 +267,19 @@ func TestAnOrderNamesOnlyAnAllowedModel(t *testing.T) {
 		{Ticket: "T", Plans: []string{plan}},
 		{Ticket: "D", Title: "Repair", Reason: "r", Acceptance: "a"},
 	} {
-		d.Goal, d.Boundaries, d.Sources, d.Verification, d.Model = "g", "b", "s", "v", "small"
+		d.Goal, d.Boundaries, d.Sources, d.Verification, d.Model, d.Effort = "g", "b", "s", "v", "small", "high"
 		for settings, words := range map[string]string{
 			`{}`: "allows []; use one of these, or give Model empty",
-			`{"Models":[{"Model":"tiny"},{"Model":"middle","Sandbox":true}]}`:              `allows ["tiny" "middle"]; use one of these, or give Model empty`,
-			`{"Models":[{"Model":"small","Sandbox":true,"Maker":null,"Efforts":["low"]}]}`: "This build does not know Efforts, Maker at small in Models, so it does not allow that model. Use another one, or give Model empty.",
+			`{"Models":[{"Model":"tiny"},{"Model":"middle","Sandbox":true}]}`:          `allows ["tiny" "middle"]; use one of these, or give Model empty`,
+			`{"Models":[{"Model":"small","Maker":null,"Later":1,"Efforts":["huge"]}]}`: "This build does not know Efforts, Later, Maker at small in Models, so it does not allow that model. Use another one, or give Model empty.",
+			`{"Models":[{"Model":"small","Maker":"m","Efforts":["xhigh","low"]}]}`:     "small builds here at xhigh, low. Use one of these, or give Effort empty.",
 		} {
 			allow(t, f.p, settings)
 			if _, err := f.s.Detail(f.planner, d); err == nil || !strings.Contains(err.Error(), words) {
 				t.Fatal(d.Ticket, settings, err)
 			}
 		}
-		allow(t, f.p, `{"Models":[{"Model":"tiny","Efforts":[]},{"Model":"small","Sandbox":true}]}`)
+		allow(t, f.p, `{"Models":[{"Model":"tiny","Efforts":[]},{"Model":"small","Maker":"m","Efforts":["low","high"]}]}`)
 		for _, model := range []string{"", "small"} {
 			d.Model = model
 			r, err := f.s.Detail(f.planner, d)
