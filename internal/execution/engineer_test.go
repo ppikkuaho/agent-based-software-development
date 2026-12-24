@@ -95,7 +95,9 @@ func TestAFailedLongTestIsToldOnceWithItsMerges(t *testing.T) {
 	third := "The long test story failed on " + last + ". It last passed on " + pass + between + ", Merge unsure (" + short(unsure) + "), Merge last (" + short(last) + "). Its output: /out/story.log."
 	is(told(last, work.Fail), first, second, third)
 
-	must(os.WriteFile(filepath.Join(repo, "pipeline.json"), []byte(`{"fast": {"x": {"run": "true"}}, "long": {"story": {"run": "true", "every": "merge"}}}`), 0600))
+	must(os.WriteFile(filepath.Join(repo, "pipeline.json"), []byte(`{"fast": {"x": {"run": "true"}}, "build": "sh inputs.sh && mkdir $GUI2_BUILD", "use": "sh inputs.sh",
+ "long": {"story": {"run": "sh inputs.sh", "every": "merge", "use": true}}}`), 0600))
+	must(os.WriteFile(filepath.Join(repo, "inputs.sh"), []byte(`grep -q a "$GUI2_INPUTS/input" && grep -q a "$OFFLOAD_INPUTS/input"`), 0600))
 	git("add", ".")
 	m, err := w.Merger(p)
 	must(err)
@@ -129,6 +131,17 @@ func TestAFailedLongTestIsToldOnceWithItsMerges(t *testing.T) {
 	must(os.Remove(place))
 	must(os.Mkdir(place, 0700))
 	stopped(next, filepath.Join(place, next)) // another reason
+
+	// Build, long test and use find the folder of inputs by both names.
+	must(os.Remove(filepath.Join(place, next)))
+	m.Inputs, m.Path = t.TempDir(), os.Getenv("PATH")
+	must(os.WriteFile(filepath.Join(m.Inputs, "input"), []byte("a"), 0600))
+	must(m.Long(s))
+	for _, test := range []string{"build", "story", "use"} {
+		if made, err := s.LastTrial(test); err != nil || made == nil || made.Version != next || made.Outcome != work.Pass {
+			t.Fatal(test, made, err)
+		}
+	}
 }
 
 // A project without long tests must not pay for a test engineer, and one with
