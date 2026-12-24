@@ -461,6 +461,7 @@ class Front(unittest.TestCase):
         def compact(name: str, room: int) -> None:
             """This much room is left without the front, which Freehand does not count."""
             agent.cfg["compaction"] = {"enabled": False, "keep_recent_tokens": 10}
+            agent.meta.pop("compaction_usage")                      # the scripted Claude's figures have nothing to do with the size
             agent.cfg["context_window"] = compaction.settings(agent.cfg)["reserve_tokens"] + compaction.context_tokens(agent) + room
             asked = len(self.asked)
             after = step(name, test_claude.say("the summary"), front=False)
