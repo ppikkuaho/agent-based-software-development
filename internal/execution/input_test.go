@@ -53,6 +53,7 @@ func conversation(t *testing.T, dir, root, id, role, lock string) {
 	} {
 		must(os.WriteFile(filepath.Join(session, name), []byte(text), 0600))
 	}
+	must(os.WriteFile(filepath.Join(root, "config.json"), []byte(`{"provider":"claude"}`), 0600))
 	h := sessions.Headless{Home: root, Directory: root, Model: "m", Effort: "e"}
 	must(remember(dir, lock, role, false, h, project.Session{Home: root, ID: id}))
 }

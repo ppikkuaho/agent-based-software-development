@@ -17,8 +17,11 @@ import (
 // discovery by recency, synthetic trust or changes to shared settings.
 type Headless struct {
 	Binary, Home, Directory, Model, Effort string
-	Env                                    []string
-	Resume                                 *project.Session
+	// Connection is the name of the login in Freehand's home that a new
+	// conversation asks and keeps. Empty means Claude, see Refused.
+	Connection string `json:",omitempty"`
+	Env        []string
+	Resume     *project.Session
 	// Freehand has it too, so it is free only when both have ended. The commands
 	// of the agent do not get it.
 	Held *os.File `json:"-"`
@@ -64,14 +67,17 @@ func (h Headless) identify(e event) (project.Session, error) {
 		return project.Session{}, err
 	}
 	var cfg struct {
-		Model, Workdir string
-		Effort         string `json:"reasoning_effort"`
+		Model, Workdir, Connection string
+		Effort                     string `json:"reasoning_effort"`
 	}
 	if err = readJSON(filepath.Join(path, "config.json"), &cfg); err != nil {
 		return project.Session{}, err
 	}
 	if meta.ID != e.ID || meta.Interactive == nil || *meta.Interactive || meta.Cwd != h.Directory || cfg.Workdir != h.Directory || cfg.Model != h.Model || cfg.Effort != h.Effort {
 		return project.Session{}, fmt.Errorf("headless session mismatch: %s, %s, %s, %s", meta.ID, cfg.Workdir, cfg.Model, cfg.Effort)
+	}
+	if cfg.Connection != h.Connection {
+		return project.Session{}, fmt.Errorf("the conversation has the login %q, not %q", cfg.Connection, h.Connection)
 	}
 	return project.Session{Home: h.Home, ID: e.ID}, nil
 }
@@ -86,6 +92,30 @@ type StartFailure struct{ cause error }
 
 func (e *StartFailure) Error() string { return e.cause.Error() }
 func (e *StartFailure) Unwrap() error { return e.cause }
+
+// Refused says why nothing may start without a named login: Freehand's active
+// connection is not Claude's, so it would go to another maker, perhaps to a
+// paid key. It ends like any time in which Claude answers nobody.
+func (h Headless) Refused() error {
+	if h.Connection != "" {
+		return nil
+	}
+	path := filepath.Join(h.Home, "config.json")
+	var active struct {
+		Provider string
+		Gateway  struct {
+			Base string `json:"api_base"`
+		}
+	}
+	err := readJSON(path, &active)
+	if err == nil && (active.Provider != "claude" || active.Gateway.Base != "") {
+		err = fmt.Errorf("the active connection in %s is not Claude's", path)
+	}
+	if err != nil {
+		return &StartFailure{fmt.Errorf(Unanswered+": nothing starts until Freehand's active connection is Claude's again: %w", err)}
+	}
+	return nil
+}
 
 // Start reports the actual session as soon as the CLI identifies it. A bad
 // event stream permits no replacement while the process lives. Drain before waiting: a
@@ -105,6 +135,8 @@ func (h Headless) Start(task string, log io.Writer, authorize func() error, atta
 			return Outcome{}, errors.New("empty Freehand session history")
 		}
 		args = append(args, "--resume", h.Resume.ID)
+	} else if h.Connection != "" {
+		args = append(args, "--connection", h.Connection)
 	}
 	cmd := exec.Command(h.Binary, args...)
 	cmd.Dir = h.Directory

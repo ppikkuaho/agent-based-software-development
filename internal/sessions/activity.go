@@ -105,13 +105,13 @@ func Inspect(ref project.Session, root string) (Activity, error) {
 		return a, err
 	}
 	var cfg struct {
-		Model  string
-		Effort string `json:"reasoning_effort"`
+		Model, Connection string
+		Effort            string `json:"reasoning_effort"`
 	}
 	if err = readJSON(filepath.Join(dir, "config.json"), &cfg); err != nil {
 		return a, err
 	}
-	h := Headless{Home: ref.Home, Directory: root, Model: cfg.Model, Effort: cfg.Effort, Resume: &ref}
+	h := Headless{Home: ref.Home, Directory: root, Model: cfg.Model, Effort: cfg.Effort, Connection: cfg.Connection, Resume: &ref}
 	if _, err = h.identify(event{Type: "session", ID: ref.ID, Path: dir, Resumed: true}); err != nil {
 		return a, err
 	}

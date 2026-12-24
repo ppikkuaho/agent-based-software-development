@@ -1,6 +1,7 @@
 package execution
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -49,6 +50,7 @@ echo '{"type":"result","session":"'"$d"'","model":"m","status":"done"}'`
 			if c.trying {
 				must(os.WriteFile(filepath.Join(app, "trying"), []byte("old\n"), 0600))
 			}
+			must(os.WriteFile(filepath.Join(root, "config.json"), []byte(`{"provider":"claude"}`), 0600))
 			look := `for f in starting trying; do test ! -e "` + app + `/$f" || printf '%s ' $f; done`
 			program := filepath.Join(app, "new", "gui2-freehand")
 			must(os.WriteFile(program, []byte(fmt.Sprintf("#!/bin/sh\n(%s) > '%s/during'\n%s\n", look, root, c.program)), 0700))
@@ -77,5 +79,61 @@ echo '{"type":"result","session":"'"$d"'","model":"m","status":"done"}'`
 				}
 			}
 		})
+	}
+}
+
+// Freehand would not say that an agent went to another maker, or to a paid key.
+// The build on trial must not be turned back for it. A named login has to reach
+// Freehand, and a turn that does not name the login of its conversation ends.
+func TestNoAgentStartsElsewhereUnseen(t *testing.T) {
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	must(err)
+	app := filepath.Join(root, "app")
+	must(os.MkdirAll(filepath.Join(app, "new"), 0700))
+	must(os.Symlink("new", filepath.Join(app, "current")))
+	must(os.WriteFile(filepath.Join(app, "trying"), []byte("old\n"), 0600))
+	must(os.WriteFile(filepath.Join(root, "config.json"), []byte(`{"provider":"openai-responses"}`), 0600))
+	program := filepath.Join(app, "new", "gui2-freehand")
+	must(os.WriteFile(program, []byte(`#!/bin/sh
+echo "$*" >> "$FREEHAND_HOME/ran"; d=$FREEHAND_HOME/sessions/s; mkdir -p "$d"
+echo '{"items":[{}]}' > "$d/transcript.json"
+echo '{"id":"s","cwd":"'"$PWD"'","interactive":false}' > "$d/session.json"
+echo '{"model":"m","reasoning_effort":"e","workdir":"'"$PWD"'","connection":"other-plan"}' > "$d/config.json"
+echo '{"type":"session","id":"s","path":"'"$d"'","resumed":'$(test "$8" = --resume && echo true || echo false)'}'
+echo '{"type":"result","session":"'"$d"'","model":"m","status":"done"}'
+`), 0700))
+	log, err := os.Create(filepath.Join(root, "stderr.log"))
+	must(err)
+	defer log.Close()
+	h := sessions.Headless{Binary: program, Home: root, Directory: root, Model: "m", Effort: "e", Env: os.Environ()}
+	run := func(h sessions.Headless) error {
+		_, err := start(h, "task", log, func() error { return nil }, func(project.Session) error { return nil })
+		return err
+	}
+	var failed *sessions.StartFailure
+	if err = run(h); !errors.As(err, &failed) || !strings.HasPrefix(err.Error(), sessions.Unanswered) || !strings.Contains(err.Error(), "not Claude's") {
+		t.Fatal(err)
+	}
+	if _, err = os.Stat(filepath.Join(app, "starting")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("the build is blamed", err)
+	}
+	h.Connection = "other-plan"
+	must(run(h))
+	h.Resume = &project.Session{Home: root, ID: "s"}
+	must(run(h))
+	h.Connection = ""
+	must(os.WriteFile(filepath.Join(root, "config.json"), []byte(`{"provider":"claude"}`), 0600))
+	if err = run(h); err == nil || !strings.Contains(err.Error(), `has the login "other-plan"`) {
+		t.Fatal(err)
+	}
+	const begin = "--model m --effort e -p - --json "
+	if ran, err := os.ReadFile(filepath.Join(root, "ran")); err != nil || string(ran) != begin+"--connection other-plan\n"+begin+"--resume s\n" {
+		t.Fatalf("%q %v", ran, err)
 	}
 }
