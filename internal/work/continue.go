@@ -3,6 +3,7 @@ package work
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 
 	"gui2/internal/project"
@@ -34,7 +35,7 @@ func Refused(err error) bool {
 }
 
 // Supply is what the recorded orders are good for now. Ready can be claimed
-// together, oldest first. More wait only for a free slot. Stale name tickets
+// together, in the order of the line. More wait only for a free slot. Stale name tickets
 // whose order no longer fits what it was made from.
 type Supply struct {
 	Ready []DetailReceipt
@@ -75,7 +76,8 @@ type triedClaim struct {
 	refusal    error
 }
 
-// tryClaims makes the real claims, oldest first, and takes them all back, so
+// tryClaims makes the real claims, those that First named before all others by
+// age, and takes them all back, so
 // that no rule has a second version here. Each one counts for those after it.
 // Each order is claimed again when it starts.
 func (s *Store) tryClaims(skip map[string]bool) ([]triedClaim, error) {
@@ -84,7 +86,7 @@ func (s *Store) tryClaims(skip map[string]bool) ([]triedClaim, error) {
  UNION ALL SELECT ticket,revision,ordered,1 FROM finding_fixes JOIN tickets USING(ticket) WHERE ticket NOT IN (SELECT ticket FROM attempts) AND ticket NOT IN ` + superseded + `
  UNION ALL SELECT a.ticket,'',k.recorded,a.ticket IN (SELECT ticket FROM finding_fixes) FROM taken k JOIN attempts a USING(ticket,attempt) JOIN tickets USING(ticket)
   WHERE completed IS NULL AND ticket NOT IN (SELECT ticket FROM withdrawn) AND attempt=(SELECT max(attempt) FROM attempts WHERE ticket=a.ticket))
- ORDER BY julianday(recorded)`)
+ ORDER BY (SELECT min(key) FROM json_each((SELECT tickets FROM first_lists ORDER BY rowid DESC LIMIT 1)) WHERE value=ticket) NULLS LAST,julianday(recorded)`)
 	if err != nil {
 		return nil, err
 	}
@@ -127,6 +129,43 @@ func (s *Store) tryClaims(skip map[string]bool) ([]triedClaim, error) {
 		}
 	}
 	return found, nil
+}
+
+// The newest list counts.
+const firstSchema = `
+CREATE TABLE IF NOT EXISTS first_lists (tickets TEXT NOT NULL, recorded TEXT NOT NULL);`
+
+// Line is what waits, in the order in which it starts, and the names on the
+// coordinator's list that nobody has ordered yet.
+type Line struct {
+	Orders  []OrderProgress
+	NoOrder []string
+}
+
+// First puts these tickets first in the line, in this order. It holds up
+// nobody: one that cannot start yet takes its place when it can.
+func (s *Store) First(actor project.Session, tickets []string) (l Line, err error) {
+	names, err := json.Marshal(tickets)
+	if err != nil {
+		return l, err
+	}
+	err = s.change(func(tx *sql.Tx) error {
+		if err := coordinator(tx, actor); err != nil {
+			return err
+		}
+		_, err := tx.Exec(`INSERT INTO first_lists(tickets,recorded) VALUES(?,?)`, string(names), now())
+		return err
+	})
+	if err != nil {
+		return l, err
+	}
+	o, err := s.Orders()
+	if err != nil {
+		return l, err
+	}
+	l.Orders = o.Orders
+	l.NoOrder, err = strs(s.db, `SELECT value FROM json_each(?) WHERE value NOT IN (SELECT ticket FROM ticket_details UNION SELECT ticket FROM finding_fixes) GROUP BY value ORDER BY min(key)`, string(names))
+	return l, err
 }
 
 // Coordinator is the project's coordinator once its session is known.

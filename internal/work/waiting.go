@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"slices"
+	"time"
 
 	"gui2/internal/project"
 )
@@ -32,7 +33,7 @@ type Orders struct {
 	Paused    bool
 	Slots     *int // how many implementers may work at once, nil until it is set
 	Taken     int
-	Orders    []OrderProgress // oldest first, as they are claimed
+	Orders    []OrderProgress // in the line in which they start
 	Unordered []string        // the titles of planned tickets that have no order yet
 }
 
@@ -230,10 +231,12 @@ func (s *Store) Decisions() ([]Decision, error) {
 		return nil, err
 	}
 	// Any other refusal is a reason of its own. A pause hides which it is.
-	if i := slices.IndexFunc(claims, func(c triedClaim) bool {
-		return errors.Is(c.refusal, ErrAuthority) || errors.Is(c.refusal, ErrCapacity) || errors.Is(c.refusal, ErrPaused)
-	}); slots == 0 && i >= 0 {
-		open = append(open, Decision{To: Manager, Kind: Unstaffed, Since: claims[i].Recorded})
+	claims = slices.DeleteFunc(claims, func(c triedClaim) bool {
+		return !errors.Is(c.refusal, ErrAuthority) && !errors.Is(c.refusal, ErrCapacity) && !errors.Is(c.refusal, ErrPaused)
+	})
+	if slots == 0 && len(claims) > 0 {
+		oldest := slices.MinFunc(claims, func(a, b triedClaim) int { return recordedAt(a.Recorded).Compare(recordedAt(b.Recorded)) })
+		open = append(open, Decision{To: Manager, Kind: Unstaffed, Since: oldest.Recorded})
 	}
 	ripe, err := assessable(tx)
 	if err != nil {
@@ -257,6 +260,11 @@ func (s *Store) Decisions() ([]Decision, error) {
 	}
 	slices.SortStableFunc(open, func(a, b Decision) int { return -cmp.Compare(a.To, b.To) }) // the manager first
 	return open, nil
+}
+
+func recordedAt(text string) (t time.Time) {
+	moment{&t}.Scan(text)
+	return t
 }
 
 // Duty is an assignment that a role has not finished, with names. A review
