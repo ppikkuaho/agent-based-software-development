@@ -10,9 +10,9 @@ import (
 )
 
 // Models, efforts and the reserve are compared by editing this file between
-// runs. An edit that is silently ignored would credit one setting with the
-// results of another.
-func TestEditedSettingsApplyOrAreRefused(t *testing.T) {
+// runs. An edit that does not apply would credit one setting with the results of
+// another. Another build may know more roles and fields, and its file is read.
+func TestEditedSettingsApply(t *testing.T) {
 	must := func(err error) {
 		t.Helper()
 		if err != nil {
@@ -56,9 +56,14 @@ func TestEditedSettingsApplyOrAreRefused(t *testing.T) {
 	if set, err = edit(`"OrdersAhead": 4`, `"OrdersAhead": 7`); err != nil || set.OrdersAhead != 7 {
 		t.Fatal(set.OrdersAhead, err)
 	}
-	for from, to := range map[string]string{`"designer"`: `"desinger"`, `"OrdersAhead"`: `"OrdersAhaed"`, `"Effort"`: `"Efort"`} {
-		if _, err = edit(from, to); err == nil {
-			t.Fatal("ignored ", to)
-		}
+	set, err = edit(`"designer": {`, `"tester": {"Model": "x", "Patience": 1},
+    "designer": {
+      "Patience": 1,`)
+	must(err)
+	if got := set.role("designer", ""); got != designer {
+		t.Fatal(got)
+	}
+	if _, err = edit(`"Home"`, `"Unknown": {"a": 1}, "Home"`); err != nil {
+		t.Fatal(err)
 	}
 }

@@ -20,7 +20,7 @@ CREATE TABLE IF NOT EXISTS ticket_continuity (
  PRIMARY KEY(revision,ticket), FOREIGN KEY(revision,ticket) REFERENCES plan_tickets(revision,ticket),
  FOREIGN KEY(basis,ticket) REFERENCES plan_tickets(revision,ticket)
 );
-CREATE VIEW IF NOT EXISTS ticket_versions AS SELECT t.revision,t.ticket,coalesce(c.basis,t.revision) AS basis
+CREATE TEMP VIEW IF NOT EXISTS ticket_versions AS SELECT t.revision,t.ticket,coalesce(c.basis,t.revision) AS basis
  FROM plan_tickets t LEFT JOIN ticket_continuity c USING(revision,ticket);
 CREATE TABLE IF NOT EXISTS shared_coverage (
  revision TEXT NOT NULL REFERENCES plans(revision), stage TEXT NOT NULL,
@@ -28,7 +28,7 @@ CREATE TABLE IF NOT EXISTS shared_coverage (
  PRIMARY KEY(revision,stage,ticket),
  FOREIGN KEY(owner_plan,ticket) REFERENCES plan_tickets(revision,ticket)
 );
-CREATE VIEW IF NOT EXISTS ticket_links AS SELECT revision,ticket,group_concat(stage||' '||owner_plan ORDER BY stage) AS links
+CREATE TEMP VIEW IF NOT EXISTS ticket_links AS SELECT revision,ticket,group_concat(stage||' '||owner_plan ORDER BY stage) AS links
  FROM shared_coverage GROUP BY revision,ticket;`
 
 // A change elsewhere in a plan must not invalidate an unchanged ticket.
@@ -133,7 +133,7 @@ func sharedImpact(tx *sql.Tx, assignments []PlannerAssignment) error {
 	for i := range assignments {
 		byJob[assignments[i].Job] = &assignments[i]
 	}
-	rows, err := tx.Query(inspectPlans + `SELECT borrower.job,owner.job,linked.basis=cur.basis FROM shared_coverage s
+	rows, err := tx.Query(`SELECT borrower.job,owner.job,linked.basis=cur.basis FROM shared_coverage s
  JOIN effective_plans borrower ON borrower.revision=s.revision
  JOIN ticket_versions linked ON linked.revision=s.owner_plan AND linked.ticket=s.ticket
  JOIN ticket_versions cur ON cur.ticket=s.ticket

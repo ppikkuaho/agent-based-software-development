@@ -42,7 +42,7 @@ CREATE TABLE IF NOT EXISTS design_reviews (
  previous TEXT REFERENCES design_reviews(ref), decision TEXT NOT NULL, reason TEXT NOT NULL, reviewed TEXT NOT NULL,
  FOREIGN KEY(revision,assignment) REFERENCES design_assignments(revision,assignment)
 );
-CREATE VIEW IF NOT EXISTS design_state AS
+CREATE TEMP VIEW IF NOT EXISTS design_state AS
  SELECT a.revision,a.assignment,a.basis,a.rowid AS position,
  coalesce((SELECT r.ref FROM design_reviews r WHERE r.revision=a.revision AND r.assignment=a.assignment ORDER BY r.rowid DESC LIMIT 1), a.inherited) AS review
  FROM design_assignments a;`

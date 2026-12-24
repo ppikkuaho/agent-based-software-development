@@ -59,16 +59,9 @@ func ReadSettings(p project.Project) (Settings, error) {
 		return set, err
 	}
 	defer f.Close()
-	// Results are compared by these settings, so a misspelt one is no detail.
-	d := json.NewDecoder(f)
-	d.DisallowUnknownFields()
-	if err = d.Decode(&set); err != nil {
+	// Another build may have written a field or a role that this one does not know.
+	if err = json.NewDecoder(f).Decode(&set); err != nil {
 		return set, fmt.Errorf("%s: %w", name, err)
-	}
-	for role := range set.Roles {
-		if _, ok := standard()[role]; !ok {
-			return set, fmt.Errorf("%s: there is no role %q", name, role)
-		}
 	}
 	return set, nil
 }
