@@ -119,7 +119,9 @@ func TestQuality(t *testing.T) {
 	try("conflict", work.MergeAnswer{Outcome: work.NotMerged, Conflicts: []string{"a.go"}})
 	ticket("failed", "several", nil)
 	try("failed", refused("--- FAIL: TestIt\n\nRan on srv1."))
-	ticket("late", "several", nil)
+	ticket("late", "several", func(k *work.TicketHistory) {
+		k.Attempts = []work.AttemptHistory{{Number: 1, Taken: time.Now()}, {Number: 2}}
+	})
 	try("late", refused("The check did not end within 600 seconds.\nRan on srv1."))
 	ticket("main", "several", nil)
 	try("main", work.MergeAnswer{Outcome: work.StillWaits, Failed: []work.FailedCheck{{Last: "--- FAIL: TestMain"}}})
@@ -146,12 +148,14 @@ func TestQuality(t *testing.T) {
 	found("alone", "", false)      // dismissed
 
 	r := quality(f)
-	want := []string{"merged with the first submission: 62% (cases: 8)", "findings that led to a correction, for each merged ticket: 0.38 (cases: 8)"}
+	want := []string{"merged with the first submission: 62% (cases: 8)", "findings that led to a correction, for each merged ticket: 0.38 (cases: 8)",
+		"given to a second implementer: 12% (cases: 8)"} // "earlier" had one implementer with two attempts
 	if got := r.Values(nil); !slices.Equal(got, want) {
 		t.Errorf("%q", got)
 	}
 	want = []string{"merged with the first submission, part: 50% (cases: 6)", "merged with the first submission, repair: (cases: 2)",
-		"findings that led to a correction, for each merged ticket, part: 0.50 (cases: 6)", "findings that led to a correction, for each merged ticket, repair: 0.00 (cases: 2)"}
+		"findings that led to a correction, for each merged ticket, part: 0.50 (cases: 6)", "findings that led to a correction, for each merged ticket, repair: 0.00 (cases: 2)",
+		"given to a second implementer, part: 17% (cases: 6)", "given to a second implementer, repair: (cases: 2)"}
 	if got := r.Values([]string{"kind"}); !slices.Equal(got, want) {
 		t.Errorf("%q", got)
 	}

@@ -37,7 +37,7 @@ type facts struct {
 	calls   []call
 	heard   []heard
 	records map[string][]time.Time                             // by session, when it recorded something or sent a message
-	models  map[string]string                                  // of each ticket, what the implementer of its latest attempt used
+	models  map[string]string                                  // of each ticket, what its first implementer used
 	lost    []string                                           // what the journals do not say
 	partly  map[string]bool                                    // the tickets of which not every call has a price
 	main    func(file func(name string, content []byte)) error // the newest version
