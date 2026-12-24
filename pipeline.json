@@ -20,6 +20,7 @@
   "long": {"start": {"run": "python3 trials/start.py \"$GUI2_BUILD\"", "every": "merge", "use": true},
            "story": {"run": "python3 trials/story.py \"$GUI2_BUILD\"", "every": "merge", "use": true},
            "switch": {"run": "python3 trials/switch.py \"$GUI2_BUILD\" ~/.local/share/gui2/app/current", "every": "merge", "use": true},
+           "records": {"run": "python3 trials/records.py \"$GUI2_BUILD\" ~/.local/share/gui2/app/current", "every": "merge", "use": true},
            "crash": {"run": "python3 trials/crash.py \"$GUI2_BUILD\"", "every": "24h"},
            "two": {"run": "python3 trials/two.py \"$GUI2_BUILD\"", "every": "24h"},
            "uncached": {"run": "sh trials/uncached.sh", "every": "24h"},
