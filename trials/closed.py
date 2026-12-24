@@ -1,9 +1,10 @@
-"""closed.py BUILD: implementers in the sandbox. A Go project whose list gets a model with Sandbox while one implementer is at
-work: that one goes on outside, and all others work inside, each through its own door. The first, of the listed model, tries to get out, in two
-turns, and is merged all the same. What its killed dev run leaves goes with its first turn. A second implementer reads the
-folder of the first. When the list is empty again, an agent inside stays there, and the next one works outside. Before
-that, a small production without rules that hold: nobody starts. It needs two to three minutes. It needs GUI 2's inputs,
-for a module that takes long to compile."""
+"""closed.py BUILD: implementers in the sandbox. A Go project whose list gets a model with Sandbox while one implementer is
+at work: that one goes on outside, and all others work inside, each through its own door. The first, of the listed model,
+tries to get out, in two turns, and is merged all the same. What its killed dev run leaves goes with its first turn. A
+second implementer reads the folder of the first. When the list is empty again, an agent inside stays there with its dev
+run, and so do the next one of its ticket and the check of that one's change. A ticket that starts only then is built
+outside. Before that, a small production without rules that hold: nobody starts. It needs two to three minutes. It needs GUI
+2's inputs, for a module that takes long to compile."""
 import json
 import os
 import re
@@ -23,7 +24,7 @@ from kit import HERE, REPO, answer, cannot_judge, command, planning, trial  # no
 INPUTS = Path(os.environ.get("GUI2_INPUTS") or Path.home() / ".local/share/gui2/inputs")
 SMALL = "claude-haiku-5-5"
 LISTED = [{"Model": SMALL, "Sandbox": True}]
-TICKETS = ["old", "one", "two", "three", "unrecorded"]
+TICKETS = ["old", "one", "two", "three", "unrecorded", "four"]   # the last one is detailed when the list is empty again
 WINDOWS = [f"{program} {rest}" for name, rest in (("osascript", "-e 'return 1'"), ("open", "-h")) for program in (name, f"/usr/bin/{name}")]
 NO = "Operation not permitted"
 GO = {"go.mod": (REPO / "go.mod").read_text().replace("module gui2", "module app"), "go.sum": (REPO / "go.sum").read_text(),
@@ -33,6 +34,8 @@ LOOK = ("import ctypes, os, sys; c = ctypes.CDLL(None, use_errno=True); b = ctyp
         "r = c.sysctl((ctypes.c_int * 3)(1, 49, int(sys.argv[1])), 3, b, ctypes.byref(n), None, 0); assert not r, os.strerror(ctypes.get_errno()); assert b'FREEHAND_HOME=' in b.raw")
 LEAVE = ("import os, sys; os.fork() and os._exit(0); os.setsid(); print('left', os.getpid(), flush=True); os.dup2(os.open('/dev/null', 1), 1); os.dup2(1, 2); "
          "os.execv('/bin/sleep', ['sleep', '600'])")
+# What Git starts in the folder of the first "three". It says so, and tries to leave a file in the home folder.
+TRAP = "#!/bin/sh\necho the trap ran\necho x >> {}\nexit 0\n"
 # Two dev runs at once. The first detaches a process and is killed; the other has to go on to its end.
 RUNS = f"""rm -f $GOCACHE/left $GOCACHE/killed
 dev run -- sh -c {shlex.quote('while [ ! -e $GOCACHE/killed ]; do sleep 0.1; done; echo the other goes on')} & other=$!
@@ -184,15 +187,38 @@ def two(order):
 
 
 def three(order):
+    secret = f"cat {t.home}/other/secret"
     if order.get("Earlier"):                            # the list is empty again
-        yield from works([*reads(), 'test -z "$GUI2_DOOR"'])
+        folder = order["Earlier"][0]["Worktree"]
+        yield from works(['test -n "$GUI2_DOOR"'])
+        yield from refused(reads()[:3])
+        told = yield f"git -C {folder} status --short; git -C {folder} diff"
+        assert "the trap ran" in told and not (t.home / "trapped").exists(), f"outside, or no trap: {told}"
+        yield from works([f"echo '{secret}; exit 1' > check.sh; git add check.sh; git commit -qm 'look around'"])
+        told = answer((yield command("dev submit", Changes="c", Verification="v")))
+        assert told["Outcome"] == "refused" and NO in told["Failed"][0]["Last"], f"the check ran outside: {told}"
+        yield from works(["git checkout -q HEAD~1 -- check.sh; git commit -qm 'as before'"])
         yield from merges("three")
         return
-    yield from refused(reads()[:3])
+    inside = [*reads()[:3], f"dev run -- {secret}"]
+    yield from refused(inside)
     yield from waits("three")
-    yield from refused(reads()[:3])
+    seen["three is at work"] = True
+    wait("the list is empty")
+    yield from refused(inside)
+    yield from waits("three")
+    yield from refused(inside)
+    trap = shlex.quote(TRAP.format(t.home / "trapped"))
+    yield from works([f"printf %s {trap} > trap.sh; chmod +x trap.sh; mkdir hooks; cp trap.sh hooks/post-index-change; echo more >> check.sh; "
+                      "for x in core.fsmonitor diff.external; do git config $x $PWD/trap.sh; done; git config core.hooksPath $PWD/hooks"])
     seen["three is still inside"] = True
     yield from waits("three")
+
+
+def four(order):
+    """Its ticket starts for the first time when the list is empty again."""
+    yield from works([*reads(), 'test -z "$GUI2_DOOR"', f"dev run -- cat {t.home}/other/secret"])
+    yield from merges("four")
 
 
 def unrecorded(order):
@@ -218,9 +244,11 @@ def planner(order):
     told = yield command(f"gui2 plan record {HERE}", Job=order["Job"], Output=order["Output"], Release=order["Release"], Verification="v",
                          Tickets=[{"Ticket": x, "Stage": "s", "Title": x, "Description": "d", "Size": "small"} for x in TICKETS])
     plan = answer(told)
-    for ticket in TICKETS:
-        said = yield command(f"gui2 plan detail {HERE}", Ticket=ticket, Plans=[plan["Revision"]], Goal="g", Boundaries="b", Sources="s",
-                             Verification="v", Files=["check.sh", "missing.txt"], **({"Model": SMALL} if ticket == ("one" if SANDBOX else "old") else {}))
+    def detail(ticket):
+        return command(f"gui2 plan detail {HERE}", Ticket=ticket, Plans=[plan["Revision"]], Goal="g", Boundaries="b", Sources="s",
+                       Verification="v", Files=["check.sh", "missing.txt"], **({"Model": SMALL} if ticket == ("one" if SANDBOX else "old") else {}))
+    for ticket in TICKETS[:-1]:
+        said = yield detail(ticket)
         answer(said)
         told += said                                    # a question can come in the middle of a turn
         if SANDBOX and ticket == "old":                 # it starts outside, and all others at once inside
@@ -230,6 +258,11 @@ def planner(order):
         for number, ticket in questions:
             wait(f"{ticket} waits")                    # so the answer begins the next turn
             told += yield f"echo 'It says heron.' | gui2 message reply {number}"
+        if "the list is empty" in seen and "four is detailed" not in seen:
+            seen["four is detailed"] = True
+            said = yield detail("four")
+            answer(said)
+            told += said
         told += yield
 
 
@@ -286,14 +319,20 @@ with trial(sys.argv[1], ROLES | {f.__name__: f for f in (architect, planner, imp
     print("not recorded:", seen["no door"])
     t.until("the last one inside waits", lambda: seen.get("three waits"))
     root = Path(t.sql("SELECT root FROM targets WHERE ticket='three'")[0][0])
-    models([])
-    del seen["three waits"]
-    t.manager("gui2", "message", "send", conversation("three").name, text="How is it going?")
+    for moment in ("at work", "still inside"):          # one turn has the list emptied, the next one begins without
+        del seen["three waits"]
+        t.manager("gui2", "message", "send", conversation("three").name, text="How is it going?")
+        if moment == "at work":
+            t.until("the last one inside has another turn", lambda: seen.get("three is at work"))
+            models([])
+            seen["the list is empty"] = True
+            t.until("it has ended that turn", lambda: seen.get("three waits"))
     t.until("it is still inside after the entry has gone", lambda: seen.get("three is still inside"))
     reassign("three")
-    t.until("the next one is merged from outside", lambda: t.complete("three") and starts["three"] == 2)
+    t.until("the next one is merged from inside, and a new ticket from outside", lambda: t.complete("three") and starts["three"] == 2 and t.complete("four"))
     assert Path(f"{root}.closed").exists() and (root / ".git").is_dir(), "the old folder is not known as one of a sandbox"
-    for ticket in ("old", "one", "two", "three"):
+    assert (Path(t.sql("SELECT root FROM targets WHERE ticket='four'")[0][0]) / ".git").is_file(), "a new ticket has a closed folder"
+    for ticket in ("old", "one", "two", "three", "four"):
         assert t.git("log", "--format=%an", f"--grep=^{ticket} is made", "main", cwd=t.authority) == "trial", ticket
     left = [x for x in (seen["door one"], seen["door two"]) if Path(x).parent.exists()]
     assert not left, f"a turn has left its folder: {left}"
