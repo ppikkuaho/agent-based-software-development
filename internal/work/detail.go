@@ -67,6 +67,29 @@ func detailReceipt(q queryer, request string) (DetailReceipt, error) {
 	return r, err
 }
 
+// Ordered is what the planner gave for this version of an order, for the next
+// one. Its plans are left out, as they may have been replaced.
+func (s *Store) Ordered(revision string) (TicketDetail, error) {
+	d, err := s.requested(`revision=?`, revision)
+	d.Plans = nil
+	return d, err
+}
+
+func (s *Store) requested(where string, args ...any) (d TicketDetail, err error) {
+	var request string
+	if err = s.db.QueryRow(`SELECT request FROM ticket_details WHERE `+where, args...).Scan(&request); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			err = fmt.Errorf("%w: Previous names no order", ErrStale)
+		}
+		return d, err
+	}
+	text, err := s.project.Revision(request)
+	if err == nil {
+		err = json.Unmarshal([]byte(text), &d)
+	}
+	return d, err
+}
+
 // Detail commits no start and grants no allowance. Reconcile a lost reply
 // even after a later plan or release has replaced its original inputs.
 func (s *Store) Detail(actor project.Session, d TicketDetail) (DetailReceipt, error) {
@@ -78,6 +101,19 @@ func (s *Store) Detail(actor project.Session, d TicketDetail) (DetailReceipt, er
 	}
 	if err := errors.Join(checkEffort(d.Effort), s.CheckModel(d.Model), checkKind(d.Kind), checkFiles(d.Files)); err != nil {
 		return DetailReceipt{}, err
+	}
+	if len(d.Plans) == 0 && d.Title+d.Reason+d.Acceptance == "" {
+		// A repeat has the plans of the first time, also after a later plan.
+		old, err := s.requested(`ticket=? AND previous=?`, d.Ticket, d.Previous)
+		if d.Plans = old.Plans; errors.Is(err, ErrStale) {
+			d.Plans, err = plansInForce(s.db, d.Ticket)
+		}
+		if err != nil {
+			return DetailReceipt{}, err
+		}
+		if len(d.Plans) == 0 {
+			return DetailReceipt{}, fmt.Errorf("no plan in force has ticket %s; without a design it takes Title, Reason and Acceptance", d.Ticket)
+		}
 	}
 	d.Plans = slices.Sorted(slices.Values(d.Plans))
 	data, err := json.Marshal(d)
@@ -323,13 +359,27 @@ func (s *Store) buildOrder(d TicketDetail) (Order, []PlanningRequest, error) {
 // The current membership is derived from both ownership and sharing. No
 // supplied subset can silently omit the criteria of a second capability.
 func checkOrderInputs(tx *sql.Tx, actor project.Session, ticket string, plans []string, inputs []PlanningRequest) error {
-	rows, err := tx.Query(`SELECT t.revision,1 FROM plan_tickets t JOIN effective_plans USING(revision) WHERE t.ticket=?
+	refs, err := plansInForce(tx, ticket)
+	if err != nil {
+		return err
+	}
+	if !slices.Equal(refs, plans) {
+		return ErrStale
+	}
+	return checkOrderReleases(tx, actor, len(plans), inputs)
+}
+
+// plansInForce has the plans that have the ticket or borrow it.
+func plansInForce(q interface {
+	Query(string, ...any) (*sql.Rows, error)
+}, ticket string) ([]string, error) {
+	rows, err := q.Query(`SELECT t.revision,1 FROM plan_tickets t JOIN effective_plans USING(revision) WHERE t.ticket=?
  UNION SELECT s.revision,linked.basis=cur.basis FROM shared_coverage s JOIN effective_plans b ON b.revision=s.revision
  JOIN ticket_versions linked ON linked.revision=s.owner_plan AND linked.ticket=s.ticket
  JOIN ticket_versions cur ON cur.ticket=s.ticket JOIN effective_plans a ON a.revision=cur.revision
  WHERE s.ticket=? ORDER BY 1`, ticket, ticket)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	defer rows.Close()
 	var refs []string
@@ -337,20 +387,14 @@ func checkOrderInputs(tx *sql.Tx, actor project.Session, ticket string, plans []
 		var ref string
 		var same bool
 		if err = rows.Scan(&ref, &same); err != nil {
-			return err
+			return nil, err
 		}
 		if !same {
-			return ErrStale
+			return nil, ErrStale
 		}
 		refs = append(refs, ref)
 	}
-	if err = rows.Err(); err != nil {
-		return err
-	}
-	if !slices.Equal(refs, plans) {
-		return ErrStale
-	}
-	return checkOrderReleases(tx, actor, len(plans), inputs)
+	return refs, rows.Err()
 }
 
 func checkOrderReleases(tx *sql.Tx, actor project.Session, count int, inputs []PlanningRequest) error {

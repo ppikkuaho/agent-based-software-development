@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 
 	"gui2/internal/execution"
@@ -13,6 +14,7 @@ import (
 )
 
 const planUsage = `gui2 plan ACTION WORKSPACE [REVISION]
+  Where an object goes on stdin, write it as plain text (gui2 --help says how) or as JSON.
   record   from the attached planner, one JSON object on stdin:
            Job, Output, Release (as assigned), Previous (prior plan revision or empty),
            Suggested narrative: Sequence, Parallel, Verification, Alignment (design and architecture checks),
@@ -27,8 +29,11 @@ const planUsage = `gui2 plan ACTION WORKSPACE [REVISION]
            has it. Plan a stage completely: once all its planned tickets are on main, it counts as ready to be
            judged. A started ticket keeps its order if a later plan words it differently or leaves it out, and
            counts for its stage. Its name cannot be used for another stage. An accepted stage gets no new ticket.
-  detail   from the attached planner: Ticket, Plans (all current covering plan revisions), Goal,
-           Boundaries, Sources, Verification, optional Previous (order revision), Effort
+  detail   from the attached planner: Ticket, Goal, Boundaries, Sources, Verification.
+           With Previous (the order revision that this one replaces) give only what changes: A FIELD LEFT OUT STAYS
+           as in that version, also in JSON, and one that is given empty becomes empty.
+           Leave Plans out: the plans in force that have the ticket or borrow it are taken, also anew with Previous.
+           If given, they are all of these revisions. Optional: Effort
            (low, medium, high, xhigh or max, if not the implementer's usual), Model (one that
            Models in the project's settings.json lists as {"Model": NAME}; a second implementer gets the usual one), Files (array of paths
            from the root of the repository: the implementer has these files in full from its first call, as they are when it starts) and RequiresStages
@@ -137,8 +142,24 @@ func plan(args []string) error {
 		}
 		if args[0] == "detail" {
 			var d work.TicketDetail
-			if err = input(&d); err != nil {
+			text, err := io.ReadAll(os.Stdin)
+			if err != nil {
 				return err
+			}
+			if err = read(text, &d); err != nil {
+				return err
+			}
+			if d.Previous != "" {
+				given := d
+				if d, err = s.Ordered(d.Previous); err != nil {
+					return err
+				}
+				if given.RequiresStages != nil {
+					d.RequiresStages = nil // JSON would fill in what an entry leaves out from the old one.
+				}
+				if err = read(text, &d); err != nil {
+					return err
+				}
 			}
 			receipt, err := s.Detail(actor, d)
 			if err != nil {

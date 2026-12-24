@@ -1,11 +1,15 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"os"
+	"reflect"
+	"regexp"
+	"strings"
 
 	"gui2/internal/execution"
 	"gui2/internal/project"
@@ -29,7 +33,23 @@ gui2 production --help begins it and sets how many implementers may work.
 It uses gui2-freehand and dev beside this executable.`
 
 func input(v any) error {
-	d := json.NewDecoder(os.Stdin)
+	text, err := io.ReadAll(os.Stdin)
+	if err != nil {
+		return err
+	}
+	return read(text, v)
+}
+
+// read leaves what the input does not name as it is in v.
+func read(text []byte, v any) error {
+	t := reflect.TypeOf(v).Elem()
+	if start := bytes.TrimSpace(text); t.Kind() == reflect.Struct && len(start) > 0 && start[0] != '{' {
+		var err error
+		if text, err = object(string(text), t); err != nil {
+			return err
+		}
+	}
+	d := json.NewDecoder(bytes.NewReader(text))
 	d.DisallowUnknownFields()
 	if err := d.Decode(v); err != nil {
 		return work.Refusal(v, err)
@@ -38,6 +58,53 @@ func input(v any) error {
 		return errors.New("expected one JSON object")
 	}
 	return nil
+}
+
+var emptyEnds = regexp.MustCompile(`\A\s*\z|\A(\s*\n)+|(\n\s*)+\z`)
+
+// object is the JSON of a plain text in which a line "## NAME" begins a field.
+func object(text string, t reflect.Type) ([]byte, error) {
+	types := map[string]reflect.Type{}
+	var names []string
+	for _, f := range reflect.VisibleFields(t) {
+		if !f.Anonymous {
+			types[f.Name], names = f.Type, append(names, f.Name)
+		}
+	}
+	parts := strings.Split("\n"+text, "\n## ")
+	if first := strings.TrimSpace(parts[0]); first != "" {
+		return nil, fmt.Errorf("%q stands before the first field; begin with a line \"## NAME\", or with { for JSON", first)
+	}
+	fields := map[string]any{}
+	for _, part := range parts[1:] {
+		name, value, _ := strings.Cut(part, "\n")
+		name, value = strings.TrimSpace(name), emptyEnds.ReplaceAllString(value, "")
+		if types[name] == nil {
+			return nil, fmt.Errorf("there is no field %q, only %s; a heading inside a text begins with ###", name, strings.Join(names, ", "))
+		}
+		if _, twice := fields[name]; twice {
+			return nil, fmt.Errorf("the field %s is given twice", name)
+		}
+		switch kind := types[name].Kind(); {
+		case kind == reflect.String:
+			fields[name] = value
+		case kind == reflect.Slice && types[name].Elem().Kind() == reflect.String:
+			list := []string{}
+			for _, line := range strings.Split(value, "\n") {
+				if line = strings.TrimSpace(line); line != "" {
+					list = append(list, line)
+				}
+			}
+			fields[name] = list
+		case value == "" && (kind == reflect.Slice || kind == reflect.Pointer):
+			fields[name] = nil
+		case !json.Valid([]byte(value)):
+			return nil, fmt.Errorf("the field %s takes JSON, such as true, 120 or a list in [], not %q", name, value)
+		default:
+			fields[name] = json.RawMessage(value)
+		}
+	}
+	return json.Marshal(fields)
 }
 
 func prepared(args []string) error {
