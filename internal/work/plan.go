@@ -66,9 +66,9 @@ CREATE TEMP VIEW IF NOT EXISTS order_plans AS
 func plannerFor(q queryer, actor project.Session, request PlanningRequest) error {
 	var ok bool
 	err := q.QueryRow(`SELECT EXISTS(SELECT 1 FROM planner_assignments a
- JOIN planning_reviews r ON a.release=r.ref JOIN initial_launches l ON l.job=?
+ JOIN planning_reviews r ON a.release=r.ref JOIN initial_launches l ON l.job=a.planner
  WHERE l.home=? AND l.session=? AND a.job=? AND r.output=?
-)`, Planner, actor.Home, actor.ID, request.Job, request.Output).Scan(&ok)
+)`, actor.Home, actor.ID, request.Job, request.Output).Scan(&ok)
 	if err == nil && !ok {
 		return ErrAuthority
 	}
@@ -128,8 +128,8 @@ func planReceipt(q queryer, revision string) (PlanReceipt, error) {
 func (s *Store) RecordPlan(actor project.Session, p ImplementationPlan) (PlanReceipt, error) {
 	// A later recheck must not hide an earlier receipt from this session.
 	var assigned bool
-	if err := s.db.QueryRow(`SELECT EXISTS(SELECT 1 FROM planner_assignments a JOIN initial_launches l ON l.job=?
- WHERE l.home=? AND l.session=? AND a.job=?)`, Planner, actor.Home, actor.ID, p.Job).Scan(&assigned); err != nil {
+	if err := s.db.QueryRow(`SELECT EXISTS(SELECT 1 FROM planner_assignments a JOIN initial_launches l ON l.job=a.planner
+ WHERE l.home=? AND l.session=? AND a.job=?)`, actor.Home, actor.ID, p.Job).Scan(&assigned); err != nil {
 		return PlanReceipt{}, err
 	}
 	if !assigned {

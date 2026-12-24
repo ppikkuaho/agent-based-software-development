@@ -87,7 +87,7 @@ func (s *Store) normalOrder(ticket, revision string) (*normalOrder, error) {
 	}
 	var planner project.Session
 	if len(d.Plans) != 0 {
-		if err = s.db.QueryRow(`SELECT home,session FROM initial_launches WHERE job=? AND session IS NOT NULL`, Planner).Scan(&planner.Home, &planner.ID); err != nil {
+		if err = s.db.QueryRow(`SELECT home,session FROM initial_launches WHERE job=`+plannerOf("?")+` AND session IS NOT NULL`, ticket).Scan(&planner.Home, &planner.ID); err != nil {
 			return nil, err
 		}
 	}

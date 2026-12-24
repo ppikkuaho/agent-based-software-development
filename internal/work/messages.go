@@ -36,6 +36,13 @@ const people = `WITH people(role,job,home,session,ticket) AS (
   FROM initial_launches LEFT JOIN production_entry WHERE session IS NOT NULL
  UNION ALL SELECT ticket||'/'||attempt,NULL,home,session,ticket FROM targets) `
 
+// meant is whom the implementer of people.ticket means by the planner: without a
+// design whoever recorded its order, or that of the ticket that it corrects.
+// Otherwise, and for anybody else, plannerOf knows.
+var meant = `coalesce((SELECT nullif(d.author,'') FROM tickets t JOIN tickets o ON o.revision=t.revision
+ JOIN normal_claims c ON c.ticket=o.ticket JOIN ticket_details d ON d.revision=c.detail
+ WHERE t.ticket=people.ticket AND t.revision IN ` + undesigned + `),` + plannerOf("people.ticket") + `)`
+
 type Peer struct {
 	Role, Session string
 	home          string
@@ -120,8 +127,8 @@ func (s *Store) Send(actor project.Session, to string, reply int64, text string)
 	}
 	var id int64
 	err := s.change(func(tx *sql.Tx) error {
-		var from string
-		err := tx.QueryRow(people+`SELECT role FROM people WHERE home=?3 AND session=?4`, s.project.Manager.Home, s.project.Manager.ID, actor.Home, actor.ID).Scan(&from)
+		var from, planner string
+		err := tx.QueryRow(people+`SELECT role,`+meant+` FROM people WHERE home=?3 AND session=?4`, s.project.Manager.Home, s.project.Manager.ID, actor.Home, actor.ID).Scan(&from, &planner)
 		if errors.Is(err, sql.ErrNoRows) {
 			return ErrAuthority
 		}
@@ -138,6 +145,9 @@ func (s *Store) Send(actor project.Session, to string, reply int64, text string)
 				return fmt.Errorf("message %d is from GUI 2 and nobody reads an answer; write to an agent with gui2 message send", reply)
 			}
 		} else {
+			if to == Planner {
+				to = planner
+			}
 			var found []Peer
 			found, err = s.peers(tx, actor, to, true)
 			for _, p := range found {
