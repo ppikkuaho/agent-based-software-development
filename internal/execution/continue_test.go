@@ -41,6 +41,45 @@ func working(t *testing.T, root string) (project.Project, *work.Store, work.Outs
 	return p, s, work.Outstanding{Attempt: a.Attempt, Target: &target}
 }
 
+// planned is the same with a ticket of a design, which the manager decides on.
+func planned(t *testing.T, root string) (project.Project, *work.Store, work.Outstanding, func(decision string)) {
+	t.Helper()
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Setenv("HOME", root)
+	must(os.MkdirAll(filepath.Join(root, "project"), 0700))
+	p, err := project.Establish(project.Session{Home: root, ID: "manager"}, "test", filepath.Join(root, "project"))
+	must(err)
+	s, err := work.Open(p)
+	must(err)
+	t.Cleanup(func() { s.Close() })
+	worktest.Production(t, p, s, 1)
+	inv, err := work.Inspect(p)
+	must(err)
+	design := inv.ReleasedPlanning[0]
+	planner := project.Session{Home: root, ID: "planner"}
+	plan, err := s.RecordPlan(planner, work.ImplementationPlan{PlanningRequest: work.PlanningRequest{Job: design.PlanningJob, Output: design.Output, Release: design.PlanningReview.Ref}, Sequence: "any", Verification: "show",
+		Tickets: []work.PlannedTicket{{Ticket: "T", Stage: "read", Title: "T", Description: "T", Size: "small"}}})
+	must(err)
+	order, err := s.Detail(planner, work.TicketDetail{Ticket: "T", Plans: []string{plan.Revision}, Goal: "g", Boundaries: "b", Sources: "s", Verification: "v"})
+	must(err)
+	a, err := s.Take("T", order.Revision)
+	must(err)
+	target := work.Target{Attempt: a.Attempt, Session: project.Session{Home: root, ID: "worker"}, Root: root, Base: "base"}
+	must(s.Attach(target))
+	previous := design.PlanningReview.Ref
+	return p, s, work.Outstanding{Attempt: a.Attempt, Target: &target}, func(decision string) {
+		t.Helper()
+		review, err := s.ReviewPlanning(p.Manager, work.Comparison{Revision: design.Output, Assignment: design.PlanningJob, Previous: previous, Decision: decision, Reason: decision, Evidence: "after " + previous})
+		must(err)
+		previous = review.Ref
+	}
+}
+
 // A worker that submits and ends its turn during a look has not stopped early, and
 // must not be told so because the look had read its ticket before.
 func TestFinishedWorkerIsNotIdle(t *testing.T) {
@@ -77,7 +116,8 @@ func TestFinishedWorkerIsNotIdle(t *testing.T) {
 
 // An agent that stops too early leaves its work undone, and nobody else sees it.
 // It is reminded once, then the coordinator decides. Reminding it again without
-// news would go on for ever. No other test has an agent that stops twice.
+// news would go on for ever. A hold stops it too, so it is reminded anew after the
+// release. No other test has an agent that stops twice.
 func TestStoppedAgentIsRemindedOnceForEachMessage(t *testing.T) {
 	must := func(err error) {
 		t.Helper()
@@ -87,7 +127,7 @@ func TestStoppedAgentIsRemindedOnceForEachMessage(t *testing.T) {
 	}
 	root, err := filepath.EvalSymlinks(t.TempDir())
 	must(err)
-	p, s, a := working(t, root)
+	p, s, a, decide := planned(t, root)
 	dir, err := p.Operations()
 	must(err)
 	// Its next turn does nothing here.
@@ -129,6 +169,15 @@ func TestStoppedAgentIsRemindedOnceForEachMessage(t *testing.T) {
 	must(s.Accept(a.Target.Session, []int64{held[0].ID}))
 	stops([]string{reminder(a.Attempt)}, 1)
 	stops(nil, 2)
+	decide("release") // Without a hold nothing has changed.
+	stops(nil, 2)
+	for up := range 2 {
+		decide("hold")
+		stops(nil, 2+up)
+		decide("release")
+		stops([]string{reminder(a.Attempt)}, 2+up)
+		stops(nil, 3+up)
+	}
 }
 
 // In a quiet project nothing else brings the watcher back to a refused start,
@@ -399,34 +448,12 @@ func TestReturningManagerHearsOfAChangeOnlyIfItCanGoOn(t *testing.T) {
 	}
 	root, err := filepath.EvalSymlinks(t.TempDir())
 	must(err)
-	t.Setenv("HOME", root)
-	must(os.MkdirAll(filepath.Join(root, "project"), 0700))
-	p, err := project.Establish(project.Session{Home: root, ID: "manager"}, "test", filepath.Join(root, "project"))
-	must(err)
-	s, err := work.Open(p)
-	must(err)
-	defer s.Close()
-	worktest.Production(t, p, s, 1)
+	p, s, a, decide := planned(t, root)
 	must(Settings{}.Record(p))
-	inv, err := work.Inspect(p)
-	must(err)
-	design := inv.ReleasedPlanning[0]
-	planner := project.Session{Home: root, ID: "planner"}
-	plan, err := s.RecordPlan(planner, work.ImplementationPlan{PlanningRequest: work.PlanningRequest{Job: design.PlanningJob, Output: design.Output, Release: design.PlanningReview.Ref}, Sequence: "any", Verification: "show",
-		Tickets: []work.PlannedTicket{{Ticket: "T", Stage: "read", Title: "T", Description: "T", Size: "small"}}})
-	must(err)
-	order, err := s.Detail(planner, work.TicketDetail{Ticket: "T", Plans: []string{plan.Revision}, Goal: "g", Boundaries: "b", Sources: "s", Verification: "v"})
-	must(err)
-	a, err := s.Take("T", order.Revision)
-	must(err)
-	must(s.Attach(work.Target{Attempt: a.Attempt, Session: project.Session{Home: root, ID: "worker"}, Root: root, Base: "base"}))
 	_, err = s.Submit(work.Merge{Attempt: a.Attempt, Who: "worker", Revision: "commit"})
 	must(err)
-	previous := design.PlanningReview.Ref
 	for _, decision := range []string{"hold", "release"} {
-		review, err := s.ReviewPlanning(p.Manager, work.Comparison{Revision: design.Output, Assignment: design.PlanningJob, Previous: previous, Decision: decision, Reason: decision, Evidence: "checked"})
-		must(err)
-		previous = review.Ref
+		decide(decision)
 		must(Unattended(p))
 		told, err := s.Pending(p.Manager)
 		must(err)
