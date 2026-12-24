@@ -41,6 +41,15 @@ type Settings struct {
 
 	Roles       map[string]RoleSetting `json:",omitempty"`
 	OrdersAhead int                    `json:",omitempty"`
+	// Where the pool keeps a worker for checks, one for each entry: "any", or a
+	// machine by the name that the pool has for it. Without any, this Mac does
+	// every check.
+	Workers []string `json:",omitempty"`
+}
+
+// Merger is what puts commits on main with these settings.
+func (set Settings) Merger(p project.Project) (merging.Merger, error) {
+	return merging.New(p, set.Authority, set.Modules, set.SDK, set.Path, set.Workers)
 }
 
 func settingsPath(p project.Project) (string, error) {
@@ -216,7 +225,7 @@ func (w *watcher) run(commits func() (int64, error)) (seen int64, err error) {
 			if due && problem == nil {
 				problem = Merge(w.Project)
 			}
-			err = errors.Join(err, problem)
+			err = errors.Join(err, problem, w.startWorkers())
 		}
 		w.noted = runs(w.dir).Noted()
 		open, landing, problem := w.look()
@@ -253,6 +262,19 @@ func (w *watcher) run(commits func() (int64, error)) (seen int64, err error) {
 			}
 		}
 	}
+}
+
+// startWorkers reads the settings each time, so that an edit of the list counts.
+func (w *watcher) startWorkers() error {
+	set, err := ReadSettings(w.Project)
+	if err != nil {
+		return err
+	}
+	m, err := set.Merger(w.Project)
+	if err != nil {
+		return err
+	}
+	return m.StartWorkers()
 }
 
 // tidy removes the worktrees of closed stages, except where an agent has its

@@ -88,7 +88,7 @@ func TestMergeProcess(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	m, err := merging.New(p, filepath.Join(root, "authority.git"), filepath.Join(root, "modules.tar.gz"), os.Getenv("PATH"))
+	m, err := merging.New(p, filepath.Join(root, "authority.git"), filepath.Join(root, "modules.tar.gz"), filepath.Join(root, "modules.tar.gz"), os.Getenv("PATH"), strings.Fields(os.Getenv("WORKERS")))
 	if err == nil {
 		err = m.Run(s)
 	}
