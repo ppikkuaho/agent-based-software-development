@@ -20,11 +20,10 @@ type ArchitectureOffer struct {
 }
 
 type ArchitectureView struct {
-	Offer             ArchitectureOffer
-	Current           bool
-	Reviews           map[string]DesignReview // by assignment; absent means held
-	Active            *DesignStart            `json:",omitempty"`
-	NeedsImpactReview bool
+	Offer   ArchitectureOffer
+	Current bool
+	Reviews map[string]DesignReview // by assignment; absent means held
+	Active  []ActiveDesign          `json:",omitempty"`
 }
 
 const architectureSchema = `
@@ -93,11 +92,11 @@ func architecture(tx *sql.Tx, revision string) (ArchitectureView, error) {
 		return v, err
 	}
 	if v.Current {
-		v.Active, err = activeDesign(tx)
+		v.Active, err = activeDesigns(tx)
 		// Only an uninterrupted, identical basis can inherit this exact review.
 		// A new release cannot retarget a designer already at work.
-		if v.Active != nil {
-			v.NeedsImpactReview = v.Reviews[v.Active.ID].Ref != v.Active.Review
+		for i, a := range v.Active {
+			v.Active[i].NeedsImpactReview = v.Reviews[a.ID].Ref != a.Review
 		}
 	}
 	return v, err

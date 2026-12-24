@@ -2,6 +2,7 @@ package merging
 
 import (
 	"errors"
+	"fmt"
 	"maps"
 	"os"
 	"os/exec"
@@ -47,7 +48,7 @@ func (m Merger) round(s *work.Store) (r round, err error) {
 		return r, err
 	}
 	var wrong error
-	if r.pipeline, wrong, err = m.pipeline(r.version); wrong != nil || err != nil || len(r.Long) == 0 {
+	if r.pipeline, wrong, err = m.checks(r.version); wrong != nil || err != nil || len(r.Long) == 0 {
 		return r, err // Every change is refused until the file is right.
 	}
 	if r.Build != "" {
@@ -100,7 +101,15 @@ func (m Merger) Long(s *work.Store) error {
 		return err
 	}
 	checkout, output := filepath.Join(dir, "long", "checkout"), filepath.Join(dir, "long", r.version)
-	if err = errors.Join(os.RemoveAll(checkout), os.MkdirAll(output, 0700)); err != nil {
+	if err = os.MkdirAll(output, 0700); err != nil {
+		return err
+	}
+	left, err := take(filepath.Dir(checkout)) // Ends what a killed round still has at work there.
+	if err != nil {
+		return err
+	}
+	left.Close()
+	if err = os.RemoveAll(checkout); err != nil {
 		return err
 	}
 	if _, err = m.git("clone", "-q", "--shared", "--no-checkout", m.Authority, checkout); err != nil {
@@ -112,15 +121,26 @@ func (m Merger) Long(s *work.Store) error {
 	env := append(os.Environ(), "PATH="+m.Path, "OFFLOAD_INPUTS="+m.Inputs)
 	try := func(test, command string) (outcome string, err error) {
 		t := work.Trial{Test: test, Version: r.version, Began: time.Now().Format(time.RFC3339Nano), Outcome: work.Fail, Folder: output}
-		status, err := execute(command, checkout, env, Output(t), longLimit)
+		log, err := os.Create(Output(t))
 		if err != nil {
 			return "", err
 		}
-		switch status {
-		case 0:
+		defer log.Close()
+		cmd := exec.Command("sh", "-c", command)
+		cmd.Dir, cmd.Env = checkout, env
+		status, inTime, err := execute(cmd, filepath.Dir(checkout), log, longLimit)
+		switch {
+		case err != nil:
+			return "", err
+		case !inTime:
+			_, err = fmt.Fprintf(log, "\nIt did not end within %.0f minutes.\n", longLimit.Minutes())
+		case status == 0:
 			t.Outcome = work.Pass
-		case noVerdict:
+		case status == noVerdict:
 			t.Outcome = work.Unknown
+		}
+		if err != nil {
+			return "", err
 		}
 		t.Ended = time.Now().Format(time.RFC3339Nano)
 		return t.Outcome, s.RecordTrial(t)

@@ -24,8 +24,7 @@ const (
 	// The owner asked for a check about once a minute that every open
 	// assignment is being worked on (D68; 2026-12-23).
 	regular = time.Minute
-	// How soon a recorded change or the end of a landing is noticed. This is
-	// the queue client's own cadence (landing/submit.py:137).
+	// How soon a recorded change is noticed.
 	cadence = 2 * time.Second
 	// How many orders the planner should have ready (owner, 2026-12-23:
 	// start with 4 and adjust). It is no grant of slots.
@@ -35,12 +34,22 @@ const (
 // Settings are the project's production paths and what can be tuned while it
 // runs. They are recorded once when production begins, so that any agent's
 // command can set off the next step, in the same environment and not in that
-// agent's own. The file can be edited; the next start reads it.
+// agent's own. The file can be edited; the next start reads it. QueueState is
+// the merge queue's. Only an earlier build reads it, if one is used again.
 type Settings struct {
 	Home, SDK, Modules, Authority, QueueState, Path string
 
 	Roles       map[string]RoleSetting `json:",omitempty"`
 	OrdersAhead int                    `json:",omitempty"`
+	// Where the pool keeps a worker for checks, one for each entry: "any", or a
+	// machine by the name that the pool has for it. Without any, this Mac does
+	// every check.
+	Workers []string `json:",omitempty"`
+}
+
+// Merger is what puts commits on main with these settings.
+func (set Settings) Merger(p project.Project) (merging.Merger, error) {
+	return merging.New(p, set.Authority, set.Modules, set.SDK, set.Path, set.Workers)
 }
 
 func settingsPath(p project.Project) (string, error) {
@@ -133,10 +142,10 @@ func detach(p project.Project, args ...string) (*exec.Cmd, error) {
 var errLooking = errors.New("another process is looking")
 
 // Watch is the one process that looks at a project. It stays while an
-// assignment is open, a landing is under way, a message is not taken yet or
-// main has a version that a long test still has to judge.
+// assignment is open, a change is in line, a message is not taken yet or main
+// has a version that a long test still has to judge.
 // Each ticket runs in a process of its own, so nothing here ends a worker.
-func (r Runner) Watch(land func(*work.Store, work.Attempt) error) error {
+func (r Runner) Watch() error {
 	dir, err := r.Project.Operations()
 	if err != nil {
 		return err
@@ -151,7 +160,7 @@ func (r Runner) Watch(land func(*work.Store, work.Attempt) error) error {
 		return err
 	}
 	name := filepath.Join(dir, "continue.lock")
-	w := &watcher{Runner: r, dir: dir, s: s, land: land, running: map[string]bool{}, tried: map[string]bool{}, ended: make(chan ended)}
+	w := &watcher{Runner: r, dir: dir, s: s, running: map[string]bool{}, tried: map[string]bool{}, ended: make(chan ended)}
 	for {
 		lock, err := lockJob(name, errLooking)
 		if errors.Is(err, errLooking) {
@@ -180,12 +189,10 @@ type watcher struct {
 	Runner
 	dir            string
 	s              *work.Store
-	land           func(*work.Store, work.Attempt) error
 	running, tried map[string]bool // what this process has started
 	ended          chan ended
 	again          bool      // what ended in order may have been refused and still be due
 	checked        time.Time // the last regular check
-	noted          time.Time // the last background check that a look can have seen
 }
 
 type ended struct {
@@ -210,10 +217,9 @@ func (w *watcher) run(commits func() (int64, error)) (seen int64, err error) {
 			if due && problem == nil {
 				problem = Merge(w.Project)
 			}
-			err = errors.Join(err, problem)
+			err = errors.Join(err, problem, w.startWorkers())
 		}
-		w.noted = runs(w.dir).Noted()
-		open, landing, problem := w.look()
+		open, problem := w.look()
 		held, unread := w.s.PendingRecipients()
 		inLine, unasked := w.s.MergeDue()
 		untested, unknown := w.long()
@@ -221,7 +227,7 @@ func (w *watcher) run(commits func() (int64, error)) (seen int64, err error) {
 		if err != nil {
 			fmt.Fprintln(os.Stderr, time.Now().Format(time.RFC3339), err)
 		}
-		if !open && !landing && !inLine && !untested && !w.again && len(w.running) == 0 && len(held) == 0 {
+		if !open && !inLine && !untested && !w.again && len(w.running) == 0 && len(held) == 0 {
 			return seen, nil
 		}
 		for n := seen; n == seen; {
@@ -237,17 +243,27 @@ func (w *watcher) run(commits func() (int64, error)) (seen int64, err error) {
 				continue
 			case <-time.After(cadence):
 			}
-			if landing || time.Since(w.checked) >= regular {
+			if time.Since(w.checked) >= regular {
 				break
 			}
 			if n, err = commits(); err != nil {
 				return seen, err
 			}
-			if !runs(w.dir).Noted().Equal(w.noted) {
-				break // Work does not hold it.
-			}
 		}
 	}
+}
+
+// startWorkers reads the settings each time, so that an edit of the list counts.
+func (w *watcher) startWorkers() error {
+	set, err := ReadSettings(w.Project)
+	if err != nil {
+		return err
+	}
+	m, err := set.Merger(w.Project)
+	if err != nil {
+		return err
+	}
+	return m.StartWorkers()
 }
 
 // tidy removes the worktrees of closed stages, except where an agent has its
@@ -280,15 +296,14 @@ func (w *watcher) tidy() error {
 }
 
 // look goes once over what is under way and then starts what is ready. It
-// decides nothing: it repeats no landing, replaces no worker and judges no
-// result.
-func (w *watcher) look() (open, landing bool, problem error) {
+// decides nothing: it replaces no worker and judges no result.
+func (w *watcher) look() (open bool, problem error) {
 	if paused, err := w.s.Paused(); err != nil || paused {
-		return false, false, err
+		return false, err
 	}
 	unfinished, err := w.s.Unfinished()
 	if err != nil {
-		return false, false, err
+		return false, err
 	}
 	lost, err := w.s.Lost()
 	problem = errors.Join(problem, err)
@@ -297,38 +312,8 @@ func (w *watcher) look() (open, landing bool, problem error) {
 		problem = errors.Join(problem, err)
 	}
 	for _, a := range unfinished {
-		switch {
-		case a.Receipt == nil:
-			open = true
-			err = w.attendTicket(a)
-		case a.Observation != nil:
-			// It could not be returned to its implementer before the next release.
-			if halted, e := w.s.Halted(a.Ticket); halted || e != nil {
-				problem = errors.Join(problem, e)
-				continue
-			}
-			err = w.tellCoordinator(aboutRefused(a.Attempt), notMerged(a.Attempt, a.Observation.Failure, evidence(w.dir, *a.Observation)))
-		default:
-			key := "landing " + name(a.Attempt)
-			if w.tried[key] {
-				open = true // Until the regular check offers it again.
-				continue
-			}
-			if err = w.land(w.s, a.Attempt); err == nil {
-				landing = true
-				continue
-			}
-			if errors.Is(err, work.ErrPaused) || errors.Is(err, work.ErrHalted) {
-				continue // The end of either is a change.
-			}
-			if _, e := w.s.Landing(a.Attempt); errors.Is(e, work.ErrNotQueued) {
-				w.tried[key], open = true, true
-				err = w.tellCoordinator("unoffered "+name(a.Attempt), notOffered(a.Attempt, err))
-			} else {
-				err = w.tellCoordinator("unconfirmed "+name(a.Attempt), unconfirmed(a.Attempt, err, w.Project.Workspace))
-			}
-		}
-		problem = errors.Join(problem, err)
+		open = true
+		problem = errors.Join(problem, w.attendTicket(a))
 	}
 	owed, err := w.s.Owed()
 	problem = errors.Join(problem, err)
@@ -365,7 +350,7 @@ func (w *watcher) look() (open, landing bool, problem error) {
 	for _, order := range ready.Ready {
 		problem = errors.Join(problem, w.start("ticket", order.Ticket, order.Key()))
 	}
-	return open, landing, problem
+	return open, problem
 }
 
 // start runs what is due in a process of its own, once until the next regular
@@ -410,9 +395,8 @@ func demand(p project.Project, s *work.Store, ready work.Supply) (d *work.Demand
 }
 
 // What a notice is about, so that a look and Untold mean the same one.
-func aboutLost(l work.Lost) string       { return "taken " + l.Ticket }
-func aboutRefused(a work.Attempt) string { return "refused " + name(a) }
-func aboutOrders(d *work.Demand) string  { return "orders " + d.Fact }
+func aboutLost(l work.Lost) string      { return "taken " + l.Ticket }
+func aboutOrders(d *work.Demand) string { return "orders " + d.Fact }
 
 // Untold says whether a look would tell somebody something new, bring a waiting
 // message or give a role its next assignment. It asks a snapshot, and last: it
@@ -447,17 +431,6 @@ func Untold(p project.Project, s *work.Store) (bool, error) {
 	}
 	for _, l := range lost {
 		due = append(due, notice{l.Worker, aboutLost(l)})
-	}
-	unfinished, err := s.Unfinished()
-	if err != nil {
-		return false, err
-	}
-	for _, a := range unfinished {
-		if halted, err := s.Halted(a.Ticket); err != nil {
-			return false, err
-		} else if a.Observation != nil && !halted {
-			due = append(due, notice{*coordinator, aboutRefused(a.Attempt)})
-		}
 	}
 	judged, err := s.Judgments()
 	if err != nil {
@@ -540,86 +513,10 @@ func (w *watcher) attendTicket(a work.Outstanding) error {
 	if a.Target != nil {
 		worker = &a.Target.Session
 	}
-	if a.Number > 1 && worker != nil {
-		// The attempt before can be that of somebody it was taken from.
-		_, err := w.s.Target(work.Attempt{Ticket: a.Ticket, Number: a.Number - 1}, *worker)
-		if err == nil {
-			_, err = Return(w.Project, w.s, a.Attempt, *worker)
-		}
-		if err != nil && !errors.Is(err, work.ErrAttempt) {
-			return err
-		}
-	}
-	// The lock before the checks: what an agent began, it began before it stopped.
-	free, err := idle(w.s, w.dir, a)
-	busy := false
-	if err == nil && worker != nil {
-		busy, err = w.background(a)
-	}
-	if busy || !free || err != nil {
+	if free, err := idle(w.s, w.dir, a); !free || err != nil {
 		return err
 	}
 	return w.attend(name(a.Attempt), fmt.Sprintf("ticket %s (attempt %d)", a.Ticket, a.Number), worker, reminder(a.Attempt))
-}
-
-func runs(dir string) development.GoCheck {
-	return development.GoCheck{Runs: filepath.Join(dir, "runs")}
-}
-
-// background sees to the checks that an implementer began in the background. As
-// long as one has not ended, or its end may still have to be told, the
-// assignment is not idle, unless collecting it has failed for some time.
-func (w *watcher) background(a work.Outstanding) (busy bool, err error) {
-	begun, err := runs(w.dir).Background(a.Target.Root, a.Number)
-	if err != nil {
-		return true, err
-	}
-	for _, b := range begun {
-		if b.Outcome == "" {
-			busy = busy || b.Followed || !b.Stuck
-			if !b.Followed {
-				err = errors.Join(err, w.start("follow", b.Run, "follow "+b.Run))
-			}
-			continue
-		}
-		// The look can have read the ticket before it was submitted.
-		open := w.s.MayRun(a.Attempt)
-		if work.Refused(open) || errors.Is(open, work.ErrAttempt) {
-			return true, err
-		}
-		if open != nil {
-			return true, errors.Join(err, open)
-		}
-		told, e := tell(w.Project, w.s, a.Target.Session, "checked "+b.Run, checkEnded(b))
-		if told || e != nil {
-			busy, err = true, errors.Join(err, e)
-			continue // The next look finds it told, or repeats it after a pause.
-		}
-		err = errors.Join(err, runs(w.dir).Forget(a.Target.Root, b.Run))
-	}
-	return busy, err
-}
-
-// Follow runs a background check from where it is to its end. Another process
-// may do so already.
-func (r Runner) Follow(run string, checks development.GoCheck) error {
-	s, err := work.Open(r.Project)
-	if err != nil {
-		return err
-	}
-	paused, err := s.Paused()
-	s.Close()
-	if err != nil {
-		return err
-	}
-	if paused {
-		return refused("check "+run, work.ErrPaused)
-	}
-	followed, err := checks.Follow(r.Project.Workspace, run)
-	if followed {
-		Continue(r.Project) // The process that started this one can be gone.
-	}
-	return err
 }
 
 func (w *watcher) attendRole(o work.Owed) error {
@@ -636,7 +533,7 @@ func (w *watcher) attendRole(o work.Owed) error {
 
 // attend reminds an agent that stopped once. If it stops again, or cannot be
 // reached, the coordinator decides. New help from an agent earns one new
-// reminder, and so does the end of a background check. Other notices never do.
+// reminder. A notice never does.
 func (w *watcher) attend(name, what string, agent *project.Session, remind string) error {
 	if agent == nil {
 		return w.tellCoordinator("unreachable "+name, unreachable(what, "its start did not confirm a session"))
@@ -660,19 +557,6 @@ func (w *watcher) attend(name, what string, agent *project.Session, remind strin
 		return err
 	}
 	return w.tellCoordinator("stopped "+about, stoppedAgain(what, *agent))
-}
-
-// Return tells the original implementer that its ticket came back.
-func Return(p project.Project, s *work.Store, next work.Attempt, worker project.Session) (bool, error) {
-	dir, err := p.ExistingOperations()
-	if err != nil {
-		return false, err
-	}
-	l, err := s.Landing(work.Attempt{Ticket: next.Ticket, Number: next.Number - 1})
-	if err != nil {
-		return false, err
-	}
-	return tell(p, s, worker, "returned "+name(next), returned(next, l, evidence(dir, *l.Observation)))
 }
 
 func tell(p project.Project, s *work.Store, to project.Session, about, text string) (bool, error) {
@@ -787,21 +671,12 @@ func Unattended(p project.Project) error {
 		if err != nil {
 			return err
 		}
-		if landing := a.Receipt != nil && a.Observation == nil; !landing && !inLine && !free {
+		if !inLine && !free {
 			continue
 		}
 		var worker *project.Session
 		if a.Target != nil {
 			worker = &a.Target.Session
-			begun, err := runs(dir).Background(a.Target.Root, a.Number)
-			if err != nil {
-				return err
-			}
-			// Nobody looks, so only a check that is followed is work under way. Its
-			// end continues production.
-			if a.Receipt == nil && slices.ContainsFunc(begun, func(b development.Begun) bool { return b.Followed }) {
-				continue
-			}
 		}
 		if err = add("ticket "+name(a.Attempt), worker); err != nil {
 			return err

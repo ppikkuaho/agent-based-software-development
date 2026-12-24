@@ -39,8 +39,8 @@ func priorDesign(q queryer, review, output string) (DesignReceipt, error) {
 	return receipt, err
 }
 
-// ReturnDesign gives a returned output back to its designer, which counts as
-// the one design under way again. The earlier receipt moves into history.
+// ReturnDesign gives a returned output back to its designer, which is
+// under way again. The earlier receipt moves into history.
 func (s *Store) ReturnDesign(decision string) error {
 	ref := DesignReturn{Decision: decision}
 	err := s.db.QueryRow(`SELECT source,output FROM planning_reviews WHERE ref=? AND decision='return'`, decision).Scan(&ref.Review, &ref.Output)
@@ -71,11 +71,6 @@ func (s *Store) ReturnDesign(decision string) error {
 		}
 		if err = checkDesignRelease(tx, source); err != nil {
 			return err
-		}
-		if active, err := activeDesign(tx); err != nil {
-			return err
-		} else if active != nil {
-			return ErrDesignerBusy
 		}
 		if _, err = tx.Exec(`INSERT INTO design_returns(decision,review,output,prior,started)
    SELECT ?,review,?,finished,? FROM design_starts WHERE review=? AND finished IS NOT NULL`, decision, ref.Output, now(), ref.Review); err != nil {

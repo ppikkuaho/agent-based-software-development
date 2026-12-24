@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"slices"
 
 	"gui2/internal/project"
@@ -36,7 +37,7 @@ type AssignmentProgress struct {
 // Where a stage is. Planned, above, is the first of these states.
 const (
 	InWork = "in work"
-	Ripe   = "ready to be judged" // everything planned or ordered for it is merged
+	Ripe   = "ready to be judged" // judgeable, in roles.go, says when
 	// Accepted, in roles.go: accepted, and something is still open.
 	Closed = "closed"
 )
@@ -248,7 +249,7 @@ func (s *Store) stageProgress(tx *sql.Tx, ref StageRef, reviews []ReviewStatus, 
 	if err != nil {
 		return p, err
 	}
-	var started, open bool
+	var started bool
 	for _, m := range members {
 		if m.dropped && !m.planned {
 			continue // Other work took its place.
@@ -258,14 +259,13 @@ func (s *Store) stageProgress(tx *sql.Tx, ref StageRef, reviews []ReviewStatus, 
 		}
 		switch {
 		case m.dropped: // The plan does not know yet. The ticket itself is not open.
-			open = true
 		case m.done:
 			started = true
 			if !m.fix {
 				p.Merged++
 			}
 		default:
-			started, open = started || m.started, true
+			started = started || m.started
 			title, err := s.title(tx, m.id)
 			if err != nil {
 				return p, err
@@ -290,12 +290,13 @@ func (s *Store) stageProgress(tx *sql.Tx, ref StageRef, reviews []ReviewStatus, 
 		p.State = Accepted
 	case !started:
 		p.State = Planned
-	case open:
-		p.State = InWork
 	default:
 		p.State = Ripe
+		if _, err = judgeable(tx, ref); Refused(err) {
+			p.State, err = InWork, nil
+		}
 	}
-	return p, nil
+	return p, err
 }
 
 // assignment also says what the design has become.
@@ -390,8 +391,7 @@ type FindingProgress struct {
 	CorrectionTicket string `json:",omitempty"`
 }
 
-// OpenFindings lists the findings without a decision that ends them. Dismissed,
-// deferred, closed, or corrected and rechecked as met end one.
+// OpenFindings lists the findings without a decision that ends them.
 func (s *Store) OpenFindings() ([]FindingProgress, error) {
 	tx, err := s.db.Begin()
 	if err != nil {
@@ -451,12 +451,17 @@ func findingState(tx *sql.Tx, f *FindingProgress) error {
 		return err
 	}
 	f.Since, f.Decider = d.Recorded, Coordinator
+	o, known := outcomes[d.Disposition]
+	if !known {
+		return fmt.Errorf("%w: %q", errOutcome, d.Disposition)
+	}
 	// Once referred, a finding is the manager's. An unmet recheck that came
 	// after the decision is news, whatever that decision was.
 	var referred bool
 	var late string
-	if err = tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM finding_decisions WHERE report=?1 AND number=?2 AND disposition='refer'),
- coalesce((SELECT recorded FROM finding_rechecks WHERE decision=?3 AND result='unresolved' AND julianday(recorded)>=julianday(?4)),'')`,
+	if err = tx.QueryRow(`SELECT `+managersFinding+`,
+ coalesce((SELECT recorded FROM finding_rechecks WHERE decision=?3 AND result='unresolved' AND julianday(recorded)>=julianday(?4)),'')
+ FROM (SELECT ?1 AS report,?2 AS number) d`,
 		f.Report, f.Number, d.Previous, d.Recorded).Scan(&referred, &late); err != nil {
 		return err
 	}
@@ -467,12 +472,7 @@ func findingState(tx *sql.Tx, f *FindingProgress) error {
 		f.State, f.Since = CorrectionUnresolved, late
 		return nil
 	}
-	switch d.Disposition {
-	case "refer":
-		f.State = FindingReferred
-	case "investigate":
-		f.State = FindingInvestigated
-	case "correct":
+	if f.State = o.state; f.State == untilMet {
 		return correctionState(tx, f, d.Revision)
 	}
 	return nil

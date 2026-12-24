@@ -3,7 +3,6 @@ package execution
 import (
 	"errors"
 
-	"gui2/internal/merging"
 	"gui2/internal/work"
 )
 
@@ -23,7 +22,7 @@ func (r Runner) tellTestEngineer(s *work.Store, about, text string) error {
 // long starts the long tests that are due, unless a change is just on its way
 // to main: they would miss it. left says that this version is not judged yet.
 func (w *watcher) long() (left bool, err error) {
-	m, err := merging.New(w.Project, w.Authority, w.Modules, w.Path)
+	m, err := w.Merger(w.Project)
 	if err != nil {
 		return false, err
 	}
@@ -43,7 +42,7 @@ func (w *watcher) tellFailures() (problem error) {
 	if err != nil || len(failed) == 0 {
 		return err
 	}
-	m, err := merging.New(w.Project, w.Authority, w.Modules, w.Path)
+	m, err := w.Merger(w.Project)
 	if err != nil {
 		return err
 	}

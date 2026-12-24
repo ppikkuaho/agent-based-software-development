@@ -3,6 +3,7 @@ package work
 import (
 	"errors"
 	"path/filepath"
+	"slices"
 	"testing"
 
 	"gui2/internal/project"
@@ -136,6 +137,15 @@ func TestArchitectureReview(t *testing.T) {
 	_, _, err = s.TakeDesign(v2ref, "edit", fixed.Ref, t.TempDir())
 	want(err, ErrPaused)
 	must(s.Pause(manager, false))
+	starts := func(n int) {
+		t.Helper()
+		due, err := s.Assign()
+		must(err)
+		if due = slices.DeleteFunc(due, func(f FirstStart) bool { return f.Kind != Design }); len(due) != n {
+			t.Fatal("designers to start", due, "want", n)
+		}
+	}
+	starts(2)
 	type result struct {
 		start DesignStart
 		err   error
@@ -148,35 +158,38 @@ func TestArchitectureReview(t *testing.T) {
 			results <- result{start, err}
 		}()
 	}
-	win, lose := <-results, <-results
-	if win.err != nil {
-		win, lose = lose, win
+	one, two := <-results, <-results
+	must(one.err)
+	must(two.err)
+	starts(0)
+	_, _, err = other.TakeDesign(v2ref, one.start.ID, one.start.Review, t.TempDir())
+	want(err, ErrReserved)
+	active := func(v ArchitectureView, oneImpact, twoImpact bool) bool {
+		return len(v.Active) == 2 && slices.Contains(v.Active, ActiveDesign{one.start, oneImpact}) && slices.Contains(v.Active, ActiveDesign{two.start, twoImpact})
 	}
-	must(win.err)
-	want(lose.err, ErrDesignerBusy)
-	v3 := ArchitectureOffer{Job: o.Job, Revision: "v3", Trace: "trace3", Rationale: "why3", Previous: v2ref, Assignments: []DesignAssignment{win.start.DesignAssignment}}
+	v3 := ArchitectureOffer{Job: o.Job, Revision: "v3", Trace: "trace3", Rationale: "why3", Previous: v2ref, Assignments: []DesignAssignment{one.start.DesignAssignment}}
 	must(s.offerArchitecture(architect, v3))
 	view, err = s.Architecture("v3")
 	must(err)
-	if view.NeedsImpactReview || view.Active == nil || *view.Active != win.start {
-		t.Fatal("unaffected assignment flagged", view)
+	if !active(view, false, true) {
+		t.Fatal("unaffected assignment flagged, or a design under way missing", view)
 	}
 	v4 := ArchitectureOffer{Job: o.Job, Revision: "v4", Trace: "trace4", Rationale: "why4", Previous: "v3", Assignments: v2.Assignments}
 	v4.Assignments = append([]DesignAssignment(nil), v4.Assignments...)
 	for i, a := range v4.Assignments {
-		if a.ID == win.start.ID {
+		if a.ID == one.start.ID {
 			v4.Assignments[i].Basis = "changed"
 		}
 	}
 	must(s.offerArchitecture(architect, v4))
 	view, err = other.Architecture("v4")
 	must(err)
-	if len(view.Reviews) != 0 || !view.NeedsImpactReview || view.Active == nil || *view.Active != win.start {
+	if len(view.Reviews) != 0 || !active(view, true, true) {
 		t.Fatal("changed or reintroduced assignment inherited a release, or missing impact", view)
 	}
 	inv, err := Inspect(p)
 	must(err)
-	if inv.Architecture == nil || !inv.Architecture.NeedsImpactReview || inv.Architecture.Offer.Revision != "v4" {
+	if inv.Architecture == nil || !active(*inv.Architecture, true, true) || inv.Architecture.Offer.Revision != "v4" {
 		t.Fatal(inv)
 	}
 }

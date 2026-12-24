@@ -1,7 +1,6 @@
 package merging_test
 
 import (
-	"encoding/json"
 	"fmt"
 	"os"
 	"os/exec"
@@ -88,7 +87,7 @@ func TestMergeProcess(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	m, err := merging.New(p, filepath.Join(root, "authority.git"), filepath.Join(root, "modules.tar.gz"), os.Getenv("PATH"))
+	m, err := merging.New(p, filepath.Join(root, "authority.git"), filepath.Join(root, "modules.tar.gz"), filepath.Join(root, "modules.tar.gz"), os.Getenv("PATH"), strings.Fields(os.Getenv("WORKERS")))
 	if err == nil {
 		err = m.Run(s)
 	}
@@ -114,10 +113,11 @@ func newFixture(t *testing.T) fixture {
 	real, err := exec.LookPath("git")
 	f.must(err)
 	f.must(os.Mkdir(filepath.Join(root, "bin"), 0700))
+	// After the kill it must not answer: on a busy machine that is read first.
 	f.must(os.WriteFile(filepath.Join(root, "bin", "git"), []byte(fmt.Sprintf(`#!/bin/sh
 case "$KILL:$*" in
-noted:"ls-tree --name-only"*|checked:update-ref*) kill -9 $PPID; exit 1;;
-moved:update-ref*) %[1]s "$@"; kill -9 $PPID; exit 1;;
+noted:"ls-tree --name-only"*|checked:update-ref*) kill -9 $PPID; sleep 9;;
+moved:update-ref*) %[1]s "$@"; kill -9 $PPID; sleep 9;;
 esac
 exec %[1]s "$@"
 `, real)), 0700))
@@ -178,14 +178,57 @@ func TestKilledMergeIsFinishedByTheNext(t *testing.T) {
 		if tip := f.git(f.authority, "rev-parse", "main"); m.Answer.Main != tip || strings.Count(parents, m.Revision) != 1 {
 			t.Fatal(moment, "main", tip, "the answer", m.Answer.Main, "parents", parents)
 		}
-		l, err := f.s.Landing(m.Attempt)
+		r, err := f.s.Receipt(m.Attempt)
 		f.must(err)
-		if l.Report != m.Report || l.Observation == nil || l.Observation.Combined != m.Answer.Main || l.Observation.Failure != "" {
-			data, _ := json.Marshal(l)
-			t.Fatal(moment, string(data))
+		if r == nil || r.Report != m.Report {
+			t.Fatalf("%s: the report is lost: %+v", moment, r)
+		}
+		// What its reviewer is told, and what it is told of a version without a check.
+		merger := merging.Merger{Dir: filepath.Join(f.root, "merging")}
+		if c := merger.MergeCheck(f.s, m.Answer.Main); c.Outcome != "pass" || filepath.Base(c.Run) != fmt.Sprint(m.ID) {
+			t.Fatalf("%s: %+v", moment, c)
+		}
+		if c := merger.MergeCheck(f.s, m.Revision); c.Outcome != "missing" || c.Run != "" {
+			t.Fatalf("%s: %+v", moment, c)
 		}
 		if open, err := f.s.Unfinished(); err != nil || len(open) != 0 {
 			t.Fatal("the ticket is not complete", open, err)
+		}
+	}
+}
+
+// A lost place never refuses a change: whatever ends without the status of a
+// check says nothing about it, and the next place does it. The time limit is no
+// verdict either.
+func TestLostPlaceNeverRefuses(t *testing.T) {
+	f := newFixture(t)
+	t.Setenv("WORKERS", "any")
+	p, err := project.Open(f.workspace)
+	f.must(err)
+	dir, err := p.Operations()
+	f.must(err)
+	f.must(os.MkdirAll(filepath.Join(dir, "merging"), 0700))
+	f.must(os.WriteFile(filepath.Join(dir, "merging", "worker-0.log"), []byte("worker: machine /job /kept\n"), 0600))
+	for name, lost := range map[string]string{
+		"never-there":   "exit 255",
+		"unwilling":     "exit 1",
+		"in-the-middle": `echo; cat >/dev/null; echo; echo partial; exit 1`,
+		"cut-off":       `echo; cat >/dev/null; echo; kill -9 $$`,
+		"too-late":      `echo; cat >/dev/null; echo; exit 43`,
+		"no-status":     `echo; cat >/dev/null; echo done`,
+	} {
+		asked := filepath.Join(f.root, "asked-"+name)
+		f.must(os.WriteFile(filepath.Join(f.root, "bin", "ssh"), []byte("#!/bin/sh\ntouch "+asked+"\n"+lost+"\n"), 0700))
+		f.must(os.RemoveAll(filepath.Join(dir, "merging", "passes")))
+		m := f.submit(name, f.commit(name))
+		f.merge("")
+		m, err := f.s.Merge(m.ID)
+		f.must(err)
+		if m.Answer == nil || m.Answer.Outcome != work.Merged {
+			t.Errorf("%s: %+v", name, m.Answer)
+		}
+		if _, err = os.Stat(asked); err != nil {
+			t.Error("the worker was not asked:", err)
 		}
 	}
 }

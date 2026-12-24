@@ -5,11 +5,12 @@ import (
 	"slices"
 	"testing"
 
+	"gui2/internal/project"
 	"gui2/internal/work"
 )
 
 func TestDesignReturnKeepsOriginalAuthority(t *testing.T) {
-	p, s, actor, designer, _, _, d, original := offeredDesign(t)
+	p, s, actor, designer, draft, first, d, original := offeredDesign(t)
 	must := func(err error) {
 		t.Helper()
 		if err != nil {
@@ -17,6 +18,22 @@ func TestDesignReturnKeepsOriginalAuthority(t *testing.T) {
 		}
 	}
 	manager := p.Manager
+	// Another design is under way all the time.
+	draft.Previous = first.Revision
+	draft.Assignments = append(draft.Assignments, work.DesignAssignment{ID: "editor", Basis: "editor input"})
+	next, err := s.OfferDraft(actor, draft)
+	must(err)
+	r, err := s.ReviewComparison(manager, work.Comparison{Revision: next.Revision, Assignment: "editor", Decision: "release", Reason: "matches", Evidence: "checked editing"})
+	must(err)
+	_, launch, err := s.TakeDesign(next.Revision, "editor", r.Ref, t.TempDir())
+	must(err)
+	must(s.AttachInitial(launch, project.Session{Home: manager.Home, ID: "editor"}))
+	owedDesigner := func() []work.Owed {
+		t.Helper()
+		all, err := s.Owed()
+		must(err)
+		return slices.DeleteFunc(all, func(o work.Owed) bool { return *o.Session != designer })
+	}
 	cmp := work.Comparison{Revision: original.Output, Assignment: original.PlanningJob, Decision: "return", Reason: "clarify line endings", Evidence: "missing CRLF case"}
 	returned, err := s.ReviewPlanning(manager, cmp)
 	must(err)
@@ -28,9 +45,7 @@ func TestDesignReturnKeepsOriginalAuthority(t *testing.T) {
 		_, err := s.Assign()
 		must(err)
 		var got []string
-		owed, err := s.Owed()
-		must(err)
-		for _, o := range owed {
+		for _, o := range owedDesigner() {
 			got = append(got, o.Decision)
 		}
 		if due := starting(t, s, work.Design); !slices.Equal(got, want) || len(due) != 0 {
@@ -65,12 +80,11 @@ func TestDesignReturnKeepsOriginalAuthority(t *testing.T) {
 	defer retry.Close()
 	inv, err := work.Inspect(p)
 	must(err)
-	if inv.Architecture.Active == nil || inv.Architecture.Active.Review != d.Review || len(inv.DesignRevisions) != 1 || inv.DesignRevisions[0].Prior != original {
+	if len(inv.Architecture.Active) != 2 || inv.Architecture.Active[0].Review != d.Review || len(inv.DesignRevisions) != 1 || inv.DesignRevisions[0].Prior != original {
 		t.Fatal(inv)
 	}
-	owed, err := s.Owed()
-	must(err)
-	if len(owed) != 1 || *owed[0].Session != designer || owed[0].Subject != original.Output || owed[0].Decision != returned.Ref || owed[0].Reason != cmp.Reason {
+	owed := owedDesigner()
+	if len(owed) != 1 || owed[0].Subject != original.Output || owed[0].Decision != returned.Ref || owed[0].Reason != cmp.Reason {
 		t.Fatal(owed)
 	}
 	if _, err = retry.OfferFunctional(actor, d); !errors.Is(err, work.ErrAuthority) {
@@ -85,7 +99,7 @@ func TestDesignReturnKeepsOriginalAuthority(t *testing.T) {
 	}
 	inv, err = work.Inspect(p)
 	must(err)
-	if inv.Architecture.Active != nil || len(inv.HeldPlanning) != 1 || inv.HeldPlanning[0].Output != fixed.Output || inv.HeldPlanning[0].PlanningReview != nil || inv.DesignRevisions[0].Replacement != fixed.Output {
+	if len(inv.Architecture.Active) != 1 || len(inv.HeldPlanning) != 1 || inv.HeldPlanning[0].Output != fixed.Output || inv.HeldPlanning[0].PlanningReview != nil || inv.DesignRevisions[0].Replacement != fixed.Output {
 		t.Fatal(inv)
 	}
 	if inv.DesignRevisions[0].DesignReturn != link {

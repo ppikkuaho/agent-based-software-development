@@ -1,24 +1,16 @@
 package main
 
 import (
-	"context"
 	"errors"
 	"fmt"
 	"io/fs"
-	"os"
-	"os/signal"
-	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
-	"sync"
-	"syscall"
 	"time"
 	"unicode/utf8"
 
-	"gui2/internal/development"
 	"gui2/internal/execution"
-	"gui2/internal/integration"
 	"gui2/internal/project"
 	"gui2/internal/sessions"
 	"gui2/internal/work"
@@ -54,13 +46,9 @@ type view struct {
 	due       []work.Party
 	untaken   []work.Untaken
 	working   map[string]bool // by ticket and by job
-	begun     map[string]bool // by ticket: an unfinished check of it was begun in the background
-	followed  map[string]bool // and a process sees to it
 	continued bool
-	untold    bool // nobody works, and gui2 continue would tell or assign somebody something
-	queue     map[string]integration.Progress
-	checks    map[string][]development.Open // by ticket
-	unread    map[string]error              // the parts that could not be read
+	untold    bool             // nobody works, and gui2 continue would tell or assign somebody something
+	unread    map[string]error // the parts that could not be read
 }
 
 // pause is the time between two looks.
@@ -81,9 +69,6 @@ func settled(p project.Project) (*view, error) {
 			break
 		}
 	}
-	if err == nil && v.entered {
-		err = v.outside()
-	}
 	return v, err
 }
 
@@ -97,7 +82,7 @@ func look(p project.Project) (*view, error) {
 	if err != nil {
 		return nil, err
 	}
-	v := &view{p: p, entered: inv.Entry != nil, working: map[string]bool{}, begun: map[string]bool{}, followed: map[string]bool{}, unread: map[string]error{}}
+	v := &view{p: p, entered: inv.Entry != nil, working: map[string]bool{}, unread: map[string]error{}}
 	if !v.entered {
 		return v, nil
 	}
@@ -112,25 +97,12 @@ func look(p project.Project) (*view, error) {
 	read(v, "messages", &v.untaken, s.Untaken)
 	v.orders.Paused = inv.Paused // also if the orders cannot be read
 	here, err := execution.Present(p)
-	dir, e := p.ExistingOperations()
-	err = errors.Join(err, e)
 	if err != nil {
 		v.unread["presence"] = err
 		return v, nil
 	}
 	for _, t := range v.tickets {
 		v.ask(t.Ticket, func(string) (bool, error) { return here.Ticket(t) })
-		if t.Target == nil || t.State == work.Submitted {
-			continue
-		}
-		begun, err := development.GoCheck{Runs: filepath.Join(dir, "runs")}.Background(t.Target.Root, t.Number)
-		if err != nil {
-			v.unread["checks"] = err
-		}
-		for _, b := range begun {
-			v.begun[t.Ticket] = v.begun[t.Ticket] || b.Outcome == ""
-			v.followed[t.Ticket] = v.followed[t.Ticket] || b.Outcome == "" && b.Followed
-		}
 	}
 	for _, a := range v.agents {
 		v.ask(a.Job, here.Role)
@@ -146,7 +118,7 @@ func look(p project.Project) (*view, error) {
 // page say whether something is unfinished.
 func (v *view) complete() bool {
 	for part := range v.unread {
-		if part != "presence" && part != "queue" && part != "checks" {
+		if part != "presence" {
 			return false
 		}
 	}
@@ -170,95 +142,14 @@ func (v *view) ask(what string, held func(string) (bool, error)) {
 	v.working[what] = v.working[what] || busy
 }
 
-// outside asks the merge queue and the pool of machines. Either may be slow or
-// not there, and the page comes all the same. It fails only if it is interrupted.
-func (v *view) outside() error {
-	set, err := execution.ReadSettings(v.p)
-	dir, e := v.p.ExistingOperations()
-	if err = errors.Join(err, e); err != nil {
-		v.unread["queue"], v.unread["checks"] = err, err
-		return nil
-	}
-	if set.Path != "" {
-		os.Setenv("PATH", set.Path) // where production finds git and the pool
-	}
-	q := integration.Queue{Authority: set.Authority, State: set.QueueState}
-	runs := development.GoCheck{Runs: filepath.Join(dir, "runs")}
-	read(v, "queue", &v.queue, func() (map[string]integration.Progress, error) { return within(q.Progress) })
-	stopped, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
-	defer stop() // Until then the questions are ended with the page.
-	ctx, cancel := context.WithTimeout(stopped, patience)
-	defer cancel()
-	pool := development.NewPool(ctx)
-	v.checks = map[string][]development.Open{}
-	var all sync.WaitGroup
-	var one sync.Mutex
-	for _, t := range v.tickets {
-		all.Add(1)
-		go func() {
-			defer all.Done()
-			var open []development.Open
-			var err error
-			if at := v.queue[t.Stream]; t.State == work.Submitted && at.State == integration.Checking {
-				open, err = runs.Merged(pool, at.Tip)
-			} else if t.Target != nil && t.State != work.Submitted {
-				open, err = runs.Worktree(pool, t.Target.Root, t.Number)
-			}
-			one.Lock()
-			defer one.Unlock()
-			if v.checks[t.Ticket] = open; err != nil {
-				v.unread["checks"] = err
-			}
-		}()
-	}
-	all.Wait()
-	if stopped.Err() != nil {
-		return errors.New("interrupted")
-	}
-	return nil
-}
-
-// patience is how long the page waits for the pool, for all checks together.
-// With the rest of the page that stays within 15 s.
-var patience = 14 * time.Second
-
-func within[T any](question func() (T, error)) (T, error) {
-	const limit = 15 * time.Second
-	type answer struct {
-		value T
-		err   error
-	}
-	got := make(chan answer, 1)
-	go func() {
-		value, err := question()
-		got <- answer{value, err}
-	}()
-	select {
-	case a := <-got:
-		return a.value, a.err
-	case <-time.After(limit):
-		var none T
-		return none, fmt.Errorf("no answer within %s", limit)
-	}
-}
-
-// anybody says whether an agent works or a check is followed. The end of either
-// continues production.
+// anybody says whether an agent works. The end of its turn continues production.
 func (v *view) anybody() bool {
-	for _, busy := range []map[string]bool{v.working, v.followed} {
-		for _, yes := range busy {
-			if yes {
-				return true
-			}
+	for _, busy := range v.working {
+		if busy {
+			return true
 		}
 	}
 	return false
-}
-
-// checked says that an implementer may have ended its turn until its check has
-// ended. One that nobody follows yet is sent by whoever continues production.
-func (v *view) checked(ticket string) bool {
-	return v.followed[ticket] || v.begun[ticket] && (v.continued || v.orders.Paused)
 }
 
 // alone names the open assignments that nobody works on, and production itself
@@ -266,7 +157,7 @@ func (v *view) checked(ticket string) bool {
 func (v *view) alone() []string {
 	var all []string
 	for _, t := range v.tickets {
-		if (t.State == work.Assigned || t.State == work.Again) && !v.working[t.Ticket] && !v.checked(t.Ticket) {
+		if t.State == work.Assigned && !v.working[t.Ticket] {
 			all = append(all, fmt.Sprint("ticket ", t.Attempt))
 		}
 	}
@@ -284,7 +175,7 @@ func (v *view) alone() []string {
 // moves says whether something is left that goes on without a decision.
 func (v *view) moves() bool {
 	return len(v.duties)+len(v.due) > 0 ||
-		slices.ContainsFunc(v.tickets, func(t work.TicketProgress) bool { return t.State != work.Refusal && t.State != work.Halted }) ||
+		slices.ContainsFunc(v.tickets, func(t work.TicketProgress) bool { return t.State != work.Halted }) ||
 		slices.ContainsFunc(v.orders.Orders, func(o work.OrderProgress) bool { return o.Needs == "" })
 }
 
@@ -448,8 +339,6 @@ func (v *view) decision(w *writer, d work.Decision) string {
 		return "Say how many implementers may work at once. Orders wait for that " + since + "."
 	case work.Assessable:
 		return fmt.Sprintf("Judge the stage %q. Everything planned for it is merged %s.", d.Name, since)
-	case work.Refusal:
-		return fmt.Sprintf("Say how the ticket %q goes on. It was not merged %s, because %s.", d.Name, at, because(d.Detail))
 	}
 	what := map[string]string{
 		work.FindingUndecided:     "Decide about a finding in %q",
@@ -532,14 +421,8 @@ func (v *view) stage(s work.StageProgress) string {
 func (v *view) underWay(w *writer) {
 	w.section("UNDER WAY")
 	w.failed("The tickets", v.unread["tickets"])
-	w.failed("The merge queue", v.unread["queue"])
-	w.failed("The checks", v.unread["checks"])
 	for _, t := range v.tickets {
-		text := v.ticket(w, t)
-		for _, c := range v.checks[t.Ticket] {
-			text += " " + check(w, c)
-		}
-		w.row(2, 21, t.Title, text)
+		w.row(2, 21, t.Title, v.ticket(w, t))
 	}
 	w.failed("The other roles", v.unread["roles"])
 	owing := map[string]bool{}
@@ -585,19 +468,6 @@ func (v *view) nobody() string {
 	return " Nobody is working on it at the moment."
 }
 
-// rests is why no implementer works on a ticket that one has.
-func (v *view) rests(ticket string) string {
-	switch {
-	case !v.checked(ticket):
-		return v.nobody()
-	case v.followed[ticket]:
-		return " The implementer has stopped until its check has ended."
-	case v.orders.Paused:
-		return " The implementer has stopped until its check has ended. The check goes on after the pause."
-	}
-	return " The implementer has stopped until its check has ended. The check is about to be picked up."
-}
-
 func (v *view) ticket(w *writer, t work.TicketProgress) string {
 	attempt := ""
 	if t.Number > 1 {
@@ -608,83 +478,13 @@ func (v *view) ticket(w *writer, t work.TicketProgress) string {
 		if v.working[t.Ticket] {
 			return "An implementer is working on it " + w.since(t.Since) + "."
 		}
-		return "Given to an implementer " + w.at(t.Since) + " and not finished." + v.rests(t.Ticket)
-	case work.Again:
-		text := fmt.Sprintf("Returned to its implementer %s for attempt %d: the one before was not merged, because %s.", w.at(t.Since), t.Number, because(t.Detail))
-		if v.working[t.Ticket] {
-			return text + " The implementer is working on it."
-		}
-		return text + v.rests(t.Ticket)
+		return "Given to an implementer " + w.at(t.Since) + " and not finished." + v.nobody()
 	case work.Asking:
 		return "Its implementer waits for an answer from " + who(*t.WaitsFor) + ", asked " + w.at(t.Since) + "." + attempt
-	case work.Refusal:
-		return "Not merged " + w.at(t.Since) + ", because " + because(t.Detail) + ". The coordinator has to say how it goes on." + attempt
 	case work.Halted:
 		return "Stands still " + w.since(t.Since) + ", because " + t.Detail + "." + attempt
 	}
-	text := "Submitted by its implementer " + w.at(t.Since) + "."
-	at, known := v.queue[t.Stream]
-	switch {
-	case v.unread["queue"] != nil:
-	case at.State == integration.InLine:
-		text += " It waits for its turn in the merge queue."
-	case at.State == integration.Checking:
-		text += " The merge queue is checking it " + w.since(at.Since) + "."
-	case at.State == integration.Ended:
-		text += " The merge queue is done with it, and the result is about to be recorded."
-	case t.Stream != "" && !known:
-		text += " It was offered to the merge queue, which does not list it yet."
-	case v.orders.Paused:
-		text += " It goes to the merge queue after the pause."
-	case v.continued || v.anybody():
-		text += " It is about to go to the merge queue."
-	default:
-		text += " It goes to the merge queue when production continues."
-	}
-	return text + attempt
-}
-
-func check(w *writer, c development.Open) string {
-	what := "Its check"
-	if c.Check != "" {
-		what = fmt.Sprintf("Its check %q", c.Check)
-	} else if c.Typed {
-		what = "A command of its implementer"
-	}
-	place, machine := "another machine", c.Machine
-	if c.On == "mac" {
-		place, machine = "the Mac", "the Mac"
-	}
-	asked := what + " was asked for " + w.moment("at", c.Asked)
-	switch c.State {
-	case development.Unsent:
-		return asked + " and is not sent yet."
-	case development.Running:
-		text := what + " is running on " + place + ", but since when cannot be seen"
-		if !c.Started.IsZero() {
-			text = what + " is running on " + machine + " " + w.moment("since", c.Started)
-		}
-		if c.On == "mac" {
-			text += ", unless the pool has paused it while the Mac is in use"
-		}
-		return text + "."
-	case development.Waiting:
-		text := what + " waits for a machine " + w.moment("since", c.Asked)
-		if c.Why != "" {
-			text += ": " + c.Why
-		}
-		return text + "."
-	case development.Starting:
-		return what + " is starting on " + place + "."
-	case development.Ended:
-		return what + " has ended, and its result is not collected yet."
-	case development.Unknown:
-		if !c.Started.IsZero() {
-			asked += " and started " + w.moment("at", c.Started) + " on " + machine
-		}
-		return asked + ". How far it is now cannot be seen: " + c.Why + "."
-	}
-	return asked + ". The pool of machines has not confirmed yet that it was sent."
+	return "Submitted by its implementer " + w.at(t.Since) + "." + attempt
 }
 
 func (v *view) ordered(w *writer) {
@@ -741,7 +541,7 @@ func (v *view) found(w *writer) {
 		case work.FindingInvestigated:
 			text = decider + " is having it investigated."
 		case work.FindingReferred:
-			text = "The manager has to decide about it."
+			text = decider + " has to decide about it."
 		case work.CorrectionUnordered:
 			text = "It is to be corrected. The coordinator has not ordered that yet."
 		case work.CorrectionOrdered:
@@ -758,19 +558,6 @@ func (v *view) found(w *writer) {
 		w.row(2, 21, f.Stage.Stage, fmt.Sprintf("%s: %q", reviewName(f.Review), line(f.Condition)))
 		w.row(2, 21, "", text)
 	}
-}
-
-// because is the reason of a ticket that was not merged.
-func because(failure string) string {
-	switch failure {
-	case "merge-conflict":
-		return "it conflicts with other work"
-	case "combined-check":
-		return "a check failed once it was put together with the other work"
-	case "refused":
-		return "the merge queue refused it or could not check it"
-	}
-	return "of " + plain(failure)
 }
 
 func duty(d work.Duty) string {

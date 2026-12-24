@@ -1,0 +1,23 @@
+# Project: architecture
+
+Part of the [technical architecture](../../docs/architecture.md). Its index names the file of each letter.
+
+## P. Project establishment and access
+
+`Sessions.open(new, terminal)` opens Freehand interactively from Claude Code. The user explores freely. No import of a Claude Code transcript is required. On the user's decision, the agent calls `Project.establish(currentSession, identity, workspace)`. It creates or locates the project records and steering drafts and associates the existing conversation as manager. Return the project reference, workspace and record locations. On interrupted setup, finish missing steps without overwriting existing files. Report conflicting bindings or unrelated files. No setup form or production job.
+
+Use a local binding between project, canonical workspace and Freehand home and full session ID. An agent's shell already receives the session directory in `FREEHAND_SESSION` (Freehand `5415e45`, `runtime/agent.py:1602–1606`). This gives a candidate way to bind the live conversation without a launch-ID hook. Use the session directory ID, not the model provider's cache ID. Verify it and the effective working location. Binding a project does not itself retarget a shell launched elsewhere. Use the bound absolute paths. Do not assume trust settings or inherited instructions transfer to a new workspace.
+
+`Project.open(project)` supplies the same binding and sources to any client. `Sessions.open(project, terminal)` uses the full ID with `--resume` and checks the actual session. A missing, mismatched or busy session is reported. Never continue the most recent session or silently replace the manager. A later graphical client uses the same lookup, session operations, file edits and queries. Terminal rendering is not an interface to business behavior.
+
+The manager uses the initiation checklist, editable templates, design method, thinking tools, examples and readiness checklist from the plan. Maintain all eight categories as discussion proceeds. The decision record links the user's words and date to the proposal, scope, rationale and any superseded decision. Record approval of this project's charter and current work separately from ideas. Keep plans, roadmaps and individual execution lists outside steering. Archive completed items only after communicating completion and once they no longer help discussion. Preserve access and keep doubtful items visible. Upkeep instructions stay outside the charter.
+
+## S. Delivery to the manager
+
+This is the part of the steering files: reading and saving them. How they reach the manager is in [Sessions](../sessions/architecture.md).
+
+`Steering.read` returns the canonical Markdown and revision for each file. `Steering.forRequest(binding, knownRevisions, reset)` returns the full files to append and the revisions actually read. The caller is the builder of the outgoing manager request. New binding, startup, exact resume, fresh-context wake and compaction require both files, even after the manager wrote them. A context reset that drops the documents invalidates the known revisions. An edit does not start a turn.
+
+**Write boundary.** The user can edit in an ordinary Markdown editor. For manager edits, propose using the existing shell tool and ordinary file tools to prepare Markdown, with a session-aware final save. `save(file, knownBase, replacement)` compares the manager's known base with the live file immediately before atomic replacement. A stale base returns a conflict. Preserve the user's edit and the manager's proposed change separately for reconsideration. Never use a fresh reread as proof the manager saw the contents. A successful save returns the revision of the exact bytes written. Suppress that manager revision only, not a later edit observed when the command exits. A coordinator or unattributed edit is new information for the manager, never proof of a user's decision.
+
+Serialize cooperating saves. When the coordinator updates progress, apply the same check against its known base and the same conflict and reread rules. A direct external writer can race the last comparison and replace, or change a file just after the request snapshot. A plain filesystem does not guarantee a transaction with such an editor. The stale-base check protects against the specified intervening save. It does not prevent every simultaneous external write. An arbitrary shell write without a receipt cannot establish authorship from timestamps alone. The proposed manager save path and the Freehand integration need user approval and a working check. Do not require a special user editor.

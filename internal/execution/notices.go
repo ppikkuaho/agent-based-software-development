@@ -5,7 +5,6 @@ import (
 	"path/filepath"
 	"strings"
 
-	"gui2/internal/development"
 	"gui2/internal/merging"
 	"gui2/internal/project"
 	"gui2/internal/work"
@@ -26,16 +25,6 @@ func SteeringEdited(edits []project.Edit) string {
 		told = append(told, fmt.Sprintf("The %s was edited at %s. You have not read the latest version.", names[e.File], e.Changed.Local().Format("15:04")))
 	}
 	return strings.Join(told, "\n")
-}
-
-// checkEnded tells an implementer that its background check has ended. The
-// outcome is pass, fail or unavailable.
-func checkEnded(b development.Begun) string {
-	return fmt.Sprintf("Your check of %s has finished: %s. dev result %s shows it.", b.Revision, b.Outcome, b.Run)
-}
-
-func returned(t work.Attempt, l work.Landing, evidence string) string {
-	return fmt.Sprintf("Ticket %s is yours again, as attempt %d. The last one was not merged: %s. The investigation found: “%s”. %s", t.Ticket, t.Number, l.Observation.Failure, l.Cause, evidence)
 }
 
 // ending says which command ends an assignment, in the owner's words
@@ -149,10 +138,6 @@ func notStarted(what string, err error, workspace string) string {
 	return fmt.Sprintf("%s could not be started: %v. Nothing is running for it. It is tried again every minute while other work goes on, and at once with gui2 continue %s.", what, err, workspace)
 }
 
-func notMerged(a work.Attempt, failure, evidence string) string {
-	return fmt.Sprintf("Ticket %s, attempt %d, was not merged: %s. Nothing was published. %s gui2 coordinate --help says how to return it to its implementer.", a.Ticket, a.Number, failure, evidence)
-}
-
 // longFailed has the owner's words (2026-12-24). lastPass is empty if there is none.
 func longFailed(t work.Trial, lastPass string, merges []string) string {
 	before := "It has not passed before."
@@ -162,12 +147,9 @@ func longFailed(t work.Trial, lastPass string, merges []string) string {
 	return fmt.Sprintf("The long test %s failed on %s. %s Its output: %s.", t.Test, t.Version, before, merging.Output(t))
 }
 
-func notOffered(a work.Attempt, err error) string {
-	return fmt.Sprintf("Ticket %s, attempt %d, is submitted, but its landing could not be started: %v. It is tried again every minute.", a.Ticket, a.Number, err)
-}
-
-func unconfirmed(a work.Attempt, err error, workspace string) string {
-	return fmt.Sprintf("The merge of ticket %s, attempt %d, could not be confirmed: %v. It may or may not be on main, and it will not be repeated. gui2 continue %s checks again.", a.Ticket, a.Number, err, workspace)
+// mainFails has the owner's words (2026-12-24).
+func mainFails(commit, check, output string) string {
+	return fmt.Sprintf("Main at %s does not pass %s. Nothing is merged until a change makes it pass. The output: %s.", commit, check, output)
 }
 
 func unattended(open []string, workspace string) string {
@@ -176,12 +158,4 @@ func unattended(open []string, workspace string) string {
 
 func transcript(session project.Session) string {
 	return "Its session is " + filepath.Join(session.Home, "sessions", session.ID) + "."
-}
-
-// evidence points at the full check run, or gives the queue's own reason.
-func evidence(dir string, o work.Observation) string {
-	if o.Failure == "combined-check" {
-		return "The evidence is in " + filepath.Join(dir, "runs", o.Evidence) + "."
-	}
-	return "The evidence: " + o.Evidence
 }

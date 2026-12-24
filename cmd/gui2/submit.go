@@ -52,7 +52,7 @@ func onMain(workspace string, do func(merging.Merger, *work.Store) error) error 
 	if err != nil {
 		return err
 	}
-	m, err := merging.New(p, set.Authority, set.Modules, set.Path)
+	m, err := set.Merger(p)
 	if err != nil {
 		return err
 	}
@@ -61,6 +61,7 @@ func onMain(workspace string, do func(merging.Merger, *work.Store) error) error 
 		return err
 	}
 	defer s.Close()
+	m.MainFails = execution.MainFails(p, s)
 	err = do(m, s)
 	execution.Continue(p) // What needed the merged tickets can start, or a failure is to be told.
 	return err

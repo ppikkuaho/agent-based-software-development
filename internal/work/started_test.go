@@ -7,6 +7,7 @@ import (
 
 	"gui2/internal/project"
 	"gui2/internal/work"
+	"gui2/internal/work/worktest"
 )
 
 // A withdrawn ticket will never land. The stage it belonged to must still be
@@ -25,7 +26,7 @@ func checkWithdrawnTicket(t *testing.T, alone bool) {
 	}
 	one := f.plan(f.read, "read", "", first...)
 	if !alone {
-		f.land(f.start("good", f.order(one, "good")).Attempt, "")
+		f.land(f.start("good", f.order(one, "good")).Attempt)
 	}
 	f.start("wrong", f.order(one, "wrong"))
 	f.must(f.s.End(f.p.Manager, work.Ended{Ticket: "wrong", Reason: "the wrong way"}, false))
@@ -40,7 +41,7 @@ func checkWithdrawnTicket(t *testing.T, alone bool) {
 		t.Fatal("planned withdrawn work", err)
 	}
 	two := f.plan(f.read, "read", one, second...)
-	f.land(f.start("right", f.order(two, "right")).Attempt, "")
+	f.land(f.start("right", f.order(two, "right")).Attempt)
 	if ripe := judged(t, f.s, work.Assessable); len(ripe) != 1 || ripe[0].Version != "main-right" {
 		t.Fatal(ripe)
 	}
@@ -79,11 +80,7 @@ func TestSharedTicketCountsForEachDesignAlone(t *testing.T) {
 	a, err := s.Take("T", order.Revision)
 	must(err)
 	must(s.Attach(work.Target{Attempt: a.Attempt, Root: t.TempDir(), Base: "main", Session: project.Session{Home: p.Manager.Home, ID: "worker"}}))
-	_, err = s.Record(work.Submission{Attempt: a.Attempt, Revision: "commit", Run: "run"}, "notes")
-	must(err)
-	_, _, err = s.BeginLanding(a.Attempt)
-	must(err)
-	must(s.Observe(a.Attempt, work.Observation{Base: "base", QueueID: "queue", Combined: "main", Evidence: "check"}))
+	worktest.Land(t, s, a.Attempt, "main")
 	_, err = s.ReviewPlanning(p.Manager, work.Comparison{Revision: edit.Output, Assignment: edit.Job, Previous: edit.Release, Decision: "return", Reason: "edit differently", Evidence: "new case"})
 	must(err)
 	if told := judged(t, s, work.Assessable); len(told) != 1 || told[0].Subject != "read" {

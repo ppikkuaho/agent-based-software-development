@@ -47,7 +47,7 @@ type FirstStart struct {
 }
 
 // FirstStarts lists them: the two roles that production begins with, a designer
-// for the oldest release, the planner, and the reviews that an acceptance or the
+// for each release, the planner, and the reviews that an acceptance or the
 // manager asked for.
 func (s *Store) FirstStarts() (due []FirstStart, problem error) {
 	tx, err := s.db.Begin()
@@ -75,9 +75,10 @@ func (s *Store) FirstStarts() (due []FirstStart, problem error) {
 	add(FirstStart{Job: e.ArchitectureJob, Kind: Architecture, Entry: *e})
 	designs, err := designsDue(tx)
 	problem = errors.Join(problem, err)
-	if i := slices.IndexFunc(designs, func(d designDue) bool { return !d.returned }); i >= 0 {
-		d := designs[i]
-		add(FirstStart{Job: designJob(d.decision), Kind: Design, Revision: d.revision, Assignment: d.assignment, Release: d.decision})
+	for _, d := range designs {
+		if !d.returned {
+			add(FirstStart{Job: designJob(d.decision), Kind: Design, Revision: d.revision, Assignment: d.assignment, Release: d.decision})
+		}
 	}
 	plans, err := planningDue(tx)
 	problem = errors.Join(problem, err)
@@ -91,9 +92,9 @@ func (s *Store) FirstStarts() (due []FirstStart, problem error) {
 	return due, errors.Join(problem, err)
 }
 
-// Assign follows the recorded decisions. A designer or planner that is already
-// there gets its next assignment, one design at a time, and Owed has it from
-// then on. Assign returns the roles that need a first start.
+// Assign follows the recorded decisions. Every returned design goes back to its
+// designer, and a planner that is already there gets its next design, one at a
+// time. Owed has them from then on. Assign returns the roles that need a first start.
 func (s *Store) Assign() ([]FirstStart, error) {
 	tx, err := s.db.Begin()
 	if err != nil {
@@ -102,12 +103,15 @@ func (s *Store) Assign() ([]FirstStart, error) {
 	designs, problem := designsDue(tx)
 	plans, err := planningDue(tx)
 	tx.Rollback() // Each claim below makes its own.
-	problem = errors.Join(problem, err, give(designs, func(d designDue) error {
+	problem = errors.Join(problem, err, give(plans, s.AssignPlanning))
+	for _, d := range designs {
 		if !d.returned {
-			return nil // It needs a first start.
+			continue // It needs a first start.
 		}
-		return s.ReturnDesign(d.decision)
-	}), give(plans, s.AssignPlanning))
+		if err := s.ReturnDesign(d.decision); !Refused(err) {
+			problem = errors.Join(problem, err)
+		}
+	}
 	due, err := s.FirstStarts()
 	return due, errors.Join(problem, err)
 }
@@ -133,14 +137,14 @@ type designDue struct {
 	returned                       bool
 }
 
-// designsDue lists them, oldest decision first, while no design is under way.
+// designsDue lists them, oldest decision first.
 func designsDue(tx *sql.Tx) ([]designDue, error) {
 	rows, err := tx.Query(`SELECT ref,revision,assignment,returned FROM (
  SELECT r.ref,a.revision,a.assignment,0 AS returned,r.reviewed FROM ` + currentOffer + ` JOIN design_state a USING(revision) JOIN design_reviews r ON r.ref=a.review
   WHERE r.decision='release' AND NOT EXISTS(SELECT 1 FROM design_starts WHERE review=r.ref)
  UNION ALL SELECT p.ref,'','',1,p.reviewed FROM planning_reviews p JOIN design_starts s ON s.review=p.source AND json_extract(s.finished,'$.Output')=p.output
   WHERE p.decision='return' AND NOT EXISTS(SELECT 1 FROM planning_reviews n WHERE n.output=p.output AND n.rowid>p.rowid))
- WHERE NOT EXISTS(SELECT 1 FROM design_starts WHERE finished IS NULL) ORDER BY julianday(reviewed)`)
+ ORDER BY julianday(reviewed)`)
 	if err != nil {
 		return nil, err
 	}
@@ -253,8 +257,10 @@ func (s *Store) Judgments() ([]Judgment, error) {
 	if err != nil {
 		return nil, err
 	}
-	// A referred finding is the manager's from then on.
-	const referred = `EXISTS(SELECT 1 FROM finding_decisions o WHERE o.report=d.report AND o.number=d.number AND o.disposition='refer')`
+	// The queries below pass over an outcome that nobody knows. This does not.
+	if _, _, err = s.reviewed(tx); err != nil {
+		return nil, err
+	}
 	result, err := judgments(tx, `SELECT 'accepted','manager',a.stage,c.stage,a.revision,a.integrated,'',0 FROM acceptances a
   JOIN (SELECT DISTINCT release_key,stage FROM normal_coverage) c ON c.release_key=a.stage
  UNION ALL SELECT 'slots','manager',coalesce(a.decision,''),coalesce(a.slots,'not set'),'','','',0 FROM production_entry LEFT JOIN production_allowance a USING(singleton)
@@ -263,9 +269,9 @@ func (s *Store) Judgments() ([]Judgment, error) {
  UNION ALL SELECT 'referred','manager',d.revision,r.job,'','',d.report,d.number FROM finding_decisions d JOIN review_reports r ON r.revision=d.report
   WHERE d.disposition='refer' AND NOT EXISTS(SELECT 1 FROM finding_decisions n WHERE n.previous=d.revision)
  UNION ALL SELECT 'correct','coordinator',d.revision,r.job,'','',d.revision,d.number FROM finding_decisions d JOIN review_reports r ON r.revision=d.report
-  WHERE d.disposition='correct' AND `+referred+` AND d.revision NOT IN (SELECT decision FROM finding_fixes)
+  WHERE d.disposition='correct' AND `+managersFinding+` AND d.revision NOT IN (SELECT decision FROM finding_fixes)
   AND NOT EXISTS(SELECT 1 FROM finding_decisions n WHERE n.previous=d.revision)
- UNION ALL SELECT 'unresolved',CASE WHEN `+referred+` THEN 'manager' ELSE 'coordinator' END,k.decision,r.job,'','',k.revision,d.number FROM finding_rechecks k JOIN finding_decisions d ON d.revision=k.decision
+ UNION ALL SELECT 'unresolved',CASE WHEN `+managersFinding+` THEN 'manager' ELSE 'coordinator' END,k.decision,r.job,'','',k.revision,d.number FROM finding_rechecks k JOIN finding_decisions d ON d.revision=k.decision
   JOIN review_reports r ON r.revision=d.report WHERE k.result='unresolved'
   AND NOT EXISTS(SELECT 1 FROM finding_decisions n WHERE n.previous=k.decision AND julianday(n.recorded)>julianday(k.recorded))`)
 	if err != nil {
@@ -277,39 +283,44 @@ func (s *Store) Judgments() ([]Judgment, error) {
 
 // assessable lists the stages that the coordinator can judge now.
 func assessable(tx *sql.Tx) (result []Judgment, err error) {
-	// A stage can be judged once nothing planned or ordered for it is open.
 	open, err := judgments(tx, `SELECT DISTINCT 'assessable','coordinator','design:'||w.output||':'||w.stage,w.stage,w.output,'','',0 FROM plan_waits w JOIN effective_plans p ON p.revision=w.plan
  WHERE NOT EXISTS(SELECT 1 FROM acceptances a WHERE a.stage='design:'||w.output||':'||w.stage)`)
 	if err != nil {
 		return nil, err
 	}
 	for _, j := range open {
-		ref := StageRef{j.Subject, j.Design}
-		// Which version has everything is for the assessment to verify.
-		_, problem := stageReady(tx, ref)
-		if problem == nil {
-			problem = released(tx, ref.Revision)
-		}
-		if Refused(problem) {
+		j.Version, err = judgeable(tx, StageRef{j.Subject, j.Design})
+		if Refused(err) {
 			continue
 		}
-		if problem != nil {
-			return nil, problem
-		}
-		var unfinished int
-		err = tx.QueryRow(`SELECT count(*)-count(completed),coalesce((SELECT json_extract(l.observation,'$.Combined') FROM completions d JOIN landings l USING(ticket,attempt)
-  JOIN tickets t USING(ticket) WHERE `+stageTickets(true)+` ORDER BY julianday(l.observed) DESC LIMIT 1),'') FROM tickets t WHERE `+stageTickets(true),
-			ref.Stage, ref.Revision, ref.Stage, ref.Revision).Scan(&unfinished, &j.Version)
 		if err != nil {
 			return nil, err
-		}
-		if unfinished != 0 {
-			continue
 		}
 		j.Fact += " at " + j.Version
 		result = append(result, j)
 	}
 	return result, nil
+}
+
+// judgeable refuses a stage that the coordinator cannot judge now: its design
+// is not released, or something planned or ordered for it is open. The version
+// is the last one merged for it. Which one has everything is for the assessment
+// to verify.
+func judgeable(tx *sql.Tx, ref StageRef) (version string, err error) {
+	if _, err = stageReady(tx, ref); err == nil {
+		err = released(tx, ref.Revision)
+	}
+	if err != nil {
+		return "", err
+	}
+	var unfinished int
+	err = tx.QueryRow(`SELECT count(*)-count(completed),coalesce((SELECT json_extract(l.observation,'$.Combined') FROM completions d JOIN landings l USING(ticket,attempt)
+  JOIN tickets t USING(ticket) WHERE `+stageTickets(true)+` ORDER BY julianday(l.observed) DESC LIMIT 1),'') FROM tickets t WHERE `+stageTickets(true),
+		ref.Stage, ref.Revision, ref.Stage, ref.Revision).Scan(&unfinished, &version)
+	if err == nil && unfinished != 0 {
+		err = ErrDependency
+	}
+	return version, err
 }
 
 func judgments(tx *sql.Tx, query string) ([]Judgment, error) {

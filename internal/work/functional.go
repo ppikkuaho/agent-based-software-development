@@ -68,8 +68,7 @@ func designer(q queryer, actor project.Session, review string) (DesignReceipt, e
 }
 
 // OfferFunctional preserves in-flight work during pause or supersession.
-// Commit the receipt and free the single designer slot together. An old
-// replay must not affect a newer designer or create another planning job.
+// An old replay must not affect a newer designer or create another planning job.
 func (s *Store) OfferFunctional(actor project.Session, d FunctionalDesign) (DesignReceipt, error) {
 	if err := d.validate(); err != nil {
 		return DesignReceipt{}, err

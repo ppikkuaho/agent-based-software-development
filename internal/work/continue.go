@@ -9,7 +9,7 @@ import (
 )
 
 // Unfinished returns the latest attempt of each ticket still under
-// way: assigned, being landed, or refused and not yet returned.
+// way.
 func (s *Store) Unfinished() ([]Outstanding, error) {
 	tx, err := s.db.Begin()
 	if err != nil {
@@ -20,12 +20,12 @@ func (s *Store) Unfinished() ([]Outstanding, error) {
 }
 
 func underWay(tx *sql.Tx) ([]Outstanding, error) {
-	return unfinished(tx, map[string]bool{"landings": true, "waits": true, "taken": true}, `AND ticket NOT IN (SELECT ticket FROM withdrawn)`)
+	return unfinished(tx, map[string]bool{"waits": true, "taken": true}, `AND ticket NOT IN (SELECT ticket FROM withdrawn)`)
 }
 
 // Refused says that a claim was considered and is not allowed now.
 func Refused(err error) bool {
-	for _, known := range []error{ErrOwned, ErrDependency, ErrCapacity, ErrStale, ErrPaused, ErrAuthority, ErrReserved, ErrDesignerBusy} {
+	for _, known := range []error{ErrOwned, ErrDependency, ErrCapacity, ErrStale, ErrPaused, ErrAuthority, ErrReserved} {
 		if errors.Is(err, known) {
 			return true
 		}

@@ -7,6 +7,7 @@ import (
 
 	"gui2/internal/project"
 	"gui2/internal/work"
+	"gui2/internal/work/worktest"
 )
 
 // A review that starts with a replaced assignment judges the work against what
@@ -36,11 +37,7 @@ func TestReviewGetsTheAssignmentInForce(t *testing.T) {
 	a, err := s.Take("T", order.Revision)
 	must(err)
 	must(s.Attach(work.Target{Attempt: a.Attempt, Root: t.TempDir(), Base: "main", Session: project.Session{Home: p.Manager.Home, ID: "worker"}}))
-	_, err = s.Record(work.Submission{Attempt: a.Attempt, Revision: "commit", Run: "run"}, "notes")
-	must(err)
-	_, _, err = s.BeginLanding(a.Attempt)
-	must(err)
-	must(s.Observe(a.Attempt, work.Observation{Base: "base", QueueID: "queue", Combined: "tip", Evidence: "check"}))
+	worktest.Land(t, s, a.Attempt, "tip")
 	job, err := s.RequestCode(p.Manager, work.CodeRequest{StageVersion: work.StageVersion{StageRef: work.StageRef{Stage: "read", Revision: read.Output}, IntegratedVersion: "tip"}, Key: "one", Assignment: "look"}, []string{"tip"})
 	must(err)
 

@@ -10,36 +10,37 @@ The guiding question for every change, from [How we build here](docs/principles.
 |---|---|
 | `cmd/gui2` | The command the person and most agents use. `gui2 --help`; `--help` works after every action |
 | `cmd/gui2/status.go` | `gui2 status WORKSPACE`: one page for a person on how the project stands now. It works in any terminal, also with the manager stopped or production paused, and changes nothing |
-| `cmd/gui2/summary.go` | `gui2 summary WORKSPACE`: the figures of the work so far as one JSON object: the history, the tokens of each conversation and the runs of checks. An agent writes a summary from them when somebody wants one. It reads the project's records, check results and journals, and changes nothing |
-| `cmd/dev` | The command of an implementer: check, submit, wait for an answer |
-| `cmd/gui2-gate` | The gate of the merge queue: every check the project names, at the merged commit |
+| `cmd/gui2/summary.go` | `gui2 summary WORKSPACE`: the figures of the work so far as one JSON object: the history, the tokens of each conversation and each change handed in for main. An agent writes a summary from them when somebody wants one. It reads the project's records and journals, and changes nothing |
+| `cmd/dev` | The command of an implementer: submit, wait for an answer |
 | `internal/project` | A project, its manager and its documents |
 | `internal/work` | What is released, assigned, submitted, accepted and found, in one SQLite database per project. Every rule about it lives here, and nowhere else |
 | `internal/sessions` | Starting and resuming conversations in Freehand, the agent program |
 | `internal/sessions/freehand` | Our changes to Freehand 5415e45: two patches, `gui2.py` (messages, steering files) and `claude.py` (Claude through the installed `claude` program) |
 | `internal/execution` | Runs agents and decides who is told what, and when. `notices.go` has every automatic message, `roles.go` every role |
-| `internal/development` | A ticket's worktree, the checks a project names in `checks.json`, and running a command at a commit on Linux or the Mac |
-| `internal/integration` | Hands a checked commit to the merge queue and records what became of it |
+| `internal/development` | The worktrees of tickets and reviews |
+| `internal/merging` | The one way to main: joins a submitted commit with main, runs the checks that `pipeline.json` names, moves main and records it |
 
-Imports go one way: work → project; sessions → project; development → project; integration → development, work; execution → development, project, sessions, work.
+Imports go one way: work → project; sessions → project; development → project; merging → project, work; execution → development, merging, project, sessions, work.
 
 ## Build and test
 
-- `go build ./... && go vet ./... && go test ./...`. The check on Linux runs the same.
-- `dev check` runs every check that `checks.json` names at the commit: here `go`, the line above, and `freehand`, the tests of our changes to Freehand, both on Linux. `dev submit` and the merge queue require all of them. `dev check -- COMMAND` runs anything else at a commit. `dev --help` has the details.
+- `go build ./... && go vet ./... && go test ./...`.
+- `dev submit` checks the commit together with the current main and merges it. The checks are in `pipeline.json`: here `go`, the line above without the build, and `freehand`, the tests of our changes to Freehand. Each gets only the files it names, and one that has passed for the same files is not run again. `gui2 submit WORKSPACE REVISION` does the same for a commit without a ticket.
 - `./build.sh FOLDER` makes a complete build, with Freehand and its patches, in a new folder. It needs `FREEHAND` and `PYTHON`; see its head.
-- `internal/sessions/freehand/test.sh FOLDER` runs the tests of our changes to Freehand against such a build. The check `freehand` does both, through `check.sh` there, so these tests run with `dev check` and before every merge. It does not show what only macOS does differently, such as the login in the Keychain; a real start on the Mac does.
+- `internal/sessions/freehand/test.sh FOLDER` runs the tests of our changes to Freehand against such a build. The check `freehand` does both, through `check.sh` there, so these tests run before every merge that touches a file they use. It does not show what only macOS does differently, such as the login in the Keychain; a real start on the Mac does.
+- `use.sh BUILD` puts a complete build into use as a copy in `~/.local/share/gui2/app`; with the folder of an earlier one there it goes back. `keeper.sh`, which macOS starts every minute once `local.gui2.keeper.plist` is in place, turns back a build that cannot start an agent and leaves the reason in `app/bad-COMMIT`. Both work on `$HOME`, so never try them with the real one: `python3 trials/use.py` shows what they do, in a home of its own, in a quarter of a minute.
 - The build that runs this project is not the one in the worktree. A change takes effect only when a new build is put into use.
-- Never run a build from a worktree on this project, or on any other that is in use. Opening a project converts its records to that build, under the one that is working with them. Try changes on a throwaway project with a `HOME` and a queue of its own, as the tests do.
-- `python3 trials/story.py BUILD` takes a complete build through a whole small production, from the go-ahead to both reviews, with scripted agents and in a folder of its own. It needs half a minute. With `--old-way` after the build, changes go through the merge queue. `python3 trials/crash.py BUILD` kills everything of its trial at three moments of a merge and then only calls `gui2 continue`; every change has to get to main exactly once. It needs one to two minutes. For a trial of your own write a few lines with `trials/kit.py`; its head has an example. It ends with 0 for a pass, 75 if it could not judge, anything else for a failure.
+- Never run a build from a worktree on this project, or on any other that is in use. Opening a project converts its records to that build, under the one that is working with them. Try changes on a throwaway project with a `HOME` of its own, as the tests do.
+- `python3 trials/story.py BUILD` takes a complete build through a whole small production, from the go-ahead to both reviews, with scripted agents and in a folder of its own. It needs half a minute. With `--old-way` after an earlier build, changes go through the merge queue it had. `python3 trials/crash.py BUILD` kills everything of its trial at three moments of a merge and then only calls `gui2 continue`; every change has to get to main exactly once. It needs one to two minutes. For a trial of your own write a few lines with `trials/kit.py`; its head has an example. It ends with 0 for a pass, 75 if it could not judge, anything else for a failure.
+- An agent gives the command that runs a trial a limit of ten minutes (`timeout_s` 600): at its limit, 120 seconds by default, the command is killed and the trial cannot clean up. If it was cut off all the same, end the processes that belong to the trial's folder, which its first line names, and remove that folder by its exact path.
 - In such a trial, end only processes that you started, by their number or by the path of your trial folder. Never by name alone (`pkill -x dev`, `killall`): that ends the work of others.
-- Disk space is short. A stand-in for the pool has to remove each job's folder once its result has been collected, as the pool does.
-- A trial against the real pool asks it at most one question every few seconds, and never in a loop without a pause. Drawing the page of `gui2 status`, `dev result` and every `offload` command are such questions. The pool's machines also do other work, and a trial has overloaded one until it refused connections (2026-12-24).
+- Disk space is short.
+- A trial against the real pool asks it at most one question every few seconds, and never in a loop without a pause. Every `offload` command is such a question. The pool's machines also do other work, and a trial has overloaded one until it refused connections (2026-12-24).
 
 ## Documents
 
 - `docs/principles.md`: the principles behind that question. Read it before you design anything.
-- `docs/requirements.md`, `docs/functional-design.md`, `docs/factory-design.md`, `docs/architecture.md`: what GUI 2 is for and how it is meant to work.
+- `docs/requirements.md`, `docs/functional-design.md`, `docs/factory-design.md`, `docs/architecture.md`: what GUI 2 is for and how it is meant to work. The parts of the architecture on `internal/project`, `internal/sessions` and `internal/work` are in `architecture.md` in each of these folders; `docs/architecture.md` leads to them.
 - `docs/decisions.md`: the owner's decisions in their own words. `D` plus a number refers to them. Later ones change earlier ones.
 - `docs/planned-work.md`: what is planned and not built, what was dropped on purpose, and what is the owner's to decide.
 - `docs/history/first-version.md`: the record of building the first version, 800 lines, no longer kept. Read it only to trace a decision that another document cites from it as "Roadmap".

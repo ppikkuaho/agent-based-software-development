@@ -1,7 +1,7 @@
 package merging
 
 import (
-	"context"
+	"cmp"
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
@@ -14,31 +14,34 @@ import (
 	"slices"
 	"strings"
 	"sync"
-	"syscall"
 	"time"
 
 	"gui2/internal/work"
 )
 
-const limit = 3 * time.Minute
-
 // definition is one check of pipeline.json. Without Uses it gets every file.
+// On is "mac" or "linux" if it can run only there.
 type definition struct {
-	Run          string
+	Run, On      string
 	Uses, Inputs []string
+}
+
+type pipeline struct {
+	Fast   map[string]definition
+	Budget float64 // the seconds a merge may take
+	Build  string
+	Long   map[string]longTest
+}
+
+// limit ends a check that hangs.
+func (p pipeline) limit() time.Duration {
+	return time.Duration(3 * cmp.Or(p.Budget, 60) * float64(time.Second))
 }
 
 var errNoChecks = errors.New(`name the project's checks in pipeline.json: {"fast": {"NAME": {"run": "COMMAND", "uses": ["PATH"]}}}`)
 
-// pipeline is what pipeline.json says.
-type pipeline struct {
-	Fast  map[string]definition
-	Build string
-	Long  map[string]longTest
-}
-
-// pipeline reads what the commit itself names. A wrong is what is wrong with it.
-func (m Merger) pipeline(commit string) (p pipeline, wrong, err error) {
+// checks reads what the commit itself names. A wrong is what is wrong with it.
+func (m Merger) checks(commit string) (p pipeline, wrong, err error) {
 	names, err := m.git("ls-tree", "--name-only", commit, "--", "pipeline.json", "go.mod")
 	if err != nil {
 		return p, nil, err
@@ -61,9 +64,15 @@ func (m Merger) pipeline(commit string) (p pipeline, wrong, err error) {
 	if len(p.Fast) == 0 {
 		return p, errNoChecks, nil
 	}
+	if p.Budget < 0 {
+		return p, errors.New("pipeline.json: the budget is a number of seconds"), nil
+	}
 	for name, d := range p.Fast {
 		if d.Run == "" || !plain(name) {
 			return p, fmt.Errorf("pipeline.json: check %q needs a name without / and a command in run", name), nil
+		}
+		if d.On != "" && d.On != "mac" && d.On != "linux" {
+			return p, fmt.Errorf("pipeline.json: check %q can be on mac or on linux, not on %q", name, d.On), nil
 		}
 		for _, input := range d.Inputs {
 			if !plain(input) {
@@ -98,19 +107,18 @@ type outcome struct {
 // the output of what this process has seen fail on main alone.
 func (m Merger) check(joined, main, output string, seconds map[string]float64, broken map[string]string) (work.MergeAnswer, error) {
 	var none work.MergeAnswer
-	of, wrong, err := m.pipeline(joined)
+	checks, wrong, err := m.checks(joined)
 	if err != nil {
 		return none, err
 	}
 	if wrong != nil {
 		return refused(wrong.Error()), nil
 	}
-	onMain, _, err := m.pipeline(main)
+	onMain, _, err := m.checks(main)
 	if err != nil {
 		return none, err
 	}
-	checks := of.Fast
-	names := slices.Sorted(maps.Keys(checks))
+	names := slices.Sorted(maps.Keys(checks.Fast))
 	results := make([]outcome, len(names))
 	var known sync.Mutex // guards broken
 	var all sync.WaitGroup
@@ -120,41 +128,47 @@ func (m Merger) check(joined, main, output string, seconds map[string]float64, b
 			defer all.Done()
 			r := &results[i]
 			*r = outcome{name: name, output: filepath.Join(output, name+".log")}
-			var key string
-			if key, r.err = m.prepare(joined, name, checks[name]); r.err != nil {
+			failsOnMain := func(j job) string {
+				known.Lock()
+				defer known.Unlock()
+				return broken[j.key]
+			}
+			j, err := m.prepare(m.place(name), joined, checks.Fast[name], checks.limit())
+			if r.err = err; err != nil {
 				return
 			}
-			if _, err := os.Stat(m.pass(key)); err == nil {
+			if _, err = os.Stat(m.pass(j.key)); err == nil {
 				r.passed = true
 				return
 			}
-			known.Lock()
-			r.mainFails = broken[key]
-			known.Unlock()
-			if r.mainFails != "" {
+			if r.mainFails = failsOnMain(j); r.mainFails != "" {
 				return
 			}
 			began := time.Now()
-			r.passed, r.err = m.runCheck(name, key, checks[name], r.output)
+			status, place, err := m.runCheck(j, r.output, nowhere)
+			if err == nil && status == late {
+				// The limit is no verdict: the place can have been slow.
+				status, _, err = m.runCheck(j, r.output, place)
+			}
 			r.seconds = time.Since(began).Seconds()
+			if r.passed = status == passed; r.passed && err == nil {
+				err = os.WriteFile(m.pass(j.key), nil, 0600)
+			}
 			d, has := onMain.Fast[name]
-			if r.err != nil || r.passed || !has {
+			if r.err = err; err != nil || status != failed || !has {
 				return
 			}
-			// Is it the change, or main itself? An earlier pass does not answer that.
-			if key, r.err = m.prepare(main, name, d); r.err != nil {
+			// Is it the change, or main itself? An earlier pass does not answer that,
+			// and without a verdict main counts as sound.
+			if j, r.err = m.prepare(m.place(name), main, d, onMain.limit()); r.err != nil {
 				return
 			}
-			known.Lock()
-			r.mainFails = broken[key]
-			known.Unlock()
-			if r.mainFails == "" {
+			if r.mainFails = failsOnMain(j); r.mainFails == "" {
 				file := filepath.Join(output, name+".main.log")
-				var passed bool
-				if passed, r.err = m.runCheck(name, key, d, file); r.err == nil && !passed {
+				if status, _, r.err = m.runCheck(j, file, nowhere); r.err == nil && status == failed {
 					r.mainFails = file
 					known.Lock()
-					broken[key] = file
+					broken[j.key] = file
 					known.Unlock()
 				}
 			}
@@ -174,6 +188,9 @@ func (m Merger) check(joined, main, output string, seconds map[string]float64, b
 		if r.mainFails != "" {
 			mains = append(mains, work.FailedCheck{Check: r.name, Output: r.mainFails, Last: tail(r.mainFails)})
 			reasons = append(reasons, fmt.Sprintf("Main at %s does not pass %s.", main, r.name))
+			if m.MainFails != nil {
+				err = errors.Join(err, m.MainFails(main, r.name, r.mainFails))
+			}
 		} else {
 			own = append(own, work.FailedCheck{Check: r.name, Output: r.output, Last: tail(r.output)})
 		}
@@ -191,26 +208,36 @@ func (m Merger) check(joined, main, output string, seconds map[string]float64, b
 
 func (m Merger) pass(key string) string { return filepath.Join(m.Dir, "passes", key) }
 
-// place is the kept folder of a check. files has what the check names and
-// nothing else, so that a file somebody forgot to name is missing at once.
+// place is the kept folder of a check. Its files are what the check names
+// and nothing else, so that a file somebody forgot to name is missing at once.
 func (m Merger) place(name string) string { return filepath.Join(m.Dir, "checks", name) }
 
-// prepare makes the folder, and returns the name of a pass: the files, the
-// command and the inputs.
-func (m Merger) prepare(commit, name string, d definition) (string, error) {
-	place := m.place(name)
-	files, inputs := filepath.Join(place, "files"), filepath.Join(place, "inputs")
-	if err := errors.Join(os.MkdirAll(files, 0700), os.RemoveAll(inputs)); err != nil {
-		return "", err
+// job is a check that is ready to run: its files, its home, the folder of its
+// inputs with their digests, and the name of a pass.
+type job struct {
+	definition
+	files, home, inputs, key string
+	sums                     []string
+	limit                    time.Duration
+}
+
+// prepare makes the folder, and the name of a pass from the files, the command
+// and the inputs.
+func (m Merger) prepare(place, commit string, d definition, limit time.Duration) (job, error) {
+	j := job{definition: d, files: filepath.Join(place, "sent", "files"), home: filepath.Join(place, "home"), inputs: filepath.Join(place, "inputs"), limit: limit}
+	if err := os.MkdirAll(j.files, 0700); err != nil {
+		return j, err
 	}
-	if err := os.Mkdir(inputs, 0700); err != nil {
-		return "", err
+	running, err := take(place)
+	if err != nil {
+		return j, err
+	}
+	running.Close()
+	if err = errors.Join(os.RemoveAll(j.inputs), os.Mkdir(j.inputs, 0700)); err != nil {
+		return j, err
 	}
 	git := func(index, stdin string, args ...string) (string, error) {
-		cmd := exec.Command("git", args...)
-		cmd.Dir, cmd.Stdin = files, strings.NewReader(stdin)
-		cmd.Env = append(os.Environ(), "GIT_DIR="+m.Authority, "GIT_WORK_TREE="+files, "GIT_INDEX_FILE="+filepath.Join(place, index))
-		return run(cmd)
+		return m.files(j.files, filepath.Join(place, index), stdin, args...)
 	}
 	chosen, err := git("chosen", "", append([]string{"ls-tree", "-r", "-z", "--full-tree", commit, "--"}, d.Uses...)...)
 	if err == nil {
@@ -220,7 +247,7 @@ func (m Merger) prepare(commit, name string, d definition) (string, error) {
 		_, err = git("chosen", chosen, "update-index", "-z", "--index-info")
 	}
 	if err != nil {
-		return "", err
+		return j, err
 	}
 	tree, err := git("chosen", "", "write-tree")
 	// The other index knows what is in the folder, so only what differs is
@@ -231,82 +258,43 @@ func (m Merger) prepare(commit, name string, d definition) (string, error) {
 		}
 	}
 	if err != nil {
-		return "", err
+		return j, err
 	}
 	id := sha256.New()
 	fmt.Fprintf(id, "%s\n%q\n", tree, d.Run)
 	for _, input := range d.Inputs {
-		f, err := os.Open(filepath.Join(m.Inputs, input))
+		path := filepath.Join(m.Inputs, input)
+		sum, err := digest(path)
+		if err == nil {
+			err = os.Symlink(path, filepath.Join(j.inputs, input))
+		}
 		if err != nil {
-			return "", err
+			return j, err
 		}
-		sum := sha256.New()
-		_, err = io.Copy(sum, f)
-		f.Close()
-		if err != nil {
-			return "", err
-		}
-		fmt.Fprintf(id, "%q %x\n", input, sum.Sum(nil))
-		if err = os.Symlink(f.Name(), filepath.Join(inputs, input)); err != nil {
-			return "", err
-		}
+		fmt.Fprintf(id, "%q %s\n", input, sum)
+		j.sums = append(j.sums, sum)
 	}
-	return fmt.Sprintf("%x", id.Sum(nil)), nil
+	j.key = fmt.Sprintf("%x", id.Sum(nil))
+	return j, nil
 }
 
-// runCheck runs the command in the prepared folder, with an empty home and
-// without a download, and notes a pass.
-func (m Merger) runCheck(name, key string, d definition, output string) (bool, error) {
-	modules := filepath.Join(m.Dir, "modules")
-	if err := errors.Join(os.MkdirAll(modules, 0700), os.MkdirAll(filepath.Dir(m.pass(key)), 0700)); err != nil {
-		return false, err
-	}
-	if _, err := run(exec.Command("tar", "-xzf", m.Modules, "-C", modules)); err != nil {
-		return false, err
-	}
-	home, err := os.MkdirTemp("", "gui2-check-")
-	if err != nil {
-		return false, err
-	}
-	defer os.RemoveAll(home)
-	env := []string{"HOME=" + home, "PATH=" + m.Path, "TZ=" + os.Getenv("TZ"), "OFFLOAD_INPUTS=" + filepath.Join(m.place(name), "inputs"),
-		"GOCACHE=" + GoCache(filepath.Dir(m.Dir)), "GOMODCACHE=" + filepath.Join(m.Dir, "gomodules"),
-		"GOPROXY=file://" + filepath.Join(modules, "modules"), "GOSUMDB=off", "GOTOOLCHAIN=local"}
-	status, err := execute(d.Run, filepath.Join(m.place(name), "files"), env, output, limit)
-	if err != nil || status != 0 {
-		return false, err
-	}
-	return true, os.WriteFile(m.pass(key), nil, 0600)
+// files runs git on a folder of files, with the objects of the authority.
+func (m Merger) files(folder, index, stdin string, args ...string) (string, error) {
+	cmd := exec.Command("git", args...)
+	cmd.Dir, cmd.Stdin = folder, strings.NewReader(stdin)
+	cmd.Env = append(os.Environ(), "GIT_DIR="+m.Authority, "GIT_WORK_TREE="+folder, "GIT_INDEX_FILE="+index)
+	return run(cmd)
 }
 
-// execute runs a command in dir to its end, and ends what it leaves running.
-// The status is -1 if it was killed, also for taking longer than the limit.
-func execute(command, dir string, env []string, output string, limit time.Duration) (status int, err error) {
-	log, err := os.Create(output)
+func digest(path string) (string, error) {
+	f, err := os.Open(path)
 	if err != nil {
-		return 0, err
+		return "", err
 	}
-	defer log.Close()
-	ctx, cancel := context.WithTimeout(context.Background(), limit)
-	defer cancel()
-	cmd := exec.CommandContext(ctx, "sh", "-c", command)
-	cmd.Dir, cmd.Env, cmd.Stdout, cmd.Stderr = dir, env, log, log
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
-	if err = cmd.Start(); err != nil {
-		return 0, err
-	}
-	err = cmd.Wait()
-	_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) // what it left running
-	if ctx.Err() != nil {
-		_, err = fmt.Fprintf(log, "\nIt did not end within %.0f minutes.\n", limit.Minutes())
-		return -1, err
-	}
-	var exit *exec.ExitError
-	if errors.As(err, &exit) {
-		return exit.ExitCode(), nil
-	}
-	return 0, err
+	defer f.Close()
+	sum := sha256.New()
+	_, err = io.Copy(sum, f)
+	return fmt.Sprintf("%x", sum.Sum(nil)), err
 }
 
 // tail is the end of an output. What cannot be read is still named by its path.

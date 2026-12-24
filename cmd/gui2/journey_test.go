@@ -1,0 +1,196 @@
+package main
+
+import (
+	"encoding/json"
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"strings"
+	"syscall"
+	"testing"
+	"time"
+
+	"gui2/internal/project"
+	"gui2/internal/work"
+	"gui2/internal/work/worktest"
+)
+
+// The launcher of the journey starts this program as Freehand.
+func TestMain(m *testing.M) {
+	if os.Getenv("GUI2_TEST_AS") == "freehand" {
+		if err := freehand(); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		return
+	}
+	os.Exit(m.Run())
+}
+
+// session makes the folder that Freehand has for a conversation, and holds its
+// lock, as during a turn.
+func session(home, id, directory string, config map[string]any) (string, *os.File, error) {
+	path := filepath.Join(home, "sessions", id)
+	err := os.MkdirAll(filepath.Join(path, ".state"), 0700)
+	config["workdir"] = directory
+	for name, value := range map[string]any{
+		"session.json":    map[string]any{"id": id, "cwd": directory, "interactive": false},
+		"config.json":     config,
+		"transcript.json": map[string]any{"items": []int{0}},
+	} {
+		data, _ := json.Marshal(value)
+		if err == nil {
+			err = os.WriteFile(filepath.Join(path, name), data, 0600)
+		}
+	}
+	if err != nil {
+		return path, nil, err
+	}
+	lock, err := os.Create(filepath.Join(path, ".state", "session.lock"))
+	if err == nil {
+		err = syscall.Flock(int(lock.Fd()), syscall.LOCK_EX)
+	}
+	return path, lock, err
+}
+
+// freehand is one turn. An implementer commits a file and hands it in, any
+// other role does nothing.
+func freehand() error {
+	option := func(name string) string {
+		i := slices.Index(os.Args, name)
+		if i < 0 {
+			return ""
+		}
+		return os.Args[i+1]
+	}
+	task, err := io.ReadAll(os.Stdin)
+	if err != nil {
+		return err
+	}
+	directory, err := os.Getwd()
+	if err != nil {
+		return err
+	}
+	id := option("--resume")
+	resumed := id != ""
+	if !resumed {
+		id = fmt.Sprint("agent-", os.Getpid())
+	}
+	path, lock, err := session(os.Getenv("FREEHAND_HOME"), id, directory, map[string]any{"model": option("--model"), "reasoning_effort": option("--effort")})
+	if err != nil {
+		return err
+	}
+	defer lock.Close()
+	out := json.NewEncoder(os.Stdout)
+	out.Encode(map[string]any{"type": "session", "id": id, "path": path, "resumed": resumed})
+	var order struct{ Ticket, Goal string }
+	if _, input, found := strings.Cut(string(task), "{"); found {
+		_ = json.NewDecoder(strings.NewReader("{" + input)).Decode(&order)
+	}
+	if order.Goal != "" {
+		cmd := exec.Command("sh", "-ec", `echo fine > "$0.txt"; git add .; git commit -qm "$0 is made"; echo '{"Changes":"a file"}' | dev submit`, order.Ticket)
+		cmd.Env = append(os.Environ(), "FREEHAND_SESSION="+path)
+		if text, err := cmd.CombinedOutput(); err != nil {
+			return fmt.Errorf("%w: %s", err, text)
+		}
+	}
+	return out.Encode(map[string]any{"type": "result", "session": path, "model": option("--model"), "status": "done"})
+}
+
+// From an order to main and to the start of the next one, with nothing but the
+// built commands and the processes they start. Each part has tests of its own,
+// and none of them sees that one no longer sets off the next, or that something
+// outside is needed that no project has: this one has only a repository.
+func TestOrderGetsToMainAndTheNextOneStarts(t *testing.T) {
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	must(err)
+	bin, workspace, authority := filepath.Join(root, "bin"), filepath.Join(root, "project"), filepath.Join(root, "authority.git")
+	run := func(dir, stdin, name string, args ...string) string {
+		t.Helper()
+		cmd := exec.Command(name, args...)
+		cmd.Dir, cmd.Stdin = dir, strings.NewReader(stdin)
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatal(name, args, err, string(out))
+		}
+		return strings.TrimSpace(string(out))
+	}
+	must(os.Mkdir(bin, 0700))
+	run("", "", "go", "build", "-o", bin, "gui2/cmd/gui2", "gui2/cmd/dev")
+	self, err := os.Executable()
+	must(err)
+	must(os.WriteFile(filepath.Join(bin, "gui2-freehand"), []byte("#!/bin/sh\nGUI2_TEST_AS=freehand '"+self+"' \"$@\"\n"), 0700))
+	t.Setenv("HOME", root)
+	t.Setenv("FREEHAND_HOME", root)
+	must(os.WriteFile(filepath.Join(root, ".gitconfig"), []byte("[user]\n name = fixture\n email = fixture@example.invalid\n"), 0600))
+	run(root, "", "git", "init", "-q", "--bare", "-b", "main", authority)
+	run(root, "", "git", "init", "-q", "-b", "main", workspace)
+	must(os.WriteFile(filepath.Join(workspace, "pipeline.json"), []byte(`{"fast": {"fine": {"run": "! grep -L fine *.txt | grep ."}}}`), 0600))
+	run(workspace, "", "git", "add", ".")
+	run(workspace, "", "git", "commit", "-qm", "start")
+	run(workspace, "", "git", "push", "-q", authority, "main")
+	must(os.Mkdir(filepath.Join(root, "empty"), 0700))
+	modules := filepath.Join(root, "modules.tar.gz")
+	run(root, "", "tar", "-czf", modules, "empty")
+
+	p, err := project.Establish(project.Session{Home: root, ID: "manager"}, "", workspace)
+	must(err)
+	s, err := work.Open(p)
+	must(err)
+	defer s.Close()
+	worktest.Production(t, p, s, 1)
+	dir, err := p.Operations()
+	must(err)
+	settings, err := json.Marshal(map[string]string{"Home": root, "SDK": modules, "Modules": modules, "Authority": authority, "Path": bin + ":" + os.Getenv("PATH")})
+	must(err)
+	must(os.WriteFile(filepath.Join(dir, "settings.json"), settings, 0600))
+	until := func(what string, happened func() bool) {
+		t.Helper()
+		for end := time.Now().Add(time.Minute); !happened(); time.Sleep(20 * time.Millisecond) {
+			if time.Now().After(end) {
+				log, _ := os.ReadFile(filepath.Join(dir, "continue.log"))
+				t.Fatalf("not within a minute: %s\n%s", what, log)
+			}
+		}
+	}
+	// The watcher stays for messages that nobody here takes. Whatever else was
+	// started ends by itself, and what begins during a pause does nothing.
+	defer until("every process has ended", func() bool {
+		must(s.Pause(p.Manager, true))
+		exec.Command("pkill", "-KILL", "-f", filepath.Join(bin, "gui2")+" watch").Run()
+		return exec.Command("pgrep", "-f", root).Run() != nil
+	})
+
+	// The planner orders both. There is one place, so the second has to wait.
+	path, lock, err := session(root, "planner", workspace, map[string]any{})
+	must(err)
+	defer lock.Close()
+	t.Setenv("FREEHAND_SESSION", path)
+	for _, ticket := range []string{"first", "second"} {
+		order, err := json.Marshal(work.TicketDetail{Ticket: ticket, Title: ticket, Reason: "r", Goal: "g", Boundaries: "b", Sources: "s", Acceptance: "a", Verification: "v"})
+		must(err)
+		run(workspace, string(order), filepath.Join(bin, "gui2"), "plan", "detail", workspace)
+	}
+	for _, ticket := range []string{"first", "second"} {
+		until(ticket+" is on main", func() bool {
+			return exec.Command("git", "-C", authority, "cat-file", "-e", "main:"+ticket+".txt").Run() == nil
+		})
+	}
+	until("both tickets are complete", func() bool {
+		open, err := s.Unfinished()
+		must(err)
+		return len(open) == 0
+	})
+	if log := run(authority, "", "git", "log", "--first-parent", "--format=%s", "main"); log != "Merge second\nMerge first\nstart" {
+		t.Fatal("main has", log)
+	}
+}

@@ -7,7 +7,6 @@ import (
 	"strings"
 	"testing"
 
-	"gui2/internal/development"
 	"gui2/internal/project"
 	"gui2/internal/work"
 )
@@ -51,9 +50,9 @@ func TestWhatIsNotKnownIsNotZero(t *testing.T) {
 			Reviews:   []work.ReviewHistory{{}},
 			Findings:  []work.FindingHistory{{}},
 			Rechecks:  []work.RecheckHistory{{}},
+			Merges:    []work.MergeHistory{{}},
 		},
 		Conversations: []spent{{}},
-		Checks:        []development.Ran{{}},
 	})
 	if err != nil {
 		t.Fatal(err)
