@@ -251,7 +251,7 @@ func (s *Store) received(to project.Session, ids []int64, at any) error {
 // Undelivered shows senders why a conversation has not taken its input yet.
 func (s *Store) Undelivered(to project.Session, reason string) error {
 	_, err := s.db.Exec(`UPDATE messages SET problem=?1 WHERE recipient_home=?2 AND recipient=?3 AND accepted IS NULL AND problem IS NOT ?1`, reason, to.Home, to.ID)
-	return err
+	return nameFullDisk(s.project, err)
 }
 
 // Wait keeps the reminder away until the worker has taken a message from an

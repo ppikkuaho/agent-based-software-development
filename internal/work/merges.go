@@ -184,7 +184,7 @@ func (s *Store) MergeDue() (due bool, err error) {
 // RetryMerges has every waiting commit looked at again.
 func (s *Store) RetryMerges() error {
 	_, err := s.db.Exec(`UPDATE merges SET result=NULL WHERE outcome IS NULL AND result IS NOT NULL`)
-	return err
+	return nameFullDisk(s.project, err)
 }
 
 // MayMerge asks whether the ticket still allows it. ErrPaused and ErrHalted
@@ -223,9 +223,9 @@ func (s *Store) EndTry(m Merge, a MergeAnswer) error {
 		return err
 	}
 	if a.Outcome == StillWaits {
-		return one(s.db.Exec(`UPDATE merges SET joined=NULL,result=? WHERE id=? AND revision=? AND outcome IS NULL`, string(data), m.ID, m.Revision))
+		return nameFullDisk(s.project, one(s.db.Exec(`UPDATE merges SET joined=NULL,result=? WHERE id=? AND revision=? AND outcome IS NULL`, string(data), m.ID, m.Revision)))
 	}
-	return one(s.db.Exec(`UPDATE merges SET joined=NULL,result=?,outcome=?,ended=? WHERE id=? AND revision=? AND outcome IS NULL`, string(data), NotMerged, now(), m.ID, m.Revision))
+	return nameFullDisk(s.project, one(s.db.Exec(`UPDATE merges SET joined=NULL,result=?,outcome=?,ended=? WHERE id=? AND revision=? AND outcome IS NULL`, string(data), NotMerged, now(), m.ID, m.Revision)))
 }
 
 func one(res sql.Result, err error) error {

@@ -7,10 +7,12 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/mattn/go-sqlite3"
@@ -59,7 +61,8 @@ CREATE TABLE IF NOT EXISTS investigations (
  FOREIGN KEY(ticket,attempt) REFERENCES landings(ticket,attempt)
 );`
 
-func Open(p project.Project) (*Store, error) {
+func Open(p project.Project) (s *Store, err error) {
+	defer func() { err = nameFullDisk(p, err) }()
 	dir, err := p.Operations()
 	if err != nil {
 		return nil, err
@@ -203,7 +206,8 @@ func columnDefinition(table, column string) string {
 
 func (s *Store) Close() error { return s.db.Close() }
 
-func (s *Store) change(apply func(*sql.Tx) error) error {
+func (s *Store) change(apply func(*sql.Tx) error) (err error) {
+	defer func() { err = nameFullDisk(s.project, err) }()
 	tx, err := s.db.Begin()
 	if err != nil {
 		return err
@@ -213,6 +217,32 @@ func (s *Store) change(apply func(*sql.Tx) error) error {
 		return err
 	}
 	return tx.Commit()
+}
+
+// nameFullDisk puts a full disk before the reason that SQLite or the system
+// gives, which can be that there is no such file. Any other error is a refusal.
+// Only writing shows it: a full APFS volume still reports free space, the more
+// the larger it is.
+func nameFullDisk(p project.Project, err error) error {
+	var records sqlite3.Error
+	var system syscall.Errno
+	if !errors.As(err, &records) && !errors.As(err, &system) {
+		return err
+	}
+	dir, unknown := p.ExistingOperations()
+	if unknown != nil {
+		return err
+	}
+	f, tried := os.CreateTemp(dir, "space-")
+	if tried == nil {
+		defer os.Remove(f.Name())
+		_, tried = f.Write(make([]byte, 64<<10))
+		tried = errors.Join(tried, f.Sync(), f.Close()) // The space may be assigned only here.
+	}
+	if errors.Is(tried, syscall.ENOSPC) {
+		return fmt.Errorf("the disk is full: %w", err)
+	}
+	return err
 }
 
 func now() string { return time.Now().Format(time.RFC3339Nano) }
