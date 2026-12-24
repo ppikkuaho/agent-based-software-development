@@ -516,7 +516,10 @@ class ClaudeProgram(unittest.TestCase):
             return again
 
         def first() -> str:
-            return self.asked[-1]["messages"][0]["content"][0]["text"]
+            """The first message. Claude gets it in a new session, where Freehand's own line stands before everything."""
+            content = json.loads((agent.h / "transcript.json").read_text())["items"][0]["content"][0]["text"]
+            self.assertIn(json.dumps(content, ensure_ascii=False)[1:-1], self.heard(self.asked[-1]))
+            return content
 
         agent = self.agent()
         config = (agent.h / "config.json").read_bytes()
