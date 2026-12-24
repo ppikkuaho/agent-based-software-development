@@ -85,14 +85,21 @@ func take(place string) (*os.File, error) {
 		}
 		// A program that is just being started here has it too, for a moment.
 		time.Sleep(200 * time.Millisecond)
-		holders, _ := exec.Command("lsof", "-w", "-t", file).Output()
-		for _, pid := range strings.Fields(string(holders)) {
-			if n, _ := strconv.Atoi(pid); n > 1 && n != os.Getpid() {
-				_ = syscall.Kill(n, syscall.SIGKILL)
+		open, _ := exec.Command("lsof", "-w", "-Fpa", file).Output()
+		if lock, err = project.Lock(file); lock != nil || err != nil {
+			return lock, err
+		}
+		for _, holder := range holders.FindAllSubmatch(open, -1) {
+			if pid, _ := strconv.Atoi(string(holder[1])); pid > 1 && pid != os.Getpid() {
+				_ = syscall.Kill(pid, syscall.SIGKILL)
 			}
 		}
 	}
 }
+
+// holders are the processes that have a file open for writing, as a check has
+// its lock. A backup only reads it.
+var holders = regexp.MustCompile(`(?m)^p(\d+)\nf.*\nau$`)
 
 // here runs the check on this Mac.
 func (m Merger) here(j job, log *os.File) (int, error) {
