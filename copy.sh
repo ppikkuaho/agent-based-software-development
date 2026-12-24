@@ -1,7 +1,8 @@
 #!/bin/sh
 # copy.sh: a copy of the code and the records of all projects on srv1, one for each night, in ~/backups/gui2/nightly/DATE.
 # macOS starts it every ten minutes with gui2-helper. A night when srv1 does not answer is made up at the next start.
-# copy.txt says when the last good copy was made and, if a later one failed, why. What a copy does not have: README.md.
+# copy.txt says when the last good copy was made, or since when it has failed without one, and why it failed last.
+# What a copy does not have: README.md.
 # `sh copy.sh install` puts it in place, `sh copy.sh remove` takes it away, and `sh copy.sh restore DATE` brings all back.
 umask 077
 G=$HOME/.local/share/gui2; NEW=$G/copy.new; NIGHTLY=backups/gui2/nightly
@@ -128,7 +129,7 @@ case ${1-} in
 	rm -rf "$NEW"
 	test $ended != 0 || exit 0
 	date; echo "$said" # to copy.log
-	{ grep -s '^last good copy' "$G/copy.txt" || echo 'last good copy: none'
+	{ grep -s '^last good copy' "$G/copy.txt" || echo "last good copy: none since $1" # the day of the first failure stays
 		echo "failed $(date '+%F %H:%M'): $(echo "$said" | tail -n 1)"; } > "$G/copy.txt.new"
 	mv "$G/copy.txt.new" "$G/copy.txt"
 	exit 1;;

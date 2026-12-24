@@ -163,6 +163,11 @@ func overBudget(middle, budget float64) string {
 	return fmt.Sprintf("The last ten merges took %.1f seconds in the middle. The budget is %g seconds.", middle, budget)
 }
 
+// noCopy has the owner's words (2026-12-24).
+func noCopy(made, said string) string {
+	return fmt.Sprintf("No second copy of the code and the records has been made since %s. It should be made every night on srv1. The last attempt said: %s. Tell the user.", made, said)
+}
+
 // mainFails has the owner's words (2026-12-24).
 func mainFails(commit, check, output string) string {
 	return fmt.Sprintf("Main at %s does not pass %s. Nothing is merged until a change makes it pass. The output: %s.", commit, check, output)
