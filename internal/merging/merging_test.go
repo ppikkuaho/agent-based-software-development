@@ -113,10 +113,11 @@ func newFixture(t *testing.T) fixture {
 	real, err := exec.LookPath("git")
 	f.must(err)
 	f.must(os.Mkdir(filepath.Join(root, "bin"), 0700))
+	// After the kill it must not answer: on a busy machine that is read first.
 	f.must(os.WriteFile(filepath.Join(root, "bin", "git"), []byte(fmt.Sprintf(`#!/bin/sh
 case "$KILL:$*" in
-noted:"ls-tree --name-only"*|checked:update-ref*) kill -9 $PPID; exit 1;;
-moved:update-ref*) %[1]s "$@"; kill -9 $PPID; exit 1;;
+noted:"ls-tree --name-only"*|checked:update-ref*) kill -9 $PPID; sleep 9;;
+moved:update-ref*) %[1]s "$@"; kill -9 $PPID; sleep 9;;
 esac
 exec %[1]s "$@"
 `, real)), 0700))
