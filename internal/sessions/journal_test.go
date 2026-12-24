@@ -20,7 +20,7 @@ func TestJournalGivesCallsAndWhatStandsBetweenThem(t *testing.T) {
 		t.Fatal(err)
 	}
 	const text = `{"ts":1,"kind":"user","queued":true}
-{"ts":5.5,"kind":"model_call","model":"m","status":"completed","latency_s":3.5,"input_tokens":100,"cached_tokens":40,"cache_write_tokens":50,"output_tokens":5}
+{"ts":5.5,"kind":"model_call","model":"m","status":"completed","latency_s":3.5,"input_tokens":100,"cached_tokens":40,"cache_write_tokens":50,"cache_write_5m_tokens":0,"cache_write_1h_tokens":50,"output_tokens":5}
 {"ts":6,"kind":"assistant"}
 {"ts":6,"kind":"tool_call"}
 {"ts":7,"kind":"cache_keepalive","ok":true,"input_tokens":100,"cached_tokens":100,"output_tokens":0}
@@ -28,7 +28,7 @@ func TestJournalGivesCallsAndWhatStandsBetweenThem(t *testing.T) {
 {"ts":8,"kind":"transcript_edit","when":"mid-turn","tokens_before":100,"tokens_after_est":60}
 {"ts":8,"kind":"transcript_edit","when":"mid-turn","tokens_before":60,"tokens_after_est":90}
 {"ts":8,"kind":"user","queued":true}
-{"ts":9,"kind":"model_call","purpose":"compaction","input_tokens":70,"cached_tokens":0,"output_tokens":7}
+{"ts":9,"kind":"model_call","purpose":"compaction","input_tokens":70,"cached_tokens":0,"cache_write_tokens":50,"output_tokens":7}
 {"ts":10,"kind":"compaction","tokens_before":70}
 {"ts":11,"kind":"model_call","status":"incomplete","input_tokens":0,"cached_tokens":0,"output_tokens":0}
 {"ts":11,"kind":"assistant"}
@@ -54,10 +54,10 @@ not a record
 	written := int64(50)
 	want := Journal{Unreadable: 1, Events: []Event{
 		{Kind: TurnBegan, At: at(1)},
-		{Kind: Called, At: at(5.5), Call: &Call{Sent: at(2), Model: "m", Tokens: &Tokens{Input: 100, Cached: 40, Written: &written, Output: 5}}},
+		{Kind: Called, At: at(5.5), Call: &Call{Sent: at(2), Model: "m", Tokens: &Tokens{Input: 100, Cached: 40, Written: &written, Apart: &Writes{Hour: 50}, Output: 5}}},
 		{Kind: Refreshed, At: at(7), Call: &Call{Tokens: &Tokens{Input: 100, Cached: 100}}},
 		{Kind: Shortened, At: at(8)},
-		{Kind: Called, At: at(9), Call: &Call{Compaction: true, Tokens: &Tokens{Input: 70, Output: 7}}},
+		{Kind: Called, At: at(9), Call: &Call{Compaction: true, Tokens: &Tokens{Input: 70, Written: &written, Output: 7}}},
 		{Kind: Compacted, At: at(10)},
 		{Kind: Called, At: at(11), Call: &Call{}},
 		{Kind: Called, At: at(12), Call: &Call{}},

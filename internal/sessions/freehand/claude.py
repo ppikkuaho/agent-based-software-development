@@ -490,11 +490,14 @@ class Run:
         return self.answer(stop, call, ours)
 
     def answer(self, stop: str, call: str | None, ours: list[str]) -> dict[str, Any]:
+        apart = self.usage.get("cache_creation")        # they have different prices
         return {"output": self.items, "call": call, "calls": ours, "model": self.agent.cfg["model"], "stop_reason": stop,
                 "status": "incomplete" if self.cut else "completed",
                 "incomplete_details": {"reason": stop} if self.cut or stop == "refusal" else None,
                 "refusal": {"type": "refusal"} if stop == "refusal" else None,
-                "usage": self.provider.usage({"usage": self.usage})}
+                "usage": self.provider.usage({"usage": self.usage}),
+                "cache_writes": {"cache_write_5m_tokens": apart["ephemeral_5m_input_tokens"],
+                                 "cache_write_1h_tokens": apart["ephemeral_1h_input_tokens"]} if apart else {}}
 
     def failure(self, r: dict[str, Any], errors: str) -> None:
         """Hand the program's failure to Freehand in the form its other providers use."""
