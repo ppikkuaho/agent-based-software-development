@@ -269,6 +269,29 @@ class Trial:
         self.manager("gui2", "production", "begin", self.project, AssignmentRevision=ref, VerificationRef="trial", AuthorizationRef="trial")
         self.manager("gui2", "production", "allowance", self.project, Slots=implementers, Decision="trial")
 
+    def compiled(self):
+        """For a trial of GUI 2's own source, after begin(): Go finds everything compiled already. Without it each trial and
+        each agent in it compiles sqlite anew, half a minute of a processor. Go takes what is compiled only if the modules lie
+        at the same path as then, so all trials share one folder of them, which is closed for writing. The compiled code is
+        a copy, which takes no space."""
+        base = Path.home() / ".local/share/gui2/trials"
+        modules, cache = base / "modules", base / "gocache"
+        env = os.environ | {"GOMODCACHE": str(modules), "GOCACHE": str(cache), "GOFLAGS": "-trimpath"}
+        base.mkdir(parents=True, exist_ok=True)
+        with open(base / "lock", "w") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)                # this goes through quickly if little has changed since the last trial
+            subprocess.run(["chmod", "-R", "u+w", modules], stderr=subprocess.DEVNULL)
+            subprocess.run("go mod download && go vet ./... && go test -run XXX ./...", shell=True, cwd=REPO, env=env, check=True, stdout=subprocess.DEVNULL)
+            subprocess.run(["chmod", "-R", "a-w", modules], check=True)
+            ours = self.records() / "merging/gocache"       # that of the agents and of the checks on this Mac
+            shutil.rmtree(ours, ignore_errors=True)
+            ours.parent.mkdir(exist_ok=True)
+            subprocess.run(["cp", "-cR", cache, ours], check=True)
+            subprocess.run(["find", cache, "-name", "*-[ad]", "-mtime", "+3", "-delete"], check=True)
+        settings = self.home / "Library/Application Support/go/env"     # where Go looks in every process with this home
+        settings.parent.mkdir(parents=True)
+        settings.write_text(f"GOMODCACHE={modules}\nGOPROXY=off\n")
+
     def plan(self):
         """The manager releases what the architect and the designer of planning() hand in. Returns the revision of the design."""
         def release(what, revision, assignment):

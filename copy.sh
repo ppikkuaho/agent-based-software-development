@@ -8,6 +8,7 @@ umask 077
 G=$HOME/.local/share/gui2; NEW=$G/copy.new; NIGHTLY=backups/gui2/nightly
 JOB=local.gui2.copy; PLIST=$HOME/Library/LaunchAgents/$JOB.plist; DOMAIN=gui/$(id -u)
 SSH='ssh -o ControlPath=none -o BatchMode=yes -o ConnectTimeout=20 -o ServerAliveInterval=20'
+git() { command git -c core.hooksPath=/dev/null "$@"; } # no hook from a folder runs
 value() { plutil -extract "$1" raw -o - "$2"; }
 sum() { printf %s "$1" | shasum -a 256 | cut -c1-64; } # of a project's folder: the name of the folder with its records
 take() { # FILE... FOLDER: clones, so they need no space. A file can go while it is read: agents are at work.

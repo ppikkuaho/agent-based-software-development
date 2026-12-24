@@ -66,6 +66,17 @@ func TestOrderWaitsForNamedTickets(t *testing.T) {
 	f.must(err)
 	f.must(f.s.TakeBack(f.planner, work.Ended{Ticket: "C", Reason: "later"}))
 	refused("C", "has no order in line")
+	finding := work.FindingDecision{FindingRef: work.FindingRef{Report: f.report(starting(t, f.s, work.CodeReview)[0].Review, "reviewer", work.Finding{Condition: "c", Evidence: "e", Consequence: "q"}), Number: 1}, Disposition: "correct", Reason: "r", ClosingCondition: "fixed"}
+	decided, err := f.s.DecideFinding(f.coordinator, finding)
+	f.must(err)
+	_, err = f.s.IssueFix(f.coordinator, work.FixRequest{Decision: decided.Revision, Ticket: "F", Title: "Fix", Goal: "g", Boundaries: "b", Sources: "s", Verification: "v"})
+	f.must(err)
+	_, err = direct("M", "F") // ordered, not started
+	f.must(err)
+	finding.Previous, finding.Disposition, finding.ClosingCondition = decided.Revision, "dismiss", ""
+	_, err = f.s.DecideFinding(f.coordinator, finding)
+	f.must(err)
+	refused("F", "is a correction that a new decision stopped")
 	_, err = direct("N", "A") // merged
 	f.must(err)
 }

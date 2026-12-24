@@ -267,7 +267,7 @@ The correction of a finding is a ticket of its own. It waits in the same line an
 | Question or decision | Who handles it |
 |---|---|
 | Implementation details and refactoring within scope | Implementer |
-| Assignment question or changed assumption | Ask the planner directly. |
+| Assignment question or changed assumption | Ask the planner of the ticket directly. For a ticket without a design, that is whoever wrote its order: the planner or the architect. |
 | Routine production problem | Production coordinator |
 | What the user intended | Project manager, consulting the user as needed |
 | Incomplete functional design or a proposed change to an interface | The designer or architect supplies the relevant expertise. Refer significant departures to the project manager. |
@@ -370,7 +370,7 @@ This trace summarizes the preceding rules. The review does not select a technica
 | Architecture to functional design | One architect compares the delegated proposals, checks coverage and issues assignments. The manager checks alignment before affected work proceeds. | Return drift to the architect. Refer justified departures to the user. Release unaffected work where independent. |
 | Functional design to planning | The designer checks the design and submits the planning job. The manager reviews the design before dependent planning starts. | A submitted job may still be waiting for release. Apply the same alignment and correction rules. |
 | Plan to executable work | The persistent planner checks coverage. The manager reviews the first plan and material revisions. The system requests preparation; the planner elaborates existing tickets. | No routine ticket approval. If no more independent work is available, the planner says so and is asked again when something has changed. The plan review holds up no starts. |
-| Ticket to submission | The runner starts a fresh implementer when dependencies and capacity permit. The implementer verifies the change and submits it once. | Route assignment questions to the planner, routine issues to the coordinator and questions about user intent to the manager. A waiting agent retains the assignment and resumes on reply. |
+| Ticket to submission | The runner starts a fresh implementer when dependencies and capacity permit. The implementer verifies the change and submits it once. | Route assignment questions to the planner of the ticket, or without a design to whoever wrote its order, routine issues to the coordinator and questions about user intent to the manager. A waiting agent retains the assignment and resumes on reply. |
 | Submission to landing | `dev submit` joins the change with main, checks it and merges it, or reports conflicts and failures. | A refused change stays with its implementer, who corrects it. The slot is free at the merge. If main itself does not pass, changes wait and the coordinator is told. |
 | Landing to capability | Record landing and release eligible work. The coordinator compares implementation and integration results with the stage’s functional acceptance criteria. | Request any missing evidence. Confirm stage completion when the integrated capability meets the criteria. Independent QA and code review follow. |
 | Stage to feedback | Stage completion starts QA and code review in parallel. The coordinator handles routine issues, the manager significant departures. | Continue dependent work unless the manager pauses it. A post-merge fix gets a linked ticket. The original reviewer rechecks the agreed condition. |

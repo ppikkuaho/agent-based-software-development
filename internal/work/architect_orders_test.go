@@ -9,7 +9,8 @@ import (
 )
 
 // Protects: the architect orders what has no design and nothing else, and such
-// an order does not wake a planner that said it can prepare no more.
+// an order does not wake a planner that said it can prepare no more. It starts
+// also before there is a planner.
 func TestTheArchitectOrdersWithoutADesign(t *testing.T) {
 	f := producing(t)
 	f.must(f.s.SetAllowance(f.p.Manager, "fixture", 4))
@@ -67,4 +68,14 @@ func TestTheArchitectOrdersWithoutADesign(t *testing.T) {
 	f.plan(f.read, "read", plan, "U") // T is no longer planned, but its order is still the planner's.
 	_, err = f.s.Detail(architect, direct("T", order))
 	refused(err)
+
+	p, s, architect, _, _, _, _, _ := offeredDesign(t) // No planner has started.
+	f.must(s.SetAllowance(p.Manager, "fixture", 4))
+	early, err := s.Detail(architect, direct("D", ""))
+	f.must(err)
+	if ready, err := s.Ready(nil); err != nil || len(ready.Ready) != 1 || ready.Ready[0].Ticket != "D" {
+		t.Fatal("before there is a planner:", ready, err)
+	}
+	_, err = s.Take("D", early.Revision)
+	f.must(err)
 }

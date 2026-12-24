@@ -72,7 +72,7 @@ func (r Runner) firstTurn(f work.FirstStart) (sessions.Outcome, error) {
 			input, err := s.PlannerInput(f.Planning)
 			return input, r.Project.Workspace, err
 		}, func(s *work.Store, evidence string) (work.Reservation, error) {
-			return s.TakeFirstPlanning(f.Planning, evidence)
+			return s.TakeFirstPlanning(f.Job, f.Planning, evidence)
 		})
 	case work.FunctionalQA:
 		return r.startReview(f.Review, role("qa"))

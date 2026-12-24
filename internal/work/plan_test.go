@@ -17,7 +17,7 @@ func TestRecordedPlanIsNotAnOrder(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	r, err := s.TakeFirstPlanning(read, t.TempDir())
+	r, err := s.TakeFirstPlanning(work.Planner, read, t.TempDir())
 	must(err)
 	planner := project.Session{Home: p.Manager.Home, ID: "planner"}
 	first := work.PlannedTicket{Ticket: "load", Stage: "read", Title: "Load", Description: "Read stored text", Size: "small"}

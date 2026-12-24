@@ -182,7 +182,7 @@
              stopped()
 --- a/src/freehand/runtime/agent.py
 +++ b/src/freehand/runtime/agent.py
-@@ -1210,9 +1210,9 @@
+@@ -1210,9 +1210,13 @@
          try:
              if self.gui2 is not None and self._summary_request is None:
                  with self.gui2.request(self):
@@ -192,9 +192,13 @@
 -                out = self.provider.send(self._summary_request or self, token, kind)
 +                out = self.provider.send(self.names.request(self._summary_request or self), token, kind)
          except BaseException as exc:
++            if token:       # a service may quote the key, and these texts are written down
++                exc.args = tuple(a.replace(token, "[the key]") if isinstance(a, str) else a for a in exc.args)
++                if getattr(exc, "body", None):
++                    exc.body = exc.body.replace(token, "[the key]")
              self._outcome(False, latency_s=round(now() - t1, 3), error_type=type(exc).__name__,
                            status=getattr(exc, "status", None), code=getattr(exc, "code", None),
-@@ -1612,7 +1612,7 @@
+@@ -1612,7 +1616,7 @@
  
      def tool_bash(self, args: dict[str, Any], k: int) -> str:
          self._wait_for_snapshot()
@@ -203,7 +207,7 @@
          raw_timeout = args.get("timeout_s") if args.get("timeout_s") is not None else (
              self.cfg.get("bash_timeout_s") or 120)
          try:
-@@ -1688,7 +1688,7 @@
+@@ -1688,7 +1692,7 @@
          text = text[len(prefix):] if text.startswith(prefix) else text
          self.meta["bash_calls"] += 1
          self.journal("tool_result", tool="bash", exit_code=rc, killed=killed, duration_s=round(dur, 1), chars=len(text), output=str(outfile))
@@ -212,7 +216,7 @@
          tail = f"[killed after {timeout}s timeout]" if killed else f"[exit {rc}, {dur:.1f}s]"
          return (shown.rstrip("\n") + "\n" if shown.strip() else "") + tail
  
-@@ -1814,6 +1814,8 @@
+@@ -1814,6 +1818,8 @@
          self.provider = _providers.get(self.cfg.get("provider"))
          if self.cfg.get("provider") in (_providers.COPILOT, _providers.CLAUDE):
              self.provider.apply_window(self)
