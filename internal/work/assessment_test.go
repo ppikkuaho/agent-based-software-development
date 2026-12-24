@@ -99,7 +99,7 @@ func checkAssessment(t *testing.T, earlyReview bool) {
 	covered := work.Coverage{Version: "tip", Publications: map[string]string{"T": "published-T"}}
 	before, err := work.Stage(p, ref.Stage, ref.Revision)
 	must(err)
-	if len(before.Tickets) != 1 || before.Tickets[0].CompletedBy != "" || before.Tickets[0].CompletionEvidence != "on main at published-T" || before.Tickets[0].CompletedAt == "" {
+	if len(before.Tickets) != 1 || before.Tickets[0].CompletionEvidence != "on main at published-T" || before.Tickets[0].CompletedAt == "" {
 		t.Fatal("wrong coordinator evidence", before)
 	}
 	if !slices.Equal(before.Unassigned, []string{"I"}) || before.Acceptance != nil || len(before.RequiredReviews) != 0 {

@@ -35,8 +35,7 @@ type Ended struct{ Ticket, Reason string }
 
 // End takes a started ticket from its agent, for good or for another one. What
 // may already be on its way to main stays: it could get there twice, or be on
-// main and in work. A change that only waits is not on its way yet. What an
-// earlier build submitted to the merge queue can be on its way in there.
+// main and in work. A change that only waits is not on its way yet.
 func (s *Store) End(actor project.Session, e Ended, again bool) error {
 	if !completeRefs(e.Ticket, e.Reason) {
 		return errors.New("the ticket and the reason required")
@@ -46,18 +45,15 @@ func (s *Store) End(actor project.Session, e Ended, again bool) error {
 			return err
 		}
 		var attempt int
-		var submitted, merging, waits bool
-		err := tx.QueryRow(`SELECT attempt,submission IS NOT NULL AND coalesce(json_extract(observation,'$.Failure'),'')='',
- EXISTS(SELECT 1 FROM merges m WHERE m.ticket=a.ticket AND joined IS NOT NULL AND outcome IS NULL),NOT `+notTaken+`
- FROM attempts a JOIN tickets USING(ticket) LEFT JOIN landings USING(ticket,attempt)
- WHERE ticket=? AND completed IS NULL AND ticket NOT IN (SELECT ticket FROM withdrawn) ORDER BY attempt DESC LIMIT 1`, e.Ticket).Scan(&attempt, &submitted, &merging, &waits)
+		var merging, waits bool
+		err := tx.QueryRow(`SELECT attempt,EXISTS(SELECT 1 FROM merges m WHERE m.ticket=a.ticket AND joined IS NOT NULL AND outcome IS NULL),NOT `+notTaken+`
+ FROM attempts a JOIN tickets USING(ticket)
+ WHERE ticket=? AND completed IS NULL AND ticket NOT IN (SELECT ticket FROM withdrawn) ORDER BY attempt DESC LIMIT 1`, e.Ticket).Scan(&attempt, &merging, &waits)
 		switch {
 		case errors.Is(err, sql.ErrNoRows):
 			return fmt.Errorf("ticket %s has not started, or it is merged or withdrawn", e.Ticket)
 		case err != nil:
 			return err
-		case submitted:
-			return fmt.Errorf("ticket %s is submitted, and its merge has not ended", e.Ticket)
 		case merging:
 			return fmt.Errorf("the change of ticket %s is being merged", e.Ticket)
 		case again && waits:

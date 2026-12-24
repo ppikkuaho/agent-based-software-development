@@ -13,7 +13,6 @@ type Landing struct {
 
 type Observation struct {
 	Base, QueueID, Combined, Evidence string
-	Failure                           string // of an earlier build, whose merge queue recorded a refusal too
 }
 
 func landing(q queryer, a Attempt) (Landing, error) {

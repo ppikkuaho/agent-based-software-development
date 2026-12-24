@@ -64,7 +64,7 @@ func (m Merger) Coverage(view work.StageEvidence, version string) (work.Coverage
 			continue
 		}
 		last := ticket.Attempts[len(ticket.Attempts)-1].Observation
-		if last == nil || last.Failure != "" {
+		if last == nil {
 			continue
 		}
 		if !slices.Contains(history, last.Combined) {

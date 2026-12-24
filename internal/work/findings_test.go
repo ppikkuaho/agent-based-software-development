@@ -452,10 +452,12 @@ func judged(t *testing.T, s *work.Store, kind string) (found []work.Judgment) {
 func TestFaultNamesItsTicket(t *testing.T) {
 	f := producing(t)
 	f.must(f.s.SetAllowance(f.p.Manager, "fixture", 3))
-	plan := f.plan(f.read, "read", "", "T", "U", "V")
+	plan := f.plan(f.read, "read", "", "T", "U", "V", "W")
 	f.land(f.start("T", f.order(plan, "T")).Attempt)
 	f.start("U", f.order(plan, "U"))
 	f.order(plan, "V")
+	f.start("W", f.order(plan, "W"))
+	f.must(f.s.End(f.coordinator, work.Ended{Ticket: "W", Reason: "not needed"}, false))
 	d := work.TicketDetail{Ticket: "D", Title: "Repair", Reason: "a fault", Acceptance: "it works", Goal: "g", Boundaries: "b", Sources: "s", Verification: "v", FromTicket: "V"}
 	refused := func(err error, names string) {
 		t.Helper()
@@ -485,7 +487,7 @@ func TestFaultNamesItsTicket(t *testing.T) {
 	unknown := work.Finding{Condition: "c", Evidence: "e", Consequence: "q"}
 	known := unknown
 	report := work.ReviewReport{ReviewJob: job, Findings: []work.Finding{unknown, known}}
-	for _, name := range []string{"V", "D"} { // not started; of another stage
+	for _, name := range []string{"V", "D", "W"} { // not started; of another stage; withdrawn
 		report.Findings[1].FromTicket = name
 		_, err = f.s.RecordReview(reviewer, report)
 		refused(err, "T, U")
