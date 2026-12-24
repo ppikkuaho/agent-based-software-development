@@ -688,7 +688,7 @@ func TestLostFirstStartIsMadeAgainOnce(t *testing.T) {
 	for _, job := range []string{inv.Entry.CoordinatorJob, "design-" + release.Ref} {
 		n := 0
 		for _, m := range told {
-			if strings.HasPrefix(m.Text, "Job "+job+" could not be started: ") {
+			if strings.HasPrefix(m.Text, "Job "+job+" could not be started: ") && strings.Contains(m.Text, "exit status 2: unknown effort. Nothing is running") {
 				n++
 			}
 		}

@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"gui2/internal/project"
@@ -11,7 +12,8 @@ import (
 )
 
 // keeper.sh turns a build back by these two files alone. A wrong one takes a
-// sound build out of use, or leaves one that cannot start an agent.
+// sound build out of use, or leaves one that cannot start an agent. What a broken
+// one said is in the error, and not what start itself adds to the log.
 func TestBuildOnTrialNotesItsFirstStart(t *testing.T) {
 	must := func(err error) {
 		t.Helper()
@@ -24,13 +26,15 @@ echo '{"id":"s","cwd":"'"$PWD"'","interactive":false}' > "$d/session.json"
 echo '{"model":"m","reasoning_effort":"e","workdir":"'"$PWD"'"}' > "$d/config.json"
 echo '{"type":"session","id":"s","path":"'"$d"'"}'
 echo '{"type":"result","session":"'"$d"'","model":"m","status":"done"}'`
+	said := strings.Repeat("é", 300)
+	broken := "echo first >&2; echo " + said + "é >&2; echo >&2; exit 1"
 	for _, c := range []struct {
 		name, program, current string
 		trying                 bool
 		during, after          string // the files while Freehand starts, and at the end
 	}{
 		{"sound", sound, "new", true, "starting trying ", ""},
-		{"broken", "exit 1", "new", true, "starting trying ", "starting trying "},
+		{"broken", broken, "new", true, "starting trying ", "starting trying "},
 		{"not in use", sound, "old", true, "trying ", "trying "},
 		{"not on trial", sound, "new", false, "", ""},
 	} {
@@ -53,7 +57,7 @@ echo '{"type":"result","session":"'"$d"'","model":"m","status":"done"}'`
 			defer log.Close()
 			h := sessions.Headless{Binary: program, Home: root, Directory: root, Model: "m", Effort: "e", Env: os.Environ()}
 			_, err = start(h, "task", log, func() error { return nil }, func(project.Session) error { return nil })
-			if (err == nil) != (c.program == sound) {
+			if (err == nil) != (c.program == sound) || err != nil && !strings.HasSuffix(err.Error(), "exit status 1: "+said) {
 				t.Fatal(err)
 			}
 			during, err := os.ReadFile(filepath.Join(root, "during"))
