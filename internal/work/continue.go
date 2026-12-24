@@ -25,7 +25,7 @@ func underWay(tx *sql.Tx) ([]Outstanding, error) {
 
 // Refused says that a claim was considered and is not allowed now.
 func Refused(err error) bool {
-	for _, known := range []error{ErrOwned, ErrDependency, ErrCapacity, ErrStale, ErrPaused, ErrAuthority, ErrReserved, ErrDesignerBusy} {
+	for _, known := range []error{ErrOwned, ErrDependency, ErrCapacity, ErrStale, ErrPaused, ErrAuthority, ErrReserved} {
 		if errors.Is(err, known) {
 			return true
 		}

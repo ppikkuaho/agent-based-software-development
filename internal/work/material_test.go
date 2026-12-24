@@ -126,12 +126,9 @@ func TestDesignRequiresAvailableMaterial(t *testing.T) {
 	if client.NotStarted(failed, "late failure") == nil {
 		t.Fatal("stale failure cleared the new reservation")
 	}
-	if _, _, err = client.TakeDesign(current.Revision, "editor", refs["editor review"], t.TempDir()); !errors.Is(err, work.ErrDesignerBusy) {
-		t.Fatal(err)
-	}
 	inv, err := work.Inspect(p)
 	must(err)
-	if len(inv.Launches) != 3 || inv.Launches[1].NotStarted != "exec failed" || inv.Launches[2].Session != nil || inv.Architecture.Active == nil || *inv.Architecture.Active != start {
+	if len(inv.Launches) != 3 || inv.Launches[1].NotStarted != "exec failed" || inv.Launches[2].Session != nil || len(inv.Architecture.Active) != 1 || inv.Architecture.Active[0].DesignStart != start {
 		t.Fatal(inv)
 	}
 	must(client.AttachInitial(live, project.Session{Home: home, ID: "designer"}))
@@ -157,14 +154,14 @@ func TestDesignRequiresAvailableMaterial(t *testing.T) {
 	}
 	inv, err = work.Inspect(p)
 	must(err)
-	if inv.Architecture.Active == nil || len(inv.HeldPlanning) != 0 {
+	if len(inv.Architecture.Active) != 1 || len(inv.HeldPlanning) != 0 {
 		t.Fatal(inv)
 	}
 	receipt, err := client.OfferFunctional(designer, d)
 	must(err)
 	inv, err = work.Inspect(p)
 	must(err)
-	if !inv.Paused || inv.Architecture.Active != nil || len(inv.HeldPlanning) != 1 {
+	if !inv.Paused || len(inv.Architecture.Active) != 0 || len(inv.HeldPlanning) != 1 {
 		t.Fatal(inv)
 	}
 	held := inv.HeldPlanning[0]
@@ -188,7 +185,7 @@ func TestDesignRequiresAvailableMaterial(t *testing.T) {
 	}
 	inv, err = work.Inspect(p)
 	must(err)
-	if inv.Architecture.Active == nil || *inv.Architecture.Active != other || len(inv.HeldPlanning) != 1 || inv.HeldPlanning[0] != held {
+	if len(inv.Architecture.Active) != 1 || inv.Architecture.Active[0].DesignStart != other || len(inv.HeldPlanning) != 1 || inv.HeldPlanning[0] != held {
 		t.Fatal("late offer disturbed the new designer", inv)
 	}
 
@@ -213,7 +210,7 @@ func TestDesignRequiresAvailableMaterial(t *testing.T) {
 	must(err)
 	inv, err = work.Inspect(p)
 	must(err)
-	if replay != prior || inv.Architecture.Active == nil || inv.Architecture.Active.Review != released.Ref || len(inv.HeldPlanning) != 2 || !inv.HeldPlanning[1].NeedsImpactReview {
+	if replay != prior || len(inv.Architecture.Active) != 1 || inv.Architecture.Active[0].Review != released.Ref || len(inv.HeldPlanning) != 2 || !inv.HeldPlanning[1].NeedsImpactReview {
 		t.Fatal(inv)
 	}
 

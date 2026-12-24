@@ -538,3 +538,78 @@ func TestStageIsClosedOnlyWhenNothingOfItIsOpen(t *testing.T) {
 		t.Fatalf("times of the stage: %+v", k)
 	}
 }
+
+// An outcome that one place does not know must not count there as ended.
+func TestEachOutcomeOfAFindingMeansTheSameEverywhere(t *testing.T) {
+	f := producing(t)
+	f.must(f.s.SetAllowance(f.p.Manager, "fixture", 1))
+	f.land(f.start("T", f.order(f.plan(f.read, "read", "", "T"), "T")).Attempt)
+	ref := work.StageRef{Stage: "read", Revision: f.read.Output}
+	_, err := f.s.Assess(f.coordinator, work.StageAssessment{StageRef: ref, IntegratedVersion: "main-T", Evidence: "shown"}, work.Coverage{Version: "main-T", Publications: map[string]string{"T": "main-T"}})
+	f.must(err)
+	inv, err := work.Inspect(f.p)
+	f.must(err)
+	f.report(inv.Reviews[0].ReviewJob, "qa")
+	d := work.FindingDecision{FindingRef: work.FindingRef{Report: f.report(inv.Reviews[1].ReviewJob, "code", work.Finding{Condition: "last line", Evidence: "lost", Consequence: "missing"}), Number: 1}, Reason: "r"}
+	// Once referred, the finding stays the manager's, so what is told then comes last.
+	for _, c := range []struct {
+		by                         project.Session
+		outcome, stage, open, told string
+	}{
+		{f.coordinator, "investigate", work.Accepted, "coordinator: under investigation read", ""},
+		{f.coordinator, "dismiss", work.Closed, "", ""},
+		{f.coordinator, "defer", work.Closed, "", ""},
+		{f.coordinator, "close", work.Closed, "", ""},
+		{f.coordinator, "correct", work.Accepted, "coordinator: correction not ordered read", ""}, // It knows its own decision.
+		{f.coordinator, "refer", work.Accepted, "manager: referred to the manager read", "referred manager"},
+		{f.p.Manager, "investigate", work.Accepted, "manager: under investigation read", ""},
+		{f.p.Manager, "correct", work.Accepted, "coordinator: correction not ordered read", "correct coordinator"},
+		{f.p.Manager, "dismiss", work.Closed, "", ""},
+	} {
+		d.Disposition, d.ClosingCondition = c.outcome, ""
+		if c.outcome == "correct" {
+			d.ClosingCondition = "the last line is there"
+		}
+		r, err := f.s.DecideFinding(c.by, d)
+		f.must(err)
+		d.Previous = r.Revision
+		if got := f.stage(f.read, "read").State; got != c.stage {
+			t.Fatalf("%s: the stage is %s", c.outcome, got)
+		}
+		var open []string
+		if c.open != "" {
+			open = []string{c.open}
+		}
+		decisions(t, f.p, open...)
+		told := ""
+		for _, j := range append(judged(t, f.s, work.Referred), judged(t, f.s, work.ToCorrect)...) {
+			told += j.Kind + " " + j.To
+		}
+		if told != c.told {
+			t.Fatalf("%s: told %q", c.outcome, told)
+		}
+	}
+
+	d.Disposition, d.ClosingCondition = "forget", ""
+	if _, err = f.s.DecideFinding(f.p.Manager, d); err == nil {
+		t.Fatal("an unknown outcome was recorded")
+	}
+	// Another build can have recorded one that this one does not know.
+	dir, err := f.p.Operations()
+	f.must(err)
+	db, err := sql.Open("sqlite3", filepath.Join(dir, "work.sqlite"))
+	f.must(err)
+	defer db.Close()
+	_, err = db.Exec(`UPDATE finding_decisions SET disposition='forget' WHERE revision=?`, d.Previous)
+	f.must(err)
+	_, stage := f.s.StageProgress(ref)
+	_, page := f.s.Progress()
+	_, open := f.s.OpenFindings()
+	_, waits := f.s.Decisions()
+	_, told := f.s.Judgments()
+	for place, err := range map[string]error{"stage": stage, "progress": page, "findings": open, "decisions": waits, "told": told} {
+		if err == nil || !strings.Contains(err.Error(), "forget") {
+			t.Errorf("%s: an unknown outcome gave %v", place, err)
+		}
+	}
+}

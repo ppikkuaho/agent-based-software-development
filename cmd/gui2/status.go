@@ -541,7 +541,7 @@ func (v *view) found(w *writer) {
 		case work.FindingInvestigated:
 			text = decider + " is having it investigated."
 		case work.FindingReferred:
-			text = "The manager has to decide about it."
+			text = decider + " has to decide about it."
 		case work.CorrectionUnordered:
 			text = "It is to be corrected. The coordinator has not ordered that yet."
 		case work.CorrectionOrdered:
