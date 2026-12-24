@@ -335,12 +335,20 @@ func (w *watcher) tidy() error {
 // look goes once over what is under way and then starts what is ready. It
 // decides nothing: it replaces no worker and judges no result.
 func (w *watcher) look() (open bool, problem error) {
-	if paused, err := w.s.Paused(); err != nil || paused {
+	paused, err := w.s.Paused()
+	if err != nil {
 		return false, err
 	}
 	unfinished, err := w.s.Unfinished()
 	if err != nil {
 		return false, err
+	}
+	if paused { // Only who still has a turn can use a worker.
+		for _, a := range unfinished {
+			live, err := held(lockPath(w.dir, rootOf(w.dir, a)))
+			open, problem = open || live, errors.Join(problem, err)
+		}
+		return open, problem
 	}
 	problem = w.tellDue()
 	for _, a := range unfinished {
