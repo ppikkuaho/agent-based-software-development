@@ -5,7 +5,11 @@ What it prints and what it sends to the model follows recordings of the real pro
 `recorded_claude.json` holds the events, with ids and paths replaced. What rests on the documentation alone, or on
 nothing, is marked DOCUMENTED or ASSUMED: tests that use it do not show that the real program does the same.
 
-Every start is recorded in `runs.jsonl` beside the started program."""
+Every start is recorded in `runs.jsonl` beside the started program.
+
+It is stricter than the real one: it refuses a call that would make Claude read a running conversation again, see
+keeps_cache(). The first reason is in the file `refused` beside the program, and from then on every call is refused. A
+test that means to do so puts its reason in the file `anew`."""
 from __future__ import annotations
 
 import argparse
@@ -56,6 +60,8 @@ class Claude:
                 self.settings.append(json.loads(file.read_text()))
         with (HERE / "runs.jsonl").open("a") as f:
             f.write(json.dumps({"argv": sys.argv[1:], "env": dict(os.environ), "cwd": os.getcwd(), "pid": os.getpid()}) + "\n")
+        # Freehand gives the files of each call in the state folder of the agent.
+        self.last = Path(o.system_prompt_file or "/").parent.parent / "scripted-claude.json"
         self.session = o.resume or o.session_id or str(uuid.uuid4())
         self.entries: list[dict[str, Any]] = []
         self.left = False                       # a call that waits in the session, behind the point to resume at
@@ -161,6 +167,33 @@ class Claude:
                      self.emit("hook_additional_context", attachment={**about, "content": extra}))
         return True
 
+    # ---- the cache ---- #
+    def keeps_cache(self, system: str, tools: list[dict[str, Any]]) -> None:
+        """The prompt and the tools of an agent stay until its conversation is compacted, and the conversation is not
+        sent anew as text, except after a compaction or after a call that broke off."""
+        if self.o.no_session_persistence or not self.o.system_prompt_file:
+            return
+        front = {"system": system, "tools": tools}
+        before = json.loads(self.last.read_text()) if self.last.exists() else {**front, "ended": False}
+        if not (HERE / "anew").exists() and not (HERE / "refused").exists():
+            said = [b.get("text", "") for e in self.entries[-3:] if "message" in e for b in e["message"]["content"] if isinstance(b, dict)]
+            results = [i for i, t in enumerate(said) if t.startswith("[Tool result]: ")]
+            # More than the program passes on beside a tool result. Freehand has no other way yet.
+            long = bool(results) and sum(map(len, said[results[-1] + 1:])) > 10_000
+            changed = [k for k, v in front.items() if before[k] != v]
+            if changed or before["ended"] and not long and said and said[0].startswith("This is our conversation so far"):
+                (HERE / "refused").write_text(f"{self.last}: " + (f"other {' and '.join(changed)} than in the call before"
+                                              if changed else "the conversation was sent anew as text"))
+        if (HERE / "refused").exists():
+            sys.exit((HERE / "refused").read_text())
+        self.last.write_text(json.dumps({**front, "ended": False}))
+
+    def ended(self) -> None:
+        if self.o.no_session_persistence:               # Freehand's summary: the conversation is compacted now
+            self.last.unlink(missing_ok=True)
+        elif self.last.exists():
+            self.last.write_text(json.dumps({**json.loads(self.last.read_text()), "ended": True}))
+
     # ---- the model -------------------------------------------------------------------------------------------------- #
     def ask(self) -> dict[str, Any]:
         self.emit("status")
@@ -184,6 +217,7 @@ class Claude:
                 "tools": [{"name": n, "description": t["description"], "input_schema": t["inputSchema"]} if found
                           else {"name": n} for n, (_, t) in self.tools.items()] + [{"name": n} for n in self.built_in()],
                 "messages": messages}
+        self.keeps_cache(body["system"], body["tools"])
         request = urllib.request.Request((HERE / "api").read_text(), json.dumps(body).encode())
         try:
             with urllib.request.urlopen(request) as answer:
@@ -203,6 +237,8 @@ class Claude:
 
     def end(self, shape: Any, code: int = 0, **changes: Any) -> None:
         self.emit(shape, **changes)
+        if not code:
+            self.ended()
         sys.exit(code)
 
     def answer(self, a: dict[str, Any]) -> tuple[list[dict[str, Any]], dict[str, Any] | None]:

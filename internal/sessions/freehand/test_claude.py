@@ -74,6 +74,7 @@ class ClaudeProgram(unittest.TestCase):
         self.addCleanup(server.server_close)
         self.addCleanup(server.shutdown)
         (self.dir / "api").write_text(f"http://127.0.0.1:{server.server_port}/")
+        self.addCleanup(lambda: self.assertEqual([f.read_text() for f in self.dir.glob("refused")], []))
         outside = patch.dict(os.environ, {
             "HOME": str(self.home), "FREEHAND_HOME": str(self.home / "freehand"), "USER": "no/account", "LOGNAME": "no/account",
             "ANTHROPIC_API_KEY": "secret-key", "ANTHROPIC_AUTH_TOKEN": "secret-token", "ANTHROPIC_BASE_URL": "http://elsewhere",
@@ -142,7 +143,8 @@ class ClaudeProgram(unittest.TestCase):
         self.assertEqual(list(agent.state_dir.glob("claude-*")), [])
 
     def test_changed_prompt_counts_at_once(self) -> None:
-        # Protects the manager: its prompt holds the current charter and work, and the program would keep the first one.
+        # Protects the instruction of a new build in a running conversation: the program would keep the first one.
+        (self.dir / "anew").write_text("another prompt")
         agent = self.agent()
         agent.prompt = "first"
         self.answers = [call("true")]
@@ -225,8 +227,10 @@ class ClaudeProgram(unittest.TestCase):
 
         def long(a: Agent) -> None:
             a.items.append(a.provider.user([{"type": "input_text", "text": "x" * (claude.CONTEXT_MAX + 1)}]))
-        for change in (edited, lost, died, long):
+        for change in (long, edited, lost, died):
             with self.subTest(change.__name__):
+                if change is not long:
+                    (self.dir / "anew").write_text(change.__name__)
                 agent = self.agent()
                 self.answers = [call("echo kept-result"), {"failed": "529"}] if change is long else [call("echo kept-result"), say("so far")]
                 if change is long:              # too long for the program to pass on whole beside a tool result
@@ -246,6 +250,7 @@ class ClaudeProgram(unittest.TestCase):
 
     def test_image_reaches_a_new_session(self) -> None:
         # Protects how agents look at pictures: they add them to the transcript, which always starts a new session.
+        (self.dir / "anew").write_text("an image")
         agent = self.agent()
         agent.submit("hello")
         png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="

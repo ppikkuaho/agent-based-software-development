@@ -194,7 +194,7 @@
 
      @property
      def tools(self) -> list[dict[str, Any]]:
-+        if self.gui2 is not None and self.gui2.bound:
++        if self.gui2 is not None:                        # also before there is a project: the tools never change
 +            from .gui2 import SAVE
 +            return [*tool_specs(self.user, interactive=self._interactive), SAVE]
          return tool_specs(self.user, interactive=self._interactive)
@@ -218,7 +218,7 @@
          self.trace.edit(self.meta["turn"], "compaction", original, replacement)
          self.items = replacement
 +        if self.gui2 is not None:
-+            self.gui2.reset()
++            self.gui2.compacted(self)
          self.request_ends = []
          self.meta.pop("compaction_usage", None)
          self.context_est = _compaction.context_tokens(self)
@@ -313,7 +313,7 @@
                      try:
                          if name == "bash":
                              result = self.tool_bash(args, k)
-+                        elif name == "save_steering" and self.gui2 is not None and self.gui2.bound:
++                        elif name == "save_steering" and self.gui2 is not None:
 +                            self._wait_for_snapshot()
 +                            result = self.gui2.save(self, args)
                          else:

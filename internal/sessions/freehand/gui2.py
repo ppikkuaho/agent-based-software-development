@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import subprocess
 import threading
 from contextlib import contextmanager
@@ -56,14 +57,23 @@ class Manager:
         self.bridge = bridge
         self.instruction = instruction
         self.bound = bound
+        self.front: dict[str, Document] = {}    # the files before the conversation, none in one that began without a project
         self.accepted: dict[str, Document] | None = None
         self.pending: dict[str, Document] = {}
         self.told: list[tuple[str, int, dict[str, str]]] = []   # text, which one with this text, revisions it told of
 
     def reset(self) -> None:
+        """The next request compares the files with the conversation, and adds one that it does not have last."""
         self.accepted = None
         self.pending.clear()
         self.told.clear()
+
+    def compacted(self, agent: Agent) -> None:
+        """The next request has a new front with both files as they are then, so no notice of an edit stays."""
+        told = {text for text, _, _ in self.told}
+        agent.items = [item for item in agent.items if compaction.text(item.get("content")) not in told]
+        front(agent).unlink(missing_ok=True)
+        self.reset()
 
     def _call(self, agent: Agent, operation: str, data: bytes | None = None) -> Any:
         return call(self.bridge, agent, operation, data)
@@ -72,19 +82,33 @@ class Manager:
         key, text = args.get("file"), args.get("replacement")
         if key not in FILES or not isinstance(text, str) or set(args) != {"file", "replacement"}:
             raise ValueError("expected a steering file and its complete replacement text")
+        if not self.bound:
+            raise ValueError("this conversation has no project yet")
         if self.accepted is None or key in self.pending:
             raise ValueError("save withheld until the next request delivers the document")
         data = json.dumps({"Base": self.accepted[key], "Replacement": text}, ensure_ascii=False).encode()
         result = self._call(agent, "manager-save", data)
         for _, _, revisions in self.told:
-            revisions.pop(key, None)        # the next request brings the file itself, which is newer
+            revisions.pop(key, None)        # the answer to this save is newer
         # Never authorize a second call from this response against an unseen
-        # version. Present the exact save result in the next work request.
+        # version. The next request delivers the answer to this one. known()
+        # finds the revision in it, and the front stays as it is.
         if "Proposal" in result:
             self.pending[key] = result["Current"]
-            return f"Conflict: {key} changed. Reconsider the proposal at {result['Proposal']}"
+            return (f"Conflict: {key} changed. Reconsider the proposal at {result['Proposal']}. This is the file now, "
+                    f"{key} revision {result['Current']['Revision']}, and it counts:\n{result['Current']['Text']}")
         self.pending[key] = result
-        return f"Saved {key} revision {result['Revision']}"
+        return (f"Saved {key} revision {result['Revision']}. From now on this text counts, not the one at the beginning "
+                "of your context.")
+
+    def known(self, agent: Agent, key: str) -> str | None:
+        """The revision of this file that the conversation has last, or else the front."""
+        ours = re.compile(rf"(?:Saved|Conflict: {key} changed\..* This is the file now,|{re.escape(HEADER)}"
+                          rf"This is the whole file as it is now,) {key} revision (\w+)")
+        for item in reversed(agent.items):
+            if item.get("role") != "assistant" and (found := ours.match(said(item))):
+                return found[1]
+        return self.front[key]["Revision"] if self.front else None
 
     def snapshot(self, agent: Agent) -> dict[str, Document] | None:
         if self.accepted is not None:
@@ -97,8 +121,29 @@ class Manager:
         self.bound = True
         return pair
 
+    def missing(self, agent: Agent, snapshot: dict[str, Document] | None) -> list[str]:
+        """Read or make the front, and return a message with each file that the conversation does not have last."""
+        if self.accepted is not None:
+            return []
+        if front(agent).exists():
+            self.front = json.loads(front(agent).read_text(encoding="utf-8"))
+        else:
+            from .agent import write_json
+            self.front = snapshot or {}
+            write_json(front(agent), self.front)
+        texts = []
+        for key, doc in (snapshot or {}).items():
+            if (known := self.known(agent, key)) != doc["Revision"]:
+                counts = ". It counts, not the earlier text above" if known else ""
+                texts.append(f"{HEADER}This is the whole file as it is now, {key} revision {doc['Revision']}{counts}:\n"
+                             f"{doc['Path']}\n{doc['Text']}")
+        return texts
+
     def notice(self, agent: Agent) -> None:
         """Say which steering file somebody else edited, once, before a call that does not bring the files anew."""
+        if self.accepted is not None and any(self.known(agent, key) != doc["Revision"]
+                                             for key, doc in (self.accepted | self.pending).items()):
+            self.reset()                    # Freehand went back to an earlier conversation, without what was known last
         if self.accepted is None:
             return
         # Told only while the conversation has it: Freehand can go back to an earlier one. Two edits can have the same
@@ -124,21 +169,24 @@ class Manager:
         original = agent.prompt
         try:
             snapshot = self.snapshot(agent)
+            texts = self.missing(agent, snapshot)
             prompt = original + "\n\n" + self.instruction
+            for doc in self.front.values():
+                prompt += "\n\n" + doc["Path"] + "\n" + doc["Text"]
             if snapshot is not None:
-                for key in FILES:
-                    doc = snapshot[key]
-                    prompt += "\n\n" + doc["Path"] + "\n" + doc["Text"]
                 window = agent.cfg.get("context_window")
                 # An unknown window is not a rejection. Keep the provider's
                 # normal overflow recovery, always with the complete pair.
                 reserve = compaction.settings(agent.cfg)["reserve_tokens"]
-                if window and compaction.estimate([prompt, agent.items, agent.tools]) + reserve > window:
+                if window and compaction.estimate([prompt, agent.items, texts, agent.tools]) + reserve > window:
                     raise ModelError(400, "context length exceeded: full GUI 2 steering does not fit")
+            for text in texts:
+                add(agent, text, shown=text.split("\n", 2)[1].rstrip(":"))
+            if texts:
+                agent.save_transcript()
         except (OSError, ValueError, KeyError, TypeError) as exc:
             raise ModelError(0, f"GUI 2 withheld the request: {exc}") from exc
-        # Keep the accepted context in this Agent, never in the prompt file or
-        # transcript. A rejected send leaves no duplicate on the next attempt.
+        # Keep the front out of the prompt file and the transcript.
         agent.prompt = prompt
         try:
             yield
@@ -148,16 +196,32 @@ class Manager:
             agent.prompt = original
 
 
+HEADER = "[Message from GUI 2, not from an agent or the user]\n"
+
+
+def front(agent: Agent) -> Path:
+    """The files before this conversation, for a new process. Missing: not known, so the next request makes it."""
+    return agent.state_dir / "gui2-front.json"
+
+
+def said(item: dict[str, Any]) -> str:
+    """The text of a message or of a tool's result, in each of Freehand's formats."""
+    content = item.get("output") or item.get("content")
+    if isinstance(content, list) and content and content[0].get("type") == "tool_result":
+        content = content[0]["content"]
+    return compaction.text(content)
+
+
 def occurrences(agent: Agent, text: str) -> int:
     return sum(compaction.text(item.get("content")) == text for item in agent.items)
 
 
-def add(agent: Agent, text: str) -> dict[str, Any]:
-    """Put a message that nobody typed into the conversation, and show it."""
+def add(agent: Agent, text: str, shown: str | None = None) -> dict[str, Any]:
+    """Put a message that nobody typed into the conversation, and show it, or something shorter for it."""
     item = agent.provider.user([{"type": "input_text", "text": text}])
     agent.items.append(item)
-    agent.journal("user", text=text, queued=True)
-    agent.observe("gui2_input", text=text)
+    agent.journal("user", text=shown or text, queued=True)
+    agent.observe("gui2_input", text=shown or text)
     return item
 
 
