@@ -32,6 +32,15 @@ func Attributed(from string, message, replyTo int64, text string) string {
 	return fmt.Sprintf("[Agent message from %s · %s]\n%s", from, ref, strings.TrimRightFunc(text, unicode.IsSpace))
 }
 
+// isMessage says that a text is from Attributed. Freehand puts its own context
+// before the first text of a conversation.
+func isMessage(text string) bool {
+	if strings.HasPrefix(text, "<context>\n") {
+		_, text, _ = strings.Cut(text, "\n</context>\n\n")
+	}
+	return strings.HasPrefix(text, "[Agent message from ") || strings.HasPrefix(text, "[Message from GUI 2, ")
+}
+
 func inputPipe(ref project.Session) string {
 	return filepath.Join(ref.Home, "sessions", ref.ID, ".state", "gui2-input")
 }
