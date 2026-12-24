@@ -96,7 +96,7 @@ func TestOnlyDutiesWithACommandSayHowTheyEnd(t *testing.T) {
 		}
 	}
 	want := "architect " + guidance["architect"] + " It ends with gui2 architecture offer " + p.Workspace + ".\n\n"
-	if len(inputs) != 4 || found["coordinator "] != 1 || found["proposal "] != 2 || found[want] != 1 {
+	if len(inputs) != 4 || found["coordinator "+guidance["coordinator"]+" "] != 1 || found["proposal "] != 2 || found[want] != 1 {
 		t.Fatalf("%q", found)
 	}
 }

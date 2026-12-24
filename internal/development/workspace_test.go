@@ -12,8 +12,14 @@ import (
 // A removal by mistake deletes work that is nowhere else: with a worktree Git
 // deletes ignored files and unmerged commits without a word.
 func TestOnlyMergedWorkIsRemovedAndComesBack(t *testing.T) {
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
 	dir, err := filepath.EvalSymlinks(t.TempDir())
-	check(err)
+	must(err)
 	run := func(at string, args ...string) string {
 		t.Helper()
 		cmd := exec.Command("git", append([]string{"-c", "user.name=t", "-c", "user.email=t@example.invalid"}, args...)...)
@@ -26,21 +32,21 @@ func TestOnlyMergedWorkIsRemovedAndComesBack(t *testing.T) {
 	}
 	p := project.Project{Binding: project.Binding{Workspace: filepath.Join(dir, "project")}}
 	authority := filepath.Join(dir, "authority.git")
-	check(os.Mkdir(p.Workspace, 0700))
+	must(os.Mkdir(p.Workspace, 0700))
 	run(p.Workspace, "init", "-q", "-b", "main")
-	check(os.WriteFile(filepath.Join(p.Workspace, ".gitignore"), []byte("*.out\n"), 0600))
+	must(os.WriteFile(filepath.Join(p.Workspace, ".gitignore"), []byte("*.out\n"), 0600))
 	run(p.Workspace, "add", ".")
 	run(p.Workspace, "commit", "-qm", "first")
 	run(dir, "clone", "-q", "--bare", p.Workspace, authority)
 	base, err := git(p.Workspace, "rev-parse", "HEAD")
-	check(err)
+	must(err)
 	place := func(name string) (string, string) {
 		t.Helper()
 		w, err := checkoutAt(p.Workspace, filepath.Join(dir, name), base)
-		check(err)
+		must(err)
 		run(w.Root, "commit", "-qm", name, "--allow-empty")
 		head, err := git(w.Root, "rev-parse", "HEAD")
-		check(err)
+		must(err)
 		return w.Root, head
 	}
 	there := func(root string) bool {
@@ -52,20 +58,20 @@ func TestOnlyMergedWorkIsRemovedAndComesBack(t *testing.T) {
 	merged, head := place("merged")
 	run(merged, "push", "-q", authority, "HEAD:main")
 	ignored := filepath.Join(merged, "x.out")
-	check(os.WriteFile(ignored, nil, 0600))
+	must(os.WriteFile(ignored, nil, 0600))
 	for _, root := range []string{unmerged, merged} {
 		if err = Remove(p, root, authority); err != nil || !there(root) {
 			t.Fatal("work was lost", root, err)
 		}
 	}
-	check(os.Remove(ignored))
+	must(os.Remove(ignored))
 	if err = Remove(p, merged, authority); err != nil || there(merged) {
 		t.Fatal("it stays", err)
 	}
 	// Only the reference keeps the commit now.
 	run(p.Workspace, "reflog", "expire", "--expire=now", "--all")
 	run(p.Workspace, "gc", "-q", "--prune=now")
-	check(Restore(p, merged))
+	must(Restore(p, merged))
 	if back, err := onlyCommitted(merged); err != nil || back != head {
 		t.Fatal("not the same worktree", back, err)
 	}

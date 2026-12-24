@@ -31,10 +31,7 @@ func TestTicketWithoutADesign(t *testing.T) {
 	target := f.start("D", r.Revision)
 	f.review(f.read, f.read.Release, "return")
 	f.must(f.s.MayRun(target.Attempt))
-	f.land(target.Attempt, "checks")
-	next, err := f.s.Correct(f.coordinator, target.Attempt, "a slip")
-	f.must(err)
-	f.land(next.Attempt, "")
+	f.land(target.Attempt)
 	due := starting(t, f.s, work.CodeReview, work.FunctionalQA)
 	if len(due) != 1 || due[0].Review.IntegratedVersion != "main-D" {
 		t.Fatal(due)
@@ -54,7 +51,7 @@ func TestTicketWithoutADesign(t *testing.T) {
 	if _, err = f.s.Detail(f.planner, d); err == nil {
 		t.Fatal("ordered under the name of a fix, so it would never start")
 	}
-	f.land(f.start("F", fix.Revision).Attempt, "")
+	f.land(f.start("F", fix.Revision).Attempt)
 	_, err = f.s.RecordRecheck(project.Session{Home: f.p.Manager.Home, ID: "reviewer"}, work.Recheck{Decision: decided.Revision, IntegratedVersion: "main-F", Result: "met", ConditionEvidence: "seen", AffectedBehavior: "none"})
 	f.must(err)
 	if len(starting(t, f.s, work.CodeReview)) != 0 || len(judged(t, f.s, work.Assessable)) != 0 || len(ask(t, f.p, (*work.Store).OpenFindings)) != 0 {

@@ -49,6 +49,7 @@ func merge(workspace string) error {
 		return err
 	}
 	defer s.Close()
+	m.MainFails = execution.MainFails(p, s)
 	err = m.Run(s)
 	execution.Continue(p) // What needed the merged tickets can start.
 	return err

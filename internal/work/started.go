@@ -29,7 +29,8 @@ type Ended struct{ Ticket, Reason string }
 
 // End takes a started ticket from its agent, for good or for another one. What
 // may already be on its way to main stays: it could get there twice, or be on
-// main and in work. A change that only waits is not on its way yet.
+// main and in work. A change that only waits is not on its way yet. What an
+// earlier build submitted to the merge queue can be on its way in there.
 func (s *Store) End(actor project.Session, e Ended, again bool) error {
 	if !completeRefs(e.Ticket, e.Reason) {
 		return errors.New("the ticket and the reason required")
@@ -62,6 +63,14 @@ func (s *Store) End(actor project.Session, e Ended, again bool) error {
 		}
 		return err
 	})
+}
+
+// The manager and the coordinator both decide about started work.
+func (s *Store) deliveryActor(q queryer, actor project.Session) error {
+	if actor == s.project.Manager {
+		return nil
+	}
+	return coordinator(q, actor)
 }
 
 // Lost is a ticket that was taken from Worker, who has to hear of it once.

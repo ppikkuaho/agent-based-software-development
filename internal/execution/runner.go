@@ -42,7 +42,8 @@ func place(dir string, a work.Attempt) string {
 	return development.TicketRoot(dir, a.Ticket)
 }
 
-// rootOf is the same for work that is under way. A returned ticket keeps it.
+// rootOf is the same for work that is under way. A ticket that an earlier build
+// returned to its implementer has kept it.
 func rootOf(dir string, a work.Outstanding) string {
 	if a.Target != nil {
 		return a.Target.Root
@@ -183,6 +184,8 @@ func (r Runner) launch(s *work.Store, run *Run) error {
 	defer log.Close()
 	h := r.headless(role, cmp.Or(a.Order.Effort, role.Effort), w.Root)
 	dir := filepath.Dir(run.Evidence)
+	// Only the dev of an earlier build reads the first two. A conversation keeps
+	// them, and may go on under such a build.
 	h.Env = append(h.Env, "GUI2_GO_SDK="+r.SDK, "GUI2_GO_MODULES="+r.Modules, "GOCACHE="+merging.GoCache(dir))
 	order, err := json.MarshalIndent(struct {
 		work.Order

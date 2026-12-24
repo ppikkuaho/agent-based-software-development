@@ -67,7 +67,7 @@ Both roles use one charter and one current work document. The manager maintains 
 Use written defaults that each project can override in its charter (D138, D145):
 
 - The manager reviews the architecture, functional design and overall implementation plan. It can change implementation order, commission experiments, pause affected work and resume it when the problem is resolved. It assesses significant departures from the agreed design.
-- The coordinator maintains capacity, allocates resources within the project allowance, adjusts operational settings, answers routine questions and coordinates investigations of integration failures. It can commission routine corrections within the agreed design.
+- The coordinator maintains capacity, allocates resources within the project allowance, adjusts operational settings, answers routine questions and has a main that does not pass repaired. It can commission routine corrections within the agreed design.
 - The coordinator can ask the manager for advice. It refers unresolved problems, questions of user intent, possible design changes and decisions outside its authority to the manager. It passes along worthwhile improvements it encounters during ordinary work.
 - A separate factory function will identify improvement opportunities later. The manager evaluates proposals and presents and discusses worthwhile improvements above the quality floor with the user (D128, D146).
 - Obtain user approval before changing agent instructions, prompts, harness behavior, agreed architecture, functional requirements, project scope or objectives, or increasing the project’s resource allowance.
@@ -239,7 +239,7 @@ Allow lightweight shell operations and small checks in the worker’s environmen
 
 Provide general command execution. Each project can define convenience commands for common operations and improve them as needed. For example, a project can name its standard checks while an implementer can still run a specific test directly through the same execution interface (D106).
 
-The implementer waits for the result by default. Through the same interface it can request asynchronous execution, receive a reference, continue working and get a completion notification. Each result identifies the version checked. Later changes are not automatically covered (D108).
+The implementer waits for the result. It identifies the version checked. Later changes are not automatically covered (D108).
 
 Return a concise outcome with duration, counts where applicable, failures and short relevant error messages. Give references to the full results and log so the implementer can retrieve details when needed (D107).
 
@@ -253,11 +253,11 @@ Implementers organize files by responsibility within each module. Separate respo
 
 When changing a rule, trace it from its owner to affected consumers and check the observable result. For example, after changing the replenishment policy, inspect the request and instructions the planner actually receives (D86).
 
-Use `dev submit` to identify the ticket and submitted code version, record the report and send the change to integration. The system collects available evidence automatically, including the code changes, for which the user suggested the Git diff. The implementer supplies the information requiring judgment (D109).
+Use `dev submit` to identify the ticket and submitted code version, record the report and merge the change. The system collects available evidence automatically, including the code changes, for which the user suggested the Git diff. The implementer supplies the information requiring judgment (D109).
 
 Submission template (D53): ticket reference, changes, verification results, permanent tests and their justification, refactoring performed, known limitations and unresolved issues. Temporary checks do not automatically become permanent tests (D10).
 
-Submission ends active work and releases the implementation slot. Retain the session and work for possible corrections. For ordinary corrections, resume the original implementer immediately where possible. Keep the ticket identity and distinguish successive attempts. When selecting the next work for integration, generally give corrections priority over new submissions (D110, D112, D113, D117).
+The merge ends active work and releases the implementation slot. A change that is refused stays with its implementer, who corrects it and submits it again. Retain the session and work for questions (D110, D112, D113, D117).
 
 A correction can start even when all ordinary implementation slots are occupied. Count active corrections when deciding whether to start new tickets (D116).
 
@@ -293,22 +293,22 @@ Hold affected assignments until resolution. Other assignments can proceed if the
 
 ## Verification and feedback
 
-Implementers verify their changes before submission. The merge queue checks the integrated result. Keep required checks fast and avoid repeating expensive checks that add no information. Heavier integration tests can run nightly or after a number of landings. The schedule remains open (D111). Independent QA follows the merge and does not block it. QA and code review have distinct responsibilities (D26, D29, D54).
+Implementers verify their changes before submission. The merge checks the integrated result. Keep required checks fast and avoid repeating expensive checks that add no information. Heavier integration tests can run nightly or after a number of landings. The schedule remains open (D111). Independent QA follows the merge and does not block it. QA and code review have distinct responsibilities (D26, D29, D54).
 
 | Activity | Inputs and work | Result |
 |---|---|---|
 | Implementer verification | Give implementers the requirements and the means to check their understanding. Verify the change against the ticket. | Submit the change and verification results. |
-| Merge queue | Combine the change with the current main branch and run required integration checks. Use the compute pool for landing tests (GUI 1 D653, D654). | Land a passing change or report failures and conflicts. The queue makes no product or architecture decisions. |
+| Merge | Combine the change with the current main branch and run required integration checks, one change after the other. | Land a passing change or report failures and conflicts to the implementer. The merge makes no product or architecture decisions. |
 | Independent QA | Use exploratory testing to compare the delivered capability with the user’s requirements, functional design, acceptance criteria and examples. Look for missing, incorrect or extra behavior and unnecessary complexity in use. Use the ticket and implementation report to identify gaps in prior checks (D120, D121). | Report requirements examined, checks performed, observed discrepancies, unverified behavior and conclusion. |
 | Code review | Review related changes frequently. Compare code and disclosed refactoring with the original requirements, design, architecture and interfaces. Check necessity, simplicity, module depth, coupling, file organization, readability, ease of change and whether tests are necessary and effective (D121). | Report design departures, unnecessary functionality or complexity and defects or missing behavior found by reading code. Explain the effect and proposed improvement. Do not repeat functional QA. |
 
-Suggested practice: run independent landing checks in parallel, review recently merged changes together and use early QA to assess ticket sizing (D28). For independent QA, derive expected behavior from the requirements before reading the implementer’s account.
+Suggested practice: run the checks of a merge in parallel, review recently merged changes together and use early QA to assess ticket sizing (D28). For independent QA, derive expected behavior from the requirements before reading the implementer’s account.
 
 Implementers and QA can use temporary checks. Before writing a permanent test, explain which requirement and behavior it protects, why failure matters and what existing tests miss. Assess findings before planning corrective work (D9–D16).
 
 Record landing, complete the ticket when its acceptance conditions hold, update stage progress, release newly eligible work and free unnecessary workspace resources. The production coordinator checks the integrated capability against the stage’s functional acceptance criteria using the implementation and integration results. It requests additional verification where evidence is missing. It confirms stage completion when the criteria are met. The manager tracks overall progress. Changes to agreed design need user approval (D112, D166).
 
-On integration failure, the system records the observed failure code. The investigating agent establishes and records the cause (D115).
+If a change does not pass, `dev submit` tells its implementer what failed. The implementer finds the cause (D115).
 
 Initially, each completed stage triggers functional QA of the delivered capability and code review of the related changes. Run both independently and in parallel. The manager can request an earlier or additional code review. Ticket completion alone does not trigger either check. Adjust coverage based on what the checks find (D96, D114, D118–D122).
 
@@ -346,7 +346,7 @@ The user closes a session, edits the checklist and resumes the project. The firs
 - **Designer:** Treat establishing and resuming a project as one stage (D173).
 - **Planner:** Keep related changes together if one implementer can verify them effectively.
 - **Implementer:** Verify the session identity and the contents of the first request after resume.
-- **Merge queue:** Check the combined changes before landing.
+- **Merge:** Check the combined changes before landing.
 - **QA:** After merge, open a second session in the same folder and verify that resuming the project still restores the intended conversation and current files.
 - **Code review:** Check whether startup and resume duplicate knowledge about the documents.
 
@@ -368,7 +368,7 @@ This trace summarizes the preceding rules. Questions in the last column are unre
 | Functional design to planning | The designer checks the design and submits the planning job. The manager reviews the design before dependent planning starts (D78, D80). | A submitted job may still be waiting for release. Apply the same alignment and correction rules. |
 | Plan to executable work | The persistent planner checks coverage. The manager reviews the first plan and material revisions. The system requests preparation; the planner elaborates existing tickets (D46, D79, D82, D92, D95). | No routine ticket approval. What happens when no more independent work is available? Does overall plan review hold any starts? |
 | Ticket to submission | The runner starts a fresh implementer when dependencies and capacity permit. The implementer verifies the change and submits it once (D97–D110). | Route assignment questions to the planner, routine issues to the coordinator and questions about user intent to the manager. A waiting agent retains the assignment and resumes on reply (D165). |
-| Submission to landing | Release the slot. The queue checks the integrated version and reports observed failures. An agent investigates cause (D110–D117). | A pre-merge correction keeps the ticket. Resume promptly and count active corrections when admitting new tickets. The coordinator arranges investigation if the failing ticket is unclear (D145). |
+| Submission to landing | `dev submit` joins the change with main, checks it and merges it, or reports conflicts and failures (D110–D117). | A refused change stays with its implementer, who corrects it. The slot is free at the merge. If main itself does not pass, changes wait and the coordinator is told. |
 | Landing to capability | Record landing and release eligible work. The coordinator compares implementation and integration results with the stage’s functional acceptance criteria (D112, D166). | Request any missing evidence. Confirm stage completion when the integrated capability meets the criteria. Independent QA and code review follow. |
 | Stage to feedback | Stage completion starts QA and code review in parallel. The coordinator handles routine issues, the manager significant departures (D122–D128, D145). | Continue dependent work unless the manager pauses it. A post-merge fix gets a linked ticket. The original reviewer rechecks the agreed condition. |
 

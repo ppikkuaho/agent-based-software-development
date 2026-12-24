@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"gui2/internal/development"
+	"gui2/internal/merging"
 	"gui2/internal/project"
 	"gui2/internal/sessions"
 	"gui2/internal/work"
@@ -123,7 +124,7 @@ func (r Runner) startProposal(actor project.Session, parent, key, ref string, ro
 }
 
 // A review is an independent call, not a continuation of the worker or
-// coordinator. Integration supplies the exact accepted mainline object.
+// coordinator. Merging supplies the exact accepted mainline object.
 func (r Runner) startReview(job work.ReviewJob, role sessions.Role, main Mainline) (sessions.Outcome, error) {
 	var checkout development.Workspace
 	var call work.ReviewCall
@@ -138,8 +139,8 @@ func (r Runner) startReview(job work.ReviewJob, role sessions.Role, main Mainlin
 		checkout, err = development.ReviewCheckout(r.Project, evidence, job.IntegratedVersion)
 		return struct {
 			work.ReviewInput
-			MergeCheck development.MergeCheck
-		}{call.Input(), main.MergeCheck(job.IntegratedVersion)}, checkout.Root, err
+			MergeCheck merging.MergeCheck
+		}{call.Input(), main.MergeCheck(s, job.IntegratedVersion)}, checkout.Root, err
 	}, func(s *work.Store, evidence string) (work.Reservation, error) {
 		head, err := checkout.Pin()
 		if err != nil {
