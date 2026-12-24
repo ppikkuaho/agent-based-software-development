@@ -42,6 +42,9 @@ func run(args []string) error {
        gui2 architecture --help         private architecture offer, review and retrieval
        gui2 design --help               private functional design handoff
        gui2 plan --help                 private implementation planning
+       gui2 first WORKSPACE TICKET...  from the coordinator: these tickets start first, in this order, all others by age. A new list
+                                       replaces the old one. One that cannot start yet holds up nobody and takes its place when it
+                                       can. The answer has the line as it now is, and the names that have no order yet
        gui2 message --help              write to another conversation of the project
        gui2 assess --help               private coordinator assessment
        gui2 review --help               private independent review jobs and reports`
@@ -98,6 +101,9 @@ func run(args []string) error {
 	}
 	if args[0] == "long" && len(args) == 2 {
 		return long(args[1])
+	}
+	if args[0] == "first" && len(args) > 2 {
+		return first(args[1], args[2:])
 	}
 	if args[0] == "production" {
 		return production(args[1:])
@@ -190,6 +196,27 @@ func run(args []string) error {
 		return err
 	}
 	return json.NewEncoder(os.Stdout).Encode(p)
+}
+
+func first(workspace string, tickets []string) error {
+	actor, err := sessions.Worker()
+	if err != nil {
+		return err
+	}
+	p, err := project.Open(workspace)
+	if err != nil {
+		return err
+	}
+	s, err := work.Open(p)
+	if err != nil {
+		return err
+	}
+	defer s.Close()
+	line, err := s.First(actor, tickets)
+	if err != nil {
+		return err
+	}
+	return json.NewEncoder(os.Stdout).Encode(line)
 }
 
 func managerSave(current project.Session) error {
