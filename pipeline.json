@@ -27,6 +27,7 @@
            "switch": {"run": "python3 trials/switch.py \"$GUI2_BUILD\" ~/.local/share/gui2/app/current", "every": "merge", "use": true},
            "records": {"run": "python3 trials/records.py \"$GUI2_BUILD\" ~/.local/share/gui2/app/current", "every": "merge", "use": true},
            "closed": {"run": "GUI2_TEST_SANDBOX=1 go test -count=1 ./cmd/dev", "every": "merge", "use": true},
+           "border": {"run": "python3 trials/closed.py \"$GUI2_BUILD\"", "every": "merge", "use": true},
            "crash": {"run": "python3 trials/crash.py \"$GUI2_BUILD\"", "every": "24h"},
            "two": {"run": "python3 trials/two.py \"$GUI2_BUILD\"", "every": "24h"},
            "planners": {"run": "python3 trials/planners.py \"$GUI2_BUILD\"", "every": "24h"},

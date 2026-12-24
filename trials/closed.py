@@ -5,6 +5,7 @@ second implementer reads the folder of the first. When the list is empty again, 
 run, and so do the next one of its ticket and the check of that one's change. A ticket that starts only then is built
 outside. Before that, a small production without rules that hold: nobody starts. It needs two to three minutes. It needs GUI
 2's inputs, for a module that takes long to compile."""
+import functools
 import json
 import os
 import re
@@ -19,8 +20,10 @@ SANDBOX = not WITHOUT
 if SANDBOX:                                             # first, because the rules of this process would hold for it too
     subprocess.run([sys.executable, __file__, *sys.argv[1:], "--without"], check=True)
 
+import kit  # noqa: E402
 from kit import HERE, REPO, answer, cannot_judge, command, planning, trial  # noqa: E402
 
+kit.LIMIT = 900                                         # seconds for one command or one wait: compiling takes long on a busy machine
 INPUTS = Path(os.environ.get("GUI2_INPUTS") or Path.home() / ".local/share/gui2/inputs")
 SMALL = "claude-haiku-5-5"
 LISTED = [{"Model": SMALL, "Sandbox": True}]
@@ -55,7 +58,7 @@ def status(told):
 
 def wait(name):
     """An agent inside cannot see the file of another, so its script waits here."""
-    end = time.monotonic() + 250
+    end = time.monotonic() + kit.LIMIT
     while name not in seen:
         assert time.monotonic() < end, f"nobody has seen {name}"
         time.sleep(0.1)
@@ -282,6 +285,9 @@ modules, go = INPUTS / "modules.tar.gz", INPUTS / "go1.27.3.linux-amd64.tar.gz"
 if not modules.exists():
     cannot_judge(f"{modules} is missing")
 with trial(sys.argv[1], ROLES | {f.__name__: f for f in (architect, planner, implementer)}) as t:
+    t.until = functools.partial(t.until, limit=kit.LIMIT)
+    config = t.freehand / "config.json"                 # the agents' commands, and the answers that wait() holds back
+    config.write_text(json.dumps(json.loads(config.read_text()) | {"bash_timeout_s": kit.LIMIT, "stream_idle_timeout_ms": kit.LIMIT * 1000}))
     for line in WINDOWS:                                # before any agent, from what this trial starts
         done = subprocess.run(["bash", "-c", line], env=t.env, capture_output=True, text=True)
         assert done.returncode and NO in done.stderr, f"a window can open: {line}"
