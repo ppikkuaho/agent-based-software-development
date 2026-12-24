@@ -7,6 +7,7 @@ import (
 	"os"
 
 	"gui2/internal/execution"
+	"gui2/internal/merging"
 	"gui2/internal/project"
 	"gui2/internal/sessions"
 	"gui2/internal/work"
@@ -26,8 +27,9 @@ const architectureUsage = `gui2 architecture ACTION WORKSPACE [REVISION | KEY]
           Returns the recorded decision. Replays return the original receipt, not current eligibility.
   show    current or specified architecture revision, review references and current impacts
   read    exact retained text for the specified revision, assignment basis, trace, rationale or review reference
-Before a merge, every ticket passes each check that the project names in pipeline.json:
-{"fast": {"NAME": {"run": "COMMAND", "uses": ["PATH"]}}}. Without that file, a project with a go.mod gets go vet and go test ./...`
+Before a merge, every ticket passes each check that the project names in pipeline.json.
+Without that file, a project with a go.mod gets go vet and go test ./...
+` + merging.Contents
 
 func architecture(args []string) error {
 	if len(args) == 0 || args[0] == "--help" {

@@ -26,6 +26,26 @@ type definition struct {
 	Uses, Inputs []string
 }
 
+// Contents says all that pipeline.json can contain. gui2 architecture --help prints it.
+const Contents = `pipeline.json in the root of the repository:
+  "fast"    {"NAME": {...}}: the checks before every merge, at least one
+      "run"     the command; it gets an empty HOME, and from the environment only a PATH
+      "uses"    files and folders that it needs, and only those are there; without it all are, but never .git
+      "inputs"  names of files that are not in the repository, from the project's folder for inputs; the command finds them in $OFFLOAD_INPUTS
+      "on"      "mac" or "linux", if it can run only there
+  "budget"  the seconds that a merge may take, 60 without it: if merges usually take longer, an agent is told;
+            a check is ended after three times that
+  "build"   the command that makes a build of main as the folder $GUI2_BUILD, which is not there yet; it runs before long tests that are due
+  "long"    {"NAME": {...}}: tests on the newest main; no merge waits for them. They run on this Mac with the real HOME, a checkout,
+            $GUI2_BUILD and $OFFLOAD_INPUTS, for two hours at most. The exit status 75 says that a test could not judge
+      "run"     the command
+      "every"   "merge", or the least time between two runs, such as "24h" or "90m"; after a failure the next main is tested at once
+      "use"     true, if a version may come into use only after this test has passed
+  "use"     the command that puts the build into use; it needs "build" and a long test with "use": true, and does not run
+            while the last judgment of any other long test is a failure
+A fast check that has passed is not run again until a file under uses, its command, its "on" or an input changes.
+A NAME has no / and does not begin with a dot; "build" and "use" cannot be names under "long".`
+
 type pipeline struct {
 	Fast   map[string]definition
 	Budget float64 // the seconds a merge may take
@@ -48,7 +68,7 @@ func (p pipeline) limit() time.Duration {
 	return time.Duration(3 * p.budget() * float64(time.Second))
 }
 
-var errNoChecks = errors.New(`name the project's checks in pipeline.json: {"fast": {"NAME": {"run": "COMMAND", "uses": ["PATH"]}}}`)
+var errNoChecks = errors.New(`name at least one check under "fast" in pipeline.json. gui2 architecture --help lists what it can contain.`)
 
 // checks reads what the commit itself names. A wrong is what is wrong with it.
 func (m Merger) checks(commit string) (p pipeline, wrong, err error) {
