@@ -3,7 +3,7 @@
 ; where a word stands in capitals. Each permission names exactly what it opens: a later deny does not always take back an earlier allow.
 (deny default)
 ; "default" leaves out some of these, such as the arguments of any process and shared memory.
-(deny file* network* mach* ipc* iokit* nvram* process* signal sysctl* system* user-preference* job-creation)
+(deny file* file-test-existence network* mach* ipc* iokit* nvram* process* process-info* signal sysctl* system* user-preference* job-creation)
 (allow process-fork)
 (allow signal process-info* (target same-sandbox))
 
@@ -17,13 +17,14 @@
   (subpath "/opt/homebrew")
   (subpath "/private/etc") (subpath "/private/var/select") (subpath "/private/var/db/timezone")
   (literal "/Library/Preferences/com.apple.dt.Xcode.plist")))                   ; that the licence of the compiler was accepted
-(allow file-read* file-map-executable process-exec* (tools) READ WRITE)
-(allow file-read-metadata ABOVE (literal "/tmp") (literal "/var") (literal "/etc") (literal "/private") (literal "/private/var")
-  (literal "/private/var/db") (literal "/opt") (literal "/Library") (literal "/Library/Preferences") (literal "/Applications")
-  (literal "/Applications/Xcode.app"))
+(allow file-read* file-test-existence file-map-executable process-exec* (tools) READ WRITE)
+(allow file-read-metadata file-test-existence ABOVE (literal "/private") (literal "/private/var") (literal "/private/var/db") (literal "/opt")
+  (literal "/Library") (literal "/Library/Preferences") (literal "/Applications") (literal "/Applications/Xcode.app"))
+(allow file-read* file-test-existence (literal "/tmp") (literal "/var") (literal "/etc"))    ; links, which lead to closed folders too
+(allow file-test-existence (subpath "/etc") (subpath "/var/select"))            ; only here macOS asks by the name before a link is followed
 (allow file-read-data (literal "/"))                                            ; no program starts without it
-(allow file-read* file-write-data file-write-create file-ioctl (literal "/dev/null") (literal "/dev/zero") (subpath "/dev/fd"))
-(allow file-read* (literal "/dev/stdin") (literal "/dev/stdout") (literal "/dev/stderr") (literal "/dev/random") (literal "/dev/urandom"))
+(allow file-read* file-test-existence file-write-data file-write-create file-ioctl (literal "/dev/null") (literal "/dev/zero") (subpath "/dev/fd"))
+(allow file-read* file-test-existence (literal "/dev/stdin") (literal "/dev/stdout") (literal "/dev/stderr") (literal "/dev/random") (literal "/dev/urandom"))
 
 ; Its own folders. The folder itself stays: a link in its place would open another one at the next turn.
 (allow file-write* WRITE)

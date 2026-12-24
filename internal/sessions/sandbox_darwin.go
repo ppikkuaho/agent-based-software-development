@@ -111,11 +111,13 @@ func (s Sandbox) Command() ([]string, error) {
 		return nil, err
 	}
 	words := slices.Concat([]string{"/usr/bin/env", "-i"}, env, []string{"/usr/bin/sandbox-exec", "-p", rules})
-	return words, s.try(words, person.HomeDir, ports)
+	if err = s.try(words, person.HomeDir, ports); err != nil {
+		return nil, err
+	}
+	return words, nil
 }
 
-// rules is sandbox.sb for this sandbox. The rules know a folder only by its
-// real path.
+// rules is sandbox.sb for this sandbox.
 func (s Sandbox) rules(services []string) (string, error) {
 	if len(s.Write) == 0 { // A permission without a filter would open everything.
 		return "", errors.New("the sandbox has no folder to write in")
@@ -123,8 +125,7 @@ func (s Sandbox) rules(services []string) (string, error) {
 	filter := func(kind, path string) string { return "(" + kind + " " + strconv.Quote(path) + ") " }
 	var read, write, itself, above, ports string
 	for i, folder := range slices.Concat(s.Read, s.Write) {
-		folder, err := filepath.EvalSymlinks(folder)
-		if err != nil {
+		if err := real(folder); err != nil {
 			return "", err
 		}
 		if i < len(s.Read) {
@@ -140,17 +141,25 @@ func (s Sandbox) rules(services []string) (string, error) {
 	}
 	door := "/no door"
 	if s.Door != "" {
-		folder, err := filepath.EvalSymlinks(filepath.Dir(s.Door))
-		if err != nil {
+		if err := real(filepath.Dir(s.Door)); err != nil {
 			return "", err
 		}
-		door = filepath.Join(folder, filepath.Base(s.Door))
+		door = s.Door
 	}
 	for _, port := range services {
 		ports += fmt.Sprintf("(remote ip \"localhost:%s\") ", port)
 	}
 	return strings.NewReplacer("READ", read, "WRITE", write, "ITSELF", itself, "ABOVE", above, "PORTS", ports,
 		"DOOR", filter("literal", door), "MARK", s.mark()).Replace(sandboxRules), nil
+}
+
+// real refuses another name of a folder than its own. The rules would not know it.
+func real(folder string) error {
+	path, err := filepath.EvalSymlinks(folder)
+	if err == nil && path != folder {
+		err = fmt.Errorf("the sandbox needs the real path of %s, %s", folder, path)
+	}
+	return err
 }
 
 // services are the ports on which something listens on this Mac, at whatever
