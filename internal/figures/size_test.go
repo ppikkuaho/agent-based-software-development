@@ -27,6 +27,7 @@ func TestComponents(t *testing.T) {
 		"internal/b/run":               "#!/bin/sh\n2\n",
 		"vendor/other/o.go":            "package other\n",
 		"build.sh":                     "1\n2\n",
+		"trials/whole.py":              "1\n",
 	}
 	of := func(files map[string]string) facts {
 		return facts{main: func(file func(string, []byte)) error {

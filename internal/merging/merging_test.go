@@ -349,7 +349,8 @@ func TestWorkersAreShared(t *testing.T) {
 
 // The project's folder follows main, and nobody loses work by it: where Git
 // cannot move it without touching what is there, it stays exactly as it is, the
-// change is merged all the same, and a later merge takes the folder along.
+// change is merged all the same, and a later merge takes the folder along. Main
+// is read with every file, also one that git archive would leave out.
 func TestFolderFollowsMain(t *testing.T) {
 	f := newFixture(t)
 	beside := filepath.Join(f.root, "beside")
@@ -400,7 +401,14 @@ func TestFolderFollowsMain(t *testing.T) {
 	f.git(f.workspace, "config", "user.name", "fixture")
 	f.git(f.workspace, "config", "user.email", "fixture@example.invalid")
 
+	write(beside, ".gitattributes", "shared export-ignore\n")
+	f.git(beside, "add", ".gitattributes")
 	follows("clean", "shared")
+	var files []string
+	f.must(merging.Merger{Authority: f.authority}.Files(func(name string, _ []byte) { files = append(files, name) }))
+	if !slices.Contains(files, "shared") {
+		t.Fatal("main is read without a file that is marked export-ignore:", files)
+	}
 
 	write(f.workspace, "pipeline.json", "mine")
 	write(f.workspace, "staged", "mine")
