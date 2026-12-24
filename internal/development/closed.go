@@ -195,9 +195,10 @@ func (c *Closed) make() error {
 // takeOut gives a new repository outside with what a command in the sandbox
 // writes as a bundle. It is apart from the project's, so that a commit that
 // names an object of that one, which the agent does not have, is refused.
-// Otherwise the history could follow it.
-func (c *Closed) takeOut(ref string, command ...string) (repository string, err error) {
-	repository, err = os.MkdirTemp("", "gui2-closed-")
+// Otherwise the history could follow it. It lies in the folder in, or if that is
+// empty in the one for temporary files.
+func (c *Closed) takeOut(in, ref string, command ...string) (repository string, err error) {
+	repository, err = os.MkdirTemp(in, "gui2-closed-")
 	if err != nil {
 		return "", err
 	}
@@ -228,10 +229,11 @@ const asItIs = `export GIT_INDEX_FILE="$(git rev-parse --absolute-git-dir)/gui2-
 trap 'rm -f "$GIT_INDEX_FILE"; git update-ref -d "$0"' EXIT
 git add -A && tree=$(git write-tree) && commit=$(git commit-tree -m files "$tree") && git update-ref "$0" "$commit" && git bundle create -q - "$0"`
 
-// Files copies the files as they are, for dev run. The caller removes the copy.
-func (c *Closed) Files() (string, error) {
+// Files copies the files as they are into a new folder in this one, for dev run.
+// The caller removes the copy.
+func (c *Closed) Files(in string) (string, error) {
 	ref := fmt.Sprintf("refs/gui2/run-%d", os.Getpid())
-	folder, err := c.takeOut(ref, "/bin/bash", "-c", asItIs, ref)
+	folder, err := c.takeOut(in, ref, "/bin/bash", "-c", asItIs, ref)
 	if err == nil {
 		if _, err = git(folder, "checkout", "-q", "--detach", "refs/heads/out"); err != nil {
 			os.RemoveAll(folder)
@@ -251,7 +253,7 @@ func (c *Closed) HandIn() (revision, changed string, err error) {
 	if status != "" {
 		return "", "", fmt.Errorf("uncommitted inputs: %s", status)
 	}
-	taken, err := c.takeOut("HEAD", "git", "bundle", "create", "-q", "-", "HEAD")
+	taken, err := c.takeOut("", "HEAD", "git", "bundle", "create", "-q", "-", "HEAD")
 	if err != nil {
 		return "", "", err
 	}

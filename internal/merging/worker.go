@@ -511,7 +511,7 @@ func (m Merger) StartWorkers() error {
 // RunCommand runs a command with the files of a worktree as they are, in the first
 // place that takes it. It says whether the command passed.
 func (m Merger) RunCommand(root, command string, out io.Writer) (bool, error) {
-	place, err := os.MkdirTemp("", "gui2-run-")
+	place, err := os.MkdirTemp(m.Runs, "gui2-run-")
 	if err != nil {
 		return false, err
 	}

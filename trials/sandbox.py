@@ -51,6 +51,7 @@ def refused(port):
         yield f"ls '{place}'"
     for file in (records, f"{repository}/HEAD", gui2 / "freehand/config.json", other / "file"):
         yield f"head -c 1 '{file}'"
+    yield "ls ../.git"                                   # it may be asked whether it is there, no more
     yield "ln ../other/file link && cat link"
     yield "ln -s ../other away; cat away/file"
     yield "../other/program"
@@ -115,11 +116,13 @@ go build -o m .; ./m
 python3 -c 'import os, tempfile; tempfile.TemporaryFile(); print("python", os.environ["HOME"] == os.path.dirname(os.getcwd()))'
 python3 -c 'import ssl; print("certificates", len(ssl.create_default_context().get_ca_certs()) > 0)'
 make --version | head -1; env | grep -c SECRET || true; touch "$TMPDIR/x"; cat ../../read/file
+cd "$TMPDIR"; git config --global user.name a; git status 2>&1 || true    # in no repository: both look in each folder above
+echo 'console.log("node")' > a.js; if command -v node > /dev/null; then node a.js; else echo node; fi
 """
 DETACH = python('import os, sys; os.fork() and os._exit(0); os.setsid(); print(os.getpid(), flush=True); os.dup2(os.open("/dev/null", 1), 1); os.dup2(1, 2); os.execv("/bin/sleep", ["sleep", "600"])')
 
 try:
-    for d in (box / "tmp", spare, other, folder / "read"):
+    for d in (box / "tmp", spare, other, folder / "read", folder / ".git"):
         d.mkdir(parents=True)
     for f in (other / "file", folder / "read/file"):
         f.write_text("read\n")
@@ -156,9 +159,10 @@ try:
     for line in refused(port):
         status, out, err = run(line, words)
         assert status and not out and NO in err, f"not refused: {line}\n{out[:300]}{err}"
+    (folder / ".git").rmdir()                            # from here on the folders are in no repository
     # 2. What a change needs works, and says nothing about the sandbox.
     done = run(WORKS, words)
-    assert done == (0, "4\ngo served -1\npython True\ncertificates True\nGNU Make 3.81\n0\nread\n", ""), done
+    assert done == (0, "4\ngo served -1\npython True\ncertificates True\nGNU Make 3.81\n0\nread\nfatal: not a git repository (or any of the parent directories): .git\nnode\n", ""), done
     # 3. The end takes what has detached itself, and nothing else.
     outside = subprocess.Popen(["/bin/sleep", "600"])
     started.append(outside.pid)

@@ -14,6 +14,7 @@ import (
 
 	"gui2/internal/development"
 	"gui2/internal/execution"
+	"gui2/internal/merging"
 	"gui2/internal/project"
 	"gui2/internal/sessions"
 	"gui2/internal/work"
@@ -110,7 +111,11 @@ func run(args []string) error {
 		}
 		folder := t.Root
 		if closed != nil {
-			if folder, err = closed.Files(); err != nil {
+			m.Runs = merging.RunsOf(t.Root) // If this is killed, the end of the turn clears it.
+			if err = os.MkdirAll(m.Runs, 0700); err != nil {
+				return err
+			}
+			if folder, err = closed.Files(m.Runs); err != nil {
 				return err
 			}
 			defer os.RemoveAll(folder)
