@@ -260,5 +260,3 @@ func waiting(q queryer, a Attempt) (int64, error) {
  AND `+news+` IS NULL`, a.Ticket, a.Number).Scan(&id)
 	return id, err
 }
-
-func (s *Store) Waiting(a Attempt) (int64, error) { return waiting(s.db, a) }

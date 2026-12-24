@@ -78,6 +78,12 @@ func (s *Store) UntoldFailures() ([]Trial, error) {
 	return s.trials(`WHERE outcome='fail' AND NOT EXISTS(SELECT 1 FROM messages WHERE about='trial '||t.test||' '||t.version) ORDER BY rowid`)
 }
 
+// UntoldUse is the run that put the version with this short commit into use, or
+// nil if there is none or somebody was told that the version was turned back.
+func (s *Store) UntoldUse(commit string) (*Trial, error) {
+	return first(s.trials(`WHERE test='use' AND outcome='pass' AND substr(version,1,12)=? AND NOT EXISTS(SELECT 1 FROM messages WHERE about='trial '||t.test||' '||t.version) ORDER BY rowid DESC LIMIT 1`, commit))
+}
+
 // Tried says whether a long test has ever ended.
 func (s *Store) Tried() (tried bool, err error) {
 	err = s.db.QueryRow(`SELECT EXISTS(SELECT 1 FROM trials)`).Scan(&tried)
