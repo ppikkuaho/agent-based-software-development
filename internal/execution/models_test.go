@@ -35,7 +35,10 @@ func TestTheListIsAskedAtEachStartAndTurn(t *testing.T) {
 	for name, c := range map[string]struct {
 		list  string
 		waits bool
-	}{"gone": {`[]`, true}, "unknown field": {`[{"Model":"small","Sandbox":true}]`, false}} {
+		says  string
+	}{"gone": {`[]`, true, "The project's list no longer allows small. Give the ticket to another implementer with gui2 plan reassign, or allow the model again"},
+		"unknown field": {`[{"Model":"small","Later":true}]`, false,
+			"This build does not know Later at small in Models, so it does not allow that model. Give the ticket to another implementer with gui2 plan reassign"}} {
 		t.Run(name, func(t *testing.T) {
 			home, err := filepath.EvalSymlinks(t.TempDir())
 			must(err)
@@ -166,19 +169,19 @@ echo '{"type":"result","session":"'"$d"'","model":"'"$2"'","status":"done"}'
 			}
 			for range 3 {
 				must(w.attendTicket(small)) // Without an answer to take, it is the reminder that is refused.
-				if err = Receive(p, worker.ID); err == nil || err.Error() != noLongerAllowed("small") {
+				if err = Receive(p, worker.ID); err == nil || err.Error() != c.says {
 					t.Fatal(err)
 				}
 			}
 			must(w.attendTicket(small))
-			if got := told(); len(got) != 1 || !strings.Contains(got[0].Text, unreachable("ticket AGAIN (attempt 1)", noLongerAllowed("small"))) {
+			if got := told(); len(got) != 1 || !strings.Contains(got[0].Text, unreachable("ticket AGAIN (attempt 1)", c.says)) {
 				t.Fatalf("the coordinator heard %+v", got)
 			}
 
 			// Allowed again, it takes what waited.
 			refused := func() {
 				t.Helper()
-				if err := Receive(p, worker.ID); err == nil || err.Error() != noLongerAllowed("small") {
+				if err := Receive(p, worker.ID); err == nil || err.Error() != c.says {
 					t.Fatal(err)
 				}
 			}
@@ -213,7 +216,7 @@ echo '{"type":"result","session":"'"$d"'","model":"'"$2"'","status":"done"}'
 			untaken, err := s.Untaken()
 			must(err)
 			if slices.ContainsFunc(held, func(m work.Message) bool { return m.Recipient() == worker }) ||
-				slices.ContainsFunc(untaken, func(u work.Untaken) bool { return strings.HasPrefix(u.Problem, work.OffTheList) }) {
+				slices.ContainsFunc(untaken, func(u work.Untaken) bool { return u.Problem == c.says }) {
 				t.Fatalf("still waits: %+v %+v", held, untaken)
 			}
 			if m, err := s.Read(p.Manager, older.ID); err != nil || m.Accepted != "" || m.Problem == "" {

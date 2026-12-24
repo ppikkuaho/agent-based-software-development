@@ -20,10 +20,12 @@ import (
 // turn. Only an earlier build reads them, if one is used again. Lock names the
 // job or ticket lock its runner holds. It is no additional lock. Role is the
 // name in the settings; a conversation from before it was noted has none. Listed
-// says that its model is the one that its order names, not the role's own.
+// says that its model is the one that its order names, not the role's own. Read
+// has the folders of earlier implementers of the ticket, for the sandbox.
 type recall struct {
 	Lock, Role string
-	Listed     bool `json:",omitempty"`
+	Listed     bool     `json:",omitempty"`
+	Read       []string `json:",omitempty"`
 	sessions.Headless
 }
 
@@ -39,11 +41,11 @@ func recalled(path string) (c recall, err error) {
 	return c, err
 }
 
-func remember(dir, lock, role string, listed bool, h sessions.Headless, ref project.Session) error {
+func remember(dir, lock, role string, listed bool, h sessions.Headless, ref project.Session, read ...string) error {
 	h.Resume = &ref
 	// A receiver can read this before it holds the lock.
 	name := recallPath(dir, ref.ID)
-	if err := saveJSON(dir, filepath.Base(name)+".new", recall{lock, role, listed, h}); err != nil {
+	if err := saveJSON(dir, filepath.Base(name)+".new", recall{lock, role, listed, read, h}); err != nil {
 		return err
 	}
 	return os.Rename(name+".new", name)
@@ -148,7 +150,8 @@ func receive(p project.Project, s *work.Store, ref project.Session) error {
 	if err != nil {
 		return err
 	}
-	h := Runner{Project: p, Bin: own, Settings: set}.headless(role, c.Directory, c.Lock)
+	r := Runner{Project: p, Bin: own, Settings: set}
+	h := r.headless(role, c.Directory, c.Lock)
 	h.Connection, h.Resume = c.Connection, c.Resume
 	lock, err := lockJob(c.Lock, work.ErrOwned)
 	if errors.Is(err, work.ErrOwned) {
@@ -164,7 +167,7 @@ func receive(p project.Project, s *work.Store, ref project.Session) error {
 	if c.Listed { // A conversation cannot change its model.
 		var not work.NotAllowed
 		if err = s.CheckModel(c.Model); errors.As(err, &not) {
-			return errors.New(noLongerAllowed(c.Model))
+			return errors.New(noLongerAllowed(c.Model, not))
 		}
 		if err != nil {
 			return err
@@ -178,7 +181,12 @@ func receive(p project.Project, s *work.Store, ref project.Session) error {
 	if err = development.Restore(p, c.Directory); err != nil {
 		return err
 	}
-	if out, err := inputTurn(s, h, log); err != nil {
+	serve, leave, err := r.enclose(&h, c.Read)
+	if err != nil {
+		return err
+	}
+	out, err := inputTurn(s, h, log, serve)
+	if err = errors.Join(err, leave()); err != nil {
 		if cut, _ := sessions.WasCutOff(ref); cut && out != nil {
 			lock.Close()
 			Continue(p) // Nobody may be looking.
@@ -194,7 +202,7 @@ func receive(p project.Project, s *work.Store, ref project.Session) error {
 // inputTurn resumes the session with its oldest pending message as the prompt,
 // as if it had been typed. The session takes any others itself at its next
 // model request. The outcome is nil if no turn was tried.
-func inputTurn(s *work.Store, h sessions.Headless, log *os.File) (*sessions.Outcome, error) {
+func inputTurn(s *work.Store, h sessions.Headless, log *os.File, serve func(project.Session, error) error) (*sessions.Outcome, error) {
 	held, err := s.Wakes(*h.Resume)
 	if err != nil || len(held) == 0 {
 		return nil, err
@@ -222,9 +230,9 @@ func inputTurn(s *work.Store, h sessions.Headless, log *os.File) (*sessions.Outc
 		return err
 	}, func(ref project.Session) error {
 		if ref != *h.Resume {
-			return work.ErrAttempt
+			return serve(ref, work.ErrAttempt)
 		}
-		return nil
+		return serve(ref, nil)
 	})
 	if errors.Is(err, work.ErrPaused) {
 		return nil, nil

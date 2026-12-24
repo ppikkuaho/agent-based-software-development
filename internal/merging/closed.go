@@ -44,15 +44,16 @@ func (m Merger) Closed(folder string) (s sessions.Sandbox, err error) {
 	return s, err
 }
 
-// inside is one command in the sandbox: its empty home and the words before it.
-type inside struct {
-	home  string
-	words []string
-	leave func() error // ends what it left running, and removes its home
+// Inside is one command in the sandbox, or all of a turn: its empty home, the
+// socket that GUI2_DOOR names if it has a door, and the words before a command.
+type Inside struct {
+	Home, Door string
+	Words      []string
+	Leave      func() error // ends what it left running, and removes its home
 }
 
-// enter makes the sandbox for a command that has this place for itself.
-func (m Merger) enter(folder, place string, read, write []string, env ...string) (*inside, error) {
+// Enter makes the sandbox for a command or a turn that has this place for itself.
+func (m Merger) Enter(folder, place string, door bool, read, write []string, env ...string) (*Inside, error) {
 	s, err := m.Closed(folder)
 	if err != nil {
 		return nil, err
@@ -77,24 +78,28 @@ func (m Merger) enter(folder, place string, read, write []string, env ...string)
 	// Short, because the path of a socket can have only 104 characters, and the same
 	// again, so that the next command here ends and removes what a killed merge left.
 	own := fmt.Sprintf("/private/tmp/gui2-%.8x", sha256.Sum256([]byte(place)))
-	in := &inside{home: own + "/home"}
+	in := &Inside{Home: own + "/home"}
 	s.Write = append(s.Write, own)
-	s.Env = append(append(s.Env, env...), "HOME="+in.home, "TMPDIR="+own+"/tmp")
-	in.leave = func() error {
+	if door {
+		in.Door = own + "/door"
+		s.Door = in.Door
+	}
+	s.Env = append(append(s.Env, env...), "HOME="+in.Home, "TMPDIR="+own+"/tmp")
+	in.Leave = func() error {
 		if err := s.End(); err != nil {
 			return err
 		}
 		_ = exec.Command("chmod", "-R", "u+rwx", own).Run() // It can leave folders without write permission.
 		return os.RemoveAll(own)
 	}
-	if err = in.leave(); err == nil {
-		err = errors.Join(os.Mkdir(own, 0700), os.Mkdir(in.home, 0700), os.Mkdir(own+"/tmp", 0700))
+	if err = in.Leave(); err == nil {
+		err = errors.Join(os.Mkdir(own, 0700), os.Mkdir(in.Home, 0700), os.Mkdir(own+"/tmp", 0700))
 	}
 	if err == nil {
-		in.words, err = s.Command()
+		in.Words, err = s.Command()
 	}
 	if err != nil {
-		return nil, errors.Join(err, in.leave())
+		return nil, errors.Join(err, in.Leave())
 	}
 	return in, nil
 }

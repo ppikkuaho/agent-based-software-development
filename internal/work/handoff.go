@@ -120,7 +120,7 @@ func (s *Store) CheckModel(name string) error {
 			allowed = append(allowed, model)
 		} else if model == name {
 			fields := strings.Join(slices.Sorted(maps.Keys(entry)), ", ")
-			return NotAllowed(fmt.Sprintf("This build does not know %s at %s in Models, so it does not allow that model.", fields, name))
+			return NotAllowed(fmt.Sprintf(UnknownField+"%s at %s in Models, so it does not allow that model.", fields, name))
 		}
 	}
 	if !slices.Contains(allowed, any(name)) {

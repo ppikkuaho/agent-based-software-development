@@ -217,10 +217,10 @@ func (m Merger) here(j job, log *os.File) (status int, err error) {
 		for _, input := range j.Inputs {
 			read = append(read, filepath.Join(m.Inputs, input))
 		}
-		var in *inside
-		if in, err = m.enter(j.closed, place, read, []string{j.files}, "GUI2_INPUTS="+j.inputs, zone); err == nil {
-			defer func() { err = errors.Join(err, in.leave()) }()
-			cache, j.home, words = filepath.Join(m.Dir, j.closed), in.home, in.words
+		var in *Inside
+		if in, err = m.Enter(j.closed, place, false, read, []string{j.files}, "GUI2_INPUTS="+j.inputs, zone); err == nil {
+			defer func() { err = errors.Join(err, in.Leave()) }()
+			cache, j.home, words = filepath.Join(m.Dir, j.closed), in.Home, in.Words
 		}
 	}
 	if err != nil {
