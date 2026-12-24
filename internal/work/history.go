@@ -53,6 +53,7 @@ type StageHistory struct {
 type TicketHistory struct {
 	Ticket, Title      string
 	Kind               string `json:",omitempty"` // empty if nobody said it
+	Sensitive          *bool  `json:",omitempty"` // nil if not known
 	Stages             []StageRef
 	Correction         bool
 	Ordered, Completed time.Time `json:",omitzero"`
@@ -358,9 +359,11 @@ func (s *Store) pastTickets(tx *sql.Tx, h *History) (err error) {
 	}
 	for i := range h.Tickets {
 		t := &h.Tickets[i]
-		if t.Title, t.Kind, err = s.titleKind(tx, t.Ticket); err != nil {
+		said, err := s.described(tx, t.Ticket)
+		if err != nil {
 			return err
 		}
+		t.Title, t.Kind, t.Sensitive = said.Title, said.Kind, said.Sensitive
 		if t.Correction {
 			t.Kind = repair
 		}

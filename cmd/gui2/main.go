@@ -24,15 +24,16 @@ func main() {
 
 func run(args []string) error {
 	const usage = `usage: gui2 start                      explore in a new Freehand terminal
-       gui2 resume [--] WORKSPACE      return to the project's manager; closing the window leaves it running
+       gui2 resume [--] WORKSPACE      return to the project's manager and let production go on, unless it is
+                                       paused; closing the window leaves the manager running
        gui2 stop [--] WORKSPACE        stop that manager until you resume it; production is unaffected
        gui2 establish [--] WORKSPACE   bind this Freehand conversation and prepare drafts
        gui2 open [--] WORKSPACE        show the association and record paths without starting a session
        gui2 status WORKSPACE           how the project stands: progress, what is under way, what waits and why, open findings
                                        and whose decision is needed; works in any terminal and changes nothing
-       gui2 summary WORKSPACE [--by kind,size,model] [--since TIME [--until TIME]]
+       gui2 summary WORKSPACE [--by kind,size,model,sensitive] [--since TIME [--until TIME]]
                                        the key figures: each with its definition, its values and what is missing; --by divides those
-                                       that can be divided, by one of the three or several; nothing is changed.
+                                       that can be divided, by one of these words or several; nothing is changed.
                                        --since takes only what happened from then until now, or until --until, and leaves out what
                                        cannot be told for a span; TIME is "2026-12-24 15:04", in local time
        gui2 summary --all [...]        the same for every project
@@ -187,9 +188,7 @@ func run(args []string) error {
 	case "open", "resume", "stop":
 		p, err = project.Open(workspace)
 		if err == nil && args[0] == "resume" {
-			if err = execution.Unattended(p); err != nil {
-				fmt.Fprintln(os.Stderr, "gui2: could not check for open assignments:", err)
-			}
+			execution.Continue(p) // A Mac without the helper has nothing else that does it after a crash.
 			set, err := execution.ReadSettings(p)
 			if err != nil && !errors.Is(err, os.ErrNotExist) {
 				return err

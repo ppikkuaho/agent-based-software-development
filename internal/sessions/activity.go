@@ -27,8 +27,8 @@ type Activity struct {
 const Gone = "this session no longer exists on this machine"
 
 // Unanswered begins the reason why a turn ended without its work while Claude
-// answers nobody: the plan is used up or the login is gone. It says nothing
-// about the agent.
+// answers nobody: the plan is used up, the login is gone, there is no
+// connection or the service fails. It says nothing about the agent.
 const Unanswered = "Claude cannot answer now"
 
 // HasProcess says that a process has the session. Without a lock file none has.

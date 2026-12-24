@@ -172,7 +172,11 @@ echo Filesystem 1024-blocks Used Available Capacity Mounted; echo "/dev/x 1 1 $(
     assert (share / "copy.sh").read_bytes() == (REPO / "copy.sh").read_bytes() and (share / "gui2-helper").exists()
     assert f"{agents}/local.gui2.copy.plist" in (t.folder / "launchctl").read_text().splitlines()[-1]
     program = plistlib.loads((agents / "local.gui2.copy.plist").read_bytes())["ProgramArguments"]
-    assert [p.split("/.local/")[1] for p in program] == ["share/gui2/gui2-helper", "share/gui2/copy.sh"]
+    assert program == [f"{share}/gui2-helper", f"{share}/copy.sh"], program
+    helper = (share / "gui2-helper").stat()
+    assert copy("2026-01-10 12:00", "install").returncode == 0
+    again = (share / "gui2-helper").stat()              # another file would have to be allowed anew
+    assert (again.st_ino, again.st_mtime_ns) == (helper.st_ino, helper.st_mtime_ns)
     (agents / "local.gui2.keeper.plist").write_text(f"{share}/gui2-helper")
     assert copy("2026-01-10 12:00", "remove").returncode == 0
     assert [p.name for p in agents.iterdir()] == ["local.gui2.keeper.plist"] and (share / "gui2-helper").exists()

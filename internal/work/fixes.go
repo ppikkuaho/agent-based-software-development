@@ -68,6 +68,11 @@ func (s *Store) IssueFix(actor project.Session, req FixRequest) (Order, error) {
 		order = Order{Effort: req.Effort, Files: req.Files, Ticket: req.Ticket, Stage: report.Stage, Revision: report.Revision, Title: req.Title, Goal: req.Goal, Size: req.Size, Boundaries: req.Boundaries,
 			Sources: req.Sources + "\n" + finding.Condition + "\n" + finding.Evidence + "\n" + finding.Consequence, Acceptance: d.ClosingCondition, Verification: req.Verification,
 			PostAcceptance: &Correction{Finding: fmt.Sprintf("%s#%d", d.Report, d.Number), Reviewer: reviewer, ClosingCondition: d.ClosingCondition}}
+		if finding.FromTicket != "" { // It has started, so its order stays as it is.
+			if err = tx.QueryRow(`SELECT json_extract(details,'$.Sensitive') FROM tickets WHERE ticket=?`, finding.FromTicket).Scan(&order.Sensitive); err != nil {
+				return err
+			}
+		}
 		// Keep the original kind of order on replay, even after acceptance.
 		var previous string
 		var early bool

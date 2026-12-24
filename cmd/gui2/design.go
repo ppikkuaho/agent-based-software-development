@@ -17,6 +17,7 @@ const designUsage = `gui2 design ACTION WORKSPACE [OUTPUT]
           Review (assigned release reference), Design, Trace, Planning (assignment text),
           Stages (array of Stage, Criteria and optional Requires: prerequisite stage names).
           Returns a retained output and held planning job, not acceptance or a planner start.
+          Until the manager has decided about it, another offer with the same Review replaces it.
           After a return, offer again with the same Review, also if the text is unchanged.
   history list prior returned outputs and their linked replacement references
   review  from the bound manager, one JSON object on stdin:

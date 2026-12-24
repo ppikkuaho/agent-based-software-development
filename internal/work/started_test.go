@@ -33,7 +33,7 @@ func checkWithdrawnTicket(t *testing.T, alone bool) {
 	if err := f.accept(f.read, "read"); alone && (err == nil || !strings.Contains(err.Error(), "nothing of stage read of design "+f.read.Output+" is on main")) {
 		t.Fatal("a stage with only a withdrawn ticket:", err)
 	}
-	if d, err := f.s.Demand(work.Supply{}, 4); err != nil || d == nil || !slices.Equal(d.Unordered, []string{"wrong"}) {
+	if d, err := f.s.Demand(work.Supply{}); err != nil || d == nil || !slices.Equal(d.Unordered, []string{"wrong"}) {
 		t.Fatal("nobody asked for a replacement", d, err)
 	}
 	again := work.ImplementationPlan{PlanningRequest: f.read, Previous: one, Sequence: "changed", Verification: "show"}

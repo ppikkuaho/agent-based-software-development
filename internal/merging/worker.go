@@ -14,6 +14,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -66,12 +67,17 @@ func (j job) ended(log io.Writer, status int, where string) (int, error) {
 	return status, err
 }
 
+// again is the time between two tries of a dev run to find a place. Each one is
+// a connection to every worker.
+var again = 5 * time.Second
+
 func (m Merger) offer(j job, log *os.File, avoid int) (status, place int, err error) {
 	mac, words := len(m.Workers), []string{"ask"}
 	if j.On == "linux" {
 		words = append(words, "first") // No other place can do it.
 	}
-	for began := time.Now(); ; time.Sleep(time.Second) {
+	pause := time.Second
+	for began := time.Now(); ; time.Sleep(pause) {
 		for _, word := range words {
 			for i := range m.Workers {
 				if i == avoid || j.On == "mac" {
@@ -83,6 +89,20 @@ func (m Merger) offer(j job, log *os.File, avoid int) (status, place int, err er
 			}
 		}
 		if j.On != "linux" && (avoid != mac || j.On == "mac" || mac == 0) {
+			if j.limited {
+				lock, err := m.share()
+				if err != nil {
+					return 0, nowhere, err
+				}
+				if lock == nil {
+					if pause != again {
+						fmt.Fprintln(os.Stderr, "No place is free for this command. It waits.")
+						pause = again
+					}
+					continue
+				}
+				defer lock.Close()
+			}
 			status, err = m.here(j, log)
 			return status, mac, err
 		}
@@ -94,11 +114,21 @@ func (m Merger) offer(j job, log *os.File, avoid int) (status, place int, err er
 	}
 }
 
+// share takes one of the locks for the dev runs of all projects on this Mac, one
+// for every four cores. It returns nil if none is free.
+func (m Merger) share() (lock *os.File, err error) {
+	err = os.MkdirAll(m.Pool, 0700)
+	for n := 1; err == nil && lock == nil && n <= max(1, runtime.NumCPU()/4); n++ {
+		lock, err = project.Lock(filepath.Join(m.Pool, fmt.Sprintf("mac-%d.lock", n)))
+	}
+	return lock, err
+}
+
 // FirstRuns makes the first run of each fast check of main at every worker whose
 // machine has not had one, so that no merge has to bring the files there. Nobody
 // waits for it. One without an outcome is made again after a later merge.
 func (m Merger) FirstRuns(s *work.Store) error {
-	if next, err := s.NextMerge(); err != nil || next != nil || len(m.Workers) == 0 {
+	if next, err := s.InLine(); err != nil || next != nil || len(m.Workers) == 0 {
 		return err // Whoever merges that one comes here afterwards.
 	}
 	lock, err := project.Lock(filepath.Join(filepath.Dir(m.Dir), "first.lock"))
@@ -443,6 +473,7 @@ func (m Merger) RunCommand(root, command string, out io.Writer) (bool, error) {
 	if err != nil {
 		return false, err
 	}
+	j.limited = true
 	output := filepath.Join(place, "output")
 	status, _, err := m.runCheck(j, output, nowhere)
 	if err != nil {

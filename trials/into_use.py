@@ -11,6 +11,12 @@ from pathlib import Path
 
 from kit import REPO, answer, planning, trial
 
+PLIST = "local.gui2.keeper.plist"
+# The entry "use" of pipeline.json. A version that changes what puts a build into use or turns it back does not come into
+# use by itself: if that is broken, nothing turns it back. Somebody tries it, installs it and calls use.sh.
+# keeper.sh has to be the installed one. The installed plist is another text, made for this home from the one here.
+USE = ('cmp keeper.sh ~/.local/share/gui2/keeper.sh && git diff --exit-code "$(cat ~/.local/share/gui2/app/current/commit)"'
+       ' -- use.sh local.gui2.keeper.plist && sh use.sh "$GUI2_BUILD"')
 TICKETS = [{"Ticket": f"ticket-{n}", "Stage": "one", "Title": f"Ticket {n}", "Description": "d", "Size": "small"} for n in range(3)]
 # The programs that this turn is run by, and those that it starts itself.
 WHO = 'p=$$; while p=$(ps -o ppid= -p $p) && test $p -gt 1; do ps -wwo command= -p $p; done; command -v gui2 dev'
@@ -100,7 +106,9 @@ with trial(sys.argv[1], planning([{"Stage": "one", "Criteria": "c"}], TICKETS) |
     t.bin.rename(app / old)
     (app / "current").symlink_to(old)
     t.bin.symlink_to(app / "current")
-    shutil.copy(REPO / "use.sh", t.project)
+    for f in ("use.sh", "keeper.sh", PLIST):
+        shutil.copy(REPO / f, t.project)
+    shutil.copy(REPO / "keeper.sh", app.parent)         # as installed
     wait = f"until test ! -e '{t.folder}/hold-NAME'; do sleep 0.1; done"
     digest = "(cd \"$1\"; find . -type f | sort | tr '\\n' '\\0' | xargs -0 shasum | shasum)"
     (t.project / "digest.sh").write_text(digest + "\n")
@@ -113,7 +121,7 @@ git rev-parse HEAD > "$GUI2_BUILD/commit"
                                         f"sh digest.sh \"$GUI2_BUILD\" > '{t.folder}/tested'\ngrep good start.txt\n")
     (t.project / "other.sh").write_text(f"{wait.replace('NAME', 'other')}\ngrep good other.txt\n")
     (t.project / "put.sh").write_text(f"""set -e
-sh use.sh "$GUI2_BUILD"
+{{ {USE}; }} || exit 1
 echo "$(cat '{app}/trying') $(sh digest.sh '{app}/current/')" > '{t.folder}/used'
 {wait.replace('NAME', 'use')}
 """)
@@ -123,6 +131,7 @@ echo "$(cat '{app}/trying') $(sh digest.sh '{app}/current/')" > '{t.folder}/used
  "long": {"start": {"run": "sh start.sh", "every": "merge", "use": true}, "other": {"run": "sh other.sh", "every": "merge"}}}\n""")
     t.git("add", ".")
     t.git("commit", "-qm", "long tests")
+    (app / old / "commit").write_text(t.git("rev-parse", "HEAD") + "\n")   # a version of this project, as every build is
 
     hold("start")                                       # the first version is not judged before an agent has its turn
     hold("other")
@@ -174,6 +183,15 @@ echo "$(cat '{app}/trying') $(sh digest.sh '{app}/current/')" > '{t.folder}/used
     t.manager("gui2", "prepared", "resume", t.project)
     in_use(paused)
     print("none came into use during a pause, and the good one did after it")
+
+    for name in ("use.sh", "keeper.sh", PLIST):
+        theirs, before = (REPO / name).read_text().rstrip("\n"), current()
+        changed = version(**{name: theirs + "\n# another"})
+        judge()
+        t.until(f"a version that changes {name} is refused", lambda: rows(changed).get("use") == "fail")
+        assert current() == before and name in (t.records() / "long" / changed / "use.log").read_text()
+        in_use(version(**{name: theirs}))
+    print("a version that changes use.sh, keeper.sh or its plist did not come into use, and the one that takes it back did")
 
     hold("use")
     (t.folder / "used").unlink()

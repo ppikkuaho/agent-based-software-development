@@ -1,14 +1,14 @@
-"""limit.py BUILD: in the middle of a production Claude answers nobody any more, once because the plan is used up and once
-because the login is gone. One implementer has committed, another has just asked the planner something. After 90 seconds
-it is over, and nobody helps: every ticket has to get to main and every stage to its reviews. It prints how often Claude
-was asked meanwhile, and word for word what each was told. Nobody may hear that an agent is out of reach."""
+"""limit.py BUILD: in the middle of a production Claude answers nobody any more: because the plan is used up, because
+the login is gone, and because there is no connection. One implementer has committed, another has just asked the planner
+something. After 90 seconds, or two minutes without a connection, it is over, and nobody helps: every ticket has to get
+to main and every stage to its reviews. It prints how often Claude was asked meanwhile, and word for word what each was
+told. Nobody may hear that an agent is out of reach."""
 import re
 import sys
 import time
 
 from kit import HERE, answer, command, planning, trial
 
-LENGTH = 90
 TICKETS = [{"Ticket": f"ticket-{n}", "Stage": s, "Title": f"Ticket {n}", "Description": "d", "Size": "small"} for n, s in (("a", "one"), ("b", "one"), ("c", "two"))]
 STAGES = [{"Stage": "one", "Criteria": "c"}, {"Stage": "two", "Criteria": "c", "Requires": ["one"]}]
 
@@ -39,7 +39,7 @@ def reviewer(order):
     answer((yield command(f"gui2 review record {HERE}", **job, Evidence="looked")))
 
 
-for case in ("the plan is used up", "the login is gone"):
+for case, LENGTH in (("the plan is used up", 90), ("the login is gone", 90), ("there is no connection", 120)):
     with trial(sys.argv[1], planning(STAGES, TICKETS) | {"implementer": implementer, "coordinator": coordinator, "reviewer": reviewer}) as t:
         t.begin()
         t.plan()
@@ -50,8 +50,11 @@ for case in ("the plan is used up", "the login is gone"):
         if case == "the plan is used up":
             t.refuse = {"failed": "429", "words": "You've hit your session limit · resets 3:45pm",
                         "limits": [{"status": "rejected", "resetsAt": int(began + LENGTH)}]}
-        else:
+        elif case == "the login is gone":
             login.unlink()
+        else:                                               # the words of 2.1.357 for a host that no DNS knows
+            t.refuse = {"failed": "529", "words": "API Error: Can't reach the API server — check your internet or DNS (ENOTFOUND)",
+                        "more": {"error": "unknown"}, "ending": {"api_error_status": None}}
         (t.folder / "go").touch()
         t.until("it is over", lambda: time.time() > began + LENGTH, LENGTH + 10)
         asked, t.refuse = [round(x - began) for x in t.refused], None
@@ -70,4 +73,5 @@ for case in ("the plan is used up", "the login is gone"):
         reported = t.sql("SELECT body FROM messages WHERE instr(body, 'could not be reached')")
         assert not reported, reported
         reasons = {p for p, in t.sql("SELECT DISTINCT problem FROM messages WHERE problem<>''")}
-        assert any(p.startswith("Claude cannot answer now: ") for p in reasons) and not any("exit status" in p for p in reasons), reasons
+        # Without a connection the turn itself waits, so there may be no reason at all.
+        assert (any(p.startswith("Claude cannot answer now: ") for p in reasons) or case == "there is no connection") and not any("exit status" in p for p in reasons), reasons

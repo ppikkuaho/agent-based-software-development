@@ -91,8 +91,8 @@ func judgment(j work.Judgment, workspace string) string {
 	return fmt.Sprintf("The reviewer checked the fix for finding %d of %s. Its closing condition is not met. Read the check with gui2 review read %s %s.", j.Number, j.Subject, workspace, j.Revision)
 }
 
-func wanted(d work.Demand, reserve int, workspace string) string {
-	return fmt.Sprintf("%d more orders are wanted. %d are ready, for %d slots. Planned tickets without a current order: %s. If nothing more can be prepared yet, record that with gui2 plan exhausted %s.", reserve-d.Ready, d.Ready, d.Slots, strings.Join(d.Unordered, ", "), workspace)
+func wanted(d work.Demand, workspace string) string {
+	return fmt.Sprintf("%d more orders are wanted. %d are ready, for %d slots. Planned tickets without a current order: %s. If nothing more can be prepared yet, record that with gui2 plan exhausted %s.", d.More, d.Ready, d.Slots, strings.Join(d.Unordered, ", "), workspace)
 }
 
 // taken has the owner's words (2026-12-24).
@@ -174,10 +174,6 @@ func noCopy(made, said string) string {
 // mainFails has the owner's words (2026-12-24).
 func mainFails(commit, check, output string) string {
 	return fmt.Sprintf("Main at %s does not pass %s. Nothing is merged until a change makes it pass. The output: %s.", commit, check, output)
-}
-
-func unattended(open []string, workspace string) string {
-	return fmt.Sprintf("This is unfinished and nobody is working on it: %s. Production has not been restarted. gui2 prepared resume %s continues it.", strings.Join(open, ", "), workspace)
 }
 
 func transcript(session project.Session) string {

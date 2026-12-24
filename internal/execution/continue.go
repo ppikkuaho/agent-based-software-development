@@ -1,7 +1,6 @@
 package execution
 
 import (
-	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -28,9 +27,6 @@ const (
 	regular = time.Minute
 	// How soon a recorded change is noticed.
 	cadence = 2 * time.Second
-	// How many orders the planner should have ready (owner, 2026-12-23:
-	// start with 4 and adjust). It is no grant of slots.
-	reserve = 4
 )
 
 // Settings are the project's production paths and what can be tuned while it
@@ -40,8 +36,7 @@ const (
 type Settings struct {
 	Home, SDK, Modules, Authority, Path string
 
-	Roles       map[string]RoleSetting `json:",omitempty"`
-	OrdersAhead int                    `json:",omitempty"`
+	Roles map[string]RoleSetting `json:",omitempty"`
 	// Where the pool keeps a worker for checks, one for each entry: "any", or a
 	// machine by the name that the pool has for it. Merging takes them over into
 	// the list of all projects if there is none yet; after that only that counts.
@@ -95,7 +90,7 @@ func (set Settings) Record(p project.Project) error {
 	if _, err = os.Stat(name); !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
-	set.Roles, set.OrdersAhead = standard(), reserve
+	set.Roles = standard()
 	return saveJSON(filepath.Dir(name), filepath.Base(name), set)
 }
 
@@ -190,10 +185,6 @@ func (r Runner) Watch() error {
 	w := &watcher{Runner: r, dir: dir, s: s, running: map[string]bool{}, tried: map[string]bool{}, ended: make(chan ended)}
 	for {
 		lock, err := lockJob(name, errLooking)
-		if errors.Is(err, errLooking) {
-			time.Sleep(50 * time.Millisecond) // Unattended may only be asking.
-			lock, err = lockJob(name, errLooking)
-		}
 		if errors.Is(err, errLooking) {
 			return nil // That process sees the change in the store.
 		}
@@ -389,11 +380,15 @@ func (w *watcher) look() (open bool, problem error) {
 	for _, f := range starts {
 		problem = errors.Join(problem, w.start("job", f.Job, "job "+f.Job))
 	}
-	// In the middle of a turn the planner may already be preparing more. Look at
-	// its lock before the orders.
-	busy, err := held(initialLock(w.dir, work.Planner))
+	// In the middle of a turn the planner may already be preparing more. Ask
+	// whether it is at work before the orders.
+	busy := false
+	agents, err := w.s.Agents()
+	if i := slices.IndexFunc(agents, func(a work.Agent) bool { return a.Job == work.Planner }); i >= 0 {
+		busy, err = atWork(initialLock(w.dir, work.Planner), agents[i].Session)
+	}
 	ready, problems := w.s.Ready(w.tried)
-	problem = errors.Join(problem, problems)
+	problem = errors.Join(problem, err, problems)
 	if !busy && err == nil && problems == nil {
 		problem = errors.Join(problem, w.replenish(ready))
 	}
@@ -426,22 +421,12 @@ func (w *watcher) start(kind, id, key string) error {
 
 // replenish asks the planner for more orders, once until it answers.
 func (w *watcher) replenish(ready work.Supply) error {
-	d, ahead, err := demand(w.Project, w.s, ready)
+	d, err := w.s.Demand(ready)
 	if d == nil || err != nil {
 		return err
 	}
-	_, err = tell(w.Project, w.s, d.Planner, d.Fact, wanted(*d, ahead, w.Project.Workspace))
+	_, err = tell(w.Project, w.s, d.Planner, d.Fact, wanted(*d, w.Project.Workspace))
 	return err
-}
-
-func demand(p project.Project, s *work.Store, ready work.Supply) (d *work.Demand, ahead int, err error) {
-	set, err := ReadSettings(p)
-	if err != nil {
-		return nil, 0, err
-	}
-	ahead = cmp.Or(set.OrdersAhead, reserve)
-	d, err = s.Demand(ready, ahead)
-	return d, ahead, err
 }
 
 // notice is what somebody has to hear once. Only telling it needs the text, and
@@ -590,9 +575,9 @@ func Untold(p project.Project, s *work.Store) (bool, error) {
 	if err != nil {
 		return false, nil // As in a look: the page has the reason beside the order.
 	}
-	d, _, err := demand(p, s, ready)
+	d, err := s.Demand(ready)
 	if d == nil || err != nil {
-		return false, nil // The page names settings that cannot be read.
+		return false, err
 	}
 	return s.Tell(d.Planner, d.Fact, "")
 }
@@ -807,87 +792,4 @@ func (r Runner) Ticket(ticket string) error {
 func refused(what string, err error) error {
 	fmt.Fprintln(os.Stderr, time.Now().Format(time.RFC3339), what, "was refused:", err)
 	return nil
-}
-
-// Unattended tells a returning manager what is unfinished with nobody at work
-// on it, when nobody is looking either. It starts nothing: opening a terminal
-// does not restart production.
-func Unattended(p project.Project) error {
-	if _, err := ReadSettings(p); errors.Is(err, os.ErrNotExist) {
-		return nil
-	} else if err != nil {
-		return err
-	}
-	dir, err := p.ExistingOperations()
-	if err != nil {
-		return err
-	}
-	lock, err := lockJob(filepath.Join(dir, "continue.lock"), errLooking)
-	if errors.Is(err, errLooking) {
-		return nil
-	}
-	if err != nil {
-		return err
-	}
-	lock.Close()
-	s, err := work.Open(p)
-	if err != nil {
-		return err
-	}
-	defer s.Close()
-	var open []string
-	about := "unattended"
-	add := func(what string, agent *project.Session) error {
-		var heard int64
-		if agent != nil {
-			var err error
-			if heard, err = s.Heard(*agent); err != nil {
-				return err
-			}
-		}
-		open = append(open, what)
-		about += fmt.Sprintf(" %s after %d", what, heard)
-		return nil
-	}
-	tickets, err := s.Tickets()
-	if err != nil {
-		return err
-	}
-	for _, a := range tickets {
-		free, err := idle(s, dir, work.Outstanding{Attempt: a.Attempt, Target: a.Target})
-		if err != nil {
-			return err
-		}
-		if a.State != work.Submitted && !free { // Nobody merges what is submitted.
-			continue
-		}
-		var worker *project.Session
-		if a.Target != nil {
-			worker = &a.Target.Session
-		}
-		if err = add("ticket "+name(a.Attempt), worker); err != nil {
-			return err
-		}
-	}
-	owed, err := s.Owed()
-	if err != nil {
-		return err
-	}
-	for _, o := range owed {
-		free, err := idleRole(s, dir, o)
-		if err != nil {
-			return err
-		}
-		if !free {
-			continue
-		}
-		if err = add(duty(o), o.Session); err != nil {
-			return err
-		}
-	}
-	if len(open) == 0 {
-		return nil
-	}
-	_, err = tell(p, s, p.Manager, about, unattended(open, p.Workspace))
-	return err
 }

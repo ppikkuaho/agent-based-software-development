@@ -48,14 +48,14 @@ type facts struct {
 	cutOff  []time.Time // the last sign of each turn of which the end is not known
 	typed   []time.Time // texts to the manager
 	trials  []trial
-	changed func(version string, file func(name string, lines int)) error // with a version of main
+	changed func(version, commit string, file func(name string, lines int)) error // by a commit that this version of main has
 }
 
 type Figure struct {
 	Number           int
 	Name, Definition string
 	Missing          []string
-	divides          bool // by kind, size and model
+	divides          bool // by Divisions
 	values           []value
 	ofTickets        []value // what is divided instead of values, if not all of them belong to tickets
 }
@@ -71,12 +71,13 @@ type row struct {
 	value       float64
 	kind, model string    // empty if not known
 	lines       *uint     // expected
+	sensitive   *bool     // nil if not known
 	ticket      string    // figures fills in its model
 	at          time.Time // of a loss of the cache
 }
 
 func ofTicket(t work.TicketHistory, value float64) row {
-	return row{value: value, ticket: t.Ticket, kind: t.Kind, lines: t.ExpectedLines}
+	return row{value: value, ticket: t.Ticket, kind: t.Kind, lines: t.ExpectedLines, sensitive: t.Sensitive}
 }
 
 // Read gives all figures of a project whose production has begun, or those that
@@ -165,7 +166,17 @@ func size(r row) string {
 	return sizes[2]
 }
 
-var Divisions = []string{"kind", "size", "model"}
+func sensitive(r row) string {
+	switch {
+	case r.sensitive == nil:
+		return ""
+	case *r.sensitive:
+		return "sensitive"
+	}
+	return "not sensitive"
+}
+
+var Divisions = []string{"kind", "size", "model", "sensitive"}
 
 type group struct {
 	names []string
@@ -179,7 +190,7 @@ func divide(rows []row, by []string) []group {
 	}
 	var groups []group
 	for _, r := range rows {
-		of := map[string]string{"kind": r.kind, "size": size(r), "model": r.model}
+		of := map[string]string{"kind": r.kind, "size": size(r), "model": r.model, "sensitive": sensitive(r)}
 		var names []string
 		for _, b := range by {
 			names = append(names, cmp.Or(of[b], notKnown))

@@ -1,15 +1,18 @@
 package merging_test
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"gui2/internal/merging"
 	"gui2/internal/project"
@@ -67,7 +70,7 @@ func (f fixture) submit(ticket, revision string) *work.Merge {
 // where the stand-in for git was told to.
 func (f fixture) merge(killed string) bool {
 	f.Helper()
-	cmd := exec.Command(os.Args[0], "-test.run=^TestMergeProcess$")
+	cmd := exec.Command(os.Args[0], "-test.run=^TestMergeProcess$", "-test.timeout=1m")
 	cmd.Env = append(os.Environ(), "MERGE="+f.workspace, "KILL="+killed, "PATH="+filepath.Join(f.root, "bin")+":"+os.Getenv("PATH"))
 	out, err := cmd.CombinedOutput()
 	if err != nil && cmd.ProcessState.ExitCode() != -1 {
@@ -121,9 +124,12 @@ func newFixture(t *testing.T) fixture {
 case "$KILL:$*" in
 noted:"ls-tree --name-only"*|checked:update-ref*) kill -9 $PPID; sleep 9;;
 moved:update-ref*) %[1]s "$@"; kill -9 $PPID; sleep 9;;
+joined:*"commit-tree "*"Checked only"*) kill -9 $PPID; sleep 9;;
+recorded:update-ref*) touch %[2]s/second;;
+recorded:rev-list*--invert-grep*) test ! -e %[2]s/second || mv %[2]s/second %[2]s/third 2>/dev/null; if test -e %[2]s/third && ! mkdir %[2]s/last 2>/dev/null; then kill -9 $PPID; sleep 9; fi;;
 esac
 exec %[1]s "$@"
-`, real)), 0700))
+`, real, root)), 0700))
 	p, err := project.Establish(project.Session{Home: root, ID: "manager"}, "test", f.workspace)
 	f.must(err)
 	f.s, err = work.Open(p)
@@ -223,48 +229,169 @@ func TestPassIsForWhereTheCheckRuns(t *testing.T) {
 	}
 }
 
-// A merge that is killed neither loses the change nor puts it in twice, and
-// meanwhile nobody can take the ticket away.
+// outside puts a commit without a ticket in line.
+func (f fixture) outside(revision string) *work.Merge {
+	f.Helper()
+	m, err := f.s.Submit(work.Merge{Who: work.Outside, Revision: revision})
+	f.must(err)
+	return m
+}
+
+// answer is what the change has been told by now.
+func (f fixture) answer(m *work.Merge) work.MergeAnswer {
+	f.Helper()
+	m, err := f.s.Merge(m.ID)
+	f.must(err)
+	if m.Answer == nil {
+		f.Fatal(m.Ticket, m.Revision, "has no answer")
+	}
+	return *m.Answer
+}
+
+// A merge that is killed neither loses a change nor puts it in twice, and
+// meanwhile nobody can take the ticket away. All changes that were checked
+// together are recorded with the version that was checked, and no other counts.
 func TestKilledMergeIsFinishedByTheNext(t *testing.T) {
 	if merging.Apart(t) {
 		return
 	}
 	f := newFixture(t)
 	manager := project.Session{Home: f.root, ID: "manager"}
-	for _, moment := range []string{"noted", "checked", "moved"} {
-		m := f.submit(moment, f.commit(moment))
+	merger := merging.Merger{Dir: filepath.Join(f.root, "merging"), Authority: f.authority}
+	for _, moment := range []string{"joined", "noted", "checked", "moved", "recorded"} {
+		before := f.git(f.authority, "rev-parse", "main")
+		group := []*work.Merge{f.submit(moment, f.commit(moment)), f.outside(f.commit(moment + "-outside")), f.submit(moment+"-last", f.commit(moment+"-last"))}
 		if !f.merge(moment) {
 			t.Fatal("not killed when it had", moment)
 		}
-		if err := f.s.End(manager, work.Ended{Ticket: moment, Reason: "too late"}, false); err == nil {
+		if now := f.git(f.authority, "rev-parse", "main"); (now != before) != (moment == "moved" || moment == "recorded") {
+			t.Fatal(moment, "main was", before, "and is", now)
+		}
+		if err := f.s.End(manager, work.Ended{Ticket: moment + "-last", Reason: "too late"}, false); err == nil && moment != "joined" {
 			t.Fatal("withdrawn during its merge")
+		} else if err == nil {
+			group = group[:2]
 		}
 		f.merge("")
-		m, err := f.s.Merge(m.ID)
-		f.must(err)
-		if m.Answer == nil || m.Answer.Outcome != work.Merged {
-			t.Fatalf("%s: %+v", moment, m.Answer)
-		}
 		parents := f.git(f.authority, "log", "--first-parent", "--format=%P", "main")
-		if tip := f.git(f.authority, "rev-parse", "main"); m.Answer.Main != tip || strings.Count(parents, m.Revision) != 1 {
-			t.Fatal(moment, "main", tip, "the answer", m.Answer.Main, "parents", parents)
+		tip := f.git(f.authority, "rev-parse", "main")
+		for i, m := range group {
+			a := f.answer(m)
+			if a.Outcome != work.Merged || a.Main != tip || strings.Count(parents, m.Revision) != 1 {
+				t.Fatalf("%s: main %s, %+v, parents %s", moment, tip, a, parents)
+			}
+			if i < len(group)-1 && a.Seconds != nil {
+				t.Fatalf("%s: the seconds of the check count more than once: %+v", moment, a)
+			}
+			if m.Ticket == "" {
+				continue
+			}
+			r, err := f.s.Receipt(m.Attempt)
+			f.must(err)
+			if r == nil || r.Report != m.Report {
+				t.Fatalf("%s: the report is lost: %+v", moment, r)
+			}
+			// What its reviewer is told of a version without a check.
+			if c := merger.MergeCheck(f.s, m.Revision); c.Outcome != "missing" || c.Run != "" {
+				t.Fatalf("%s: %+v", moment, c)
+			}
 		}
-		r, err := f.s.Receipt(m.Attempt)
-		f.must(err)
-		if r == nil || r.Report != m.Report {
-			t.Fatalf("%s: the report is lost: %+v", moment, r)
-		}
-		// What its reviewer is told, and what it is told of a version without a check.
-		merger := merging.Merger{Dir: filepath.Join(f.root, "merging")}
-		if c := merger.MergeCheck(f.s, m.Answer.Main); c.Outcome != "pass" || filepath.Base(c.Run) != fmt.Sprint(m.ID) {
+		if c := merger.MergeCheck(f.s, tip); c.Outcome != "pass" || filepath.Base(c.Run) != fmt.Sprint(group[len(group)-1].ID) {
 			t.Fatalf("%s: %+v", moment, c)
 		}
-		if c := merger.MergeCheck(f.s, m.Revision); c.Outcome != "missing" || c.Run != "" {
-			t.Fatalf("%s: %+v", moment, c)
+		if _, err := merger.MainlineAt(tip); err != nil {
+			t.Fatal(moment, err)
+		}
+		if _, err := merger.MainlineAt(f.git(f.authority, "rev-parse", "main^1")); err == nil {
+			t.Fatal(moment, "a version that was not checked can be accepted")
 		}
 		if open, err := f.s.Unfinished(); err != nil || len(open) != 0 {
 			t.Fatal("the ticket is not complete", open, err)
 		}
+	}
+}
+
+// Changes that wait together are checked once, and one that fails or is in
+// conflict costs only itself its merge. A pause during the check stops the
+// tickets, and a commit without one goes on.
+func TestWaitingChangesAreMergedTogether(t *testing.T) {
+	if merging.Apart(t) {
+		return
+	}
+	f := newFixture(t)
+	ran, stop := filepath.Join(f.root, "ran"), filepath.Join(f.root, "stop")
+	f.must(os.WriteFile(filepath.Join(f.workspace, "pipeline.json"), []byte(fmt.Sprintf(`{"fast": {"all": {"run": "echo >>'%s'; while test -e '%s'; do sleep 0.1; done; test ! -e bad"}}}`, ran, stop)), 0600))
+	f.git(f.workspace, "commit", "-qam", "count")
+	f.git(f.workspace, "tag", "-f", "start")
+	f.git(f.workspace, "push", "-q", f.authority, "start^{commit}:refs/heads/main")
+	runs := func() int {
+		text, _ := os.ReadFile(ran)
+		f.must(os.RemoveAll(ran))
+		return len(text)
+	}
+
+	good := []*work.Merge{f.submit("one", f.commit("one")), f.submit("two", f.commit("two"))}
+	f.git(f.workspace, "checkout", "-q", "--detach", "start")
+	f.must(os.WriteFile(filepath.Join(f.workspace, "one"), []byte("another"), 0600))
+	f.git(f.workspace, "add", "one")
+	f.git(f.workspace, "commit", "-qm", "conflict")
+	conflict := f.submit("conflict", f.git(f.workspace, "rev-parse", "HEAD"))
+	good = append(good, f.outside(f.commit("outside")), f.submit("four", f.commit("four")))
+	bad := f.submit("bad", f.commit("bad"))
+	good = append(good, f.submit("five", f.commit("five")), f.submit("six", f.commit("six")))
+	f.merge("")
+	for _, m := range good {
+		if a := f.answer(m); a.Outcome != work.Merged {
+			t.Errorf("%s: %+v", m.Ticket, a)
+		}
+	}
+	if a := f.answer(conflict); a.Outcome != work.NotMerged || !slices.Equal(a.Conflicts, []string{"one"}) {
+		t.Errorf("%+v", a)
+	}
+	if a := f.answer(bad); a.Outcome != work.NotMerged || len(a.Failed) != 1 {
+		t.Errorf("%+v", a)
+	}
+	t.Log("the check ran", runs(), "times")
+
+	three := []*work.Merge{f.submit("seven", f.commit("seven")), f.submit("eight", f.commit("eight")), f.submit("nine", f.commit("nine"))}
+	f.merge("")
+	if n := runs(); n != 1 || f.answer(three[0]).Main != f.answer(three[2]).Main {
+		t.Error("three changes were checked", n, "times")
+	}
+	// Each can be taken back alone, and has its own size.
+	var files []string
+	f.must(merging.Merger{Authority: f.authority}.Changed(f.answer(three[1]).Main, three[1].Revision, func(name string, _ int) { files = append(files, name) }))
+	if !slices.Equal(files, []string{"eight"}) {
+		t.Error(files)
+	}
+
+	f.must(os.WriteFile(stop, nil, 0600))
+	paused, free := f.submit("paused", f.commit("paused")), f.outside(f.commit("free"))
+	done := make(chan bool)
+	go func() { defer close(done); f.merge("") }()
+	for {
+		if _, err := os.Stat(ran); err == nil {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	f.must(f.s.Pause(project.Session{Home: f.root, ID: "manager"}, true))
+	f.must(os.Remove(stop))
+	<-done
+	if a := f.answer(paused); a.Outcome != work.StillWaits || a.Reason != "The project is paused." {
+		t.Errorf("%+v", a)
+	}
+	if a := f.answer(free); a.Outcome != work.Merged || a.Main != f.git(f.authority, "rev-parse", "main") {
+		t.Errorf("%+v", a)
+	}
+	if out := f.git(f.authority, "ls-tree", "--name-only", "main", "paused"); out != "" {
+		t.Error("merged during the pause")
+	}
+	f.must(f.s.Pause(project.Session{Home: f.root, ID: "manager"}, false))
+	f.must(f.s.RetryMerges())
+	f.merge("")
+	if a := f.answer(paused); a.Outcome != work.Merged {
+		t.Errorf("%+v", a)
 	}
 }
 
@@ -336,6 +463,76 @@ func TestGoWithoutArchivesRunsOnThisMac(t *testing.T) {
 	}
 	if ok, err := m.RunCommand(f.workspace, "true", io.Discard); !ok || err != nil {
 		t.Error("dev run asked a worker:", err)
+	}
+}
+
+// Protects: many dev runs do not slow down this Mac and with it every merge. One
+// without a lock waits, says so once, and runs when a lock is free, for as long
+// as if it had not waited. A merge never waits for them.
+func TestDevRunsLeaveTheMacToMerges(t *testing.T) {
+	if merging.Apart(t) {
+		return
+	}
+	f := newFixture(t)
+	p, err := project.Open(f.workspace)
+	f.must(err)
+	m, err := merging.New(p, f.authority, "", "", os.Getenv("PATH"), nil)
+	f.must(err)
+	f.must(os.MkdirAll(m.Pool, 0700))
+	var locks []*os.File
+	for n := range max(1, runtime.NumCPU()/4) {
+		lock, err := project.Lock(filepath.Join(m.Pool, fmt.Sprintf("mac-%d.lock", n+1)))
+		if f.must(err); lock == nil {
+			t.Fatal("a lock is taken")
+		}
+		locks = append(locks, lock)
+	}
+	// The limit is three seconds, less than the run waits.
+	f.must(os.WriteFile(filepath.Join(f.workspace, "pipeline.json"), []byte(`{"budget": 1, "fast": {"any": {"run": "true"}}}`), 0600))
+	stderr, err := os.Create(filepath.Join(f.root, "stderr"))
+	f.must(err)
+	os.Stderr = stderr // of this process only
+	said := func() string {
+		text, err := os.ReadFile(stderr.Name())
+		f.must(err)
+		return string(text)
+	}
+	var out strings.Builder
+	ended := make(chan error, 1)
+	go func() {
+		ok, err := m.RunCommand(f.workspace, "echo ran", &out)
+		if err == nil && !ok {
+			err = errors.New("the command failed")
+		}
+		ended <- err
+	}()
+	began := time.Now()
+	for said() == "" && time.Since(began) < 20*time.Second {
+		time.Sleep(20 * time.Millisecond)
+	}
+	f.git(f.workspace, "checkout", "-q", "pipeline.json")
+	change := f.submit("a", f.commit("c"))
+	f.merge("")
+	change, err = f.s.Merge(change.ID)
+	f.must(err)
+	if a := change.Answer; a == nil || a.Outcome != work.Merged {
+		t.Errorf("the merge did not pass: %+v", a)
+	}
+	time.Sleep(time.Until(began.Add(4 * time.Second)))
+	select {
+	case err = <-ended:
+		t.Fatal("the run did not wait:", err)
+	default:
+	}
+	f.must(locks[len(locks)-1].Close())
+	select {
+	case err = <-ended:
+		f.must(err)
+	case <-time.After(20 * time.Second):
+		t.Fatal("the run did not get the free lock")
+	}
+	if out.String() != "ran\n\nRan on this Mac.\n" || said() != "No place is free for this command. It waits.\n" {
+		t.Errorf("%q, and on stderr %q", &out, said())
 	}
 }
 
@@ -473,6 +670,54 @@ func TestFolderFollowsMain(t *testing.T) {
 	}
 }
 
+// Protects: a refusal names the main it was tried with, and that can be merged
+// in the worktree at once, also while the project's folder stays behind.
+func TestRefusalNamesMain(t *testing.T) {
+	if merging.Apart(t) {
+		return
+	}
+	f := newFixture(t)
+	commit := func(dir, name, text string) string {
+		f.must(os.WriteFile(filepath.Join(dir, name), []byte(text), 0600))
+		f.git(dir, "add", name)
+		f.git(dir, "commit", "-qm", text)
+		return f.git(dir, "rev-parse", "HEAD")
+	}
+	// The folder has never seen this main, and has a file in its way.
+	other, beside := filepath.Join(f.root, "other"), filepath.Join(f.root, "beside")
+	f.git(f.root, "clone", "-q", f.authority, other)
+	main := commit(other, "shared", "theirs")
+	f.git(other, "push", "-q", "origin", "HEAD:main")
+	f.must(os.WriteFile(filepath.Join(f.workspace, "shared"), []byte("mine"), 0600))
+	f.git(f.workspace, "worktree", "add", "-q", "--detach", beside, "start")
+	try := func(ticket, revision string) work.MergeAnswer {
+		t.Helper()
+		m := f.submit(ticket, revision)
+		f.merge("")
+		m, err := f.s.Merge(m.ID)
+		f.must(err)
+		if m.Answer == nil {
+			t.Fatal(ticket, "has no answer")
+		}
+		return *m.Answer
+	}
+	if a := try("failed", commit(beside, "bad", "bad")); a.Outcome != work.NotMerged || len(a.Failed) != 1 || a.Main != main {
+		t.Fatalf("%+v, main is %s", a, main)
+	}
+	f.git(beside, "cat-file", "-e", main)
+	f.git(beside, "checkout", "-q", "--detach", "start")
+	main = commit(other, "more", "more") // which the folder has not seen either
+	f.git(f.authority, "fetch", "-q", other, "HEAD:main")
+	a := try("conflict", commit(beside, "shared", "ours"))
+	if a.Outcome != work.NotMerged || !slices.Equal(a.Conflicts, []string{"shared"}) || a.Main != main {
+		t.Fatalf("%+v, main is %s", a, main)
+	}
+	f.git(beside, "merge", "-q", "-X", "ours", "-m", "joined", a.Main)
+	if a = try("joined", f.git(beside, "rev-parse", "HEAD")); a.Outcome != work.Merged {
+		t.Fatalf("%+v", a)
+	}
+}
+
 // Protects: the real size of a change is that of the merge, with lines that go.
 // Of a moved file only what is different counts.
 func TestChangedLines(t *testing.T) {
@@ -495,7 +740,7 @@ func TestChangedLines(t *testing.T) {
 	f.git(f.workspace, "checkout", "-q", "-")
 	f.git(f.workspace, "merge", "-q", "--no-ff", "-m", "merge", "side")
 	got := map[string]int{}
-	f.must((merging.Merger{Authority: f.workspace}).Changed("HEAD", func(name string, lines int) { got[name] = lines }))
+	f.must((merging.Merger{Authority: f.workspace}).Changed("HEAD", f.git(f.workspace, "rev-parse", "side"), func(name string, lines int) { got[name] = lines }))
 	if want := map[string]int{"old": 3, "moved": 1, "new ü": 2, "binary": 0}; !maps.Equal(got, want) {
 		t.Error(got)
 	}

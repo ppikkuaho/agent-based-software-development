@@ -94,11 +94,11 @@ func lastReturn(q queryer, review string) (*DesignReturn, error) {
 
 // A linked response is held for the manager to judge. A change to the
 // wording is neither required nor proof that a finding was resolved.
-func finishReturn(tx *sql.Tx, d FunctionalDesign, output string) error {
+func finishReturn(tx *sql.Tx, d FunctionalDesign, prior, output string) error {
 	if d.Return == nil {
 		return nil
 	}
-	res, err := tx.Exec(`UPDATE design_returns SET replacement=? WHERE decision=? AND review=? AND output=? AND replacement IS NULL`, output, d.Return.Decision, d.Review, d.Return.Output)
+	res, err := tx.Exec(`UPDATE design_returns SET replacement=? WHERE decision=? AND review=? AND output=? AND coalesce(replacement,'')=?`, output, d.Return.Decision, d.Review, d.Return.Output, prior)
 	if err != nil {
 		return err
 	}

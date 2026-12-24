@@ -112,7 +112,7 @@ func TestPlannerGetsOneDesignAtATime(t *testing.T) {
 	must(s.SetAllowance(p.Manager, "fixture allowance", 1))
 	want := func(needed bool) string {
 		t.Helper()
-		d, err := s.Demand(work.Supply{}, 4)
+		d, err := s.Demand(work.Supply{})
 		must(err)
 		if (d != nil) != needed || (needed && (d.Slots != 1 || !slices.Equal(d.Unordered, []string{"T", "U"}) || d.Planner != planner)) {
 			t.Fatal(needed, d)
@@ -126,6 +126,16 @@ func TestPlannerGetsOneDesignAtATime(t *testing.T) {
 	if want(true) != fact {
 		t.Fatal("asked again without an answer")
 	}
+	// With more implementers than orders, places stand empty.
+	for _, c := range [][3]int{{2, 3, 1}, {2, 4, 0}, {8, 7, 1}, {8, 8, 0}} {
+		must(s.SetAllowance(p.Manager, "fixture allowance", c[0]))
+		d, err := s.Demand(work.Supply{More: c[1]})
+		must(err)
+		if (d != nil) != (c[2] > 0) || d != nil && (d.Slots != c[0] || d.More != c[2]) {
+			t.Fatal("implementers, ready, wanted:", c, d)
+		}
+	}
+	must(s.SetAllowance(p.Manager, "fixture allowance", 1))
 	if err = s.Exhausted(p.Manager, "none"); !errors.Is(err, work.ErrAuthority) {
 		t.Fatal(err)
 	}
@@ -149,7 +159,7 @@ func TestPlannerGetsOneDesignAtATime(t *testing.T) {
 		for _, r := range got.Ready {
 			names = append(names, r.Ticket)
 		}
-		d, err := s.Demand(got, 4)
+		d, err := s.Demand(got)
 		must(err)
 		if d == nil {
 			t.Fatal("nothing asked for")
@@ -201,7 +211,7 @@ func TestPlannerIsAskedAgainWhenWhatItWaitsForHasCome(t *testing.T) {
 	told := map[string]bool{}
 	asked := func(want bool, when string) {
 		t.Helper()
-		d, err := f.s.Demand(work.Supply{}, 4)
+		d, err := f.s.Demand(work.Supply{})
 		f.must(err)
 		if (d != nil) != want {
 			t.Fatal(when, "asked:", d)
