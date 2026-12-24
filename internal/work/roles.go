@@ -304,7 +304,9 @@ func assessable(tx *sql.Tx) (result []Judgment, err error) {
 		if err != nil {
 			return nil, err
 		}
-		j.Fact += " at " + j.Version
+		if j.Fact, err = anew(tx, j.Fact+" at "+j.Version, "?1", j.Design); err != nil {
+			return nil, err
+		}
 		result = append(result, j)
 	}
 	return result, nil

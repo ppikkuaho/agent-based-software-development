@@ -404,6 +404,20 @@ func TestStageIsClosedOnlyWhenNothingOfItIsOpen(t *testing.T) {
 	ticket(work.Assigned, "")
 	decisions(t, f.p)
 	f.land(target.Attempt)
+	// ripe is told once, and once more only after a hold.
+	ripe := func(want bool) {
+		t.Helper()
+		for _, want := range []bool{want, false} {
+			due := judged(t, f.s, work.Assessable)
+			if len(due) != 1 {
+				t.Fatal(due)
+			}
+			if told, err := f.s.Tell(f.coordinator, due[0].Fact, "judge"); told != want || err != nil {
+				t.Fatal(told, want, err)
+			}
+		}
+	}
+	ripe(true) // Held and released before: that is no reason to tell it twice.
 	// The page must not ask for a judgment that would be refused.
 	held = f.review(f.read, release, "hold")
 	stands(work.InWork, "acceptance")
@@ -415,9 +429,9 @@ func TestStageIsClosedOnlyWhenNothingOfItIsOpen(t *testing.T) {
 	}
 	release = f.review(f.read, held, "release")
 	stands(work.Ripe, "acceptance")
-	if told := judged(t, f.s, work.Assessable); len(told) != 1 {
-		t.Fatal(told)
-	}
+	ripe(true)
+	release = f.review(f.read, release, "release")
+	ripe(false) // Without a hold.
 	decisions(t, f.p, "coordinator: assessable read")
 	ref := work.StageRef{Stage: "read", Revision: f.read.Output}
 	_, err = f.s.Assess(f.coordinator, work.StageAssessment{StageRef: ref, IntegratedVersion: "main-T", Evidence: "shown"}, work.Coverage{Version: "main-T", Publications: map[string]string{"T": "main-T"}})
@@ -540,7 +554,7 @@ func TestStageIsClosedOnlyWhenNothingOfItIsOpen(t *testing.T) {
 		"Title G correction=true merged=true withdrawn=false 1:",
 		"Title K correction=true merged=false withdrawn=true 1:",
 		"Title F unresolved", "Title G met", "last line dismiss",
-		"design reader hold", "design reader release", "design reader hold", "design reader release", "design reader hold", "design reader release",
+		"design reader hold", "design reader release", "design reader hold", "design reader release", "design reader release", "design reader hold", "design reader release",
 	}; !slices.Equal(got, want) {
 		t.Fatalf("history\n got %q\nwant %q", got, want)
 	}

@@ -554,7 +554,7 @@ func (w *watcher) attendTicket(a work.Outstanding) error {
 	if free, err := idle(w.s, w.dir, a); !free || err != nil {
 		return err
 	}
-	return w.attend(name(a.Attempt), fmt.Sprintf("ticket %s (attempt %d)", a.Ticket, a.Number), worker, reminder(a.Attempt), false)
+	return w.attend(name(a.Attempt), fmt.Sprintf("ticket %s (attempt %d)", a.Ticket, a.Number), worker, reminder(a.Attempt), a.Ticket, false)
 }
 
 func (w *watcher) attendRole(o work.Owed) error {
@@ -566,14 +566,14 @@ func (w *watcher) attendRole(o work.Owed) error {
 	if free, err := idleRole(w.s, w.dir, o); !free || err != nil {
 		return err
 	}
-	return w.attend(o.Job+" "+o.Decision, duty(o), o.Session, roleReminder(o, w.Project.Workspace), false)
+	return w.attend(o.Job+" "+o.Decision, duty(o), o.Session, roleReminder(o, w.Project.Workspace), "", false)
 }
 
 // attend reminds an agent that stopped once. If it stops again, or cannot be
 // reached, the coordinator decides. New help from an agent earns one new
-// reminder. A notice never does. The same holds for a turn that was cut off,
-// with another text.
-func (w *watcher) attend(name, what string, agent *project.Session, text string, cut bool) error {
+// reminder, and so does a hold of the ticket's design. A notice never does. A
+// turn that was cut off is treated the same, with another text.
+func (w *watcher) attend(name, what string, agent *project.Session, text, ticket string, cut bool) error {
 	if agent == nil {
 		return w.tellCoordinator("unreachable "+name, unreachable(what, "its start did not confirm a session"))
 	}
@@ -588,14 +588,17 @@ func (w *watcher) attend(name, what string, agent *project.Session, text string,
 	if err != nil {
 		return err
 	}
-	about := fmt.Sprintf("%s after %d", name, heard)
+	about, err := w.s.Anew(aboutStop(name, heard), ticket)
+	if err != nil {
+		return err
+	}
 	held, err := w.s.Pending(*agent)
 	if err != nil {
 		return err
 	}
 	// Other input does not say that a turn was cut off.
 	if len(held) == 0 || cut {
-		if told, err := tell(w.Project, w.s, *agent, aboutStop(name, heard), text); told || err != nil {
+		if told, err := tell(w.Project, w.s, *agent, about, text); told || err != nil {
 			return err
 		}
 	}
@@ -606,14 +609,14 @@ func (w *watcher) attend(name, what string, agent *project.Session, text string,
 	if to == *agent { // It cannot decide about itself.
 		to = w.Project.Manager
 	}
-	news, words := "stopped ", stoppedAgain(what, *agent)
+	words := stoppedAgain(what, *agent)
 	if len(held) != 0 {
 		if held[0].Problem == "" {
 			return nil // It is about to take this.
 		}
-		news, words = "unreachable ", unreachable(what, held[0].Problem)+" "+transcript(*agent)
+		about, words = fmt.Sprintf("unreachable %s after %d", name, heard), unreachable(what, held[0].Problem)+" "+transcript(*agent)
 	}
-	_, err = tell(w.Project, w.s, to, news+about, words)
+	_, err = tell(w.Project, w.s, to, about, words)
 	return err
 }
 
@@ -640,7 +643,7 @@ func (w *watcher) resumeCut() error {
 		if cut {
 			// If this fails, so does the turn, and that is told.
 			activity, _ := sessions.Inspect(*c.Resume, c.Directory)
-			err = w.attend("turn "+p.Session, "the work of "+p.Role, c.Resume, cutOff(activity.CutOff), true)
+			err = w.attend("turn "+p.Session, "the work of "+p.Role, c.Resume, cutOff(activity.CutOff), "", true)
 		}
 		problem = errors.Join(problem, err)
 	}
