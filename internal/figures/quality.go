@@ -12,7 +12,7 @@ func init() { add(4, quality) }
 
 func quality(f facts) Figure {
 	r := Figure{Name: "Quality", divides: true,
-		Definition: "Share of tickets that were merged with their first submission. Faults found afterwards: findings that led to a correction, for each merged ticket, by the model of the implementer.",
+		Definition: "Share of tickets that were merged with their first submission. Faults found afterwards: findings that led to a correction, for each merged ticket, by the model of the first implementer. Share of tickets that were given to a second implementer.",
 		Missing:    []string{"faults that nobody has found"}}
 	// What merged on its own has no refusal that judged it. If only main did not
 	// pass, the submission waits and is not refused.
@@ -38,7 +38,7 @@ func quality(f facts) Figure {
 			faults[t.FromTicket]++ // A correction without a review's finding.
 		}
 	}
-	var first, found []row
+	var first, found, second []row
 	for _, t := range f.Tickets {
 		if !t.Merged {
 			continue
@@ -49,10 +49,17 @@ func quality(f facts) Figure {
 		}
 		first = append(first, ofTicket(t, right))
 		found = append(found, ofTicket(t, float64(faults[t.Ticket])))
+		again := 0.0
+		// Not the number of attempts: in an earlier build one implementer could have several.
+		if slices.ContainsFunc(t.Attempts, func(a work.AttemptHistory) bool { return !a.Taken.IsZero() }) {
+			again = 1
+		}
+		second = append(second, ofTicket(t, again))
 	}
 	r.values = []value{
 		{"merged with the first submission", first, share},
 		{"findings that led to a correction, for each merged ticket", found, sumBy(func(rows []row) float64 { return float64(len(rows)) })},
+		{"given to a second implementer", second, share},
 	}
 	if unknown > 0 {
 		r.Missing = append(r.Missing, fmt.Sprintf("ticket not known: %d findings that led to a correction. No ticket has them, so the second value is too low", unknown))

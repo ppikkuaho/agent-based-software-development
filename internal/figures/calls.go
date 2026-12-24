@@ -104,7 +104,9 @@ func (f *facts) readCalls(manager project.Session) {
 		if j.Unreadable > 0 {
 			f.partly[c.Ticket] = true
 		}
-		f.models[c.Ticket] = model // The last one is that of the merged attempt.
+		if _, later := f.models[c.Ticket]; !later { // What a second implementer did counts for the model of the first.
+			f.models[c.Ticket] = model
+		}
 	}
 	for why, n := range lost {
 		f.lost = append(f.lost, fmt.Sprintf("the calls of %d conversations: %s", n, why))
