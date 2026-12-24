@@ -11,7 +11,9 @@ echo "1deaab8ab0200e5acf88327961375b0e7d84f972fd8e952bdc064ce41dde0be0  $FREEHAN
 mkdir "$1"; out=$(cd "$1" && pwd)
 for b in gui2 dev gui2-helper; do
 	go build -o "$out/$b" ./cmd/$b
-	test -z "$git" || test "$(uname)" != Darwin || codesign -f -s 'Developer ID Application' --timestamp=none -i local.gui2.$b "$out/$b" 2>/dev/null
+	test -z "$git" || test "$(uname)" != Darwin ||
+		said=$(codesign -f -s 'Developer ID Application' --timestamp=none -i local.gui2.$b "$out/$b" 2>&1) ||
+		{ echo "cannot sign $b with a 'Developer ID Application' certificate: $said" >&2; exit 1; }
 done
 "$PYTHON" -I -m zipfile -e "$FREEHAND" "$out/unpacked"
 mv "$out"/unpacked/FreeHand-* "$out/freehand"; rmdir "$out/unpacked"
