@@ -1297,3 +1297,66 @@ func TestEachPlannerIsStartedAndRemindedForItsDesign(t *testing.T) {
 
 // noDoor is what an implementer outside the sandbox has.
 func noDoor(_ project.Session, err error) error { return err }
+
+// Protects: a folder that has to stay does not hold up the watcher at every
+// look, and still goes after another turn of its agent, or once main has its change.
+func TestFolderThatStaysIsLookedAtOnce(t *testing.T) {
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	must(err)
+	p, s, a := working(t, root)
+	dir, err := p.Operations()
+	must(err)
+	worktest.Land(t, s, a.Attempt, "main")
+	starts, err := s.Assign()
+	must(err)
+	job := starts[slices.IndexFunc(starts, func(f work.FirstStart) bool { return f.Review.Kind == work.CodeReview })].Review
+	call, err := s.PrepareReview(job, []string{"main"})
+	must(err)
+	reserved, err := s.TakeReview(call, filepath.Join(root, "review"))
+	must(err)
+	reviewer := project.Session{Home: root, ID: "reviewer"}
+	must(s.AttachInitial(reserved, reviewer))
+	_, err = s.RecordReview(reviewer, work.ReviewReport{ReviewJob: job, Evidence: "looked"})
+	must(err)
+	state := filepath.Join(root, "sessions", "worker", ".state")
+	must(os.MkdirAll(state, 0700))
+	turn := func(at int64) {
+		t.Helper()
+		must(os.WriteFile(filepath.Join(state, "meta.json"), []byte(`{"status":"done"}`), 0600))
+		must(os.Chtimes(filepath.Join(state, "meta.json"), time.Unix(at, 0), time.Unix(at, 0)))
+	}
+	w := &watcher{Runner: Runner{Project: p}, dir: dir, s: s, stayed: map[work.Done]time.Time{}}
+	looks, stays := 0, false
+	look := func(want int) {
+		t.Helper()
+		looks = 0
+		for range 3 {
+			must(w.tidy(func(_ project.Project, folder, _ string) (bool, error) {
+				if folder != root {
+					t.Error("looked at", folder)
+				}
+				looks++
+				return stays, nil
+			}))
+		}
+		if looks != want {
+			t.Errorf("%d looks, want %d", looks, want)
+		}
+	}
+	turn(1)
+	look(3) // It waits for main, or is an ordinary worktree.
+	stays = true
+	look(1)
+	look(0)
+	turn(2)
+	look(1)
+	turn(3)
+	stays = false
+	look(3)
+}
