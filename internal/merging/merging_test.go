@@ -441,6 +441,7 @@ func TestLostPlaceNeverRefuses(t *testing.T) {
 
 // Protects: the disk of this Mac. Old compiled code goes after a merge also if a
 // worker made its checks, new code stays, and if that fails, the merge does not.
+// Only a large test log goes sooner; other new files of its size can be in use.
 func TestMergeClearsTheCache(t *testing.T) {
 	if merging.Apart(t) {
 		return
@@ -462,6 +463,15 @@ func TestMergeClearsTheCache(t *testing.T) {
 		then := time.Now().Add(-minutes * time.Minute)
 		f.must(os.Chtimes(filepath.Join(cache, name), then, then))
 	}
+	large := func(path, start string, minutes time.Duration) {
+		t.Helper()
+		f.must(os.WriteFile(path, append([]byte(start), make([]byte, 6<<20)...), 0600))
+		then := time.Now().Add(-minutes * time.Minute)
+		f.must(os.Chtimes(path, then, then))
+	}
+	large(filepath.Join(cache, "log-20-d"), "# test log\n", 20)
+	large(filepath.Join(cache, "log-5-d"), "# test log\n", 5)
+	large(filepath.Join(cache, "code-20-d"), "!<arch>\n", 20)
 	merge := func(name string) (log string) {
 		t.Helper()
 		change := f.submit(name, f.commit(name))
@@ -485,20 +495,25 @@ func TestMergeClearsTheCache(t *testing.T) {
 	log := merge("c")
 	left, err := filepath.Glob(filepath.Join(cache, "*"))
 	f.must(err)
-	if len(left) != 2 || filepath.Base(left[0]) != "new-a" || filepath.Base(left[1]) != "new-d" || log != "" {
-		t.Error("left in the cache:", left, log)
+	var names []string
+	for _, path := range left {
+		names = append(names, filepath.Base(path))
+	}
+	if strings.Join(names, " ") != "code-20-d log-5-d new-a new-d" || log != "" {
+		t.Fatal("left in the cache:", names, log)
 	}
 	// The cache of the sandbox is cleared too. A file there cannot be deleted.
 	shut := filepath.Join(m.Dir, "closed-checks", "gocache")
 	f.must(os.MkdirAll(shut, 0700))
 	f.must(os.MkdirAll(filepath.Join(shut, "..", "gotmp"), 0700))
-	f.must(os.Rename(left[0], filepath.Join(shut, "old-a")))
+	f.must(os.Rename(filepath.Join(cache, "new-a"), filepath.Join(shut, "old-a")))
 	then := time.Now().Add(-110 * time.Minute)
 	f.must(os.Chtimes(filepath.Join(shut, "old-a"), then, then))
+	large(filepath.Join(shut, "log-d"), "# test log\n", 20)
 	f.must(os.Chmod(shut, 0500))
 	log = merge("b")
 	f.must(os.Chmod(shut, 0700))
-	if !strings.Contains(log, "old-a") || !strings.Contains(log, "Permission denied") || strings.Contains(log, "case $1") {
+	if !strings.Contains(log, "old-a") || !strings.Contains(log, "log-d") || !strings.Contains(log, "Permission denied") || strings.Contains(log, "case $1") {
 		t.Error("the log has not just the failure:", log)
 	}
 	if log = merge("a"); log != "" {

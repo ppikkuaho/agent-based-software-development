@@ -5,10 +5,13 @@
 # it has ended. Whatever ends without the status of a check, ends without an outcome: then the next place does it.
 
 clear_up() { # CACHE
+	local status=0
+	# What a test has read, often 30 MB, serves only to say "(cached)" at its next run. Without it Go runs the test again.
+	find "$1/gocache" -type f -name '*-d' -size +5000k -mmin +15 -exec sh -c 'status=0
+		for f; do [ "$(head -c 10 "$f")" != "# test log" ] || rm -f "$f" || status=1; done; exit $status' sh {} + || status=1
 	# Go itself keeps for five days what nobody uses. It sets the time of what it uses if that is more than an hour old, so
 	# what goes here has been unused for at least 40 minutes.
-	find "$1/gocache" -type f -name '*-[ad]' -mmin +100 -exec rm -f {} +
-	local status=$?
+	find "$1/gocache" -type f -name '*-[ad]' -mmin +100 -exec rm -f {} + || status=1
 	# What a Go command leaves that was killed. A long test can be at work in there, so this waits longer.
 	find "$1/gotmp" -mindepth 1 -maxdepth 1 -mmin +180 -exec rm -rf {} + && return $status
 }
