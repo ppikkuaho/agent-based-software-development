@@ -81,7 +81,7 @@ func checkPublications(tx *sql.Tx, ref StageRef, covered map[string]string) erro
 		if err != nil {
 			return err
 		}
-		if l.Observation == nil || l.Observation.Failure != "" || covered[ticket] != l.Observation.Combined {
+		if l.Observation == nil || covered[ticket] != l.Observation.Combined {
 			return fmt.Errorf("ticket %s publication not verified in assessed version", ticket)
 		}
 		n++

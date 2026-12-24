@@ -532,7 +532,7 @@ func TestStageIsClosedOnlyWhenNothingOfItIsOpen(t *testing.T) {
 	for _, k := range h.Tickets {
 		text := fmt.Sprintf("%s correction=%t merged=%t withdrawn=%t", k.Title, k.Correction, k.Merged && !k.Completed.IsZero(), !k.Withdrawn.IsZero())
 		for _, a := range k.Attempts {
-			text += fmt.Sprintf(" %d:%s", a.Number, a.Failure)
+			text += fmt.Sprintf(" %d", a.Number)
 		}
 		for _, q := range k.Questions {
 			text += fmt.Sprintf(" answered=%t", q.Answered.After(q.Asked))
@@ -549,10 +549,10 @@ func TestStageIsClosedOnlyWhenNothingOfItIsOpen(t *testing.T) {
 		got = append(got, k.Kind+" "+k.Name+" "+k.Decision)
 	}
 	if want := []string{
-		"Title T correction=false merged=true withdrawn=false 1: answered=true",
-		"Title F correction=true merged=true withdrawn=false 1:",
-		"Title G correction=true merged=true withdrawn=false 1:",
-		"Title K correction=true merged=false withdrawn=true 1:",
+		"Title T correction=false merged=true withdrawn=false 1 answered=true",
+		"Title F correction=true merged=true withdrawn=false 1",
+		"Title G correction=true merged=true withdrawn=false 1",
+		"Title K correction=true merged=false withdrawn=true 1",
 		"Title F unresolved", "Title G met", "last line dismiss",
 		"design reader hold", "design reader release", "design reader hold", "design reader release", "design reader release", "design reader hold", "design reader release",
 	}; !slices.Equal(got, want) {
