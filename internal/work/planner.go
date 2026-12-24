@@ -18,9 +18,8 @@ CREATE TABLE IF NOT EXISTS planner_assignments (
 -- The planner still owes these a plan.
 CREATE TEMP VIEW IF NOT EXISTS open_planning AS SELECT a.*,(SELECT count(*) FROM planner_assignments)=1 AS first
  FROM planner_assignments a WHERE NOT EXISTS(SELECT 1 FROM plans p WHERE p.job=a.job);
--- The planner said that it can prepare no more. This holds until a ticket is
--- finished or a plan changes.
-CREATE TABLE IF NOT EXISTS exhausted (reason TEXT NOT NULL, supply TEXT NOT NULL, recorded TEXT NOT NULL);`
+-- The planner said that it can prepare no more. Demand says how long this holds.
+CREATE TABLE IF NOT EXISTS exhausted (reason TEXT NOT NULL, supply TEXT NOT NULL, recorded TEXT NOT NULL, awaited TEXT);`
 
 func planner(q queryer, actor project.Session) error {
 	var ok bool

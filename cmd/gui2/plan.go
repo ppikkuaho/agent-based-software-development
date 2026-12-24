@@ -34,7 +34,9 @@ const planUsage = `gui2 plan ACTION WORKSPACE [REVISION]
            name. It cannot wait for a stage, and no plan can require it. It is done when it is merged, and
            then gets a code review.
            If it corrects something, FromTicket: the started ticket that the fault came from, if you can say.
-  exhausted  from the attached planner: Reason (no more orders can be prepared yet)
+  exhausted  from the attached planner: Reason (no more orders can be prepared yet), optional Tickets (names of those you
+           wait for, also of tickets still to come). You are asked again when one of them is merged or withdrawn,
+           when a plan or an order changes, or when a held or returned design with tickets to order is released.
   reassign | withdraw  from the bound manager or the coordinator, about a started ticket, one JSON object on stdin:
            Ticket, Reason. Both free its place at once, and its agent can no longer check or submit. It is told
            once, with your reason. Its worktree stays as it is, also with work that was not committed.
@@ -118,11 +120,14 @@ func plan(args []string) error {
 		}
 		defer s.Close()
 		if args[0] == "exhausted" {
-			var report struct{ Reason string }
+			var report struct {
+				Reason  string
+				Tickets []string
+			}
 			if err = input(&report); err != nil {
 				return err
 			}
-			return s.Exhausted(actor, report.Reason)
+			return s.Exhausted(actor, report.Reason, report.Tickets...)
 		}
 		if args[0] == "detail" {
 			var d work.TicketDetail

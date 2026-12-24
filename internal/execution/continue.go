@@ -399,7 +399,7 @@ func (w *watcher) replenish(ready work.Supply) error {
 	if d == nil || err != nil {
 		return err
 	}
-	_, err = tell(w.Project, w.s, d.Planner, aboutOrders(d), wanted(*d, ahead, w.Project.Workspace))
+	_, err = tell(w.Project, w.s, d.Planner, d.Fact, wanted(*d, ahead, w.Project.Workspace))
 	return err
 }
 
@@ -478,7 +478,6 @@ func (w *watcher) tellDue() error {
 func aboutStop(name string, heard int64) string {
 	return fmt.Sprintf("stopped %s after %d", name, heard)
 }
-func aboutOrders(d *work.Demand) string { return "orders " + d.Fact }
 
 // Untold says whether a look would tell somebody something new, bring a waiting
 // message or give a role its next assignment. It asks a snapshot, and last: it
@@ -518,7 +517,7 @@ func Untold(p project.Project, s *work.Store) (bool, error) {
 	if d == nil || err != nil {
 		return false, nil // The page names settings that cannot be read.
 	}
-	return s.Tell(d.Planner, aboutOrders(d), "")
+	return s.Tell(d.Planner, d.Fact, "")
 }
 
 func name(a work.Attempt) string { return fmt.Sprintf("%s/%d", a.Ticket, a.Number) }
