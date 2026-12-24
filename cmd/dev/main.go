@@ -126,7 +126,7 @@ func run(args []string) error {
 // under that key would be lost for good.
 func report(data []byte) (r work.Report, err error) {
 	if err = json.Unmarshal(data, &r); err != nil {
-		return r, err
+		return r, work.Refusal(&r, err)
 	}
 	d := json.NewDecoder(bytes.NewReader(data))
 	d.DisallowUnknownFields()

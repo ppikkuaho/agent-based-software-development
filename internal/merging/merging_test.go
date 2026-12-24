@@ -58,7 +58,7 @@ func (f fixture) submit(ticket, revision string) *work.Merge {
 	a, err := f.s.Take(ticket, f.order(ticket))
 	f.must(err)
 	f.must(f.s.Attach(work.Target{Attempt: a.Attempt, Session: project.Session{Home: f.root, ID: "worker-" + ticket}, Root: f.root, Base: "base"}))
-	m, err := f.s.Submit(work.Merge{Attempt: a.Attempt, Who: ticket, Revision: revision, Report: work.Report{Changes: ticket}})
+	m, err := f.s.Submit(work.Merge{Attempt: a.Attempt, Who: ticket, Revision: revision, Report: work.Report{Changes: work.Lines(ticket)}})
 	f.must(err)
 	return m
 }
