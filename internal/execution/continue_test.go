@@ -14,7 +14,6 @@ import (
 	"testing/synctest"
 	"time"
 
-	"gui2/internal/merging"
 	"gui2/internal/project"
 	"gui2/internal/sessions"
 	"gui2/internal/work"
@@ -43,6 +42,17 @@ func working(t *testing.T, root string) (project.Project, *work.Store, work.Outs
 	target := work.Target{Attempt: a.Attempt, Session: project.Session{Home: root, ID: "worker"}, Root: root, Base: "base"}
 	must(s.Attach(target))
 	return p, s, work.Outstanding{Attempt: a.Attempt, Target: &target}
+}
+
+// repository makes one with a first commit. Without a main that can be read
+// the watcher is not sure that everything stands still.
+func repository(t *testing.T, folder string) {
+	t.Helper()
+	for _, args := range [][]string{{"init", "-q", "-b", "main"}, {"-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "first"}} {
+		if out, err := exec.Command("git", append([]string{"-C", folder}, args...)...).CombinedOutput(); err != nil {
+			t.Fatal(err, string(out))
+		}
+	}
 }
 
 // planned is the same with a ticket of a design, which the manager decides on.
@@ -212,6 +222,7 @@ func TestRefusedStartIsTriedAgainInAQuietProject(t *testing.T) {
 	// A claim that comes too late is a refusal, and ends its process in order.
 	must(Runner{Project: p}.Job("no longer due"))
 
+	repository(t, p.Workspace)
 	// The watcher runs the gui2 beside its own program. This one starts nothing.
 	self, err := os.Executable()
 	must(err)
@@ -231,7 +242,7 @@ func TestRefusedStartIsTriedAgainInAQuietProject(t *testing.T) {
 		// In this bubble the clock jumps ahead whenever everybody only waits for
 		// a time. While a gui2 it started runs, it stands still.
 		synctest.Test(t, func(t *testing.T) {
-			w := &watcher{Runner: Runner{Project: p}, dir: dir, s: s, running: map[string]bool{}, tried: map[string]bool{}, ended: make(chan ended)}
+			w := &watcher{Runner: Runner{Project: p, Settings: Settings{Authority: p.Workspace}}, dir: dir, s: s, running: map[string]bool{}, tried: map[string]bool{}, ended: make(chan ended)}
 			done := make(chan error, 1)
 			go func() {
 				_, err := w.run(commits)
@@ -985,17 +996,14 @@ func TestAFailedStartIsTriedAgainWhileEverythingStandsStill(t *testing.T) {
 			must(s.AttachInitial(launch, coordinator))
 			dir, err := p.Operations()
 			must(err)
-			for _, args := range [][]string{{"init", "-q", "-b", "main"}, {"-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "first"}} {
-				must(exec.Command("git", append([]string{"-C", p.Workspace}, args...)...).Run())
-			}
-			main := merging.Merger{Workspace: p.Workspace, Authority: p.Workspace, Dir: filepath.Join(dir, "merging")}
+			repository(t, p.Workspace)
 			commits, err := s.Commits()
 			must(err)
 			got, started := "", errors.New("started")
 			synctest.Test(t, func(t *testing.T) { // The clock jumps, as above.
 				began := time.Now()
 				note := func(what string) { got += fmt.Sprintf("%s %d, ", what, time.Since(began)/time.Minute) }
-				w := &watcher{Runner: Runner{Project: p, Main: main}, dir: dir, s: s, running: map[string]bool{}, tried: map[string]bool{}, ended: make(chan ended)}
+				w := &watcher{Runner: Runner{Project: p, Settings: Settings{Authority: p.Workspace}}, dir: dir, s: s, running: map[string]bool{}, tried: map[string]bool{}, ended: make(chan ended)}
 				_, err := w.run(func() (int64, error) { // Meanwhile everybody takes what it is told.
 					for _, to := range []project.Session{coordinator, p.Manager, a.Target.Session} {
 						held, err := s.Pending(to)
