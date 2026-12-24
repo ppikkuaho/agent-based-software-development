@@ -59,8 +59,9 @@ func (s *Store) unstartedOrder(ticket, revision string) (*normalOrder, error) {
 	return s.normalOrder(ticket, revision)
 }
 
-// Read and verify retained files before taking the write lock. Rebuild
-// from the request rather than trusting a previously materialized order.
+// Read and verify retained files before taking the write lock. The order counts
+// as it was stored, also if this build would write it differently. It is built
+// again only for the releases that the claim rests on.
 func (s *Store) normalOrder(ticket, revision string) (*normalOrder, error) {
 	var latest, request string
 	err := s.db.QueryRow(`SELECT revision,request FROM ticket_details WHERE ticket=? ORDER BY rowid DESC LIMIT 1`, ticket).Scan(&latest, &request)
@@ -88,7 +89,7 @@ func (s *Store) normalOrder(ticket, revision string) (*normalOrder, error) {
 	if d.Ticket != ticket {
 		return nil, ErrChanged
 	}
-	order, inputs, err := s.buildOrder(d)
+	_, inputs, err := s.buildOrder(d)
 	if err != nil {
 		return nil, err
 	}
@@ -96,12 +97,9 @@ func (s *Store) normalOrder(ticket, revision string) (*normalOrder, error) {
 	if err != nil {
 		return nil, err
 	}
-	data, err := marshalOrder(order, d.Previous)
-	if err != nil {
+	var order Order
+	if err = json.Unmarshal([]byte(stored), &order); err != nil {
 		return nil, err
-	}
-	if string(data) != stored {
-		return nil, ErrChanged
 	}
 	return &normalOrder{order, latest, orderInputs{planner, d.Plans, inputs}}, nil
 }
