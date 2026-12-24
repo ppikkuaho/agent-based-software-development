@@ -277,6 +277,22 @@ def connection(settings: dict[str, Any], name: str) -> dict[str, Any]:
     return settings
 
 
+SECURITY = ["/usr/bin/security", "find-generic-password", "-a", "gui2", "-w", "-s"]    # and the name; HOME says which keychain
+SECURITY_LIMIT_S = 10
+keychain: dict[str, str] = {}       # the keys it gave, only here and until this process ends; providers.api_key() looks here last
+
+
+def ask_keychain(name: str) -> None:
+    """Whatever goes wrong is the same: there is no key, and nothing that security says is told to anybody."""
+    try:
+        done = subprocess.run([*SECURITY, name], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                              timeout=SECURITY_LIMIT_S)
+    except (OSError, subprocess.TimeoutExpired):
+        return
+    if done.returncode == 0 and (key := done.stdout.decode(errors="replace").strip()):
+        keychain[name] = key
+
+
 def login_problem(cfg: dict[str, Any]) -> str | None:
     """Why this conversation's named login cannot sign a call. Unsigned, the text would reach the maker all the same."""
     from . import providers
@@ -286,8 +302,11 @@ def login_problem(cfg: dict[str, Any]) -> str | None:
     if not name or mode == "none":
         return None
     if mode == "api_key":
-        there = providers.api_key(providers.key_env(cfg, providers.get(cfg.get("provider"))))
-        return None if there else f"The login {name} has no saved key."
+        env = providers.key_env(cfg, providers.get(cfg.get("provider")))
+        if env and not providers.api_key(env):
+            ask_keychain(env)
+        return None if providers.api_key(env) else (
+            f"The login {name} has no saved key, or this Mac's keychain does not give it.")
     there = auth.google_problem() is None if mode == "google" else plan_signs(cfg) and auth.Store().has_login()
     return None if there else f"The login {name} is not signed in."
 

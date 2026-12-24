@@ -105,6 +105,16 @@
 
  
  # ---- switching APIs mid-session (/model across Responses, Anthropic Messages and Chat Completions) ----------------- #
+@@ -1949,6 +1955,9 @@
+             value = _auth.Store().api_keys().get(env_name)
+         except Exception:  # noqa: BLE001  (a task container without a home directory has no saved keys)
+             return None
++    if not value:
++        from .gui2 import keychain
++        value = keychain.get(env_name)
+     return value.strip() if value else None
+ 
+ 
 --- a/src/freehand/session.py
 +++ b/src/freehand/session.py
 @@ -28,7 +28,7 @@
