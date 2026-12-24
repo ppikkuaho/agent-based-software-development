@@ -30,6 +30,9 @@ func checkWithdrawnTicket(t *testing.T, alone bool) {
 	}
 	f.start("wrong", f.order(one, "wrong"))
 	f.must(f.s.End(f.p.Manager, work.Ended{Ticket: "wrong", Reason: "the wrong way"}, false))
+	if err := f.accept(f.read, "read"); alone && (err == nil || !strings.Contains(err.Error(), "nothing of stage read is on main")) {
+		t.Fatal("a stage with only a withdrawn ticket:", err)
+	}
 	if d, err := f.s.Demand(work.Supply{}, 4); err != nil || d == nil || !slices.Equal(d.Unordered, []string{"wrong"}) {
 		t.Fatal("nobody asked for a replacement", d, err)
 	}

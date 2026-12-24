@@ -1,22 +1,16 @@
 package execution
 
 import (
-	"errors"
-
+	"gui2/internal/project"
 	"gui2/internal/work"
 )
 
-// tellTestEngineer reaches the coordinator as long as there is no test engineer.
-func (r Runner) tellTestEngineer(s *work.Store, about, text string) error {
-	to, err := s.TestEngineer()
-	if err != nil {
-		return err
+// testEngineer is the coordinator as long as there is no test engineer.
+func (r Runner) testEngineer(s *work.Store) (project.Session, error) {
+	if to, err := s.TestEngineer(); to != nil || err != nil {
+		return *to, err
 	}
-	if to == nil {
-		return r.tellCoordinator(s, about, text)
-	}
-	_, err = tell(r.Project, s, *to, about, text)
-	return err
+	return r.coordinator(s)
 }
 
 // long starts the long tests that are due, unless a change is just on its way
@@ -36,28 +30,26 @@ func (w *watcher) long() (left bool, err error) {
 	return left, w.start("long", "", "long")
 }
 
-// tellFailures tells of each failed long test once.
-func (w *watcher) tellFailures() (problem error) {
-	failed, err := w.s.UntoldFailures()
-	if err != nil || len(failed) == 0 {
-		return err
+// failure is the text about a failed long test.
+func (r Runner) failure(s *work.Store, t work.Trial) (string, error) {
+	passed, err := s.PassBefore(t)
+	if err != nil || passed == nil {
+		return longFailed(t, "", nil), err
 	}
-	m, err := w.Merger(w.Project)
+	m, err := r.Merger(r.Project)
 	if err != nil {
-		return err
+		return "", err
 	}
-	for _, t := range failed {
-		passed, err := w.s.PassBefore(t)
-		var last string
-		var merges []string
-		if err == nil && passed != nil {
-			last = passed.Version
-			merges, err = m.Between(last, t.Version)
-		}
-		if err == nil {
-			err = w.tellTestEngineer(w.s, t.About(), longFailed(t, last, merges))
-		}
-		problem = errors.Join(problem, err)
+	merges, err := m.Between(passed.Version, t.Version)
+	return longFailed(t, passed.Version, merges), err
+}
+
+// slow is what is to be told about the time that merges take, if anything is.
+func (set Settings) slow(p project.Project, s *work.Store) (about, text string, err error) {
+	m, err := set.Merger(p)
+	if err != nil {
+		return "", "", err
 	}
-	return problem
+	about, middle, budget, err := s.Slow(m.Budget)
+	return about, overBudget(middle, budget), err
 }

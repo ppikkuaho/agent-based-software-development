@@ -135,12 +135,10 @@ func (r Runner) Start(ticket, revision string, base func() (string, error)) (Run
 	run.Receipt, lookup = s.Receipt(run.Assignment.Attempt)
 	if err == nil && lookup == nil {
 		if run.Receipt == nil {
-			// A worker that waits has stopped in order. The answer gives the
-			// same session another turn; nobody has to stay for that.
-			// The same holds for one whose change is in line.
-			message, e := s.Waiting(run.Assignment.Attempt)
-			inLine, problem := s.InLine(run.Assignment.Attempt)
-			if e = errors.Join(e, problem); e != nil || message == 0 && !inLine {
+			// A worker whose ticket stands for a reason has stopped in order.
+			// What it waits for gives the same session another turn.
+			left, e := s.WithImplementer(run.Assignment.Attempt)
+			if e != nil || left {
 				err = errors.Join(e, errors.New("no submission: review blocker or follow up with original session"))
 			}
 		}
@@ -162,16 +160,23 @@ func saveJSON(dir, name string, result any) error {
 	return os.WriteFile(filepath.Join(dir, name), data, 0600)
 }
 
-func (r Runner) headless(role sessions.Role, effort, root string) sessions.Headless {
-	return sessions.Headless{
+// headless is a conversation in root with the programs of this build. An
+// implementer is known by its lock, also in a later turn.
+func (r Runner) headless(model, effort, root, lock string) sessions.Headless {
+	h := sessions.Headless{
 		Binary: filepath.Join(r.Bin, "gui2-freehand"), Home: r.Home, Directory: root,
-		Model: role.Model, Effort: effort,
+		Model: model, Effort: effort,
 		Env: []string{
 			"HOME=" + os.Getenv("HOME"), "USER=local", "LOGNAME=local", "TZ=Europe/Helsinki",
 			"PATH=" + r.Bin + string(os.PathListSeparator) + os.Getenv("PATH"),
 			"GUI2_PROJECT=" + r.Project.Workspace, "GUI2_BRIDGE=" + filepath.Join(r.Bin, "gui2"),
 		},
 	}
+	if dir := filepath.Dir(lock); lock == lockPath(dir, root) {
+		// Only the dev of an earlier build reads the first two, if one is used again.
+		h.Env = append(h.Env, "GUI2_GO_SDK="+r.SDK, "GUI2_GO_MODULES="+r.Modules, "GOCACHE="+merging.GoCache(dir))
+	}
+	return h
 }
 
 func (r Runner) launch(s *work.Store, run *Run) error {
@@ -182,11 +187,9 @@ func (r Runner) launch(s *work.Store, run *Run) error {
 		return err
 	}
 	defer log.Close()
-	h := r.headless(role, cmp.Or(a.Order.Effort, role.Effort), w.Root)
 	dir := filepath.Dir(run.Evidence)
-	// Only the dev of an earlier build reads the first two. A conversation keeps
-	// them, and may go on under such a build.
-	h.Env = append(h.Env, "GUI2_GO_SDK="+r.SDK, "GUI2_GO_MODULES="+r.Modules, "GOCACHE="+merging.GoCache(dir))
+	lock := lockPath(dir, w.Root)
+	h := r.headless(role.Model, cmp.Or(a.Order.Effort, role.Effort), w.Root, lock)
 	order, err := json.MarshalIndent(struct {
 		work.Order
 		Earlier []work.Earlier `json:",omitempty"`
@@ -200,7 +203,7 @@ func (r Runner) launch(s *work.Store, run *Run) error {
 	}
 	run.Outcome, err = start(h, task, log, func() error { return s.MayRun(a.Attempt) }, func(ref project.Session) error {
 		h.Resume = &ref
-		return errors.Join(s.Attach(work.Target{Attempt: a.Attempt, Root: w.Root, Base: w.Base, Session: ref}), remember(dir, lockPath(dir, w.Root), h, ref))
+		return errors.Join(s.Attach(work.Target{Attempt: a.Attempt, Root: w.Root, Base: w.Base, Session: ref}), remember(dir, lock, h, ref))
 	})
 	if err != nil {
 		return err

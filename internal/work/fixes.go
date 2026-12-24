@@ -22,7 +22,7 @@ CREATE TABLE IF NOT EXISTS finding_fixes (
  ticket TEXT NOT NULL UNIQUE REFERENCES tickets(ticket), ordered TEXT NOT NULL
 );
 CREATE TEMP VIEW IF NOT EXISTS fix_authority AS
- SELECT f.ticket,f.decision,t.revision FROM finding_fixes f JOIN tickets t USING(ticket);`
+ SELECT f.ticket,t.revision FROM finding_fixes f JOIN tickets t USING(ticket);`
 
 func (s *Store) IssueFix(actor project.Session, req FixRequest) (Order, error) {
 	if err := s.CheckCoordinator(actor); err != nil {
@@ -95,13 +95,16 @@ func (s *Store) IssueFix(actor project.Session, req FixRequest) (Order, error) {
 			}
 			return nil
 		}
-		var replaced, taken bool
-		if err = tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM finding_decisions WHERE previous=?2),
- EXISTS(SELECT 1 FROM tickets WHERE ticket=?1) OR EXISTS(SELECT 1 FROM plan_tickets WHERE ticket=?1) OR EXISTS(SELECT 1 FROM ticket_details WHERE ticket=?1)`, req.Ticket, req.Decision).Scan(&replaced, &taken); err != nil {
+		latest, err := latestDecision(tx, d.FindingRef)
+		if err != nil {
 			return err
 		}
-		if replaced {
-			return ErrStale
+		if latest.Revision != req.Decision {
+			return fmt.Errorf("this decision was replaced. The latest decision on this finding is %q: %s. A correction can be ordered only from the latest, and only if that is correct", latest.Revision, latest.Disposition)
+		}
+		var taken bool
+		if err = tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM tickets WHERE ticket=?1) OR EXISTS(SELECT 1 FROM plan_tickets WHERE ticket=?1) OR EXISTS(SELECT 1 FROM ticket_details WHERE ticket=?1)`, req.Ticket).Scan(&taken); err != nil {
+			return err
 		}
 		if taken {
 			return ErrOwned

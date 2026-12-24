@@ -155,6 +155,58 @@ func TestNothingReachesMainUnchecked(t *testing.T) {
 	}
 }
 
+// While main is broken, a change learns what it still fails itself, and where
+// main's output is. A change with just the files that fail on main gets that.
+func TestBrokenMainDoesNotHideTheOwnFailure(t *testing.T) {
+	f := newFixture(t)
+	f.must(os.WriteFile(filepath.Join(f.workspace, "pipeline.json"), []byte(`{"fast": {"faults": {"run": "for f in one two; do test ! -e $f || { echo FAULT $f; exit 1; }; done", "uses": ["one", "two"]}}}`), 0600))
+	for _, name := range []string{"one", "two"} {
+		f.must(os.WriteFile(filepath.Join(f.workspace, name), nil, 0600))
+	}
+	f.git(f.workspace, "add", ".")
+	f.git(f.workspace, "commit", "-qm", "two faults")
+	f.git(f.workspace, "tag", "-f", "start")
+	f.git(f.workspace, "push", "-q", f.authority, "start^{commit}:refs/heads/main")
+	f.git(f.workspace, "rm", "-q", "one")
+	f.git(f.workspace, "commit", "-qm", "repair one")
+	repair := f.submit("repair", f.git(f.workspace, "rev-parse", "HEAD"))
+	other := f.submit("other", f.commit("other"))
+	f.merge("")
+	for _, c := range []struct {
+		m           *work.Merge
+		fault, file string
+	}{{repair, "FAULT two", "faults.log"}, {other, "FAULT one", "faults.main.log"}} {
+		m, err := f.s.Merge(c.m.ID)
+		f.must(err)
+		a := m.Answer
+		if a == nil || a.Outcome != work.StillWaits || len(a.Failed) != 1 || !strings.HasPrefix(a.Failed[0].Last, c.fault) ||
+			filepath.Base(a.Failed[0].Output) != c.file || !strings.Contains(a.Reason, "/faults.main.log") {
+			t.Errorf("%s: %+v", m.Ticket, a)
+		}
+	}
+}
+
+// A pass counts only for where the check can run: a change of on alone has that
+// check run again, and no other.
+func TestPassIsForWhereTheCheckRuns(t *testing.T) {
+	f := newFixture(t)
+	f.submit("first", f.commit("first"))
+	f.merge("")
+	f.git(f.workspace, "checkout", "-q", "--detach", "start")
+	file := filepath.Join(f.workspace, "pipeline.json")
+	text, err := os.ReadFile(file)
+	f.must(err)
+	f.must(os.WriteFile(file, []byte(strings.Replace(string(text), `"no-bad": {`, `"no-bad": {"on": "mac", `, 1)), 0600))
+	f.git(f.workspace, "commit", "-qam", "on")
+	m := f.submit("on", f.git(f.workspace, "rev-parse", "HEAD"))
+	f.merge("")
+	m, err = f.s.Merge(m.ID)
+	f.must(err)
+	if a := m.Answer; a == nil || a.Outcome != work.Merged || len(a.Seconds) != 1 || a.Seconds["no-bad"] == 0 {
+		t.Fatalf("%+v", a)
+	}
+}
+
 // A merge that is killed neither loses the change nor puts it in twice, and
 // meanwhile nobody can take the ticket away.
 func TestKilledMergeIsFinishedByTheNext(t *testing.T) {

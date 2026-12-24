@@ -116,7 +116,7 @@ func TestPlannedOrderAdmission(t *testing.T) {
 	// A failed checkout must return a planned ticket to its prior state,
 	// without leaving coverage rows or letting a stale failure undo its retry.
 	must(s.WorkerNotStarted(win.a))
-	if _, err = work.Stage(p, "read", read.Output); !errors.Is(err, work.ErrStale) {
+	if _, err = work.Stage(p, "read", read.Output); !errors.Is(err, work.ErrDependency) {
 		t.Fatal("stranded stage", err)
 	}
 	retry, err := other.Take("T", r.Revision)

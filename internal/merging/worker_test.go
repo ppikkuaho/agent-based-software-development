@@ -2,6 +2,7 @@ package merging
 
 import (
 	"os"
+	"os/exec"
 	"path/filepath"
 	"testing"
 	"time"
@@ -44,5 +45,34 @@ func TestLimitBeginsAfterTheFiles(t *testing.T) {
 	began := time.Now()
 	if status := ask("echo; cat >/dev/null; exec sleep 30"); status != 0 || time.Since(began) > 20*time.Second {
 		t.Error("a command longer than the limit went on:", status, time.Since(began))
+	}
+}
+
+// Whoever reads a failed check knows on which machine to look.
+func TestFailedCheckNamesItsPlace(t *testing.T) {
+	dir := t.TempDir()
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	m := Merger{Dir: dir, SDK: filepath.Join(dir, "sdk"), Modules: filepath.Join(dir, "modules.tar.gz"), Path: os.Getenv("PATH"), Workers: []string{"any"}}
+	j := job{definition: definition{Run: "printf broken; exit 1"}, files: filepath.Join(dir, "sent", "files"), home: filepath.Join(dir, "home"), limit: time.Minute}
+	must(os.MkdirAll(j.files, 0700))
+	must(os.Mkdir(filepath.Join(dir, "modules"), 0700))
+	must(exec.Command("tar", "-czf", m.Modules, "-C", dir, "modules").Run())
+	must(os.WriteFile(m.SDK, nil, 0600))
+	must(os.WriteFile(m.worker(0), []byte("worker: srv1 /job /kept\n"), 0600))
+	must(os.WriteFile(filepath.Join(dir, "ssh"), []byte("#!/bin/sh\necho; cat >/dev/null; printf broken; exit 42\n"), 0700))
+	t.Setenv("PATH", dir+":"+os.Getenv("PATH"))
+	for on, where := range map[string]string{"linux": "srv1", "mac": "this Mac"} {
+		j.On = on
+		output := filepath.Join(dir, on+".log")
+		status, _, err := m.runCheck(j, output, nowhere)
+		must(err)
+		if last := tail(output); status != failed || last != "broken\nRan on "+where+"." {
+			t.Errorf("on %s: %d %q", on, status, last)
+		}
 	}
 }

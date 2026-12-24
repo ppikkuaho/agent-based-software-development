@@ -251,8 +251,22 @@ def listen(app: Any) -> None:
         os.mkfifo(pipe, 0o600)
     fd = os.open(pipe, os.O_RDWR | os.O_NOFOLLOW)
 
+    ended = False
+
+    def end() -> None:
+        """For another build. Runs where the keys are handled, so nobody can type or send between look and exit."""
+        nonlocal ended
+        screen = app.prompt.app                      # not running while a question is open or a command is handled
+        with app.queue_lock:
+            if (screen.is_running and not screen.future.done() and not screen._running_in_terminal    # an open editor
+                    and not app.busy and not app.prompt.buffer.text and app.agent.gui2 is manager):
+                ended = True
+                screen.exit(exception=EOFError())
+
     def look(returned: bool) -> threading.Thread | None:
         with app.queue_lock:
+            if ended:                                # the next Freehand takes what is pending
+                return None
             if app.busy:
                 return app.worker
             if app.agent.gui2 is not manager:        # the person has another conversation open here
@@ -272,6 +286,9 @@ def listen(app: Any) -> None:
     def watch() -> None:
         while signal := os.read(fd, 64):
             try:
+                # Not if something came after it: it waited for a turn to end, and the person is back in this window.
+                if signal.endswith(b"e") and (loop := app.prompt.app.loop):
+                    loop.call_soon_threadsafe(end)
                 while worker := look(b"r" in signal):
                     worker.join()
             except (OSError, RuntimeError, ValueError) as exc:
