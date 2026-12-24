@@ -27,6 +27,8 @@ type Merger struct {
 	// MainFails, if set, hears of each check that main itself does not pass, at
 	// every try of a change that waits for that.
 	MainFails func(commit, check, output string) error
+	// LongFails hears why a round of long tests cannot run, at each try. Long needs it.
+	LongFails func(version string, reason error) error
 
 	// Replaced, if set, is asked between two changes. Once it says yes, HandOver
 	// has another process do the rest of the line.
