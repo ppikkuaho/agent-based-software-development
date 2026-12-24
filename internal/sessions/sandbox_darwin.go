@@ -106,6 +106,9 @@ func (s Sandbox) rules(services []string) (string, error) {
 		for folder != "/" {
 			folder = filepath.Dir(folder)
 			above += filter("literal", folder)
+			for _, name := range []string{".git", "package.json"} { // Git and Node ask for these in each folder above, and stop if refused.
+				above += filter("literal", filepath.Join(folder, name))
+			}
 		}
 	}
 	door := "/no door"
