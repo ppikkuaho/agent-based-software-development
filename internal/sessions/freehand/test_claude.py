@@ -434,11 +434,15 @@ class ClaudeProgram(unittest.TestCase):
         self.assertTrue(started.wait(60))
         agent.cancel()
         worker.join(10)
+        group, end = str(self.runs()[-1]["pid"]), time.monotonic() + 5
+        while True:                             # what was killed can take a moment to go on a busy machine
+            shown = subprocess.run(["/bin/ps", "-axo", "pgid,pid,stat,command"], capture_output=True, text=True, check=True)
+            left = [line for line in shown.stdout.splitlines() if line.split()[0] == group or str(agent.state_dir) in line]
+            if not left:
+                break
+            self.assertLess(time.monotonic(), end, "still there after the stop:\n" + "\n".join(left))
+            time.sleep(0.05)
         self.assertEqual(len(failed), 1)
-        with self.assertRaises((ProcessLookupError, PermissionError)):
-            os.killpg(self.runs()[-1]["pid"], 0)
-        left = subprocess.run(["/bin/ps", "-axo", "command"], capture_output=True, text=True).stdout
-        self.assertFalse([line for line in left.splitlines() if str(agent.state_dir) in line])
         self.assertEqual(agent.submit("go on")[1], "after")
         self.assertEqual([self.heard(self.asked[-1]).count(t) for t in ("stop me", "go on")], [1, 1])
 
