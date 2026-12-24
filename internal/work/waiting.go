@@ -91,10 +91,11 @@ func (s *Store) Orders() (Orders, error) {
 }
 
 // orderedStillPlanned has the latest order of each ticket that nobody has
-// started and that a current plan still has. A plan can drop an ordered ticket.
+// started and that a current plan still has, or that needs none. A plan can drop
+// an ordered ticket.
 const orderedStillPlanned = `(SELECT rowid AS position,ticket,recorded FROM ticket_details d
  WHERE rowid=(SELECT max(rowid) FROM ticket_details WHERE ticket=d.ticket) AND ticket NOT IN (SELECT ticket FROM tickets)
- AND ticket IN (SELECT w.ticket FROM plan_waits w JOIN effective_plans p ON p.revision=w.plan))`
+ AND (revision IN ` + orderedUndesigned + ` OR ticket IN (SELECT w.ticket FROM plan_waits w JOIN effective_plans p ON p.revision=w.plan)))`
 
 // waitingClaims leaves out the orders that no plan has any more.
 func (s *Store) waitingClaims() ([]triedClaim, error) {

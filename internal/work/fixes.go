@@ -115,7 +115,7 @@ func (s *Store) IssueFix(actor project.Session, req FixRequest) (Order, error) {
 			return err
 		}
 		var taken bool
-		if err = tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM tickets WHERE ticket=?) OR EXISTS(SELECT 1 FROM plan_tickets WHERE ticket=?)`, req.Ticket, req.Ticket).Scan(&taken); err != nil {
+		if err = tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM tickets WHERE ticket=?1) OR EXISTS(SELECT 1 FROM plan_tickets WHERE ticket=?1) OR EXISTS(SELECT 1 FROM ticket_details WHERE ticket=?1)`, req.Ticket).Scan(&taken); err != nil {
 			return err
 		}
 		if taken {

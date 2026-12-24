@@ -68,12 +68,7 @@ func (p summaryPage) print(out io.Writer) {
 	case open:
 		fmt.Fprintf(out, "%s    since %s, not finished; as of %s\n", p.name, p.day(p.Began), p.day(p.now))
 	default:
-		end := p.Began
-		for _, s := range p.Stages {
-			if s.Ended.After(end) {
-				end = s.Ended
-			}
-		}
+		end := p.end()
 		fmt.Fprintf(out, "%s    %s to %s (%s)\n", p.name, p.day(p.Began), p.clock(end), length(end.Sub(p.Began)))
 	}
 	if !p.Began.IsZero() {
@@ -88,11 +83,33 @@ func (p summaryPage) print(out io.Writer) {
 	p.tokens(out)
 }
 
-// open says that something planned is not closed yet.
+// open says that something planned or ordered is not closed yet. A ticket
+// without a design is in no stage.
 func (p summaryPage) open() bool {
 	return len(p.Assignments) == 0 || p.Unordered > 0 ||
 		slices.ContainsFunc(p.Assignments, func(a work.AssignmentProgress) bool { return a.State != work.Planned }) ||
-		slices.ContainsFunc(p.Stages, func(s work.StageHistory) bool { return s.State != work.Closed })
+		slices.ContainsFunc(p.Stages, func(s work.StageHistory) bool { return s.State != work.Closed }) ||
+		slices.ContainsFunc(p.Tickets, func(t work.TicketHistory) bool { return !t.Merged && t.Withdrawn.IsZero() }) ||
+		slices.ContainsFunc(p.Reviews, func(r work.ReviewHistory) bool { return r.Reported.IsZero() }) ||
+		slices.ContainsFunc(p.Findings, func(f work.FindingHistory) bool { return f.State != "" })
+}
+
+// end is when the last of it was done.
+func (p summaryPage) end() time.Time {
+	times := []time.Time{p.Began}
+	for _, s := range p.Stages {
+		times = append(times, s.Ended)
+	}
+	for _, t := range p.Tickets {
+		times = append(times, t.Completed, t.Withdrawn)
+	}
+	for _, r := range p.Reviews {
+		times = append(times, r.Reported)
+	}
+	for _, f := range p.Findings {
+		times = append(times, f.Last)
+	}
+	return slices.MaxFunc(times, time.Time.Compare)
 }
 
 func (p summaryPage) accepted(out io.Writer) {
@@ -799,12 +816,7 @@ func (p summaryPage) clock(t time.Time) string {
 		first = t
 	}
 	if !p.open() {
-		last = first
-		for _, s := range p.Stages {
-			if s.Ended.After(last) {
-				last = s.Ended
-			}
-		}
+		last = p.end()
 	}
 	if first.Local().Format(time.DateOnly) == last.Local().Format(time.DateOnly) {
 		return t.Local().Format("15:04")

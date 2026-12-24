@@ -151,11 +151,14 @@ func (o *normalOrder) bind(tx *sql.Tx) error {
 	}
 	for _, stage := range o.Planned.Coverage {
 		key := stageKey(stage.StageRef)
-		i := slices.Index(o.inputs.Plans, stage.Plan)
-		if i < 0 {
-			return ErrStale
+		review := stage.Revision // Without a design the order is its own release.
+		if stage.Plan != "" {
+			i := slices.Index(o.inputs.Plans, stage.Plan)
+			if i < 0 {
+				return ErrStale
+			}
+			review = o.inputs.Requests[i].Release
 		}
-		review := o.inputs.Requests[i].Release
 		var collision, known bool
 		err := tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM releases WHERE (stage=?1 AND revision=?2) OR (stage=?3 AND revision<>?2))
    OR EXISTS(SELECT 1 FROM releases WHERE stage=?3 AND NOT EXISTS(SELECT 1 FROM normal_coverage WHERE release_key=?3)),
