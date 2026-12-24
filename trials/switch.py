@@ -109,7 +109,8 @@ with trial(old, roles | {"architect": alone}) as t:
     print("a turn stayed on its build, and the next one of the same conversation was of the new build")
 
     merges = re.findall(r"/app/(\w+)/gui2 merge ", (t.folder / "merges").read_text())
-    assert merges == ["old"] + ["new"] * 6, merges
+    # One line for each check, and changes that wait together have one check.
+    assert merges[0] == "old" and set(merges[1:]) == {"new"}, merges
     subjects = t.git("log", "--format=%s", "main", cwd=t.authority).splitlines()
     for ticket in (x["Ticket"] for x in TICKETS):
         assert (subjects.count(f"{ticket} is made"), subjects.count(f"Merge {ticket}")) == (1, 1), (ticket, subjects)
