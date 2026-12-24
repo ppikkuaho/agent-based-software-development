@@ -13,16 +13,18 @@ import (
 	"strings"
 	"time"
 
+	"gui2/internal/merging"
 	"gui2/internal/project"
 	"gui2/internal/work"
 )
 
-var all = []func(facts) Figure{throughput, quality}
+var all = []func(facts) Figure{throughput, quality, components}
 
 type facts struct {
 	work.History
 	changes []work.ProductionChange
 	now     time.Time
+	main    func(file func(name string, content []byte)) error // the newest version
 }
 
 type Figure struct {
@@ -51,8 +53,8 @@ func ofTicket(t work.TicketHistory, value float64) row {
 }
 
 // Read gives all figures of a project whose production has begun.
-func Read(p project.Project) ([]Figure, error) {
-	f := facts{now: time.Now()} // before the snapshot, whose missing tables begin with it
+func Read(p project.Project, m merging.Merger) ([]Figure, error) {
+	f := facts{now: time.Now(), main: m.Files} // the time before the snapshot, whose missing tables begin with it
 	s, err := work.Snapshot(p)
 	if err != nil {
 		return nil, err
