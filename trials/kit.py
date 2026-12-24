@@ -295,24 +295,24 @@ class Trial:
             "usage": {"prompt_tokens": 1000, "completion_tokens": 10}}
 
     def sign_in(self):
-        """Takes the one login with the maker's name. The file with the key is only a link. A sign-in is not taken: Freehand renews it
-        in a new file, which would be gone with the trial, and the owner's would no longer be valid."""
-        home, file = FREEHAND, self.freehand / "config.json"
-        if not self.real:                                   # outside the trial, and gone with this process, also with --keep
-            self.stand_in = tempfile.TemporaryDirectory(prefix="gui2-login-")
-            home = Path(self.stand_in.name)
-            login = {"provider": "openai-chat", "api_base": (self.folder / "claude/api").read_text() + "v1", "auth": "api_key", "api_key_env": "THE_KEY"}
-            (home / "config.json").write_text(json.dumps({"connections": {"c1": {"name": self.maker, "config": login}}}))
-            (home / "auth.json").write_text(json.dumps({"api_keys": {"THE_KEY": f"sk-{secrets.token_hex(16)}"}}))
-        saved = json.loads((home / "config.json").read_text()).get("connections") or {}
+        """With real: takes the one login with the maker's name, which has the name of the key and not the key. That is Freehand's to
+        find. Without: a login that is made up as a whole, so that no real key can go to the scripted service. A sign-in is not taken:
+        Freehand renews it, and the owner's would no longer be valid."""
+        file = self.freehand / "config.json"
+        if self.real:
+            saved = json.loads((FREEHAND / "config.json").read_text()).get("connections") or {}
+        else:
+            login = {"provider": "openai-chat", "api_base": (self.folder / "claude/api").read_text() + "v1", "auth": "api_key", "api_key_env": "KEY_OF_THIS_TRIAL"}
+            saved = {"c1": {"name": self.maker, "config": login}}
+            (self.freehand / "auth.json").touch(0o600)
+            (self.freehand / "auth.json").write_text(json.dumps({"api_keys": {"KEY_OF_THIS_TRIAL": f"sk-{secrets.token_hex(16)}"}}))
         found = [c for c in saved.values() if c.get("name") == self.maker]
         if len(found) != 1:
-            raise SystemExit(f"{len(found) or 'no'} logins in {home} have the name {self.maker!r}; it has to be exactly one")
+            raise SystemExit(f"{len(found) or 'no'} logins in {FREEHAND} have the name {self.maker!r}; it has to be exactly one")
         self.login = found[0]["config"]
         if self.login.get("auth") != "api_key":
             raise SystemExit(f"the login {self.maker!r} is not one with a key (auth is {self.login.get('auth')!r}): a trial cannot use a sign-in")
         file.write_text(json.dumps(json.loads(file.read_text()) | {"connections": {"maker": found[0]}}))
-        (self.freehand / "auth.json").symlink_to(home / "auth.json")
 
     def ask(self, real):
         """The real models are asked through this program, all others stay with the scripted one."""
