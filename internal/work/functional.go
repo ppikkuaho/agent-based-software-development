@@ -160,7 +160,7 @@ func planningHandoffs(tx *sql.Tx, current ArchitectureView, reviewed bool) ([]Pl
 		if err = json.Unmarshal([]byte(data), &h.DesignReceipt); err != nil {
 			return nil, err
 		}
-		h.NeedsImpactReview = current.Reviews[h.ID].Ref != h.Review
+		h.NeedsImpactReview = current.designers[h.ID] != h.Review
 		if reviewed {
 			h.PlanningReview, err = latestPlanning(tx, h.Output)
 			if err != nil {

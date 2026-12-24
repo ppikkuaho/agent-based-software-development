@@ -311,7 +311,7 @@ func (s *Store) assignments(tx *sql.Tx) ([]assignment, error) {
 	rows, err := list(tx, func(r *sql.Rows, x *row) error {
 		return r.Scan(&x.name, &x.decision, &x.reviewed, &x.started, &x.finished)
 	}, `SELECT a.assignment,coalesce(r.decision,''),coalesce(r.reviewed,o.offered),coalesce((SELECT max(started) FROM design_returns WHERE review=d.review AND replacement IS NULL),d.started,''),coalesce(d.finished,'')
- FROM `+currentOffer+` o JOIN design_state a USING(revision) LEFT JOIN design_reviews r ON r.ref=a.review LEFT JOIN design_starts d ON d.review=a.review ORDER BY a.position`)
+ FROM `+currentOffer+` o JOIN design_state a USING(revision) LEFT JOIN design_reviews r ON r.ref=a.review LEFT JOIN design_starts d ON d.review=a.designer ORDER BY a.position`)
 	if err != nil {
 		return nil, err
 	}

@@ -3,6 +3,7 @@ package work_test
 import (
 	"errors"
 	"path/filepath"
+	"slices"
 	"testing"
 
 	"gui2/internal/project"
@@ -104,4 +105,95 @@ func TestPlanningReviewFollowsDesignRelease(t *testing.T) {
 	if len(view.ReleasedPlanning) != 0 || len(view.HeldPlanning) != 1 || !view.HeldPlanning[0].NeedsImpactReview || *view.HeldPlanning[0].PlanningReview != release {
 		t.Fatal(view)
 	}
+}
+
+// A design costs hours. A hold and a release of its assignment only stop and
+// continue it, and only a release with another text needs another designer.
+func TestOneDesignerForEachText(t *testing.T) {
+	p, s, architect, reader, draft, offer, d, handed := offeredDesign(t)
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	last := map[string]string{"reader": d.Review}
+	decide := func(id, decision string) {
+		t.Helper()
+		r, err := s.ReviewComparison(p.Manager, work.Comparison{Revision: offer.Revision, Assignment: id, Previous: last[id], Decision: decision, Reason: decision, Evidence: "checked"})
+		must(err)
+		last[id] = r.Ref
+	}
+	due := func(want ...string) {
+		t.Helper()
+		_, err := s.Assign()
+		must(err)
+		var got []string
+		for _, f := range starting(t, s, work.Design) {
+			got = append(got, f.Release)
+		}
+		if !slices.Equal(got, want) {
+			t.Fatal("due", got, "want", want)
+		}
+	}
+	revise := func(change func()) {
+		t.Helper()
+		draft.Previous = offer.Revision
+		change()
+		var err error
+		offer, err = s.OfferDraft(architect, draft)
+		must(err)
+	}
+
+	// Handed in, and its assignment held.
+	decide("reader", "hold")
+	plan := work.Comparison{Revision: handed.Output, Assignment: handed.PlanningJob, Decision: "return", Reason: "clarify", Evidence: "compared"}
+	if _, err := s.ReviewPlanning(p.Manager, plan); !errors.Is(err, work.ErrStale) {
+		t.Fatal("judged under a hold", err)
+	}
+	due()
+	decide("reader", "release")
+	due()
+	_, err := s.ReviewPlanning(p.Manager, plan)
+	must(err)
+	due() // It went back to its designer, who is at work again.
+	decide("reader", "hold")
+
+	// The release comes with the next architecture, which leaves the text alone.
+	revise(func() {
+		draft.Assignments = append(draft.Assignments, work.DesignAssignment{ID: "editor", Basis: "editor input"})
+	})
+	decide("reader", "release")
+	due()
+	inv, err := work.Inspect(p)
+	must(err)
+	if a := inv.Architecture.Active; len(a) != 1 || a[0].Review != d.Review || a[0].NeedsImpactReview {
+		t.Fatal("the designer at work", a)
+	}
+	d.Trace = "clarified"
+	handed, err = s.OfferFunctional(reader, d)
+	must(err)
+	plan.Revision, plan.Assignment, plan.Decision = handed.Output, handed.PlanningJob, "release"
+	released, err := s.ReviewPlanning(p.Manager, plan)
+	must(err)
+	if plans := starting(t, s, work.Planning); len(plans) != 1 || plans[0].Planning.Output != handed.Output {
+		t.Fatal("not planned", plans)
+	}
+	_, err = s.PlannerInput(work.PlanningRequest{Job: handed.PlanningJob, Output: handed.Output, Release: released.Ref})
+	must(err)
+
+	// Nobody has begun the editor, so its latest release starts one, once.
+	decide("editor", "release")
+	decide("editor", "hold")
+	decide("editor", "release")
+	due(last["editor"])
+	_, _, err = s.TakeDesign(offer.Revision, "editor", last["editor"], t.TempDir())
+	must(err)
+	due()
+
+	// Another text needs another designer, though the first is at work.
+	revise(func() { draft.Assignments[1].Basis = "changed editor input" })
+	last["editor"] = ""
+	decide("editor", "release")
+	due(last["editor"])
 }

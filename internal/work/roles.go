@@ -148,7 +148,7 @@ type designDue struct {
 func designsDue(tx *sql.Tx) ([]designDue, error) {
 	rows, err := tx.Query(`SELECT ref,revision,assignment,returned FROM (
  SELECT r.ref,a.revision,a.assignment,0 AS returned,r.reviewed FROM ` + currentOffer + ` JOIN design_state a USING(revision) JOIN design_reviews r ON r.ref=a.review
-  WHERE r.decision='release' AND NOT EXISTS(SELECT 1 FROM design_starts WHERE review=r.ref)
+  WHERE r.decision='release' AND NOT EXISTS(SELECT 1 FROM design_starts WHERE review=a.designer)
  UNION ALL SELECT p.ref,'','',1,p.reviewed FROM planning_reviews p JOIN design_starts s ON s.review=p.source AND json_extract(s.finished,'$.Output')=p.output
   WHERE p.decision='return' AND NOT EXISTS(SELECT 1 FROM planning_reviews n WHERE n.output=p.output AND n.rowid>p.rowid))
  ORDER BY julianday(reviewed)`)

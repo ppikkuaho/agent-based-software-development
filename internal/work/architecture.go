@@ -24,6 +24,8 @@ type ArchitectureView struct {
 	Current bool
 	Reviews map[string]DesignReview // by assignment; absent means held
 	Active  []ActiveDesign          `json:",omitempty"`
+
+	designers map[string]string // by assignment, the release its designer has
 }
 
 const architectureSchema = `
@@ -41,10 +43,16 @@ CREATE TABLE IF NOT EXISTS design_reviews (
  previous TEXT REFERENCES design_reviews(ref), decision TEXT NOT NULL, reason TEXT NOT NULL, reviewed TEXT NOT NULL,
  FOREIGN KEY(revision,assignment) REFERENCES design_assignments(revision,assignment)
 );
+-- designer is the release that the assignment's designer has. While the latest
+-- decision is a release, that is the one with which somebody last began this
+-- same text: a hold and a new release only stop and continue.
 CREATE TEMP VIEW IF NOT EXISTS design_state AS
+ SELECT a.*,coalesce((SELECT s.review FROM design_starts s JOIN design_assignments b USING(revision,assignment)
+  WHERE b.assignment=a.assignment AND b.basis=a.basis AND 'release'=(SELECT decision FROM design_reviews WHERE ref=a.review)
+  ORDER BY s.rowid DESC LIMIT 1),a.review) AS designer FROM (
  SELECT a.revision,a.assignment,a.basis,a.rowid AS position,
  coalesce((SELECT r.ref FROM design_reviews r WHERE r.revision=a.revision AND r.assignment=a.assignment ORDER BY r.rowid DESC LIMIT 1), a.inherited) AS review
- FROM design_assignments a;`
+ FROM design_assignments a) a;`
 
 func currentArchitecture(tx queryer) (string, error) {
 	var revision string
@@ -56,7 +64,7 @@ func currentArchitecture(tx queryer) (string, error) {
 }
 
 func architecture(tx *sql.Tx, revision string) (ArchitectureView, error) {
-	v := ArchitectureView{Reviews: make(map[string]DesignReview)}
+	v := ArchitectureView{Reviews: make(map[string]DesignReview), designers: make(map[string]string)}
 	o := &v.Offer
 	o.Revision = revision
 	err := tx.QueryRow(`SELECT previous,job,trace,rationale FROM architecture_offers WHERE revision=?`, revision).Scan(&o.Previous, &o.Job, &o.Trace, &o.Rationale)
@@ -68,15 +76,15 @@ func architecture(tx *sql.Tx, revision string) (ArchitectureView, error) {
 		return v, err
 	}
 	v.Current = current == revision
-	rows, err := tx.Query(`SELECT a.assignment,a.basis,coalesce(a.review,'') FROM design_state a WHERE a.revision=? ORDER BY a.position`, revision)
+	rows, err := tx.Query(`SELECT a.assignment,a.basis,coalesce(a.review,''),coalesce(a.designer,'') FROM design_state a WHERE a.revision=? ORDER BY a.position`, revision)
 	if err != nil {
 		return v, err
 	}
 	defer rows.Close()
 	for rows.Next() {
 		var a DesignAssignment
-		var ref string
-		if err = rows.Scan(&a.ID, &a.Basis, &ref); err != nil {
+		var ref, designer string
+		if err = rows.Scan(&a.ID, &a.Basis, &ref, &designer); err != nil {
 			return v, err
 		}
 		o.Assignments = append(o.Assignments, a)
@@ -85,7 +93,7 @@ func architecture(tx *sql.Tx, revision string) (ArchitectureView, error) {
 			if err != nil {
 				return v, err
 			}
-			v.Reviews[a.ID] = r
+			v.Reviews[a.ID], v.designers[a.ID] = r, designer
 		}
 	}
 	if err = rows.Err(); err != nil {
@@ -93,10 +101,9 @@ func architecture(tx *sql.Tx, revision string) (ArchitectureView, error) {
 	}
 	if v.Current {
 		v.Active, err = activeDesigns(tx)
-		// Only an uninterrupted, identical basis can inherit this exact review.
-		// A new release cannot retarget a designer already at work.
+		// A release with another basis cannot retarget a designer already at work.
 		for i, a := range v.Active {
-			v.Active[i].NeedsImpactReview = v.Reviews[a.ID].Ref != a.Review
+			v.Active[i].NeedsImpactReview = v.designers[a.ID] != a.Review
 		}
 	}
 	return v, err

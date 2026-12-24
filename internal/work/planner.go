@@ -213,7 +213,7 @@ func plannerAssignments(tx *sql.Tx, current ArchitectureView, tables map[string]
 		if err != nil && !errors.Is(err, ErrStale) {
 			return nil, err
 		}
-		a.NeedsImpactReview = err != nil || current.Reviews[id].Ref != source
+		a.NeedsImpactReview = err != nil || current.designers[id] != source
 		if tables["plans"] {
 			var r PlanReceipt
 			err = tx.QueryRow(`SELECT job,revision,previous,recorded,NOT EXISTS(SELECT 1 FROM effective_plans e WHERE e.revision=p.revision) FROM current_plans p WHERE job=?`, a.Job).Scan(&r.Job, &r.Revision, &r.Previous, &r.Recorded, &a.Superseded)
