@@ -18,7 +18,7 @@ import (
 	"gui2/internal/work"
 )
 
-var all = []func(facts) Figure{throughput, cost, steering, components}
+var all = []func(facts) Figure{cost, ticketTime, throughput, components, steering}
 
 type facts struct {
 	work.History

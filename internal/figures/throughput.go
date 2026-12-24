@@ -3,7 +3,20 @@ package figures
 import (
 	"fmt"
 	"time"
+
+	"gui2/internal/work"
 )
+
+// placeLeft is when the implementer of an attempt no longer took a place, or now.
+func (f facts) placeLeft(t work.TicketHistory, a work.AttemptHistory) time.Time {
+	end := f.now
+	for _, e := range []time.Time{a.Submitted, a.Taken, t.Withdrawn} {
+		if !e.IsZero() && e.Before(end) {
+			end = e
+		}
+	}
+	return end
+}
 
 func throughput(f facts) Figure {
 	r := Figure{Number: 3, Name: "Throughput",
@@ -29,13 +42,7 @@ func throughput(f facts) Figure {
 		}
 		for _, a := range t.Attempts {
 			// Several implementers at once count several times.
-			end := f.now
-			for _, e := range []time.Time{a.Submitted, a.Taken, t.Withdrawn} {
-				if !e.IsZero() && e.Before(end) {
-					end = e
-				}
-			}
-			held += max(0, end.Sub(a.Started))
+			held += max(0, f.placeLeft(t, a).Sub(a.Started))
 		}
 	}
 	hours := func(d time.Duration) together {
