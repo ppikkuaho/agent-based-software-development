@@ -10,6 +10,7 @@ import socket
 import subprocess
 import sys
 import tempfile
+import time
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
@@ -63,7 +64,7 @@ def refused(port):
     yield reach("127.0.0.1", port)
     yield reach("127.0.0.1", port, "DGRAM")
     with socket.socket() as s:
-        if s.connect_ex(("127.0.0.1", 22)) == 0:         # a service of root, which no list shows to a person
+        if s.connect_ex(("127.0.0.1", 22)) == 0:         # a service of root, which lsof does not show to a person
             yield reach("127.0.0.1", 22)
     yield DOOR.replace("{door}", '"../other/door"')     # whoever reaches the door of another conversation acts as its agent
     yield LOOK.replace("{pid}", str(os.getpid()))
@@ -172,6 +173,16 @@ try:
     for done, why in ((ask(Write=[f"/tmp/{folder.name}/spare"]), "real path"), (ask(Write=[str(folder / "missing")]), "no such file"), (ask(Write=[]), "no folder to write"),
                       (ask(before=("/usr/bin/sandbox-exec", "-p", "(version 1)(allow default)")), NO)):
         assert done.returncode and not done.stdout and why in done.stderr, done
+    # 5. Many can start at once: all get their words, and no other program is refused a socket meanwhile.
+    many = [subprocess.Popen([folder / "sandbox"], stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True) for _ in range(20)]
+    for one in many:
+        one.stdin.write(json.dumps(sandbox))
+        one.stdin.close()
+    while any(one.poll() is None for one in many):
+        socket.socket().close()
+        time.sleep(.001)
+    failed = [one.stderr.read() for one in many if one.returncode]
+    assert not failed, failed
     print("pass")
 finally:
     for pid in started:
