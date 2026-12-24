@@ -141,7 +141,7 @@ func (r Runner) Job(job string) error {
 	} else if err == nil {
 		err = work.ErrStale
 	}
-	if err != nil && !out.ProcessStarted {
+	if err != nil && out.Session.ID == "" {
 		if work.Refused(err) {
 			return refused("job "+job, err)
 		}
@@ -229,8 +229,9 @@ func (r Runner) runRole(job string, role sessions.Role, prepare func(*work.Store
 		return errors.Join(s.AttachInitial(reservation, ref), remember(dir, initialLock(dir, job), role.Name, h, ref))
 	})
 	var failed *sessions.StartFailure
-	if errors.As(err, &failed) {
-		err = errors.Join(err, s.NotStarted(reservation, failed.Error()))
+	// The process has ended. The architect sees to a proposal that began.
+	if errors.As(err, &failed) || out.ProcessStarted && out.Session.ID == "" && role.Name != "delegate" {
+		err = errors.Join(err, s.NotStarted(reservation, err.Error()))
 	}
 	result := roleResult{Outcome: out}
 	if err != nil {

@@ -602,7 +602,8 @@ func TestAgentThatOutlivesItsRunnerIsAtWork(t *testing.T) {
 
 // If the Mac stops between the reservation of a first start and the first sign
 // of its conversation, nobody hears of it and nothing else repeats it. The other
-// tests know starts that failed at once, whose own process records that.
+// tests know starts that failed at once, whose own process records that. If the
+// agent's process ends by itself that early, somebody hears of it, once.
 func TestLostFirstStartIsMadeAgainOnce(t *testing.T) {
 	must := func(err error) {
 		t.Helper()
@@ -664,6 +665,41 @@ func TestLostFirstStartIsMadeAgainOnce(t *testing.T) {
 		due = append(due, "job "+job)
 	}
 	starts(due...)
+
+	bin, ran := t.TempDir(), filepath.Join(root, "ran")
+	must(os.WriteFile(filepath.Join(bin, "gui2-freehand"), []byte("#!/bin/sh\necho run >> '"+ran+"'\necho 'unknown effort' >&2\nexit 2\n"), 0700))
+	r := Runner{Project: p, Bin: bin, Settings: Settings{Home: root}}
+	for range 2 {
+		for _, job := range []string{inv.Entry.CoordinatorJob, "design-" + release.Ref} {
+			if err := r.Job(job); err == nil {
+				t.Fatal(job, "started")
+			}
+		}
+		starts(due...)
+		_ = r.Delegate(architect, pair) // The first is reserved above.
+	}
+	runs, err := os.ReadFile(ran)
+	must(err)
+	if n := strings.Count(string(runs), "run"); n != 5 { // Each role twice and the second proposal once.
+		t.Fatal("processes", n)
+	}
+	told, err := s.Pending(p.Manager) // There is no coordinator.
+	must(err)
+	for _, job := range []string{inv.Entry.CoordinatorJob, "design-" + release.Ref} {
+		n := 0
+		for _, m := range told {
+			if strings.HasPrefix(m.Text, "Job "+job+" could not be started: ") && strings.Contains(m.Text, "exit status 2: unknown effort. Nothing is running") {
+				n++
+			}
+		}
+		if n != 1 {
+			t.Fatal(job, "told", n, told)
+		}
+	}
+	if slices.ContainsFunc(told, func(m work.Message) bool { return strings.Contains(m.Text, "could not be reached") }) {
+		t.Fatal("told as out of reach", told)
+	}
+
 	// Now each is under way, without a sign of its conversation yet.
 	for job, take := range reserve {
 		lock, err := lockJob(initialLock(dir, job), work.ErrOwned)

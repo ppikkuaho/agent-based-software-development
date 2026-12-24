@@ -76,6 +76,10 @@ func (h Headless) identify(e event) (project.Session, error) {
 	return project.Session{Home: h.Home, ID: e.ID}, nil
 }
 
+// ErrNoSession means that Freehand gave no first event. It gives that before it
+// asks the model or runs a command, so no conversation has begun.
+var ErrNoSession = errors.New("no session event")
+
 // StartFailure means cmd.Start itself failed, not that a running process
 // returned an error or failed to identify its session.
 type StartFailure struct{ cause error }
@@ -133,7 +137,7 @@ func (h Headless) Start(task string, log io.Writer, authorize func() error, atta
 func (h Headless) observe(events *json.Decoder, attach func(project.Session) error) (Outcome, error) {
 	var e event
 	if err := events.Decode(&e); err != nil {
-		return Outcome{}, fmt.Errorf("no session event: %w", err)
+		return Outcome{}, fmt.Errorf("%w: %w", ErrNoSession, err)
 	}
 	ref, err := h.identify(e)
 	if err != nil {
