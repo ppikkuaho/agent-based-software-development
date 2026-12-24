@@ -27,6 +27,7 @@ func TestPlanning(t *testing.T) {
 			}
 			file("a.go", 20)
 			file("b.py", 10)
+			file("docs/a.md", 8)
 			file("a_test.go", 500)
 			return nil
 		}}
@@ -49,7 +50,7 @@ func TestPlanning(t *testing.T) {
 
 	r := planning(f)
 	// 2 to 3: 1 place, 3 to 4: 2, 5 to 8: 2, 8 to 9: 3. Nothing was planned from 7 to 8.5.
-	want := []string{"hours of free places, a case is a time without a break: 12.00 (cases: 2)", "of them while planned work was open: 8.50 (cases: 3)", "real size: the middle 3.0 times the expected (cases: 1)"}
+	want := []string{"hours of free places, a case is a time without a break: 12.00 (cases: 2)", "of them while planned work was open: 8.50 (cases: 3)", "real size: the middle 3.8 times the expected (cases: 1)"}
 	if got := r.Values([]string{"kind"}); !slices.Equal(got, want) {
 		t.Errorf("%q", got)
 	}

@@ -36,7 +36,7 @@ func planning(f facts) Figure {
 		default:
 			lines := 0
 			err := f.changed(f.Merges[i].Main, func(name string, changed int) {
-				if !notCounted.MatchString(name) { // as in the size of the components
+				if !tests.MatchString(name) {
 					lines += changed
 				}
 			})

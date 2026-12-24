@@ -14,9 +14,10 @@ import (
 
 var (
 	goModule = regexp.MustCompile(`(?m)^module\s+"?([^\s"]+)`)
-	// Tests, what others wrote, hidden files, and documents and data. Every other
-	// text counts, so a language that is unknown here is not left out in silence.
-	notCounted = regexp.MustCompile(`(^|/)((tests?|trials|testdata|__tests__|vendor|node_modules)/|test[_.][^/]*$|\.)|[._](test|spec)\.\w+$|` +
+	tests    = regexp.MustCompile(`(^|/)((tests?|trials|testdata|__tests__)/|test[_.][^/]*$)|[._](test|spec)\.\w+$`)
+	// What others wrote, hidden files, and documents and data. Every other text
+	// counts, so a language that is unknown here is not left out in silence.
+	notProgram = regexp.MustCompile(`(^|/)((vendor|node_modules)/|\.)|` +
 		`\.(md|rst|adoc|txt|jsonl?|ya?ml|toml|xml|plist|csv|tsv|svg|lock|sum|mod)$`)
 )
 
@@ -33,7 +34,7 @@ func components(f facts) Figure {
 			module = string(m[1]) + "/"
 		}
 		program := path.Ext(name) != "" || bytes.HasPrefix(content, []byte("#!"))
-		if !program || notCounted.MatchString(name) || bytes.IndexByte(content, 0) >= 0 {
+		if !program || tests.MatchString(name) || notProgram.MatchString(name) || bytes.IndexByte(content, 0) >= 0 {
 			return
 		}
 		if path.Ext(name) == ".go" {
