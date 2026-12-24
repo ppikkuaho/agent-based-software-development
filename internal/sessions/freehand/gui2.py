@@ -55,7 +55,7 @@ def call(bridge: str, agent: Agent, operation: str, data: bytes | None = None) -
 class Manager:
     def __init__(self, bridge: str, instruction: str, bound: bool) -> None:
         self.bridge = bridge
-        self.instruction = instruction
+        self.instruction = self.newest = instruction
         self.bound = bound
         self.front: dict[str, Document] = {}    # the files before the conversation, none in one that began without a project
         self.accepted: dict[str, Document] | None = None
@@ -124,12 +124,17 @@ class Manager:
         """Read or make the front, and return a message with each file that the conversation does not have last."""
         if self.accepted is not None:
             return []
+        from .agent import write_json
+        words = agent.state_dir / "gui2-instruction.json"     # as this conversation began, whatever build goes on with it
         if front(agent).exists():
             self.front = json.loads(front(agent).read_text(encoding="utf-8"))
         else:
-            from .agent import write_json
+            words.unlink(missing_ok=True)
             self.front = snapshot or {}
             write_json(front(agent), self.front)
+        if not words.exists():
+            write_json(words, self.newest)
+        self.instruction = json.loads(words.read_text(encoding="utf-8"))
         texts = []
         for key, doc in (snapshot or {}).items():
             if (known := self.known(agent, key)) != doc["Revision"]:

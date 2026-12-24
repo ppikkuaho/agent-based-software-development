@@ -500,10 +500,10 @@ class Front(unittest.TestCase):
         self.assertEqual(step("another way").count("as it is now, Charter"), 1)
         (self.dir / "anew").unlink()
 
-        def process() -> Agent:
+        def process(instruction: str = "fixture") -> Agent:
             again = Agent(agent.h)
             again.log_to_stderr = False
-            again.gui2 = Manager(binary, "fixture", True)
+            again.gui2 = Manager(binary, instruction, True)
             again.start()
             return again
         agent = process()
@@ -512,11 +512,26 @@ class Front(unittest.TestCase):
         agent = process()
         self.assertEqual(step("a new process after an edit").count("as it is now, Charter"), 1)
 
+        # Another build with other words for the manager, before and after a compaction.
+        agent = process("new words")
+        step("a new process with new words")
+        self.assertNotIn("new words", self.asked[-1]["system"])
+        # A conversation from before the instruction was kept: the build that first meets it gives its words, once.
+        (agent.state_dir / "gui2-instruction.json").unlink()
+        agent = process("words of the first")
+        (self.dir / "anew").write_text("the instruction was not kept")
+        step("no instruction kept", front=False)
+        (self.dir / "anew").unlink()
+        self.assertEqual([self.asked[-1]["system"].count(w) for w in ("words of the first", "fixture")], [1, 0])
+        agent = process("new words")
+        step("the next build after it")
+
         # The usual compaction: only the finished request, with the front, does not fit. An edit came just before it.
         step("history " * 20_000)
         files["Charter"].write_text(text("Charter"))
         compact("another compaction", 500)
-        agent = process()
+        self.assertEqual([self.asked[-1]["system"].count(w) for w in ("new words", "words of the first")], [1, 0])
+        agent = process("new words")
         step("after it", save("Charter"))
 
 
