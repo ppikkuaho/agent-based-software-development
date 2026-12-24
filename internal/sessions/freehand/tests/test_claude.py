@@ -304,7 +304,8 @@ class ClaudeProgram(unittest.TestCase):
                 self.assertRegex(json.dumps(results[-1]), r'"right\\n')      # the good call ran and was answered
 
     def test_unknown_behaviour_fails_and_names_the_version(self) -> None:
-        # Protects against an update of the program: what this design does not know must never pass for an answer.
+        # Protects against an update of the program: what this design does not know must never pass for an answer. Where
+        # the program put words of its own, the error is all that is left of them: it has to say where and what.
         def script(old: str, new: str) -> Callable[[], None]:
             def change() -> None:
                 text = FAKE.read_text()
@@ -314,7 +315,14 @@ class ClaudeProgram(unittest.TestCase):
                 self.program.write_text(self.program.read_text().replace(str(FAKE), str(self.dir / "fake_claude.py")))
             return change
         original = self.program.read_text()
+        foreign = '[{"text": "one\\ntwo " + "z" * 400, "type": "text"}]'
+        says = {f"words {when} the answer": f"other than Freehand {when} Claude's answer: " + (
+            r'[{"type": "text", "text": "one\ntwo ' + "z" * 400)[:300] for when in ("before", "after")}
         for name, change, answers in (
+                ("words before the answer", script('self.emit("user", message={"role": "user", "content": [block]})',
+                                                   f'self.emit("user", message={{"content": {foreign}}})'), None),
+                ("words after the answer", script('event("message_stop")', 'event("message_stop"); '
+                                                  f'self.emit("user", message={{"content": {foreign}}})'), None),
                 ("tool run without us", script('if "defer" in word:', "if False:"), [call("true"), say("x")]),
                 ("own tool offered", script("return BUILT_IN if", "return BUILT_IN if 1 or"), None),
                 ("own tool used", script('[t for t in self.o.tools.split(",") if t]', '["EndConversation"]'), [{
@@ -332,11 +340,14 @@ class ClaudeProgram(unittest.TestCase):
                 self.answers = answers or [call("true"), say("x")]
                 with patch.object(Agent, "tool_bash", lambda a, *_: a.items.append(a.provider.user(
                         [{"type": "input_text", "text": "news"}])) or "ran"), patch.object(
-                        gui2, "intake", return_value=[7]), patch.object(gui2, "acknowledge") as received:
+                        gui2, "intake", return_value=[7]), patch.object(gui2, "acknowledge") as received, patch.object(
+                        claude, "error", wraps=claude.error) as told:
                     summary = self.error(agent)
                 # Claude may have answered. A message still pending would pay for that again every minute.
                 self.assertEqual(received.call_args.args[1], [7])
                 self.assertRegex(summary, r"Claude Code (2\.1\.357|\(version unknown\)) did something Freehand does not know")
+                self.assertTrue(told.call_args.args[2].endswith(says.get(name, "")), told.call_args)
+                self.assertIn(says.get(name, "")[:200], summary)        # Freehand records 400 characters of an error
                 self.assertNotIn("'x'", str(agent.items))
                 self.assertIsNone(agent.meta["claude"])          # so the next call starts a new session
 
