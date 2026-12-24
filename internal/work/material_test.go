@@ -189,7 +189,7 @@ func TestDesignRequiresAvailableMaterial(t *testing.T) {
 		t.Fatal("late offer disturbed the new designer", inv)
 	}
 
-	// A new release after a hold is not a replay, even on the same offer.
+	// A new release after a hold lets the same design go on.
 	editor := project.Session{Home: home, ID: "editor"}
 	must(client.AttachInitial(editorLaunch, editor))
 	output := work.FunctionalDesign{Review: approved.Ref, Design: "edit", Trace: "map", Planning: "plan edit", Stages: []work.FunctionalStage{{Stage: "edit", Criteria: "retain conflict"}}}
@@ -204,13 +204,14 @@ func TestDesignRequiresAvailableMaterial(t *testing.T) {
 	c.Previous, c.Decision, c.Reason, c.Evidence = hold.Ref, "release", "resolved", "reviewed example"
 	released, err := client.ReviewComparison(manager, c)
 	must(err)
-	_, _, err = client.TakeDesign(next.Revision, "editor", released.Ref, t.TempDir())
-	must(err)
+	if _, _, err = client.TakeDesign(next.Revision, "editor", released.Ref, t.TempDir()); !errors.Is(err, work.ErrStale) {
+		t.Fatal("a second designer on the same text", err)
+	}
 	replay, err := client.OfferFunctional(editor, output)
 	must(err)
 	inv, err = work.Inspect(p)
 	must(err)
-	if replay != prior || len(inv.Architecture.Active) != 1 || inv.Architecture.Active[0].Review != released.Ref || len(inv.HeldPlanning) != 2 || !inv.HeldPlanning[1].NeedsImpactReview {
+	if replay != prior || len(inv.Architecture.Active) != 0 || len(inv.HeldPlanning) != 2 || inv.HeldPlanning[1].NeedsImpactReview {
 		t.Fatal(inv)
 	}
 

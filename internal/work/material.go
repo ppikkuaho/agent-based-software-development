@@ -173,9 +173,12 @@ func (s *Store) releasedDesign(revision, id, review string) (ArchitectureOffer, 
 	if err != nil {
 		return ArchitectureOffer{}, DesignAssignment{}, err
 	}
-	r := v.Reviews[id]
-	if !v.Current || r.Ref != review || r.Decision != "release" {
+	if !v.Current || v.designers[id] != review || v.Reviews[id].Decision != "release" {
 		return ArchitectureOffer{}, DesignAssignment{}, ErrStale
+	}
+	r, err := designReview(s.db, review)
+	if err != nil {
+		return ArchitectureOffer{}, DesignAssignment{}, err
 	}
 	a, err := s.requireMaterial(v.Offer, id, review)
 	if err != nil {
@@ -188,7 +191,7 @@ func (s *Store) releasedDesign(revision, id, review string) (ArchitectureOffer, 
 	if err != nil {
 		return ArchitectureOffer{}, DesignAssignment{}, err
 	}
-	if original.Reviews[id] != r || !slices.Contains(original.Offer.Assignments, a) {
+	if !slices.Contains(original.Offer.Assignments, a) {
 		return ArchitectureOffer{}, DesignAssignment{}, ErrChanged
 	}
 	_, err = s.requireMaterial(original.Offer, id, review)

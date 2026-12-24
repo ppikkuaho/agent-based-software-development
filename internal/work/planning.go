@@ -158,17 +158,13 @@ func checkPlanningSource(tx *sql.Tx, r DesignReview, source DesignStart) error {
 	return checkDesignRelease(tx, start)
 }
 
+// The design goes on if the assignment is released with the text it was begun with.
 func checkDesignRelease(tx *sql.Tx, start DesignStart) error {
-	revision, err := currentArchitecture(tx)
-	if err != nil {
-		return err
-	}
-	basis, decision, err := reviewedBasis(tx, revision, start.ID, start.Review)
-	if err != nil {
-		return err
-	}
-	if decision != "release" || basis != start.Basis {
+	var released bool
+	err := tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM `+currentOffer+` JOIN design_state a USING(revision) JOIN design_reviews r ON r.ref=a.review
+ WHERE a.assignment=? AND a.basis=? AND a.designer=? AND r.decision='release')`, start.ID, start.Basis, start.Review).Scan(&released)
+	if err == nil && !released {
 		return ErrStale
 	}
-	return nil
+	return err
 }
