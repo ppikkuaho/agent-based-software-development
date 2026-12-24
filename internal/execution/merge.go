@@ -1,0 +1,30 @@
+package execution
+
+import (
+	"encoding/json"
+	"errors"
+	"io"
+
+	"gui2/internal/merging"
+	"gui2/internal/project"
+	"gui2/internal/work"
+)
+
+// Submit waits for the outcome of a commit and prints it. A refusal is a
+// failure of the command, as with a check. Waiting is none.
+func Submit(p project.Project, s *work.Store, m work.Merge, out io.Writer) error {
+	if _, err := ReadSettings(p); err != nil {
+		return err
+	}
+	Continue(p) // Whoever looks at the project sees to the line if the merge dies.
+	a, err := merging.Submit(s, m, func() error { return Merge(p) })
+	if err != nil {
+		return err
+	}
+	e := json.NewEncoder(out)
+	e.SetEscapeHTML(false)
+	if err = e.Encode(a); err == nil && a.Outcome == work.NotMerged {
+		err = errors.New("not merged")
+	}
+	return err
+}

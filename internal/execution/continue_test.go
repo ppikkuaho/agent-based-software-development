@@ -66,6 +66,10 @@ func TestFinishedWorkerIsNotIdle(t *testing.T) {
 	check(false)
 	must(lock.Close())
 	check(true)
+	// Nor is it reminded while its change waits for main.
+	_, err = s.Submit(work.Merge{Attempt: read.Attempt, Who: "worker", Revision: "commit"})
+	must(err)
+	check(false)
 	_, err = s.Record(work.Submission{Attempt: read.Attempt, Revision: "commit", Run: "run"}, "change")
 	must(err)
 	check(false)
