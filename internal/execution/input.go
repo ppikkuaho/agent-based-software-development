@@ -152,6 +152,12 @@ func inputTurn(s *work.Store, h sessions.Headless, log *os.File) (*sessions.Outc
 	if err == nil && activity.Busy {
 		err = errors.New("the session is still running")
 	}
+	if err == nil {
+		err = tellCut(s, *h.Resume, activity.CutOff)
+	}
+	if errors.Is(err, work.ErrPaused) {
+		return nil, nil
+	}
 	if err != nil {
 		return nil, err
 	}

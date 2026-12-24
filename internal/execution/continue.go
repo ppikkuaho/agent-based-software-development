@@ -395,7 +395,10 @@ func demand(p project.Project, s *work.Store, ready work.Supply) (d *work.Demand
 }
 
 // What a notice is about, so that a look and Untold mean the same one.
-func aboutLost(l work.Lost) string      { return "taken " + l.Ticket }
+func aboutLost(l work.Lost) string { return "taken " + l.Ticket }
+func aboutStop(name string, heard int64) string {
+	return fmt.Sprintf("stopped %s after %d", name, heard)
+}
 func aboutOrders(d *work.Demand) string { return "orders " + d.Fact }
 
 // Untold says whether a look would tell somebody something new, bring a waiting
@@ -560,7 +563,7 @@ func (w *watcher) attend(name, what string, agent *project.Session, text string,
 	}
 	// Other input does not say that a turn was cut off.
 	if len(held) == 0 || cut {
-		if told, err := tell(w.Project, w.s, *agent, "stopped "+about, text); told || err != nil {
+		if told, err := tell(w.Project, w.s, *agent, aboutStop(name, heard), text); told || err != nil {
 			return err
 		}
 	}
@@ -592,7 +595,7 @@ func (w *watcher) resumeCut() error {
 	peers, problem := w.s.Peers(w.Project.Manager)
 	for _, p := range slices.Backward(peers) { // The last attempt names the work.
 		c, err := recalled(recallPath(w.dir, p.Session))
-		if errors.Is(err, os.ErrNotExist) || slices.ContainsFunc(lost, func(l work.Lost) bool { return l.Worker.ID == p.Session }) {
+		if errors.Is(err, os.ErrNotExist) || isLost(lost, p.Session) {
 			continue
 		}
 		busy, cut := false, false
@@ -610,6 +613,28 @@ func (w *watcher) resumeCut() error {
 		problem = errors.Join(problem, err)
 	}
 	return problem
+}
+
+// tellCut says the same under the same name before a turn that another message
+// sets off. After that turn nothing shows any more that the last was cut off.
+func tellCut(s *work.Store, agent project.Session, files []string) error {
+	cut, err := sessions.WasCutOff(agent)
+	if !cut || err != nil {
+		return err
+	}
+	lost, err := s.Lost()
+	if err != nil || isLost(lost, agent.ID) {
+		return err
+	}
+	heard, err := s.Heard(agent)
+	if err == nil {
+		_, err = s.Tell(agent, aboutStop("turn "+agent.ID, heard), cutOff(files))
+	}
+	return err
+}
+
+func isLost(lost []work.Lost, session string) bool {
+	return slices.ContainsFunc(lost, func(l work.Lost) bool { return l.Worker.ID == session })
 }
 
 func tell(p project.Project, s *work.Store, to project.Session, about, text string) (bool, error) {

@@ -22,12 +22,13 @@ const slicing = " Small batches: make a ticket as small as it can be and still d
 // guidance begins the first input of these roles. The others get no words of
 // their own: the assignment is the prompt (D199).
 var guidance = map[string]string{
-	"architect":   principles + " Apply YAGNI to every part, command, table and state: say what would happen without it. Name the principle behind each important choice.",
-	"designer":    principles + " Apply YAGNI to every state, refusal and command: say what would happen without it. What a person sees or uses is the owner's to design. Slice the stages so that they can be built side by side (INVEST: independent). For each stage that needs another, say what exactly it needs and why it cannot do without." + slicing,
-	"coordinator": "You own the flow: which ready work comes first, how many places are used within the manager's limit, and whether a ticket has outgrown its size. Whenever something ends, look at what waits and why.",
-	"planner":     principles + " Apply YAGNI to every criterion, and settle doubts with the designer before you order it. Say in every order what proves the work, once for each criterion, and what that may cost. Plan along the critical path. Say in every plan how many tickets can run side by side and what stands against more. If the design forces a chain, take it back to the designer before you order it." + slicing,
-	"qa":          "Also report what is there that nobody needs, seen from use.",
-	"code":        principles + " A finding about the design names the principle that is broken and what that costs. A matter of taste is not a finding. Ask of every new test which fault it catches that nothing else would, and whether that is worth its time.",
+	"architect":     principles + " Apply YAGNI to every part, command, table and state: say what would happen without it. Name the principle behind each important choice.",
+	"designer":      principles + " Apply YAGNI to every state, refusal and command: say what would happen without it. What a person sees or uses is the owner's to design. Slice the stages so that they can be built side by side (INVEST: independent). For each stage that needs another, say what exactly it needs and why it cannot do without." + slicing,
+	"coordinator":   "You own the flow: which ready work comes first, how many places are used within the manager's limit, and whether a ticket has outgrown its size. Whenever something ends, look at what waits and why.",
+	"planner":       principles + " Apply YAGNI to every criterion, and settle doubts with the designer before you order it. Say in every order what proves the work, once for each criterion, and what that may cost. Plan along the critical path. Say in every plan how many tickets can run side by side and what stands against more. If the design forces a chain, take it back to the designer before you order it." + slicing,
+	"test-engineer": principles + " You own the way from a submission to a version in use: how this project is compiled and tested, its long tests, the kit for trials, and the time budget in pipeline.json. Keep a change on its way for less than a minute, and make the tests find what real use would find. You are judged by that time and by the faults found, never by the number of tests. When a long test fails, find the change that broke it and have it corrected or take it back. A test that finds nothing for what it costs runs less often, gets smaller or goes. Change what you own yourself; for larger work ask the planner for a ticket. When nothing needs you, end your turn.",
+	"qa":            "Also report what is there that nobody needs, seen from use.",
+	"code":          principles + " A finding about the design names the principle that is broken and what that costs. A matter of taste is not a finding. Ask of every new test which fault it catches that nothing else would, and whether that is worth its time.",
 }
 
 // RoleSetting is what can be changed about a role without a new build. It
@@ -39,15 +40,16 @@ type RoleSetting struct{ Model, Effort string }
 // the rest).
 func standard() map[string]RoleSetting {
 	return map[string]RoleSetting{
-		"manager":     {model, "high"},
-		"architect":   {model, "xhigh"},
-		"coordinator": {model, "medium"},
-		"delegate":    {model, "medium"},
-		"designer":    {model, "high"},
-		"planner":     {model, "high"},
-		"implementer": {model, "medium"},
-		"qa":          {model, "high"},
-		"code":        {model, "high"},
+		"manager":       {model, "high"},
+		"architect":     {model, "xhigh"},
+		"coordinator":   {model, "medium"},
+		"delegate":      {model, "medium"},
+		"designer":      {model, "high"},
+		"planner":       {model, "high"},
+		"implementer":   {model, "medium"},
+		"test-engineer": {model, "high"},
+		"qa":            {model, "high"},
+		"code":          {model, "high"},
 	}
 }
 
