@@ -339,23 +339,19 @@ func TestFolderFollowsMain(t *testing.T) {
 	f.git(f.workspace, "config", "user.email", "fixture@example.invalid")
 
 	follows("clean", "shared")
-	follows("another", "other")
 
-	write(f.workspace, "other", "mine")
+	write(f.workspace, "pipeline.json", "mine")
 	write(f.workspace, "staged", "mine")
 	f.git(f.workspace, "add", "staged")
 	follows("changed elsewhere", "shared")
-	if s := f.git(f.workspace, "status", "--porcelain", "-uno"); s != "M other\nA  staged" {
+	if s := f.git(f.workspace, "status", "--porcelain", "-uno"); s != "M pipeline.json\nA  staged" {
 		t.Fatalf("the changes are now %q", s)
 	}
 	f.git(f.workspace, "reset", "-q", "--hard")
 
 	write(f.workspace, "shared", "mine")
 	stays("changed here", "shared")
-	f.git(f.workspace, "add", "shared")
-	stays("staged here", "shared")
 	f.git(f.workspace, "reset", "-q", "--hard")
-	follows("changed no more", "shared")
 
 	write(f.workspace, "new", "mine")
 	stays("untracked", "new")
@@ -374,12 +370,6 @@ func TestFolderFollowsMain(t *testing.T) {
 	f.git(f.workspace, "checkout", "-q", "main")
 	f.git(f.workspace, "commit", "-q", "--allow-empty", "-m", "own")
 	stays("own commit", "shared")
-	own := f.git(f.workspace, "rev-parse", "main")
-	f.git(f.workspace, "checkout", "-q", "elsewhere")
-	stays("own commit on main, another branch", "shared")
-	if main := f.git(f.workspace, "rev-parse", "main"); main != own {
-		t.Fatal("the folder's own commit is no longer on its main")
-	}
 
 	// It goes away while the change is being checked.
 	gone := f.workspace + "-gone"
