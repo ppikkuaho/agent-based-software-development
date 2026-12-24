@@ -12,7 +12,7 @@ import (
 var ErrReserved = errors.New("role turn already reserved; inspect the original execution")
 
 // The entry remains the source of pending jobs. Each execution has its own
-// evidence directory. Only a definite failure to start permits a new one.
+// evidence directory. Only one that was not started, or was lost, permits a new one.
 type Launch struct {
 	Job, Evidence, Reserved string
 	NotStarted              string           `json:",omitempty"`
@@ -30,12 +30,9 @@ CREATE TABLE IF NOT EXISTS initial_launches (
 );
 CREATE UNIQUE INDEX IF NOT EXISTS one_initial_launch ON initial_launches(job) WHERE not_started IS NULL;`
 
-// Reservation is returned only to the caller that won the start. In
-// particular, reading the inventory does not grant the right to retry.
-type Reservation struct {
-	job, evidence string
-	design        *DesignStart
-}
+// Reservation is one start of a job. The caller that won it has it, and
+// Unconfirmed lists those that may have been lost.
+type Reservation struct{ Job, evidence string }
 
 // ReserveInitial does not ask for the assignment in force: the agent starts with
 // the one its input was made from.
@@ -85,17 +82,30 @@ func (s *Store) reserveLaunch(job, evidence string, eligible func(*sql.Tx) error
 	if err != nil {
 		return Reservation{}, err
 	}
-	return Reservation{job: job, evidence: evidence}, nil
+	return Reservation{job, evidence}, nil
 }
 
-// NotStarted is only for a synchronous process creation failure. No exit
-// status, missing session event or loss of the owner qualifies.
+// Unconfirmed lists the first starts without a conversation. One whose lock is
+// free was lost, because its agent has that lock too. The two of a comparison are left out: their caller sees it.
+func (s *Store) Unconfirmed() ([]Reservation, error) {
+	tx, err := s.db.Begin()
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback()
+	return list(tx, func(rows *sql.Rows, r *Reservation) error { return rows.Scan(&r.Job, &r.evidence) },
+		`SELECT job,evidence FROM initial_launches WHERE session IS NULL AND not_started IS NULL
+ AND job NOT IN (SELECT first_call FROM interface_comparisons UNION SELECT second_call FROM interface_comparisons)`)
+}
+
+// NotStarted makes the job due again. It is for a process that could not be
+// created, or that ended, and its agent too, before anybody knew the conversation.
 func (s *Store) NotStarted(r Reservation, reason string) error {
 	if strings.TrimSpace(reason) == "" {
 		return ErrAttempt
 	}
 	return s.change(func(tx *sql.Tx) error {
-		res, err := tx.Exec(`UPDATE initial_launches SET not_started=? WHERE job=? AND evidence=? AND session IS NULL AND not_started IS NULL`, reason, r.job, r.evidence)
+		res, err := tx.Exec(`UPDATE initial_launches SET not_started=? WHERE job=? AND evidence=? AND session IS NULL AND not_started IS NULL`, reason, r.Job, r.evidence)
 		if err != nil {
 			return err
 		}
@@ -104,24 +114,13 @@ func (s *Store) NotStarted(r Reservation, reason string) error {
 		} else if n != 1 {
 			return ErrAttempt
 		}
-		if r.job == Planner { // It never started, so it has only this assignment.
+		if r.Job == Planner { // It never started, so it has only this assignment.
 			_, err = tx.Exec(`DELETE FROM planner_assignments`)
 			return err
 		}
-		// Preserve the failed launch and its evidence. Only remove the charge
-		// that this reservation created; no designer process ever started.
-		if d := r.design; d != nil {
-			res, err = tx.Exec(`DELETE FROM design_starts WHERE revision=? AND assignment=? AND review=? AND started=? AND finished IS NULL`, d.Revision, d.ID, d.Review, d.Started)
-			if err != nil {
-				return err
-			}
-			if n, err := res.RowsAffected(); err != nil {
-				return err
-			} else if n != 1 {
-				return ErrAttempt
-			}
-		}
-		return nil
+		// The launch and its evidence stay. A design has another row for its start.
+		_, err = tx.Exec(`DELETE FROM design_starts WHERE ?='`+designJob("")+`'||review`, r.Job)
+		return err
 	})
 }
 
@@ -140,7 +139,7 @@ func (s *Store) AttachInitial(r Reservation, ref project.Session) error {
 		if taken {
 			return ErrAttempt
 		}
-		res, err := tx.Exec(`UPDATE initial_launches SET home=?,session=?,attached=coalesce(attached,?) WHERE job=? AND evidence=? AND not_started IS NULL AND (session IS NULL OR (home=? AND session=?))`, ref.Home, ref.ID, now(), r.job, r.evidence, ref.Home, ref.ID)
+		res, err := tx.Exec(`UPDATE initial_launches SET home=?,session=?,attached=coalesce(attached,?) WHERE job=? AND evidence=? AND not_started IS NULL AND (session IS NULL OR (home=? AND session=?))`, ref.Home, ref.ID, now(), r.Job, r.evidence, ref.Home, ref.ID)
 		if err != nil {
 			return err
 		}

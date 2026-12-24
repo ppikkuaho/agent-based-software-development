@@ -3,7 +3,9 @@
 package execution
 
 import (
+	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -604,6 +606,240 @@ func TestAgentThatOutlivesItsRunnerIsAtWork(t *testing.T) {
 		must(process.Close())
 		check(false, 1)
 	}
+}
+
+// If the Mac stops between the reservation of a first start and the first sign
+// of its conversation, nobody hears of it and nothing else repeats it. The other
+// tests know starts that failed at once, whose own process records that. If the
+// agent's process ends by itself that early, somebody hears of it, once.
+func TestLostFirstStartIsMadeAgainOnce(t *testing.T) {
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	must(err)
+	p, s, a, _ := planned(t, root)
+	dir, err := p.Operations()
+	must(err)
+	for _, path := range []string{initialLock(dir, work.Planner), lockPath(dir, a.Target.Root)} { // At work, so that nobody reminds them.
+		lock, err := lockJob(path, work.ErrOwned)
+		must(err)
+		defer lock.Close()
+	}
+
+	inv, err := work.Inspect(p)
+	must(err)
+	architect := project.Session{Home: root, ID: "architect"}
+	offer, err := s.OfferDraft(architect, work.ArchitectureDraft{Job: inv.Entry.ArchitectureJob, Previous: inv.Architecture.Offer.Revision, Architecture: "and write", Trace: "map", Rationale: "why",
+		Assignments: []work.DesignAssignment{{ID: "reader", Basis: "reader input"}, {ID: "writer", Basis: "writer input"}}})
+	must(err)
+	release, err := s.ReviewComparison(p.Manager, work.Comparison{Revision: offer.Revision, Assignment: "writer", Decision: "release", Reason: "matches", Evidence: "checked"})
+	must(err)
+	review, err := s.RequestCode(p.Manager, work.CodeRequest{Key: "look", Assignment: "look", StageVersion: work.StageVersion{
+		StageRef: work.StageRef{Stage: "read", Revision: inv.ReleasedPlanning[0].Output}, IntegratedVersion: "main"}}, []string{"main"})
+	must(err)
+	reserve := map[string]func() error{
+		inv.Entry.CoordinatorJob: func() error {
+			_, err := s.ReserveInitial(inv.Entry.CoordinatorJob, t.TempDir())
+			return err
+		},
+		"design-" + release.Ref: func() error {
+			_, _, err := s.TakeDesign(offer.Revision, "writer", release.Ref, t.TempDir())
+			return err
+		},
+		review.Job: func() error {
+			call, err := s.PrepareReview(review, []string{"main"})
+			if err == nil {
+				_, err = s.TakeReview(call, t.TempDir())
+			}
+			return err
+		},
+	}
+	in := work.ProposalInputs{Brief: "brief", Inputs: "inputs"}
+	pair, err := s.PrepareProposals(architect, inv.Entry.ArchitectureJob, "interface", in)
+	must(err)
+	call, err := s.Proposal(architect, inv.Entry.ArchitectureJob, "interface", pair.First)
+	must(err)
+	_, err = s.ReserveProposal(call, t.TempDir())
+	must(err)
+
+	starts := oneLook(t, p, s)
+	var due []string
+	for job, take := range reserve {
+		must(take())
+		due = append(due, "job "+job)
+	}
+	starts(due...)
+
+	bin, ran := t.TempDir(), filepath.Join(root, "ran")
+	must(os.WriteFile(filepath.Join(bin, "gui2-freehand"), []byte("#!/bin/sh\necho run >> '"+ran+"'\necho 'unknown effort' >&2\nexit 2\n"), 0700))
+	r := Runner{Project: p, Bin: bin, Settings: Settings{Home: root}}
+	for range 2 {
+		for _, job := range []string{inv.Entry.CoordinatorJob, "design-" + release.Ref} {
+			if err := r.Job(job); err == nil {
+				t.Fatal(job, "started")
+			}
+		}
+		starts(due...)
+		_ = r.Delegate(architect, pair) // The first is reserved above.
+	}
+	runs, err := os.ReadFile(ran)
+	must(err)
+	if n := strings.Count(string(runs), "run"); n != 5 { // Each role twice and the second proposal once.
+		t.Fatal("processes", n)
+	}
+	told, err := s.Pending(p.Manager) // There is no coordinator.
+	must(err)
+	for _, job := range []string{inv.Entry.CoordinatorJob, "design-" + release.Ref} {
+		n := 0
+		for _, m := range told {
+			if strings.HasPrefix(m.Text, "Job "+job+" could not be started: ") && strings.Contains(m.Text, "exit status 2: unknown effort. Nothing is running") {
+				n++
+			}
+		}
+		if n != 1 {
+			t.Fatal(job, "told", n, told)
+		}
+	}
+	if slices.ContainsFunc(told, func(m work.Message) bool { return strings.Contains(m.Text, "could not be reached") }) {
+		t.Fatal("told as out of reach", told)
+	}
+
+	// Now each is under way, without a sign of its conversation yet.
+	for job, take := range reserve {
+		lock, err := lockJob(initialLock(dir, job), work.ErrOwned)
+		must(err)
+		defer lock.Close()
+		must(take())
+	}
+	starts()
+	starts() // However long it takes.
+	if _, err = s.ReserveProposal(call, t.TempDir()); !errors.Is(err, work.ErrReserved) {
+		t.Fatal("a lost proposal was given free", err)
+	}
+}
+
+// oneLook gives a regular look of a new watcher that checks which jobs it starts.
+func oneLook(t *testing.T, p project.Project, s *work.Store) func(want ...string) {
+	t.Helper()
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	// The watcher runs the gui2 beside its own program. This one only notes what it should start.
+	self, err := os.Executable()
+	must(err)
+	command, calls := filepath.Join(filepath.Dir(self), "gui2"), filepath.Join(t.TempDir(), "calls")
+	dir, err := p.Operations()
+	must(err)
+	t.Cleanup(func() { os.Remove(command) })
+	must(os.WriteFile(command, []byte("#!/bin/sh\necho \"$1 $3\" >> '"+calls+"'\n"), 0700))
+	return func(want ...string) {
+		t.Helper()
+		must(os.WriteFile(calls, nil, 0600))
+		synctest.Test(t, func(t *testing.T) { // The clock jumps, as above.
+			w := &watcher{Runner: Runner{Project: p}, dir: dir, s: s, running: map[string]bool{}, tried: map[string]bool{}, ended: make(chan ended, 9)}
+			enough, asked := errors.New("one look is enough"), false
+			_, err := w.run(func() (int64, error) {
+				if asked {
+					return 0, enough
+				}
+				asked = true
+				return 0, nil
+			})
+			if !errors.Is(err, enough) {
+				t.Fatal(err)
+			}
+			for range w.running {
+				<-w.ended
+			}
+		})
+		data, err := os.ReadFile(calls)
+		must(err)
+		got := strings.Split(strings.TrimSuffix(string(data), "\n"), "\n")
+		got = slices.DeleteFunc(got, func(line string) bool { return !strings.HasPrefix(line, "job ") })
+		slices.Sort(got)
+		slices.Sort(want)
+		if !slices.Equal(got, want) {
+			t.Fatalf("started %q, want %q", got, want)
+		}
+	}
+}
+
+// The process that starts a role can be killed while its agent lives on. A
+// second agent for the same job would then do the work twice. In the other
+// tests of an agent that outlives its runner its conversation is known.
+func TestNobodyIsStartedBesideAnAgentThatOutlivesItsRunner(t *testing.T) {
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	root := os.Getenv("TEST_RUNNER_ROOT") // This process is the runner.
+	runner := root != ""
+	if !runner {
+		var err error
+		root, err = filepath.EvalSymlinks(t.TempDir())
+		must(err)
+		t.Setenv("HOME", root)
+		must(os.MkdirAll(filepath.Join(root, "project"), 0700))
+	}
+	manager := project.Session{Home: root, ID: "manager"}
+	p, err := project.Establish(manager, "test", filepath.Join(root, "project"))
+	must(err)
+	if runner {
+		must(Runner{Project: p, Bin: root, Settings: Settings{Home: root}}.Job(os.Getenv("TEST_RUNNER_JOB")))
+		return
+	}
+	s, err := work.Open(p)
+	must(err)
+	defer s.Close()
+	brief, err := p.Retain("assignment")
+	must(err)
+	entry, err := s.Begin(manager, work.Production{AssignmentRevision: brief, VerificationRef: "fixture", AuthorizationRef: "fixture"})
+	must(err)
+	architect, err := s.ReserveInitial(entry.ArchitectureJob, t.TempDir())
+	must(err)
+	must(s.AttachInitial(architect, project.Session{Home: root, ID: "architect"}))
+	dir, err := p.Operations()
+	must(err)
+	other, err := lockJob(initialLock(dir, entry.ArchitectureJob), work.ErrOwned) // At work, so that nobody reminds it.
+	must(err)
+	defer other.Close()
+
+	// An agent that says nothing of its conversation until it may end.
+	here, end := filepath.Join(root, "here"), filepath.Join(root, "end")
+	must(os.WriteFile(filepath.Join(root, "gui2-freehand"), []byte("#!/bin/sh\ntouch '"+here+"'\nwhile test ! -e '"+end+"'; do sleep 0.05; done\n"), 0700))
+	until := func(what string, happened func() bool) {
+		t.Helper()
+		for began := time.Now(); !happened(); time.Sleep(20 * time.Millisecond) {
+			if time.Since(began) > 30*time.Second {
+				t.Fatal("not yet:", what)
+			}
+		}
+	}
+	cmd := exec.Command(os.Args[0], "-test.run=^"+t.Name()+"$")
+	cmd.Env = append(os.Environ(), "TEST_RUNNER_ROOT="+root, "TEST_RUNNER_JOB="+entry.CoordinatorJob)
+	must(cmd.Start())
+	defer os.WriteFile(end, nil, 0600)
+	until("the agent runs", func() bool { _, err := os.Stat(here); return err == nil })
+	starts := oneLook(t, p, s)
+	must(cmd.Process.Kill())
+	_ = cmd.Wait()
+	starts()
+	must(os.WriteFile(end, nil, 0600))
+	until("the agent has ended", func() bool {
+		busy, err := held(initialLock(dir, entry.CoordinatorJob))
+		must(err)
+		return !busy
+	})
+	starts("job " + entry.CoordinatorJob)
 }
 
 // If work stands still and nobody hears of it, it does so until a person looks.

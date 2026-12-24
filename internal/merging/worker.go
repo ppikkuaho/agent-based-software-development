@@ -14,6 +14,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -66,12 +67,20 @@ func (j job) ended(log io.Writer, status int, where string) (int, error) {
 	return status, err
 }
 
+// again is the time between two tries of a dev run to find a place. Each one is
+// a connection to every worker.
+var again = 5 * time.Second
+
 func (m Merger) offer(j job, log *os.File, avoid int) (status, place int, err error) {
 	mac, words := len(m.Workers), []string{"ask"}
 	if j.On == "linux" {
 		words = append(words, "first") // No other place can do it.
 	}
-	for began := time.Now(); ; time.Sleep(time.Second) {
+	if mac > 0 && j.On != "mac" && !m.sameGo() {
+		m.Workers = nil // of this copy
+	}
+	pause := time.Second
+	for began := time.Now(); ; time.Sleep(pause) {
 		for _, word := range words {
 			for i := range m.Workers {
 				if i == avoid || j.On == "mac" {
@@ -83,6 +92,20 @@ func (m Merger) offer(j job, log *os.File, avoid int) (status, place int, err er
 			}
 		}
 		if j.On != "linux" && (avoid != mac || j.On == "mac" || mac == 0) {
+			if j.limited {
+				lock, err := m.share()
+				if err != nil {
+					return 0, nowhere, err
+				}
+				if lock == nil {
+					if pause != again {
+						fmt.Fprintln(os.Stderr, "No place is free for this command. It waits.")
+						pause = again
+					}
+					continue
+				}
+				defer lock.Close()
+			}
 			status, err = m.here(j, log)
 			return status, mac, err
 		}
@@ -94,11 +117,21 @@ func (m Merger) offer(j job, log *os.File, avoid int) (status, place int, err er
 	}
 }
 
+// share takes one of the locks for the dev runs of all projects on this Mac, one
+// for every four cores. It returns nil if none is free.
+func (m Merger) share() (lock *os.File, err error) {
+	err = os.MkdirAll(m.Pool, 0700)
+	for n := 1; err == nil && lock == nil && n <= max(1, runtime.NumCPU()/4); n++ {
+		lock, err = project.Lock(filepath.Join(m.Pool, fmt.Sprintf("mac-%d.lock", n)))
+	}
+	return lock, err
+}
+
 // FirstRuns makes the first run of each fast check of main at every worker whose
 // machine has not had one, so that no merge has to bring the files there. Nobody
 // waits for it. One without an outcome is made again after a later merge.
 func (m Merger) FirstRuns(s *work.Store) error {
-	if next, err := s.NextMerge(); err != nil || next != nil || len(m.Workers) == 0 {
+	if next, err := s.InLine(); err != nil || next != nil || len(m.Workers) == 0 {
 		return err // Whoever merges that one comes here afterwards.
 	}
 	lock, err := project.Lock(filepath.Join(filepath.Dir(m.Dir), "first.lock"))
@@ -106,6 +139,9 @@ func (m Merger) FirstRuns(s *work.Store) error {
 		return err
 	}
 	defer lock.Close()
+	if !m.sameGo() {
+		return nil
+	}
 	p, wrong, err := m.checks("refs/heads/main")
 	if err != nil || wrong != nil {
 		return err
@@ -166,7 +202,11 @@ func take(place string) (*os.File, error) {
 // its lock. A backup only reads it.
 var holders = regexp.MustCompile(`(?m)^p(\d+)\nf.*\nau$`)
 
-// here runs the check on this Mac.
+// withCaller goes before the script for a dev run, whose input is a pipe that only
+// dev run holds. When dev run ends, however it does, the group of the script ends.
+const withCaller = "(read; kill -9 0) <&0 &\n"
+
+// here runs the check on this Mac. That of a merge goes on if the merge is killed.
 func (m Merger) here(j job, log *os.File) (int, error) {
 	modules := ""
 	if m.Modules != "" {
@@ -184,6 +224,12 @@ func (m Merger) here(j job, log *os.File) (int, error) {
 	cmd := exec.Command("bash", "-c", script, "worker.sh", "check", j.files, j.inputs,
 		m.Dir, modules, j.home, m.Path, j.Run)
 	cmd.Env = []string{"PATH=" + m.Path}
+	if j.limited {
+		cmd.Args[2] = withCaller + script
+		if _, err := cmd.StdinPipe(); err != nil { // Open until the command or this process ends.
+			return 0, err
+		}
+	}
 	status, inTime, err := execute(cmd, filepath.Dir(j.home), log, j.limit)
 	switch {
 	case err != nil:
@@ -254,10 +300,6 @@ func (m Merger) ask(i int, word string, j job, log *os.File) (int, error) {
 	said, _ := os.ReadFile(m.worker(i))
 	starts := started.FindAllStringSubmatch(string(said), -1)
 	if starts == nil {
-		return 0, nil
-	}
-	if _, err := run(exec.Command("sh", "-c", sameGo, m.SDK)); err != nil {
-		fmt.Fprintln(os.Stderr, time.Now().Format(time.RFC3339), "no worker is asked:", err)
 		return 0, nil
 	}
 	at := starts[len(starts)-1] // its machine, its folder there and the one that is kept
@@ -376,9 +418,18 @@ func shared(pool string, own []string) (list []string, err error) {
 
 // A check has to say the same on both systems. Without a Go in the archive there
 // is nothing to compare. The worker does not know: it serves every project.
-const sameGo = `test -n "$0" && command -v go >/dev/null || exit 0
+const compareGo = `test -n "$0" && command -v go >/dev/null || exit 0
 there=$(tar -xzOqf "$0" go/VERSION 2>/dev/null | head -n 1)
 test -z "$there" || test "$there" = "$(go env GOVERSION)" || { echo "$0 holds another version of Go than the installed one" >&2; exit 1; }`
+
+// sameGo says whether workers can be asked, and on stderr why not.
+func (m Merger) sameGo() bool {
+	_, err := run(exec.Command("sh", "-c", compareGo, m.SDK))
+	if err != nil {
+		fmt.Fprintln(os.Stderr, time.Now().Format(time.RFC3339), "no worker is asked:", err)
+	}
+	return err == nil
+}
 
 // StartWorkers sends the pool one job for each worker that it does not have. It
 // does not wait for it.
@@ -443,6 +494,7 @@ func (m Merger) RunCommand(root, command string, out io.Writer) (bool, error) {
 	if err != nil {
 		return false, err
 	}
+	j.limited = true
 	output := filepath.Join(place, "output")
 	status, _, err := m.runCheck(j, output, nowhere)
 	if err != nil {

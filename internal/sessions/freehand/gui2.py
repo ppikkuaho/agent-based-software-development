@@ -262,7 +262,8 @@ REFUSED = {"invalid_request_error", "validation_error", "content_policy_violatio
 
 
 def unavailable(exc: Exception) -> bool:
-    """No allowance, sign-in or service, whatever the conversation says. A later attempt can succeed."""
+    """No allowance, sign-in or service, whatever the conversation says. A later attempt can succeed. This alone decides
+    whether receipt() gives the messages back and whether the turn ends as stopped_unanswered."""
     from .agent import ModelError, image_input_error
 
     if not isinstance(exc, ModelError) or compaction.overflow(exc):

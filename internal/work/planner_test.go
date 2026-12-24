@@ -118,11 +118,11 @@ func TestFirstPlannerReservation(t *testing.T) {
 	if err = s.NotStarted(win.Reservation, "late callback"); err == nil {
 		t.Fatal("confirmed planner lost")
 	}
-	_, err = s.ReviewPlanning(p.Manager, work.Comparison{Revision: win.Output, Assignment: win.Job, Previous: win.Release, Decision: "return", Reason: "drift", Evidence: "finding"})
+	_, err = s.ReviewPlanning(p.Manager, work.Comparison{Revision: win.Output, Assignment: win.PlanningRequest.Job, Previous: win.Release, Decision: "return", Reason: "drift", Evidence: "finding"})
 	must(err)
 	inv, err = work.Inspect(p)
 	must(err)
-	if len(inv.PlannerAssignments) != 1 || !inv.PlannerAssignments[0].NeedsImpactReview || len(inv.ReleasedPlanning) != 1 || inv.ReleasedPlanning[0].PlanningJob != lose.Job {
+	if len(inv.PlannerAssignments) != 1 || !inv.PlannerAssignments[0].NeedsImpactReview || len(inv.ReleasedPlanning) != 1 || inv.ReleasedPlanning[0].PlanningJob != lose.PlanningRequest.Job {
 		t.Fatal(inv)
 	}
 }

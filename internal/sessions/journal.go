@@ -215,7 +215,7 @@ func (r *reader) add(line []byte) {
 			r.replied = &Event{Kind: TurnEnded, At: at}
 		}
 	case "finish", "turn_end":
-		r.event(Event{Kind: TurnEnded, At: at, Failed: e.Status == "error"})
+		r.event(Event{Kind: TurnEnded, At: at, Failed: e.Status == "error" || e.Status == "stopped_unanswered"})
 	case "tool_call":
 		r.command = e.Tool
 		var args struct{ Command string }

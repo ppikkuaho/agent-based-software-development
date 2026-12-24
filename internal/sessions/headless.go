@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
@@ -18,6 +19,9 @@ type Headless struct {
 	Binary, Home, Directory, Model, Effort string
 	Env                                    []string
 	Resume                                 *project.Session
+	// Freehand has it too, so it is free only when both have ended. The commands
+	// of the agent do not get it.
+	Held *os.File `json:"-"`
 }
 
 type Outcome struct {
@@ -72,6 +76,10 @@ func (h Headless) identify(e event) (project.Session, error) {
 	return project.Session{Home: h.Home, ID: e.ID}, nil
 }
 
+// ErrNoSession means that Freehand gave no first event. It gives that before it
+// asks the model or runs a command, so no conversation has begun.
+var ErrNoSession = errors.New("no session event")
+
 // StartFailure means cmd.Start itself failed, not that a running process
 // returned an error or failed to identify its session.
 type StartFailure struct{ cause error }
@@ -80,7 +88,7 @@ func (e *StartFailure) Error() string { return e.cause.Error() }
 func (e *StartFailure) Unwrap() error { return e.cause }
 
 // Start reports the actual session as soon as the CLI identifies it. A bad
-// event stream never permits a replacement launch. Drain before waiting: a
+// event stream permits no replacement while the process lives. Drain before waiting: a
 // broken stdout pipe is not a cancellation protocol for surviving tools.
 func (h Headless) Start(task string, log io.Writer, authorize func() error, attach func(project.Session) error) (Outcome, error) {
 	args := []string{"--model", h.Model, "--effort", h.Effort, "-p", "-", "--json"}
@@ -105,6 +113,9 @@ func (h Headless) Start(task string, log io.Writer, authorize func() error, atta
 	cmd.Env = append(h.Env, "FREEHAND_HOME="+h.Home)
 	cmd.Stdin = strings.NewReader(task)
 	cmd.Stderr = log
+	if h.Held != nil {
+		cmd.ExtraFiles = []*os.File{h.Held}
+	}
 	pipe, err := cmd.StdoutPipe()
 	if err != nil {
 		return Outcome{}, err
@@ -126,7 +137,7 @@ func (h Headless) Start(task string, log io.Writer, authorize func() error, atta
 func (h Headless) observe(events *json.Decoder, attach func(project.Session) error) (Outcome, error) {
 	var e event
 	if err := events.Decode(&e); err != nil {
-		return Outcome{}, fmt.Errorf("no session event: %w", err)
+		return Outcome{}, fmt.Errorf("%w: %w", ErrNoSession, err)
 	}
 	ref, err := h.identify(e)
 	if err != nil {

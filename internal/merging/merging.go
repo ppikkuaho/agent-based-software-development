@@ -1,8 +1,9 @@
-// Package merging puts submitted commits on main, one after the other, each
-// checked together with main as it is then.
+// Package merging puts submitted commits on main, all that wait at once, checked
+// together with main as it is then.
 package merging
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"os"
@@ -122,7 +123,7 @@ func (m Merger) Run(s *work.Store) error {
 		if err != nil {
 			return err
 		}
-		if next, err := s.NextMerge(); err != nil || next == nil {
+		if next, err := s.InLine(); err != nil || next == nil {
 			return err
 		}
 		if m.replaced() {
@@ -133,32 +134,75 @@ func (m Merger) Run(s *work.Store) error {
 
 func (m Merger) replaced() bool { return m.Replaced != nil && m.Replaced() }
 
-func (m Merger) line(s *work.Store) (problem error) {
-	broken := map[string]string{}
+// line is one look at everything in line.
+type line struct {
+	Merger
+	s       *work.Store
+	broken  map[string]string // see check
+	problem error             // of ours or of the machine; whoever submitted is told, too
+}
+
+func (m Merger) line(s *work.Store) error {
+	l := &line{m, s, map[string]string{}, nil}
 	for {
-		next, err := s.NextMerge()
-		if err != nil || next == nil || m.replaced() {
-			return errors.Join(problem, err)
+		waiting, err := s.InLine()
+		if err != nil || waiting == nil || m.replaced() {
+			return errors.Join(l.problem, err)
 		}
-		answer, err := m.try(s, *next, broken)
-		if errors.Is(err, work.ErrReplaced) {
-			continue
-		}
-		if err != nil { // Of ours or of the machine, not of the change.
-			problem = errors.Join(problem, err)
-			answer = waits(fmt.Sprintf("The merge could not be done, and is tried again every minute: %v", err))
-		}
-		if answer.Outcome == work.Merged {
-			m.follow()
-			err = s.RetryMerges() // It may be what the others waited for.
-		} else {
-			answer.Commit = next.Revision
-			err = s.EndTry(*next, answer)
-		}
-		if err != nil && !errors.Is(err, work.ErrReplaced) {
-			return errors.Join(problem, err)
+		if err = l.round(waiting); err != nil {
+			return errors.Join(l.problem, err)
 		}
 	}
+}
+
+// round merges the first change in line and all that join cleanly on top of it,
+// or finds out why the first cannot be merged. If they do not pass together, the
+// first half goes alone, and the rest is in line for the next round.
+func (l *line) round(waiting []work.Merge) error {
+	group, err := l.record(waiting, nil)
+	for err == nil && len(group) > 0 {
+		var a work.MergeAnswer
+		group, a, err = l.try(group)
+		if len(group) == 0 || err == nil && a.Outcome == "" {
+			continue
+		}
+		if len(group) == 1 {
+			return l.end(group[0], a, err)
+		}
+		group, err = group[:len(group)/2], nil // One change can be the reason for an error, too.
+	}
+	return err
+}
+
+// end records why a change is not merged.
+func (l *line) end(c work.Merge, a work.MergeAnswer, err error) error {
+	if err != nil && !errors.Is(err, work.ErrReplaced) { // Of ours or of the machine, not of the change.
+		l.problem = errors.Join(l.problem, err)
+		a, err = waits(fmt.Sprintf("The merge could not be done, and is tried again every minute: %v", err)), nil
+	}
+	if err == nil {
+		a.Commit = c.Revision
+		err = l.s.EndTry(c, a)
+	}
+	if errors.Is(err, work.ErrReplaced) {
+		return nil
+	}
+	return err
+}
+
+// ask gives the changes that Work allows, and answers the others.
+func (l *line) ask(group []work.Merge, may func(work.Merge) error) (allowed []work.Merge, err error) {
+	for _, c := range group {
+		if err = may(c); err == nil {
+			allowed = append(allowed, c)
+			continue
+		}
+		a, err := asked(err)
+		if err = l.end(c, a, err); err != nil {
+			return nil, err
+		}
+	}
+	return allowed, nil
 }
 
 // follow moves main in the project's folder to the newest one, with the files if
@@ -205,96 +249,132 @@ func asked(err error) (work.MergeAnswer, error) {
 }
 
 // try takes the steps of one merge. Before main has moved nothing has happened.
-// After that the first step finds the commit on main, and only records it.
-func (m Merger) try(s *work.Store, c work.Merge, broken map[string]string) (work.MergeAnswer, error) {
+// After that record finds the changes on main. Without an answer or an error,
+// those that it gives back are to be tried again.
+func (l *line) try(group []work.Merge) ([]work.Merge, work.MergeAnswer, error) {
 	var none work.MergeAnswer
-	if err := m.guard(); err != nil {
-		return none, err
+	main, err := l.git("rev-parse", "--verify", "refs/heads/main")
+	if err != nil {
+		return group, none, err
 	}
-	if _, err := m.git("fetch", "-q", "--no-tags", "--no-write-fetch-head", m.Workspace, c.Revision); err != nil {
-		return none, err
+	clean, joined, conflicts, err := l.stack(main, group)
+	if err != nil {
+		return group[:1], none, err
 	}
-	output := m.output(c.ID)
-	if err := os.MkdirAll(output, 0700); err != nil {
-		return none, err
+	if conflicts != nil {
+		return group[:1], work.MergeAnswer{Outcome: work.NotMerged, Main: main, Conflicts: conflicts}, l.fetch(main)
 	}
-	seconds := map[string]float64{}
-	for {
-		main, err := m.git("rev-parse", "--verify", "refs/heads/main")
-		if err != nil {
-			return none, err
-		}
-		there, err := m.holds("merge-base", "--is-ancestor", c.Revision, main)
-		if err != nil {
-			return none, err
-		}
-		if there {
-			// If it came with another change, the ticket still has to allow it.
-			if c.Joined == "" {
-				if err = s.MayMerge(c); err != nil {
-					return asked(err)
-				}
-			}
-			return m.record(s, c, main, output, seconds)
-		}
-		tree, conflicts, err := m.join(main, c.Revision)
-		if err != nil {
-			return none, err
-		}
-		if conflicts != nil {
-			return work.MergeAnswer{Outcome: work.NotMerged, Main: main, Conflicts: conflicts}, m.fetch(main)
-		}
-		what := c.Ticket
-		if what == "" {
-			what = c.Revision
-		}
-		joined, err := m.git("-c", "user.name=GUI 2", "-c", "user.email=gui2@localhost", "commit-tree", tree, "-p", main, "-p", c.Revision, "-m", "Merge "+what)
-		if err != nil {
-			return none, err
-		}
-		if err = s.NoteJoined(c, joined); err != nil {
-			if errors.Is(err, work.ErrReplaced) {
-				return none, err
-			}
-			return asked(err)
-		}
-		answer, err := m.check(joined, main, output, seconds, broken)
-		if err == nil && answer.Outcome == work.NotMerged {
-			answer.Main = main
-			err = m.fetch(main)
-		}
-		if err != nil || answer.Outcome != "" {
-			return answer, err
-		}
-		if err = s.MayMerge(c); err != nil {
-			return asked(err)
-		}
-		if err = m.unlock(); err != nil {
-			return none, err
-		}
-		if _, err = m.git("update-ref", "refs/heads/main", joined, main); err != nil {
-			if now, e := m.git("rev-parse", "--verify", "refs/heads/main"); e != nil || now == main {
-				return none, errors.Join(err, e)
-			}
-			continue // Somebody else moved it.
-		}
-		c.Joined = joined
+	group = clean
+	allowed, err := l.ask(group, func(c work.Merge) error { return l.s.NoteJoined(c, joined) })
+	if err != nil || len(allowed) < len(group) {
+		return allowed, none, err
 	}
+	output, seconds := l.output(group[len(group)-1].ID), map[string]float64{}
+	if err = os.MkdirAll(output, 0700); err != nil {
+		return group, none, err
+	}
+	answer, err := l.check(joined, main, output, seconds, l.broken, len(group) == 1)
+	if err == nil && answer.Outcome == work.NotMerged {
+		answer.Main = main
+		err = l.fetch(main)
+	}
+	if err != nil || answer.Outcome != "" {
+		return group, answer, err
+	}
+	allowed, err = l.ask(group, l.s.MayMerge)
+	if err != nil || len(allowed) < len(group) {
+		return allowed, none, err
+	}
+	if err = l.unlock(); err != nil {
+		return group, none, err
+	}
+	if _, err = l.git("update-ref", "refs/heads/main", joined, main); err != nil {
+		if now, e := l.git("rev-parse", "--verify", "refs/heads/main"); e != nil || now == main {
+			return group, none, errors.Join(err, e)
+		}
+		return group, none, nil // Somebody else moved it.
+	}
+	for i := range group {
+		group[i].Joined = joined
+	}
+	_, err = l.record(group, seconds)
+	return nil, none, err
 }
 
-// output is the folder with the output of the checks of a try.
+// unchecked marks a version of main that was checked only together with the
+// ones after it. No record names it.
+const unchecked = "Checked only together with the merges after it."
+
+// stack joins the changes with main, one merge commit after the other. Only the
+// first is told of a conflict or an error; a later one is left out.
+func (m Merger) stack(main string, waiting []work.Merge) (group []work.Merge, joined string, conflicts []string, err error) {
+	merge := func(tree, onto string, c work.Merge, more ...string) (string, error) {
+		what := cmp.Or(c.Ticket, c.Revision)
+		return m.git(append([]string{"-c", "user.name=GUI 2", "-c", "user.email=gui2@localhost", "commit-tree", tree, "-p", onto, "-p", c.Revision, "-m", "Merge " + what}, more...)...)
+	}
+	joined = main
+	for _, c := range waiting {
+		tree, conflicts, err := m.join(joined, c.Revision)
+		next := ""
+		if err == nil && conflicts == nil {
+			next, err = merge(tree, joined, c, "-m", unchecked)
+		}
+		if next != "" {
+			group, joined = append(group, c), next
+		} else if group == nil {
+			return nil, "", conflicts, err
+		}
+	}
+	joined, err = merge(joined+"^{tree}", joined+"^1", group[len(group)-1])
+	return group, joined, nil, err
+}
+
+// output is the folder with the output of the checks of a try. Changes that are
+// checked together have that of the last one.
 func (m Merger) output(id int64) string { return filepath.Join(m.Dir, "output", fmt.Sprint(id)) }
 
-// record finds the version of main that brought the commit.
-func (m Merger) record(s *work.Store, c work.Merge, main, output string, seconds map[string]float64) (work.MergeAnswer, error) {
-	a := work.MergeAnswer{Outcome: work.Merged, Commit: c.Revision, Seconds: seconds}
-	mainline, err := m.git("rev-list", "--first-parent", main)
+// record records the changes that are on main, and gives the others. The last
+// one gets the seconds.
+func (l *line) record(group []work.Merge, seconds map[string]float64) (others []work.Merge, err error) {
+	merged := false
+	for i, c := range group {
+		a := work.MergeAnswer{}
+		if i == len(group)-1 {
+			a.Seconds = seconds
+		}
+		a, err := l.recordOne(c, a)
+		if err == nil && a.Outcome == "" {
+			others = append(others, c)
+		} else if err == nil && a.Outcome == work.Merged {
+			merged = true
+		} else if err = l.end(c, a, err); err != nil {
+			return nil, err
+		}
+	}
+	if merged {
+		l.follow()
+		err = l.s.RetryMerges() // It may be what the others waited for.
+	}
+	return others, err
+}
+
+// recordOne finds the version of main that brought the commit. Without an
+// outcome none has.
+func (l *line) recordOne(c work.Merge, a work.MergeAnswer) (work.MergeAnswer, error) {
+	err := l.guard()
+	if err == nil && c.Joined == "" { // Otherwise it is here already.
+		_, err = l.git("fetch", "-q", "--no-tags", "--no-write-fetch-head", l.Workspace, c.Revision)
+	}
+	if err != nil {
+		return a, err
+	}
+	mainline, err := l.mainline()
 	if err != nil {
 		return a, err
 	}
 	base := ""
-	for _, version := range strings.Fields(mainline) { // the newest first
-		there, err := m.holds("merge-base", "--is-ancestor", c.Revision, version)
+	for _, version := range mainline { // the newest first
+		there, err := l.holds("merge-base", "--is-ancestor", c.Revision, version)
 		if err != nil {
 			return a, err
 		}
@@ -304,7 +384,21 @@ func (m Merger) record(s *work.Store, c work.Merge, main, output string, seconds
 		}
 		a.Main = version
 	}
-	return a, s.RecordMerge(c, a, base, output)
+	if a.Main == "" {
+		return a, nil
+	}
+	// If it came with another change, the ticket still has to allow it.
+	if c.Joined != a.Main {
+		if err = l.s.MayMerge(c); err != nil {
+			return asked(err)
+		}
+	}
+	id, err := l.s.MergedAs(a.Main)
+	if err != nil {
+		return a, err
+	}
+	a.Outcome, a.Commit = work.Merged, c.Revision
+	return a, l.s.RecordMerge(c, a, base, l.output(cmp.Or(id, c.ID)))
 }
 
 // join merges two commits without a worktree.

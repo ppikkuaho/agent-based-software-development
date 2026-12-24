@@ -6,6 +6,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"gui2/internal/project"
 	"gui2/internal/sessions"
@@ -49,8 +50,22 @@ func start(h sessions.Headless, task string, log *os.File, authorize func() erro
 		noted = false
 		return attach(ref)
 	})
+	// Read it before the line below. The log of a later turn has earlier turns.
+	if h.Resume == nil && errors.Is(err, sessions.ErrNoSession) {
+		if said := lastLine(log.Name()); said != "" {
+			err = fmt.Errorf("%w: %s", err, said)
+		}
+	}
 	if noted && err != nil {
 		fmt.Fprintln(log, "gui2:", err) // A program that cannot run says nothing itself.
 	}
 	return out, err
+}
+
+// lastLine is the last that is not empty, up to 300 characters of it.
+func lastLine(file string) string {
+	text, _ := os.ReadFile(file) // Without it the reason is only shorter.
+	lines := strings.Split(strings.TrimSpace(string(text)), "\n")
+	last := []rune(strings.TrimSpace(lines[len(lines)-1]))
+	return string(last[:min(len(last), 300)])
 }

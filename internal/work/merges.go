@@ -11,7 +11,8 @@ import (
 
 // A row for each try to get a commit to main, also a refused one. While it
 // waits, outcome is null, and result says why once somebody has looked at it.
-// joined is noted from before the check until the try has ended.
+// joined is noted from before the check until the try has ended: the version that
+// is checked, the same one for all changes that are merged together.
 const mergeSchema = `
 CREATE TABLE IF NOT EXISTS merges (
  id INTEGER PRIMARY KEY, who TEXT NOT NULL, ticket TEXT, attempt INTEGER, revision TEXT NOT NULL,
@@ -52,13 +53,18 @@ type FailedCheck struct{ Check, Output, Last string }
 var ErrReplaced = errors.New("another commit was submitted instead")
 
 func readMerge(q queryer, where string, args ...any) (*Merge, error) {
-	var m Merge
-	var report string
-	var result sql.NullString
-	err := q.QueryRow(mergeFields+where, args...).Scan(&m.ID, &m.Who, &m.Ticket, &m.Number, &m.Revision, &report, &m.Files, &m.Submitted, &m.Joined, &result)
+	m, err := scanMerge(q.QueryRow(mergeFields+where, args...))
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
+	return m, err
+}
+
+func scanMerge(row interface{ Scan(...any) error }) (*Merge, error) {
+	var m Merge
+	var report string
+	var result sql.NullString
+	err := row.Scan(&m.ID, &m.Who, &m.Ticket, &m.Number, &m.Revision, &report, &m.Files, &m.Submitted, &m.Joined, &result)
 	if err == nil {
 		err = json.Unmarshal([]byte(report), &m.Report)
 	}
@@ -116,9 +122,11 @@ func (s *Store) Submit(m Merge) (*Merge, error) {
 
 func (s *Store) Merge(id int64) (*Merge, error) { return readMerge(s.db, `WHERE id=?`, id) }
 
-// MergedAs is the try that published this version of main, or 0.
+// MergedAs is the try that published this version of main, or 0. Of several
+// changes it is the last, whose folder has the output, also if it is not
+// recorded yet.
 func (s *Store) MergedAs(version string) (id int64, err error) {
-	err = s.db.QueryRow(`SELECT coalesce(max(id),0) FROM merges WHERE joined=? AND outcome='merged'`, version).Scan(&id)
+	err = s.db.QueryRow(`SELECT coalesce(max(id),0) FROM merges WHERE joined=?`, version).Scan(&id)
 	return id, err
 }
 
@@ -169,9 +177,21 @@ func (s *Store) Slow(budget func() (float64, error)) (about string, middle, allo
 	return "slow " + since, middle, allowed, nil
 }
 
-// NextMerge is the oldest commit in line that nobody has looked at yet.
-func (s *Store) NextMerge() (*Merge, error) {
-	return readMerge(s.db, `WHERE outcome IS NULL AND result IS NULL ORDER BY id LIMIT 1`)
+// InLine has the commits in line that nobody has looked at yet, the oldest first.
+func (s *Store) InLine() (result []Merge, err error) {
+	rows, err := s.db.Query(mergeFields + `WHERE outcome IS NULL AND result IS NULL ORDER BY id`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		m, err := scanMerge(rows)
+		if err != nil {
+			return nil, err
+		}
+		result = append(result, *m)
+	}
+	return result, rows.Err()
 }
 
 // MergeDue says that a commit in line should be looked at now or again. What
