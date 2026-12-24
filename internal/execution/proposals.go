@@ -70,7 +70,7 @@ func (r *ProposalResult) read(dir string) error {
 		return nil
 	}
 	r.Destination = filepath.Join(r.Evidence, "proposal.md")
-	live, err := held(initialLock(dir, r.Job))
+	live, err := atWork(initialLock(dir, r.Job), r.Session)
 	if err != nil {
 		return err
 	}

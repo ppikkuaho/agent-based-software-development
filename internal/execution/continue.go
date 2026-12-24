@@ -361,11 +361,15 @@ func (w *watcher) look() (open bool, problem error) {
 	for _, f := range starts {
 		problem = errors.Join(problem, w.start("job", f.Job, "job "+f.Job))
 	}
-	// In the middle of a turn the planner may already be preparing more. Look at
-	// its lock before the orders.
-	busy, err := held(initialLock(w.dir, work.Planner))
+	// In the middle of a turn the planner may already be preparing more. Ask
+	// whether it is at work before the orders.
+	busy := false
+	agents, err := w.s.Agents()
+	if i := slices.IndexFunc(agents, func(a work.Agent) bool { return a.Job == work.Planner }); i >= 0 {
+		busy, err = atWork(initialLock(w.dir, work.Planner), agents[i].Session)
+	}
 	ready, problems := w.s.Ready(w.tried)
-	problem = errors.Join(problem, problems)
+	problem = errors.Join(problem, err, problems)
 	if !busy && err == nil && problems == nil {
 		problem = errors.Join(problem, w.replenish(ready))
 	}

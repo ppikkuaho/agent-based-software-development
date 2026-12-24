@@ -29,9 +29,24 @@ func (w Presence) Role(a work.Agent) (bool, error) {
 	return atWork(initialLock(w.dir, a.Job), a.Session)
 }
 
-// Continued says whether a process looks for what can start or be merged. The
-// end of every agent's turn sets one off too.
-func (w Presence) Continued() (bool, error) { return held(filepath.Join(w.dir, "continue.lock")) }
+// Continued says whether a process looks for what can start or be merged, or a
+// runner of these will set one off at its end. An agent that outlived its
+// runner sets off nothing.
+func (w Presence) Continued(tickets []work.TicketProgress, agents []work.Agent) (bool, error) {
+	locks := []string{filepath.Join(w.dir, "continue.lock")}
+	for _, t := range tickets {
+		locks = append(locks, lockPath(w.dir, rootOf(w.dir, work.Outstanding{Attempt: t.Attempt, Target: t.Target})))
+	}
+	for _, a := range agents {
+		locks = append(locks, initialLock(w.dir, a.Job))
+	}
+	for _, lock := range locks {
+		if live, err := held(lock); live || err != nil {
+			return live, err
+		}
+	}
+	return false, nil
+}
 
 // atWork says whether somebody is at work: a process holds the lock of the
 // work, or the conversation still has one. An agent can outlive its runner.
