@@ -130,3 +130,60 @@ func TestDesignReturnKeepsOriginalAuthority(t *testing.T) {
 		t.Fatal(inv)
 	}
 }
+
+// The manager judges the design that its designer stands by.
+func TestDesignIsReplacedUntilItIsJudged(t *testing.T) {
+	p, s, _, designer, _, _, d, first := offeredDesign(t)
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	offer := func(trace string) work.DesignReceipt {
+		t.Helper()
+		d.Trace = trace
+		r, err := s.OfferFunctional(designer, d)
+		must(err)
+		return r
+	}
+	judge := func(r work.DesignReceipt, decision string) error {
+		_, err := s.ReviewPlanning(p.Manager, work.Comparison{Revision: r.Output, Assignment: r.PlanningJob, Decision: decision, Reason: decision, Evidence: "compared"})
+		return err
+	}
+	// The manager is told of the last one only, and can judge no other.
+	stands := func(replaced, last work.DesignReceipt) {
+		t.Helper()
+		if told := judged(t, s, work.Design); len(told) != 1 || told[0].Revision != last.Output {
+			t.Fatal("told", told, "want", last.Output)
+		}
+		if err := judge(replaced, "release"); !errors.Is(err, work.ErrStale) {
+			t.Fatal("judged a replaced design", err)
+		}
+	}
+	decided := func() {
+		t.Helper()
+		d.Trace = "too late"
+		if _, err := s.OfferFunctional(designer, d); err == nil || err.Error() != "The manager has decided about this design. A changed one can be handed in after a return." {
+			t.Fatal(err)
+		}
+	}
+
+	second := offer("second")
+	stands(first, second)
+	must(judge(second, "return"))
+	decided() // The return has not reached the designer yet.
+	_, err := s.Assign()
+	must(err)
+
+	third := offer("third")
+	fourth := offer("fourth")
+	stands(third, fourth)
+	inv, err := work.Inspect(p)
+	must(err)
+	if r := inv.DesignRevisions; len(r) != 1 || r[0].Output != second.Output || r[0].Replacement != fourth.Output {
+		t.Fatal(r)
+	}
+	must(judge(fourth, "release"))
+	decided()
+}
