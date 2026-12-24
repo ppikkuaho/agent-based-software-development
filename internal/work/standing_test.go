@@ -247,6 +247,21 @@ func TestAskingLeavesTheProjectAsItIs(t *testing.T) {
 	}
 }
 
+// Whoever reads that the disk is full frees space. With enough of it, SQLite's
+// own reason has to stay.
+func TestAMissingFolderIsNoFullDisk(t *testing.T) {
+	f := producing(t)
+	dir, err := f.p.ExistingOperations()
+	f.must(err)
+	file := filepath.Join(dir, "work.sqlite")
+	f.must(f.s.Close())
+	f.must(os.Remove(file))
+	f.must(os.Symlink(filepath.Join(dir, "missing", "work.sqlite"), file))
+	if _, err = work.Open(f.p); err == nil || !strings.HasPrefix(err.Error(), "unable to open database file") {
+		t.Fatal(err)
+	}
+}
+
 // Whoever reads why an order waits acts on it. So the reason is that of the
 // claim itself, not of a second version of its rules.
 func TestAnOrderWaitsForWhatItsClaimSays(t *testing.T) {

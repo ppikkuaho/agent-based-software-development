@@ -27,7 +27,8 @@ import (
 // A project before production has no database. Its snapshot has no entry, and
 // asking creates nothing. The settings are recorded right after the entry, so
 // where they are and no entry is, the records were lost.
-func Snapshot(p project.Project) (*Store, error) {
+func Snapshot(p project.Project) (s *Store, err error) {
+	defer func() { err = nameFullDisk(p, err) }()
 	dir, err := p.ExistingOperations()
 	file := filepath.Join(dir, "work.sqlite")
 	if err == nil {
@@ -53,7 +54,7 @@ func Snapshot(p project.Project) (*Store, error) {
 		db.Close()
 		return nil, fmt.Errorf("read the project's records: %w", err)
 	}
-	s, err := ownStore(p, db)
+	s, err = ownStore(p, db)
 	if err != nil {
 		return nil, err
 	}

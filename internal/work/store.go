@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/mattn/go-sqlite3"
@@ -59,7 +60,8 @@ CREATE TABLE IF NOT EXISTS investigations (
  FOREIGN KEY(ticket,attempt) REFERENCES landings(ticket,attempt)
 );`
 
-func Open(p project.Project) (*Store, error) {
+func Open(p project.Project) (s *Store, err error) {
+	defer func() { err = nameFullDisk(p, err) }()
 	dir, err := p.Operations()
 	if err != nil {
 		return nil, err
@@ -204,7 +206,8 @@ func columnDefinition(table, column string) string {
 
 func (s *Store) Close() error { return s.db.Close() }
 
-func (s *Store) change(apply func(*sql.Tx) error) error {
+func (s *Store) change(apply func(*sql.Tx) error) (err error) {
+	defer func() { err = nameFullDisk(s.project, err) }()
 	tx, err := s.db.Begin()
 	if err != nil {
 		return err
@@ -214,6 +217,25 @@ func (s *Store) change(apply func(*sql.Tx) error) error {
 		return err
 	}
 	return tx.Commit()
+}
+
+// nameFullDisk puts a full disk before what SQLite says of it, which can be that
+// there is no such file. A broken constraint has nothing to do with space, and
+// what is not SQLite's is a refusal or says itself that no space is left.
+func nameFullDisk(p project.Project, err error) error {
+	var failed sqlite3.Error
+	if !errors.As(err, &failed) || failed.Code == sqlite3.ErrConstraint {
+		return err
+	}
+	dir, unknown := p.ExistingOperations()
+	var disk syscall.Statfs_t
+	if unknown != nil || syscall.Statfs(dir, &disk) != nil {
+		return err
+	}
+	if left := disk.Bavail * uint64(disk.Bsize) / 1e6; left < 5 {
+		return fmt.Errorf("the disk is full, %d MB are left where the records are: %w", left, err)
+	}
+	return err
 }
 
 func now() string { return time.Now().Format(time.RFC3339Nano) }
