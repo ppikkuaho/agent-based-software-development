@@ -1,6 +1,7 @@
 package work
 
 import (
+	"database/sql"
 	"errors"
 	"fmt"
 	"slices"
@@ -19,16 +20,19 @@ func (s *Store) Pause(manager project.Session, paused bool) error {
 	if manager != s.project.Manager {
 		return ErrAuthority
 	}
-	res, err := s.db.Exec(`UPDATE project_control SET paused=?
- WHERE EXISTS(SELECT 1 FROM production_entry)`, paused)
-	if err != nil {
+	return s.change(func(tx *sql.Tx) error {
+		if e, err := entry(tx, manager); err != nil {
+			return err
+		} else if e == nil {
+			return ErrAuthority
+		}
+		if _, err := tx.Exec(`INSERT INTO production_changes SELECT ?1,?2,(SELECT slots FROM production_allowance),?3,?4 FROM project_control
+ WHERE paused<>?2`, now(), paused, manager.Home, manager.ID); err != nil {
+			return err
+		}
+		_, err := tx.Exec(`UPDATE project_control SET paused=?`, paused)
 		return err
-	}
-	n, err := res.RowsAffected()
-	if err == nil && n == 0 {
-		return ErrAuthority
-	}
-	return err
+	})
 }
 
 // Release references retained design and review revisions.
