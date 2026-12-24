@@ -12,6 +12,11 @@ from kit import REPO, answer, cannot_judge, command
 STAND_IN = "2d1b513d588f980eeddcc9e947dc1aca48f59c97"   # a commit that has it, in the tests of internal/development
 
 
+def policy(t):
+    (t.project / "landing.toml").write_text(t.run("gui2", "prepared", "policy", t.project) + "\n")
+    t.git("add", "landing.toml")
+
+
 class Way:
     def __init__(self, trial):
         t, landing = trial, shutil.which("landing")
@@ -35,11 +40,11 @@ class Way:
         self.script(t, "landing", f"exec {os.path.realpath(landing)}")
         t.env |= {"GUI2_AUTHORITY": str(t.authority), "GUI2_QUEUE_STATE": f"{t.folder}/queue",
                   "GUI2_GO_SDK": f"{t.folder}/inputs/go.tgz", "GUI2_GO_MODULES": f"{t.folder}/inputs/modules.tgz"}
-        (t.project / "landing.toml").write_text(t.run("gui2", "prepared", "policy", t.project) + "\n")
+        policy(t)
         (t.project / "checks.json").write_text(json.dumps({"check": {"run": ["sh", "check.sh"]}}))
         # The project's own check, the same for every way: a change with the word "broken" does not pass.
         (t.project / "check.sh").write_text("! grep broken *.txt\n")
-        t.git("add", "landing.toml", "checks.json", "check.sh")
+        t.git("add", "checks.json", "check.sh")
         t.git("commit", "-qm", "seed")
         t.git("push", "-q", "origin", "main")
         with open(t.folder / "queue.log", "w") as log:
