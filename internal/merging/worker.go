@@ -170,13 +170,15 @@ var holders = regexp.MustCompile(`(?m)^p(\d+)\nf.*\nau$`)
 func (m Merger) here(j job, log *os.File) (int, error) {
 	modules := ""
 	if m.Modules != "" {
-		modules = filepath.Join(m.Dir, "modules", "modules")
-		if err := os.MkdirAll(filepath.Dir(modules), 0700); err != nil {
+		sum, err := digest(m.Modules)
+		if err != nil {
 			return 0, err
 		}
-		if _, err := run(exec.Command("tar", "-xzf", m.Modules, "-C", filepath.Dir(modules))); err != nil {
+		folder := filepath.Join(m.Dir, "modules", sum)
+		if err = m.unpack(folder); err != nil {
 			return 0, err
 		}
+		modules = filepath.Join(folder, "modules")
 	}
 	// TMPDIR is not set, because the path of a socket can have only 104 characters.
 	cmd := exec.Command("bash", "-c", script, "worker.sh", "check", j.files, j.inputs,
@@ -194,6 +196,29 @@ func (m Merger) here(j job, log *os.File) (int, error) {
 		status = passed
 	}
 	return j.ended(log, status, "this Mac")
+}
+
+// unpack makes the folder of the modules if there is none. Checks that begin
+// together share it, so it gets its name only when it is complete.
+func (m Merger) unpack(folder string) error {
+	if _, err := os.Stat(folder); !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	if err := os.MkdirAll(filepath.Dir(folder), 0700); err != nil {
+		return err
+	}
+	own, err := os.MkdirTemp(filepath.Dir(folder), "new.")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(own)
+	if _, err = run(exec.Command("tar", "-xzf", m.Modules, "-C", own)); err != nil {
+		return err
+	}
+	if err = os.Rename(own, folder); errors.Is(err, os.ErrExist) {
+		return nil // Another check was first.
+	}
+	return err
 }
 
 // execute runs a command to its end, the only one of its place, and ends what
