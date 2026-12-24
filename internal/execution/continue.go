@@ -223,6 +223,7 @@ type ended struct {
 }
 
 func (w *watcher) run(commits func() (int64, error)) (seen int64, err error) {
+	asked := false // for workers, since the last regular check
 	for {
 		if seen, err = commits(); err != nil {
 			return seen, err
@@ -231,7 +232,7 @@ func (w *watcher) run(commits func() (int64, error)) (seen int64, err error) {
 			// Try again what failed, in case its reason is gone.
 			w.checked = time.Now()
 			clear(w.tried)
-			w.again = false
+			w.again, asked = false, false
 			// A message that finds its conversation locked by tidy goes right after.
 			err = errors.Join(w.tidy(), w.resumeCut(), notifyAll(w.Project, w.s))
 			// Main may pass by now, a pause may be over, or a merge was killed.
@@ -239,13 +240,17 @@ func (w *watcher) run(commits func() (int64, error)) (seen int64, err error) {
 			if due && problem == nil {
 				problem = Merge(w.Project)
 			}
-			err = errors.Join(err, problem, w.startWorkers())
+			err = errors.Join(err, problem)
 		}
 		open, problem := w.look()
 		held, unread := w.s.PendingRecipients()
 		inLine, unasked := w.s.MergeDue()
 		untested, unknown := w.long()
 		err = errors.Join(err, problem, unread, unasked, unknown)
+		if (open || inLine) && !asked { // A long test needs no worker.
+			asked = true
+			err = errors.Join(err, w.startWorkers())
+		}
 		if err != nil {
 			fmt.Fprintln(os.Stderr, time.Now().Format(time.RFC3339), err)
 		}
