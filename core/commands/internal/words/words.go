@@ -62,9 +62,9 @@ func (form) Error() string {
 	return said + "WHO is an agent, a role or person."
 }
 
-// Do carries out one command.
+// Do carries out one command. With --help as its only word it gives the list.
 func Do(p Parts, r way.Request) way.Answer {
-	if len(r.Words) > 0 {
+	if len(r.Words) > 0 && !slices.Equal(r.Words[1:], []string{"--help"}) {
 		if c, ok := table[r.Words[0]]; ok {
 			return c.do(p, r)
 		}

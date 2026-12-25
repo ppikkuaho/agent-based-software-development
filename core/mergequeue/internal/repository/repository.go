@@ -21,7 +21,6 @@ type Repository struct{ path string }
 type Check struct {
 	Run    string
 	Checks string // those in Run as project.json has them, to be read
-	Limit  int    // seconds, for all together
 }
 
 // NoCheck is the error of Check for a commit that names no checks. If it has no
@@ -70,18 +69,23 @@ func (r Repository) Join(main, commit string) (joined string, conflicts []string
 	return strings.TrimSpace(out), nil, err
 }
 
-// Touched are the files that differ between joined and its first parent, the main
-// it was joined with. One that was moved counts under both names.
+// Touched are the files that differ between joined and its first parent, which it
+// was joined with.
 func (r Repository) Touched(joined string) ([]string, error) {
-	out, err := r.git("diff-tree", "-r", "-z", "--name-only", "--no-renames", joined+"^1", joined)
+	return r.differ(joined+"^1", joined)
+}
+
+// differ gives the files that do. One that was moved counts under both names.
+func (r Repository) differ(from, to string) ([]string, error) {
+	out, err := r.git("diff-tree", "-r", "-z", "--name-only", "--no-renames", from, to)
 	return strings.FieldsFunc(out, func(c rune) bool { return c == 0 }), err
 }
 
 // Check is what the project.json of the commit wants to have run for the files
-// that joined touched: each check that uses one of them or names no uses, and all
+// that differ between main and joined: each check that uses one of them or names no uses, and all
 // if project.json is among them. What else stands there is let through.
-func (r Repository) Check(commit, joined string) (Check, error) {
-	touched, err := r.Touched(joined)
+func (r Repository) Check(commit, main, joined string) (Check, error) {
+	touched, err := r.differ(main, joined)
 	if err != nil {
 		return Check{}, err
 	}
@@ -94,7 +98,6 @@ func (r Repository) Check(commit, joined string) (Check, error) {
 		return Check{}, err
 	}
 	var says struct {
-		Limit  int
 		Checks []struct {
 			Run  string
 			Uses []string
@@ -121,7 +124,7 @@ func (r Repository) Check(commit, joined string) (Check, error) {
 	}
 	// Not with && or ||, which would switch off a set -e inside the check.
 	run := strings.Join(needed, "red=$?; [ $red = 0 ] || exit $red\n")
-	return Check{run, strings.Join(named, "; "), says.Limit}, nil
+	return Check{run, strings.Join(named, "; ")}, nil
 }
 
 // below says whether file is the one at place, or in the folder there.
