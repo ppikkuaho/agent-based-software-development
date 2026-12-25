@@ -1,0 +1,108 @@
+// Package way brings a command to the running program and its answer back. Nobody
+// else knows of the socket, of waiting while the program is exchanged, or of
+// answers that get lost.
+package way
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"net"
+	"os"
+	"time"
+)
+
+// Request is one command: who calls, for which project, from which folder, the
+// words, and the text that came on stdin.
+type Request struct {
+	Agent, Project, Dir string
+	Words               []string
+	In                  []byte // bytes, because JSON would change a string that is not UTF-8
+}
+
+// Answer is what the caller reads, and the exit. With Ask it is not over yet: the
+// caller prints Text, waits a second and asks again with these words.
+type Answer struct {
+	Text string
+	Exit int
+	Ask  []string
+}
+
+const lost = "The answer was lost because core ended. The command may have been carried out. core list shows what is open.\n"
+
+// Serve gives do every request that comes through socket, until the program ends.
+// Several can come at once. The caller has made sure that no other program uses
+// the socket.
+func Serve(socket string, do func(Request) Answer) error {
+	if err := os.Remove(socket); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	door, err := net.Listen("unix", socket)
+	if err != nil {
+		return err
+	}
+	defer door.Close()
+	for {
+		caller, err := door.Accept()
+		if err != nil {
+			return err
+		}
+		go func() {
+			defer caller.Close()
+			var r Request
+			if json.NewDecoder(caller).Decode(&r) != nil {
+				return // the caller ended before it had said everything
+			}
+			// If the caller has ended meanwhile, nobody is there to read the answer.
+			json.NewEncoder(caller).Encode(do(r))
+		}()
+	}
+}
+
+// Call sends r, writes what is answered to out and gives the exit. A first
+// request is sent once only, because carried out twice it could start two
+// builders on one order. A question from Ask is asked until it is answered.
+func Call(socket string, r Request, out io.Writer) (exit int) {
+	for first := true; ; first = false {
+		answer, err := ask(socket, r)
+		if err != nil && first {
+			io.WriteString(out, lost)
+			return 1
+		}
+		if err == nil {
+			io.WriteString(out, answer.Text)
+			if answer.Ask == nil {
+				return answer.Exit
+			}
+			r.Words, r.In = answer.Ask, nil
+		}
+		time.Sleep(time.Second)
+	}
+}
+
+// ask waits until the program answers the door. An error means that r may have
+// reached it and no answer came back.
+func ask(socket string, r Request) (answer Answer, err error) {
+	program := knock(socket)
+	defer program.Close()
+	if err := json.NewEncoder(program).Encode(r); err != nil {
+		return answer, err
+	}
+	err = json.NewDecoder(program).Decode(&answer)
+	return answer, err
+}
+
+func knock(socket string) net.Conn {
+	for said := false; ; time.Sleep(200 * time.Millisecond) {
+		program, err := net.Dial("unix", socket)
+		if err == nil {
+			return program
+		}
+		if !said {
+			fmt.Fprintf(os.Stderr, "core does not answer yet, waiting for it: %v\n", err)
+			said = true
+		}
+	}
+}

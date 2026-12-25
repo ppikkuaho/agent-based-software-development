@@ -4,35 +4,54 @@
 package commands
 
 import (
+	"fmt"
 	"io"
+	"os"
+	"path/filepath"
 
-	"core/agents"
-	"core/documents"
-	"core/housekeeping"
-	"core/machines"
-	"core/mergequeue"
-	"core/storage"
-	"core/tracker"
+	"core/commands/internal/way"
+	"core/commands/internal/words"
 )
 
 // Parts are the doors that a command can call. Of Store only the act is used.
-type Parts struct {
-	Store        *storage.Store
-	Machines     machines.Door
-	Documents    documents.Door
-	Agents       agents.Door
-	Queue        mergequeue.Door
-	Tracker      tracker.Door
-	Housekeeping housekeeping.Door
-}
+type Parts = words.Parts
 
 // Serve is `core serve`: it answers the calls that come through socket, until it
 // is ended.
-func Serve(socket string, p Parts) error { panic("not built yet: commands.Serve") }
+func Serve(socket string, p Parts) error {
+	return way.Serve(socket, func(r way.Request) way.Answer { return words.Do(p, r) })
+}
 
 // Call is every other `core ...`: it hands words and in to the program behind
 // socket, writes the answer to out and gives the exit code. While that program is
 // being exchanged or started again, it waits.
 func Call(socket string, words []string, in io.Reader, out io.Writer) (exit int) {
-	panic("not built yet: commands.Call")
+	r, err := request(words, in)
+	if err != nil {
+		fmt.Fprintf(out, "Nothing was done: %v\n", err)
+		return 1
+	}
+	return way.Call(socket, r, out)
+}
+
+// request adds to the words what only the caller's side knows: who calls, for
+// which project, from which folder, and the text.
+func request(words []string, in io.Reader) (r way.Request, err error) {
+	r = way.Request{Agent: os.Getenv("CORE_AGENT"), Project: os.Getenv("CORE_PROJECT"), Words: words}
+	if r.Dir, err = os.Getwd(); err != nil {
+		return r, err
+	}
+	if r.Project != "" {
+		// The project is known by its path, so every way to write it has to be the same.
+		if r.Project, err = filepath.Abs(r.Project); err != nil {
+			return r, err
+		}
+	}
+	if f, ok := in.(*os.File); ok {
+		if about, err := f.Stat(); err == nil && about.Mode()&os.ModeCharDevice != 0 {
+			return r, nil // a terminal: there is no text, and nobody should have to end one
+		}
+	}
+	r.In, err = io.ReadAll(in)
+	return r, err
 }
