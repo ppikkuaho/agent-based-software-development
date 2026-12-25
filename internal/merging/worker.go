@@ -527,7 +527,18 @@ func (m Merger) RunCommand(root, command string, out io.Writer) (bool, error) {
 		return false, err
 	}
 	index, tree := filepath.Join(place, "worktree"), ""
-	if _, err = m.files(root, index, "", "add", "-A"); err == nil {
+	// Without the checkout's own list, add leaves out what is tracked and also ignored.
+	// The settings of the checkout may not start a program for it.
+	list := project.Git("-c", "core.fsmonitor=false", "ls-files", "-s", "-z")
+	list.Dir = root
+	tracked, err := run(list)
+	if err == nil {
+		_, err = m.files(root, index, tracked, "update-index", "-z", "--index-info")
+	}
+	if err == nil {
+		_, err = m.files(root, index, "", "add", "-A")
+	}
+	if err == nil {
 		tree, err = m.files(root, index, "", "write-tree")
 	}
 	if err != nil {

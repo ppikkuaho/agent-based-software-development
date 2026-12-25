@@ -374,6 +374,30 @@ git add -A; git commit -qm change; echo later > b`)
 	}
 }
 
+// Protects: a dev run from such a folder has the files that Git tracks although
+// .gitignore names them, as they lie there. Two places copy the files one after
+// the other, and either can lose them. The folder stays as it was.
+func TestRunFromARepositoryOfItsOwnTakesTrackedFiles(t *testing.T) {
+	f := newClosed(t)
+	f.agent(`echo '*.i' > .gitignore
+for name in same changed committed deleted unwatched; do echo old > $name.i; done
+git add -f .; git commit -qm 'tracked and ignored'
+echo new > committed.i; git commit -qam change
+echo changed > changed.i; rm deleted.i; echo forced > forced.i; git add -f forced.i
+git update-index --assume-unchanged unwatched.i; echo changed > unwatched.i
+echo untracked > untracked.i; echo new > new`)
+	state := `shasum .git/index; find . -path ./.git -prune -o -type f -exec shasum {} +; ls -A .git; git for-each-ref`
+	before := f.agent(state)
+	out, err := f.dev("run", "--", "sh", "-c", "grep . *.i new")
+	want := "changed.i:changed\ncommitted.i:new\nforced.i:forced\nsame.i:old\nunwatched.i:changed\nnew:new\n"
+	if err != nil || !strings.HasPrefix(out, want+"\n") {
+		t.Error(err, out)
+	}
+	if after := f.agent(state); after != before {
+		t.Errorf("the run changed the folder: %s\nbefore: %s", after, before)
+	}
+}
+
 // Protects: a commit that names what the agent does not have, or that is not
 // well-formed, does not come out. With the first the history would come in.
 func TestForgedCommitIsRefused(t *testing.T) {

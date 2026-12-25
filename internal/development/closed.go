@@ -224,9 +224,13 @@ func (c *Closed) takeOut(in, ref string, command ...string) (repository string, 
 }
 
 // asItIs commits the files with the changes that are not committed, on no
-// branch and with an index of its own.
-const asItIs = `export GIT_INDEX_FILE="$(git rev-parse --absolute-git-dir)/gui2-$GUI2_PROCESS"
+// branch and with an index of its own. That begins with the folder's list, or add
+// would leave out what is tracked and also ignored; a copy of the folder's index
+// could tell add to pass over changes.
+const asItIs = `set -o pipefail
+export GIT_INDEX_FILE="$(git rev-parse --absolute-git-dir)/gui2-$GUI2_PROCESS"
 trap 'rm -f "$GIT_INDEX_FILE"; git update-ref -d "$0"' EXIT
+env -u GIT_INDEX_FILE git ls-files -s -z | git update-index -z --index-info &&
 git add -A && tree=$(git write-tree) && commit=$(git commit-tree -m files "$tree") && git update-ref "$0" "$commit" && git bundle create -q - "$0"`
 
 // Files copies the files as they are into a new folder in this one, for dev run.
