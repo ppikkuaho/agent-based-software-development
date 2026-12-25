@@ -4,6 +4,7 @@
 package commands
 
 import (
+	"context"
 	"fmt"
 	"io"
 	"os"
@@ -17,8 +18,9 @@ import (
 type Parts = words.Parts
 
 // Serve is `core serve`: it answers the calls that come through socket, until it
-// is ended.
-func Serve(socket string, p Parts) error {
+// is ended. When ctx is done, it is to take no new call, finish those in hand and
+// return nil. It does not look at ctx yet.
+func Serve(ctx context.Context, socket string, p Parts) error {
 	return way.Serve(socket, func(r way.Request) way.Answer { return words.Do(p, r) })
 }
 

@@ -11,7 +11,8 @@ import (
 )
 
 // Report is how a change stands. Good: it is on main, and Main is that commit.
-// Bad: Files are in conflict, or a check failed with Output.
+// Bad: Files are in conflict, or a check failed with Output. Project is the one it
+// was handed in for, however it stands.
 type Report = line.Report
 
 // Door is all that the other parts know of the merge queue.
@@ -40,8 +41,10 @@ type Door interface {
 type door struct{ *line.Line }
 
 // New makes the part. It calls changed when a change has news, inside the act
-// that records it.
-func New(s *storage.Store, m machines.Door, h housekeeping.Door, changed func(a *storage.Act, n number.N)) Door {
+// that records it. folder gives the person's own folder of a project, which
+// follows main; "": there is none, and nothing follows. Nothing asks it yet.
+func New(s *storage.Store, m machines.Door, h housekeeping.Door, changed func(a *storage.Act, n number.N),
+	folder func(project string) string) Door {
 	return door{line.New(s, m, h, changed)}
 }
 

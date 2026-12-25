@@ -16,12 +16,14 @@ import (
 )
 
 // Report is how a change stands. Good: it is on main, and Main is that commit.
-// Bad: Files are in conflict, or a check failed with Output.
+// Bad: Files are in conflict, or a check failed with Output. Project is the one it
+// was handed in for, however it stands.
 type Report struct {
 	number.State
-	Main   string
-	Files  []string
-	Output string
+	Project string
+	Main    string
+	Files   []string
+	Output  string
 }
 
 // change is all that is recorded of one. It has at most one run that is open:
@@ -70,7 +72,7 @@ func (l *Line) HandIn(a *storage.Act, project, commit string) number.N {
 
 func (l *Line) Look(a *storage.Act, n number.N) (Report, bool) {
 	c, ok := changes.Get(a, n)
-	r := Report{State: c.State, Files: c.Files}
+	r := Report{State: c.State, Project: c.Project, Files: c.Files}
 	if c.State.Is == number.Good { // Until then c.Main is only what it was joined with.
 		r.Main = c.Main
 	}

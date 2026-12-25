@@ -26,6 +26,13 @@ func (n Newer) Error() string {
 	return fmt.Sprintf("nothing was written: the newest version is %d, by %s; read it first", n.Text.Version, n.Text.By)
 }
 
+// Found is one line that Find has found, in the text Name.
+type Found struct {
+	Name string
+	Line int
+	Text string
+}
+
 // A version is never replaced, only the number of the newest one is.
 var (
 	versions = storage.Of[Text]("documents", "version")
@@ -61,6 +68,14 @@ func (Texts) Read(a *storage.Act, project, name string, version int) (Text, bool
 		version = last
 	}
 	return versions.Get(a, versionKey(project, name, version))
+}
+
+func (Texts) Look(a *storage.Act, project, name string) (version int, at time.Time, by string, ok bool) {
+	panic("not built yet: documents.Look")
+}
+
+func (Texts) Find(a *storage.Act, project, words string) []Found {
+	panic("not built yet: documents.Find")
 }
 
 // shipped gives the text of that name that comes with the program, as version 0.

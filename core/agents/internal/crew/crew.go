@@ -108,6 +108,10 @@ func (c *Crew) unheard(x agent) []message {
 	return slices.DeleteFunc(x.Waiting, func(m message) bool { return c.turns.Heard(x.Name, m.N) })
 }
 
+func (c *Crew) Talk(a *storage.Act, project, role string) (attach []string, ok bool) {
+	panic("not built yet: agents.Talk")
+}
+
 func (c *Crew) Changed(a *storage.Act, n number.N) {
 	for _, x := range agents.All(a) {
 		if x.Run == n && n != 0 {

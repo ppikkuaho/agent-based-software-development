@@ -15,8 +15,8 @@ import (
 
 const project = "/projects/a.git"
 
-// world stands in for Agents, for Documents, and for whatever has a number and is
-// no item. With restarts, the records are closed and opened before every step.
+// world stands in for Agents and for whatever has a number and is no item. With
+// restarts, the records are closed and opened before every step.
 type world struct {
 	agents.Door
 	*testing.T
@@ -31,6 +31,12 @@ type world struct {
 	states   map[number.N]number.State
 }
 
+// itsDocuments stands in for Documents, which has a Look of its own.
+type itsDocuments struct {
+	documents.Door
+	w *world
+}
+
 func (w *world) Tell(_ *storage.Act, _, who, text string) string {
 	if !strings.Contains(who, "-") { // a role
 		if who != "coordinator" || w.begun[who] == 0 {
@@ -42,13 +48,13 @@ func (w *world) Tell(_ *storage.Act, _, who, text string) string {
 	return who
 }
 
-func (w *world) Read(_ *storage.Act, _, name string, _ int) (documents.Text, bool) {
-	text, ok := w.texts[name]
+func (d itsDocuments) Read(_ *storage.Act, _, name string, _ int) (documents.Text, bool) {
+	text, ok := d.w.texts[name]
 	return text, ok
 }
 
-func (w *world) Write(_ *storage.Act, _, name, text, by string, seen int) (int, error) {
-	w.texts[name] = documents.Text{Text: text, By: by, Version: seen + 1}
+func (d itsDocuments) Write(_ *storage.Act, _, name, text, by string, seen int) (int, error) {
+	d.w.texts[name] = documents.Text{Text: text, By: by, Version: seen + 1}
 	return seen + 1, nil
 }
 
@@ -71,7 +77,7 @@ func (w *world) open() {
 	if w.store, err = storage.Open(w.folder); err != nil {
 		w.Fatal(err)
 	}
-	w.tracker = tracker.New(w.store, w, w, w.state)
+	w.tracker = tracker.New(w.store, w, itsDocuments{w: w}, w.state, nil, nil)
 }
 
 // step does one act and compares all that agents hear in it.
