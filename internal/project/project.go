@@ -119,7 +119,7 @@ func canonical(path string) (string, error) {
 // One local file per association, outside worktrees and Freehand's home. A
 // scan lets setup check both directions without a second writable index.
 func registry() (string, error) {
-	home, err := os.UserHomeDir()
+	home, err := Home()
 	if err != nil {
 		return "", err
 	}

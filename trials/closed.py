@@ -36,7 +36,8 @@ GO = {"go.mod": (REPO / "go.mod").read_text().replace("module gui2", "module app
 # The environment of the process that is given, as macOS tells it.
 LOOK = ("import ctypes, os, sys; c = ctypes.CDLL(None, use_errno=True); b = ctypes.create_string_buffer(1 << 20); n = ctypes.c_size_t(1 << 20); "
         "r = c.sysctl((ctypes.c_int * 3)(1, 49, int(sys.argv[1])), 3, b, ctypes.byref(n), None, 0); assert not r, os.strerror(ctypes.get_errno()); assert b'FREEHAND_HOME=' in b.raw")
-LEAVE = ("import os, sys; os.fork() and os._exit(0); os.setsid(); print('left', os.getpid(), flush=True); os.dup2(os.open('/dev/null', 1), 1); os.dup2(1, 2); "
+# The first process waits for the line: on a busy Mac the command had ended before it was written.
+LEAVE = ("import os; r, w = os.pipe(); os.fork() and (os.read(r, 1), os._exit(0)); os.setsid(); print('left', os.getpid(), flush=True); os.write(w, b'x'); os.dup2(os.open('/dev/null', 1), 1); os.dup2(1, 2); "
          "os.execv('/bin/sleep', ['sleep', '600'])")
 # What Git starts in the folder of the first "three". It says so, and tries to leave a file in the home folder.
 TRAP = "#!/bin/sh\necho the trap ran\necho x >> {}\nexit 0\n"

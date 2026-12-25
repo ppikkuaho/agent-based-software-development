@@ -54,7 +54,9 @@ FAKE = REPO / "internal/sessions/freehand/tests/fake_claude.py"
 MANAGER = "manager"
 FREEHAND = Path.home() / ".local/share/gui2/freehand"     # GUI 2's own, with the login. Only real models use it
 USED_UP = "claude-plan-used-up-until"
-NOBODY = "Nobody can add anything in this trial. Decide by the order, and say in your report what was unclear."
+# An order can say that an implementer stops at a size and asks. Three of the first twenty small models then stopped for good.
+NOBODY = ("Nobody can add anything in this trial. Decide by the order, and say in your report what was unclear. If only its limit of size "
+          "stands against the change, go on above it, and say in the report why it needs more.")
 LIMIT = 300                                             # seconds for one wait or one command, generous on a busy machine
 PAUSE = 5                                               # seconds between two questions to the pool
 HERE = '"$GUI2_PROJECT"'
@@ -500,6 +502,11 @@ exec {shlex.quote(str(place / "scripted"))} "$@"
                     self.answered = max(self.answered, at)  # whoever got it: a merged ticket's agent is not asked again
                 self.calls[meta] = noted["model_calls"]
         silent = self.failed[1] if self.failed[0] > self.answered else None
+        # A login is refused before there is a conversation. That stands until the ticket has one: others can go on meanwhile.
+        refused = self.maker and not silent and self.sql("""SELECT body FROM messages WHERE about LIKE 'unstarted %' AND body LIKE 'Ticket %'
+            AND NOT EXISTS (SELECT 1 FROM targets WHERE about LIKE 'unstarted '||ticket||' %') ORDER BY id DESC LIMIT 1""")
+        if refused:
+            silent = refused[0][0].split(" could not be started: ", 1)[1].split(". Nothing is running for it.")[0]
         if silent != self.silent:
             print(time.strftime("%H:%M"), f"{self.service} answers nobody, which counts for no ticket: {silent}" if silent else f"{self.service} answers again", flush=True)
             if silent and not self.maker and ours(silent):

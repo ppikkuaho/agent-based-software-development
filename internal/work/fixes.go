@@ -60,6 +60,7 @@ func (s *Store) IssueFix(actor project.Session, req FixRequest) (Order, error) {
 		return Order{}, err
 	}
 	sources := req.Sources + "\n" + finding.Condition + "\n" + finding.Evidence + "\n" + finding.Consequence
+	from := []string{finding.FromTicket}
 	for i, n := range req.Also {
 		_, other, err := s.finding(FindingRef{d.Report, n})
 		if err != nil {
@@ -69,6 +70,7 @@ func (s *Store) IssueFix(actor project.Session, req FixRequest) (Order, error) {
 			return Order{}, fmt.Errorf("Also names finding %d, which the order corrects already", n)
 		}
 		sources += "\n" + other.Condition + "\n" + other.Evidence + "\n" + other.Consequence
+		from = append(from, other.FromTicket)
 	}
 	var order Order
 	err = s.change(func(tx *sql.Tx) error {
@@ -88,12 +90,7 @@ func (s *Store) IssueFix(actor project.Session, req FixRequest) (Order, error) {
 		order = Order{Effort: req.Effort, Model: req.Model, Files: req.Files, Ticket: req.Ticket, Stage: report.Stage, Revision: report.Revision, Title: req.Title, Goal: req.Goal, Size: req.Size, Boundaries: req.Boundaries,
 			Sources: sources, Acceptance: d.ClosingCondition, Verification: req.Verification,
 			PostAcceptance: &Correction{Finding: fmt.Sprintf("%s#%d", d.Report, d.Number), Reviewer: reviewer, ClosingCondition: d.ClosingCondition, Also: req.Also}}
-		if finding.FromTicket != "" { // It has started, so its order stays as it is.
-			if err = tx.QueryRow(`SELECT json_extract(details,'$.Sensitive') FROM tickets WHERE ticket=?`, finding.FromTicket).Scan(&order.Sensitive); err != nil {
-				return err
-			}
-		}
-		// Keep the original kind of order on replay, even after acceptance.
+		// Keep the original kind of order and its mark on replay, even after acceptance.
 		var previous string
 		var early bool
 		err = tx.QueryRow(`SELECT t.details,json_type(t.details,'$.BeforeAcceptance') IS NOT NULL
@@ -105,8 +102,17 @@ func (s *Store) IssueFix(actor project.Session, req FixRequest) (Order, error) {
 				return err
 			}
 			early = accepted == nil
+			if order.Sensitive, err = sensitive(tx, from); err != nil {
+				return err
+			}
 		} else if err != nil {
 			return err
+		} else {
+			var recorded Order
+			if err = json.Unmarshal([]byte(previous), &recorded); err != nil {
+				return err
+			}
+			order.Sensitive = recorded.Sensitive
 		}
 		if early {
 			order.BeforeAcceptance, order.PostAcceptance = order.PostAcceptance, nil
@@ -174,4 +180,24 @@ func (s *Store) IssueFix(actor project.Session, req FixRequest) (Order, error) {
 		return Order{}, err
 	}
 	return order, nil
+}
+
+// sensitive is the mark of a correction of faults from these tickets: yes if one
+// of them is, no only if all are known not to be, otherwise nil. "" is unknown.
+func sensitive(tx *sql.Tx, from []string) (*bool, error) {
+	yes, known := false, true
+	for _, ticket := range from {
+		var mark *bool
+		if ticket != "" { // It has started, so its order stays as it is.
+			if err := tx.QueryRow(`SELECT json_extract(details,'$.Sensitive') FROM tickets WHERE ticket=?`, ticket).Scan(&mark); err != nil {
+				return nil, err
+			}
+		}
+		known = known && mark != nil
+		yes = yes || mark != nil && *mark
+	}
+	if !yes && !known {
+		return nil, nil
+	}
+	return &yes, nil
 }

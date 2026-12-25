@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"time"
 
 	"gui2/internal/merging"
 	"gui2/internal/project"
@@ -63,6 +64,7 @@ func Submit(p project.Project, s *work.Store, m work.Merge, bring func(main stri
 			return err
 		}
 	}
+	a.Began = time.Time{} // For the records only.
 	e := json.NewEncoder(out)
 	e.SetEscapeHTML(false)
 	if err = e.Encode(a); err == nil && a.Outcome == work.NotMerged {

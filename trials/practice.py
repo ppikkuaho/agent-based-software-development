@@ -44,7 +44,7 @@ import tempfile
 from pathlib import Path
 
 SANDBOX = True                                          # for kit.py: the tests of some tickets start one. A scenario says it itself
-from kit import HERE, MANAGER, NOBODY, REPO, Pool, answer, answers, command, trial
+from kit import HERE, MANAGER, NOBODY, REPO, Pool, answer, answers, cannot_judge, command, trial
 
 SOURCES = "sources"
 SHARE = Path.home() / ".local/share"
@@ -52,14 +52,18 @@ SHARE = Path.home() / ".local/share"
 OPEN = [Path.home() / "Documents/artifacts", Path.home() / ".claude/skills", SHARE / "gui2-foundation", SHARE / "gui2-reference",
         SHARE / "gui2/setup", SHARE / "gui2/freehand/sessions", Path("/private/tmp")]
 NOTE = (" Here the records and journals of GUI 2's own project, other machines and the pool are not there. Where this order asks for one of them, "
-        "leave that part out and say so in the report. The same holds for a complete build with build.sh, the tests of Freehand and the programs in "
-        "trials/: they cannot be shown here. The check freehand of dev submit makes the build and runs those tests.")
+        "leave that part out and say so in the report. The same holds for the programs in trials/: they cannot be shown here. The check freehand of "
+        "dev submit makes a complete build and runs the tests of Freehand. Before that, dev run can run each check with its command "
+        "from pipeline.json.")
 # The checks of Base as they can run here. GUI 2 has renamed the folder of the inputs since then. And its sandbox runs no program with
 # special rights, so what needs ps is left out there, and only there.
 PS, STOP = "/bin/ps > /dev/null 2>&1", "test_stop_ends_the_program_at_once"
-FREEHAND, USE = "sh internal/sessions/freehand/tests/check.sh", "python3 trials/use.py"
+# These tests of Base ask for the list of processes, which the sandbox has not, or can meet what their own worker still writes.
+OLD = "TestOrderGetsToMainAndTheNextOneStarts|TestReturnToTheManagerLetsProductionGoOnUnlessPaused|TestMachineIsReadyAfterItsFirstRun"
+GO, FREEHAND, USE = "go vet ./... && go test -count=1 ./...", "sh internal/sessions/freehand/tests/check.sh", "python3 trials/use.py"
 CHECKS = {FREEHAND: f"{PS} || {{ echo 'left out, no ps in the sandbox: {STOP}'; perl -pi -e 's/def {STOP}/def left_out/' "
                     f"internal/sessions/freehand/tests/test_claude.py; }}; OFFLOAD_INPUTS=$GUI2_INPUTS {FREEHAND}",
+          GO: f"if {PS}; then {GO}; else go vet ./... && go test -count=1 -skip '^({OLD})$' ./...; fi",
           USE: f"if {PS}; then {USE}; else echo 'left out, no ps in the sandbox'; fi"}
 FIX = "8f0eebe3914614632930a5eacfee5cdd4e8cae84"         # without it the check freehand fails now and then on a busy Mac, whatever the change is
 LARGE = 1_000_000                                       # bytes of one file or folder
@@ -232,7 +236,7 @@ def begin(t, file, which, places, model, effort, maker, workers):
         assert text.count(json.dumps(run)) == 1, f"pipeline.json has no check {run}"
         text = text.replace(json.dumps(run), json.dumps(here))
     pipeline.write_text(text)
-    print(f"In the sandbox the check use and, of the check freehand, {STOP} are left out: they need ps, which cannot run there", flush=True)
+    print(f"In the sandbox these are left out: the check use and, of the check freehand, {STOP}, because they need ps; of the check go {OLD.replace('|', ', ')}", flush=True)
     assert not {"long", "use"} & json.loads(pipeline.read_text()).keys(), "pipeline.json has long tests in another form"
     t.git("add", "-f", "pipeline.json", *[SOURCES] * (t.project / SOURCES).exists())
     t.git("commit", "-qm", "Practice: what the orders point to, checks that can run here, and no long tests")
@@ -361,6 +365,8 @@ def main():
         with practice(t, a.list, a.which, a.places, a.model, a.effort, a.maker, a.workers):
             if a.real:                                  # GUI 2 itself tells the manager when nobody goes on
                 t.until("all is reviewed or stands still", lambda: reviewed() or t.sql("SELECT 1 FROM messages WHERE recipient=? AND about LIKE 'open %'", MANAGER), 6 * 3600)
+                if a.maker and not t.sql("SELECT 1 FROM targets"):
+                    cannot_judge(f"no ticket has begun: {t.silent}")
                 for row in tickets:
                     print(f"{row['Ticket']} is {'' if t.complete(row['Ticket']) else 'not '}merged", flush=True)
                 return
