@@ -4,6 +4,8 @@ package words
 import (
 	"errors"
 	"fmt"
+	"maps"
+	"slices"
 	"strings"
 
 	"core/agents"
@@ -31,37 +33,40 @@ type Parts struct {
 	Project func(folder string) string
 }
 
-// table has every command. The short ones are one act each; the others see to
-// their acts themselves.
-var table = map[string]func(Parts, way.Request) way.Answer{
-	"open":    inOneAct(open),
-	"pass":    inOneAct(pass),
-	"change":  inOneAct(change),
-	"tell":    inOneAct(tell),
-	"list":    inOneAct(list),
-	"read":    inOneAct(read),
-	"run":     run,
-	"hand-in": handIn,
+// table has every command. Each enters itself, with command above its function.
+var table = map[string]entry{}
+
+type entry struct {
+	help string // its lines in the list of commands
+	do   func(Parts, way.Request) way.Answer
 }
 
-// errForm is the answer to words that are no command.
-var errForm = errors.New(`Nothing was done. The commands are:
-core open WHO [after N...]                     the text of the order on stdin
-core pass N WHO|done|dropped [after N...]      a text on stdin, if there is something to say
-core change N                                  the new text on stdin
-core tell WHO                                  the message on stdin
-core list
-core read N|NAME
-core run 'COMMAND'
-core run stop N
-core hand-in [N]                               the report on stdin
-WHO is an agent, a role or person.`)
+// command makes name a command. It is called as `var _ = command(...)`, so that a
+// new command is one new file and no list has to be changed for it.
+func command(name, help string, do func(Parts, way.Request) way.Answer) bool {
+	table[name] = entry{help, do}
+	return true
+}
+
+// errForm is the answer to words that are no command. It is put together only when
+// it is read, because the commands enter themselves one after the other.
+var errForm form
+
+type form struct{}
+
+func (form) Error() string {
+	said := "Nothing was done. The commands are:\n"
+	for _, name := range slices.Sorted(maps.Keys(table)) {
+		said += table[name].help + "\n"
+	}
+	return said + "WHO is an agent, a role or person."
+}
 
 // Do carries out one command.
 func Do(p Parts, r way.Request) way.Answer {
 	if len(r.Words) > 0 {
-		if do, ok := table[r.Words[0]]; ok {
-			return do(p, r)
+		if c, ok := table[r.Words[0]]; ok {
+			return c.do(p, r)
 		}
 	}
 	return refused(errForm)

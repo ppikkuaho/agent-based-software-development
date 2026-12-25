@@ -12,6 +12,8 @@ import (
 	"core/tracker"
 )
 
+var _ = command("open", "core open WHO [after N...]                     the text of the order on stdin", inOneAct(open))
+
 func open(a *storage.Act, p Parts, by caller, words []string, text string) (string, error) {
 	if len(words) == 0 {
 		return "", errForm
@@ -28,6 +30,8 @@ func open(a *storage.Act, p Parts, by caller, words []string, text string) (stri
 	}
 	return fmt.Sprint(p.Tracker.Open(a, by.project, by.name, words[0], text, after)), nil
 }
+
+var _ = command("pass", "core pass N WHO|done|dropped [after N...]      a text on stdin, if there is something to say", inOneAct(pass))
 
 func pass(a *storage.Act, p Parts, by caller, words []string, text string) (string, error) {
 	if len(words) < 2 {
@@ -49,6 +53,8 @@ func pass(a *storage.Act, p Parts, by caller, words []string, text string) (stri
 	return fmt.Sprintf("%d: %s%s", item, to, waits(" after ", after)), nil
 }
 
+var _ = command("change", "core change N                                  the new text on stdin", inOneAct(change))
+
 func change(a *storage.Act, p Parts, by caller, words []string, text string) (string, error) {
 	if len(words) != 1 || parseNumber(words[0]) == 0 {
 		return "", errForm
@@ -68,6 +74,8 @@ func change(a *storage.Act, p Parts, by caller, words []string, text string) (st
 	return said, nil
 }
 
+var _ = command("tell", "core tell WHO                                  the message on stdin", inOneAct(tell))
+
 func tell(a *storage.Act, p Parts, by caller, words []string, text string) (string, error) {
 	if len(words) != 1 {
 		return "", errForm
@@ -83,6 +91,8 @@ func tell(a *storage.Act, p Parts, by caller, words []string, text string) (stri
 	return agent, nil
 }
 
+var _ = command("list", "core list", inOneAct(list))
+
 func list(a *storage.Act, p Parts, by caller, words []string, _ string) (string, error) {
 	if len(words) != 0 {
 		return "", errForm
@@ -97,6 +107,8 @@ func list(a *storage.Act, p Parts, by caller, words []string, _ string) (string,
 	}
 	return strings.Join(lines, "\n"), nil
 }
+
+var _ = command("read", "core read N|NAME", inOneAct(read))
 
 func read(a *storage.Act, p Parts, by caller, words []string, _ string) (string, error) {
 	if len(words) == 0 {

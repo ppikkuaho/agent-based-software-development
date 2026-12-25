@@ -12,6 +12,8 @@ import (
 	"core/tracker"
 )
 
+var _ = command("hand-in", "core hand-in [N]                               the report on stdin", handIn)
+
 // handIn is `core hand-in [N]`: the commit of the caller's folder goes in line for
 // main, and the caller's item is done once it is there.
 func handIn(p Parts, r way.Request) way.Answer {
