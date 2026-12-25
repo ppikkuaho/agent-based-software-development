@@ -67,6 +67,7 @@ if __name__ == "__main__":
 
 # ---- in Freehand ------------------------------------------------------------------------------------------------- #
 import contextlib  # noqa: E402
+import itertools  # noqa: E402
 import pwd  # noqa: E402
 import re  # noqa: E402
 import shlex  # noqa: E402
@@ -154,9 +155,9 @@ class Claude(providers.Anthropic):
         return items, calls, "".join(b["text"] for b in said if b["type"] == "text")
 
     # ---- what a run is given ------------------------------------------------------------------------------------- #
-    def wire(self, agent: Any, start: int) -> list[dict[str, Any]]:
-        """The transcript from item *start* on, as content blocks that also carry the role."""
-        items = self.sendable(imagefiles.outgoing(agent, self.name)[start:])
+    def wire(self, agent: Any, start: int, end: int | None = None) -> list[dict[str, Any]]:
+        """The transcript from item *start* on, or up to *end*, as content blocks that also carry the role."""
+        items = self.sendable(imagefiles.outgoing(agent, self.name)[start:end])
         items = self.materialize_images(items, agent.cfg.get("workdir") or "/")
         return [{"role": i["role"], **b} for i in items for b in (
             [{"type": "text", "text": i["content"]}] if isinstance(i["content"], str) else i["content"])]
@@ -181,10 +182,14 @@ class Claude(providers.Anthropic):
         return {"call": held["call"], "result": joined(given), "context": context}
 
     def whole(self, agent: Any) -> list[dict[str, Any]]:
-        """The prompt of a new session. Images stay images."""
-        blocks = self.wire(agent, 0)
+        """The prompt of a new session. Images stay images. An order that stays goes out as in the first session, so that
+        it comes from the cache."""
+        n = len(compaction.order(agent.items))
+        first, blocks = self.wire(agent, 0, n), self.wire(agent, n)
+        if first and first[-1]["type"] == "text":       # the provider drops white space at the end of a message
+            first[-1]["text"] = first[-1]["text"].rstrip()
         if all(b["role"] != "assistant" for b in blocks):
-            return parted(blocks)
+            return parted(first + blocks)
         out: list[dict[str, Any]] = [{"type": "text", "text": EARLIER}]
         for b in blocks:
             who = b["role"].title()
@@ -200,7 +205,12 @@ class Claude(providers.Anthropic):
             else:                                       # thinking counts only in the session it was written in
                 continue
             out.append({"type": "text", "text": text + "\n\n"})
-        return out
+        if not first:
+            return out
+        # The provider looks for the end of the order only 20 blocks back, so the texts after it are one.
+        rest = [b for kind, some in itertools.groupby(out, lambda b: b["type"]) for b in (
+            [{"type": "text", "text": "".join(b["text"] for b in some)}] if kind == "text" else some)]
+        return parted(first + rest)
 
     # ---- one model call ------------------------------------------------------------------------------------------- #
     def send(self, agent: Any, token: str | None, kind: str) -> dict[str, Any]:
@@ -291,9 +301,10 @@ class Claude(providers.Anthropic):
 
 
 def parted(blocks: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """An empty line between texts that begin a turn together. Claude would read them as one."""
-    return [{**b, "text": b["text"] + "\n\n"} if b["type"] == then["type"] == "text" else b
-            for b, then in zip(blocks, blocks[1:])] + blocks[-1:]
+    """An empty line between texts that begin a turn together. Claude would read them as one. It stands before the
+    later one, so that the first stays as it is."""
+    return blocks[:1] + [{**b, "text": "\n\n" + b["text"]} if b["type"] == before["type"] == "text" else b
+                         for before, b in zip(blocks, blocks[1:])]
 
 
 def joined(results: list[str]) -> str:
