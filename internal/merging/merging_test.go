@@ -781,6 +781,57 @@ func TestDevRunHasTheInputsOfAllChecks(t *testing.T) {
 	}
 }
 
+// Protects: a dev run has the files that the check of a merge would have, also
+// those that Git tracks although .gitignore names them, as they lie in the
+// checkout, and leaves the checkout as it was. Otherwise it judges other files.
+func TestDevRunTakesTrackedFiles(t *testing.T) {
+	if merging.Apart(t) {
+		return
+	}
+	f := newFixture(t)
+	p, err := project.Open(f.workspace)
+	f.must(err)
+	m, err := merging.New(p, f.authority, "", "", os.Getenv("PATH"), nil)
+	f.must(err)
+	write := func(root, name, text string) {
+		t.Helper()
+		f.must(os.WriteFile(filepath.Join(root, name), []byte(text+"\n"), 0600))
+	}
+	write(f.workspace, ".gitignore", "*.i")
+	for _, name := range []string{"same.i", "changed.i", "committed.i", "deleted.i"} {
+		write(f.workspace, name, "old")
+	}
+	f.git(f.workspace, "add", "-f", ".")
+	f.git(f.workspace, "commit", "-qm", "tracked and ignored")
+	worktree := filepath.Join(f.root, "worktree") // as for a ticket or a review
+	f.git(f.workspace, "worktree", "add", "-q", "--detach", worktree)
+	for _, root := range []string{f.workspace, worktree} {
+		write(root, "committed.i", "in no commit of main's repository")
+		f.git(root, "commit", "-qam", "change")
+		write(root, "changed.i", "changed")
+		f.must(os.Remove(filepath.Join(root, "deleted.i")))
+		write(root, "forced.i", "forced")
+		f.git(root, "add", "-f", "forced.i")
+		write(root, "untracked.i", "untracked")
+		write(root, "new", "new")
+		index := f.git(root, "rev-parse", "--path-format=absolute", "--git-path", "index")
+		before, err := os.ReadFile(index)
+		f.must(err)
+		files := f.git(root, "--no-optional-locks", "status", "--porcelain", "--ignored")
+		var out strings.Builder
+		ok, err := m.RunCommand(root, "grep . *.i new", &out)
+		want := "changed.i:changed\ncommitted.i:in no commit of main's repository\nforced.i:forced\nsame.i:old\nnew:new\n\nRan on this Mac.\n"
+		if err != nil || !ok || out.String() != want {
+			t.Errorf("%s: %v %v %s", root, ok, err, &out)
+		}
+		after, err := os.ReadFile(index)
+		f.must(err)
+		if string(after) != string(before) || f.git(root, "--no-optional-locks", "status", "--porcelain", "--ignored") != files {
+			t.Error("the run changed the checkout", root)
+		}
+	}
+}
+
 // Protects: a mistake in pipeline.json is named with the words of dev submit before
 // the command of a dev run starts, also a name that would open a file beside the
 // folder for inputs. Where no check is named, the command runs.
