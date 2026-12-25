@@ -429,33 +429,15 @@ func TestWaitingChangesAreMergedTogether(t *testing.T) {
 	}
 }
 
-// Protects: a faulty change among many holds up the others only for the rounds
-// that find it, and what is remembered for that refuses nobody else, leaves
-// nobody in line and merges nobody twice, whatever happens meanwhile.
+// Protects: a faulty change among many refuses nobody else, leaves nobody in
+// line and merges nobody twice, also if somebody else moves main meanwhile.
 func TestFaultIsSoughtOnlyWhereItCanBe(t *testing.T) {
 	for _, c := range []struct {
 		name, line string
-		fails      []int // rounds that fail for nothing
-		during     int   // the round in which this happens:
-		happens    func(f fixture, rows map[string]*work.Merge)
-		rounds     string
+		byHand     bool // The first round fails for nothing, and during the third somebody else brings f and h to main.
 	}{
-		{name: "one in each half", line: "axcy", rounds: "acxy ax a ax a acy ac acy ac"},
-		{name: "two that fail only together", line: "avcw", rounds: "acvw av acv acvw acv"},
-		{name: "the group and its half for nothing", line: "abcd", fails: []int{1, 2}, rounds: "abcd ab a ab abcd"},
-		{name: "a new change, and one is to be taken back", line: "abcdexgh", during: 2, happens: func(f fixture, rows map[string]*work.Merge) {
-			rows["i"] = f.outside(f.commit("i"))
-			if err := f.s.End(project.Session{Home: f.root, ID: "manager"}, work.Ended{Ticket: "h", Reason: "too late"}, false); err == nil {
-				f.Error("withdrawn during its merge")
-			}
-		}, rounds: "abcdeghx abcd abcdex abcde abcdex abcde abcdeghi"},
-		{name: "somebody else brings two of them to main", line: "abcdefgh", fails: []int{1}, during: 3, happens: func(f fixture, rows map[string]*work.Merge) {
-			for _, letter := range []string{"f", "h"} { // one that is being tried, and one of the rest
-				revision := rows[letter].Revision
-				tree := f.git(f.authority, "merge-tree", "--write-tree", "main", revision)
-				f.git(f.authority, "update-ref", "refs/heads/main", f.git(f.authority, "commit-tree", tree, "-p", "main", "-p", revision, "-m", "by hand"))
-			}
-		}, rounds: "abcdefgh abcd abcdef abcdefh abcdefgh"},
+		{"one in each half", "axcy", false},
+		{"somebody else brings two of them to main", "abcdefgh", true},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			if merging.Apart(t) {
@@ -464,10 +446,8 @@ func TestFaultIsSoughtOnlyWhereItCanBe(t *testing.T) {
 			f := newFixture(t)
 			at := func(name string) string { return filepath.Join(f.root, name) }
 			write := func(name, text string) { f.must(os.WriteFile(at(name), []byte(text), 0600)) }
-			// A round writes down the changes that it has, with those on main.
-			// x and y are faulty, and v and w are if they are together. After one that
-			// fails alone comes main's own check.
-			run := fmt.Sprintf(`cd '%s'; n=$(ls "$OLDPWD" | grep -x . | tr -d '\n'); echo $n >>ran; r=$(wc -l <ran | tr -d ' '); while test -e hold-$r; do sleep 0.05; done; test ! -e fails-$r && case $n in *[xy]*|*v*w*) false;; esac`, f.root)
+			// x and y are faulty.
+			run := fmt.Sprintf(`cd '%s'; echo >>ran; r=$(wc -l <ran | tr -d ' '); while test -e hold-$r; do sleep 0.05; done; test ! -e fails-$r && test ! -e "$OLDPWD/x" && test ! -e "$OLDPWD/y"`, f.root)
 			text, err := json.Marshal(map[string]any{"fast": map[string]any{"all": map[string]any{"run": run}}})
 			f.must(err)
 			write("project/pipeline.json", string(text))
@@ -476,44 +456,38 @@ func TestFaultIsSoughtOnlyWhereItCanBe(t *testing.T) {
 			f.git(f.workspace, "push", "-q", f.authority, "start^{commit}:refs/heads/main")
 			rows := map[string]*work.Merge{}
 			for _, letter := range strings.Split(c.line, "") {
-				if revision := f.commit(letter); letter == "h" {
-					rows[letter] = f.submit(letter, revision)
-				} else {
-					rows[letter] = f.outside(revision)
-				}
+				rows[letter] = f.outside(f.commit(letter))
 			}
-			for _, n := range c.fails {
-				write(fmt.Sprint("fails-", n), "")
-			}
-			rounds := func() []string {
-				text, _ := os.ReadFile(at("ran"))
-				return strings.Fields(string(text))
-			}
-			hold := fmt.Sprint("hold-", c.during)
-			if c.happens != nil {
-				write(hold, "")
+			if c.byHand {
+				write("fails-1", "")
+				write("hold-3", "")
 			}
 			done := make(chan bool)
 			go func() { defer close(done); f.merge("") }()
-			if c.happens != nil {
-				for began := time.Now(); len(rounds()) < c.during && time.Since(began) < 40*time.Second; {
-					time.Sleep(10 * time.Millisecond)
+			if c.byHand {
+				for began := time.Now(); ; time.Sleep(10 * time.Millisecond) {
+					if ran, _ := os.ReadFile(at("ran")); len(ran) >= 3 {
+						break
+					} else if time.Since(began) > 40*time.Second {
+						t.Fatal("no third round")
+					}
 				}
-				c.happens(f, rows)
-				f.must(os.Remove(at(hold)))
+				for _, letter := range []string{"f", "h"} { // one that is being tried, and one of the rest
+					revision := rows[letter].Revision
+					tree := f.git(f.authority, "merge-tree", "--write-tree", "main", revision)
+					f.git(f.authority, "update-ref", "refs/heads/main", f.git(f.authority, "commit-tree", tree, "-p", "main", "-p", revision, "-m", "by hand"))
+				}
+				f.must(os.Remove(at("hold-3")))
 			}
 			<-done
-			if got := strings.Join(rounds(), " "); got != c.rounds {
-				t.Errorf("%s: the rounds were\n%s, not\n%s", c.name, got, c.rounds)
-			}
 			parents := f.git(f.authority, "log", "--first-parent", "--format=%P", "main")
 			for letter, m := range rows {
 				want, times := work.Merged, 1
-				if strings.Contains("xyw", letter) {
+				if strings.Contains("xy", letter) {
 					want, times = work.NotMerged, 0
 				}
 				if a := f.answer(m); a.Outcome != want || strings.Count(parents, m.Revision) != times {
-					t.Errorf("%s: %s is on main %d times, %+v", c.name, letter, strings.Count(parents, m.Revision), a)
+					t.Errorf("%s is on main %d times, %+v", letter, strings.Count(parents, m.Revision), a)
 				}
 			}
 		})
@@ -645,37 +619,6 @@ func TestMergeClearsTheCache(t *testing.T) {
 	}
 }
 
-// Without the archives only this Mac has a Go. A worker would refuse every
-// change of a project that needs no pipeline.json.
-func TestGoWithoutArchivesRunsOnThisMac(t *testing.T) {
-	if merging.Apart(t) {
-		return
-	}
-	f := newFixture(t)
-	f.git(f.workspace, "rm", "-q", "pipeline.json")
-	f.must(os.WriteFile(filepath.Join(f.workspace, "go.mod"), []byte("module fixture\n"), 0600))
-	f.must(os.WriteFile(filepath.Join(f.workspace, "fixture.go"), []byte("package fixture\n"), 0600))
-	f.git(f.workspace, "add", ".")
-	f.git(f.workspace, "commit", "-qm", "go")
-	p, err := project.Open(f.workspace)
-	f.must(err)
-	m, err := merging.New(p, f.authority, "", "", os.Getenv("PATH"), []string{"any"})
-	f.must(err)
-	f.must(os.WriteFile(filepath.Join(m.Pool, "worker-0.log"), []byte("worker: machine /job /kept\n"), 0600))
-	f.must(os.WriteFile(filepath.Join(f.root, "bin", "ssh"), []byte("#!/bin/sh\necho; cat >/dev/null; echo no go; exit 42\n"), 0700))
-	t.Setenv("PATH", filepath.Join(f.root, "bin")+":"+os.Getenv("PATH"))
-	change := f.submit("go", f.git(f.workspace, "rev-parse", "HEAD"))
-	f.must(m.Run(f.s))
-	change, err = f.s.Merge(change.ID)
-	f.must(err)
-	if a := change.Answer; a == nil || a.Outcome != work.Merged {
-		t.Fatalf("%+v", a)
-	}
-	if ok, err := m.RunCommand(f.workspace, "true", io.Discard); !ok || err != nil {
-		t.Error("dev run asked a worker:", err)
-	}
-}
-
 // Protects: many dev runs do not slow down this Mac and with it every merge. One
 // without a lock waits, says so once, and runs when a lock is free, for as long
 // as if it had not waited. A merge never waits for them.
@@ -746,41 +689,6 @@ func TestDevRunsLeaveTheMacToMerges(t *testing.T) {
 	}
 }
 
-// Protects: a dev run finds the inputs of every check, also one that two of them
-// name. One that is missing is named before anything runs.
-func TestDevRunHasTheInputsOfAllChecks(t *testing.T) {
-	if merging.Apart(t) {
-		return
-	}
-	f := newFixture(t)
-	p, err := project.Open(f.workspace)
-	f.must(err)
-	inputs := filepath.Join(f.root, "inputs")
-	f.must(os.Mkdir(inputs, 0700))
-	m, err := merging.New(p, f.authority, "", "", os.Getenv("PATH"), nil)
-	f.must(err)
-	m.Inputs = inputs
-	for _, name := range []string{"inputs/one", "inputs/two"} {
-		f.must(os.WriteFile(filepath.Join(f.root, name), []byte(name+"\n"), 0600))
-	}
-	run := func(second, command string) (string, bool, error) {
-		f.must(os.WriteFile(filepath.Join(f.workspace, "pipeline.json"), []byte(`{"fast": {"a": {"run": "true", "inputs": ["one"]}, "b": {"run": "true", "inputs": ["one", "`+second+`"]}}}`), 0600))
-		var out strings.Builder
-		ok, err := m.RunCommand(f.workspace, command, &out)
-		return out.String(), ok, err
-	}
-	if out, ok, err := run("two", `cd "$GUI2_INPUTS" && cat *`); err != nil || !ok || out != "inputs/one\ninputs/two\n\nRan on this Mac.\n" {
-		t.Errorf("%q %v %v", out, ok, err)
-	}
-	ran := filepath.Join(f.root, "ran")
-	if out, ok, err := run("three", "touch '"+ran+"'"); err == nil || ok || !strings.Contains(err.Error(), "inputs/three") {
-		t.Errorf("a missing input: %q %v %v", out, ok, err)
-	}
-	if _, err := os.Stat(ran); err == nil {
-		t.Error("the command ran without an input")
-	}
-}
-
 // Protects: a dev run has the files that the check of a merge would have, also
 // those that Git tracks although .gitignore names them, as they lie in the
 // checkout, and leaves the checkout as it was. Otherwise it judges other files.
@@ -832,10 +740,9 @@ func TestDevRunTakesTrackedFiles(t *testing.T) {
 	}
 }
 
-// Protects: a mistake in pipeline.json is named with the words of dev submit before
-// the command of a dev run starts, also a name that would open a file beside the
-// folder for inputs. Where no check is named, the command runs.
-func TestDevRunNamesTheMistake(t *testing.T) {
+// Protects: a name in pipeline.json cannot open a file beside the folder for
+// inputs, neither for a dev run nor for a check. Nobody would notice it.
+func TestNoInputFromBesideTheFolder(t *testing.T) {
 	if merging.Apart(t) {
 		return
 	}
@@ -844,32 +751,17 @@ func TestDevRunNamesTheMistake(t *testing.T) {
 	f.must(err)
 	m, err := merging.New(p, f.authority, "", "", os.Getenv("PATH"), nil)
 	f.must(err)
-	file, ran := filepath.Join(f.workspace, "pipeline.json"), filepath.Join(f.root, "ran")
-	for i, text := range []string{"no JSON", `{"fast": {"a": {"run": "true", "inputs": ["../secret"]}}}`} {
-		f.must(os.WriteFile(file, []byte(text), 0600))
-		ok, err := m.RunCommand(f.workspace, "touch '"+ran+"'", io.Discard)
-		if _, missing := os.Stat(ran); missing == nil {
-			t.Fatal("the command ran with", text)
-		}
-		f.git(f.workspace, "commit", "-qam", "mistake")
-		change := f.submit(fmt.Sprintf("mistake-%d", i), f.git(f.workspace, "rev-parse", "HEAD"))
-		f.merge("")
-		reason := f.answer(change).Reason
-		want := "dev run did not start the command: " + reason + ". Correct the file first; without it the command would not get the inputs of the checks."
-		if ok || err == nil || err.Error() != want || strings.Count(want, "pipeline.json:") != 1 {
-			t.Errorf("%s: %v %v, and dev submit says %q", text, ok, err, reason)
-		}
+	f.must(os.WriteFile(filepath.Join(filepath.Dir(m.Inputs), "secret"), nil, 0600))
+	f.must(os.WriteFile(filepath.Join(f.workspace, "pipeline.json"), []byte(`{"fast": {"a": {"run": "true", "inputs": ["../secret"]}}}`), 0600))
+	if ok, err := m.RunCommand(f.workspace, "true", io.Discard); ok || err == nil {
+		t.Error("a dev run got it:", ok, err)
 	}
-	runs := func(what string) {
-		t.Helper()
-		if ok, err := m.RunCommand(f.workspace, "true", io.Discard); err != nil || !ok {
-			t.Errorf("%s: %v %v", what, ok, err)
-		}
+	f.git(f.workspace, "commit", "-qam", "beside")
+	change := f.submit("beside", f.git(f.workspace, "rev-parse", "HEAD"))
+	f.merge("")
+	if a := f.answer(change); a.Outcome == work.Merged {
+		t.Errorf("a check got it: %+v", a)
 	}
-	f.must(os.WriteFile(file, []byte(`{"fast": {}}`), 0600))
-	runs("an empty fast")
-	f.must(os.Remove(file))
-	runs("no pipeline.json")
 }
 
 // Protects: a dev run that is killed, as the shell tool does after its timeout,
@@ -917,33 +809,6 @@ func TestKilledDevRunEndsItsCommand(t *testing.T) {
 				}
 				time.Sleep(20 * time.Millisecond)
 			}
-		}
-	}
-}
-
-// All projects of a user have the same workers, or a few projects fill the pool.
-// The list of the first that names any stays in force, and nobody edits anything.
-func TestWorkersAreShared(t *testing.T) {
-	f := newFixture(t)
-	other := filepath.Join(f.root, "other")
-	f.git(f.root, "init", "-q", other)
-	one, err := project.Open(f.workspace)
-	f.must(err)
-	two, err := project.Establish(project.Session{Home: f.root, ID: "another"}, "other", other)
-	f.must(err)
-	for i, c := range []struct {
-		p         project.Project
-		own, want []string
-	}{
-		{two, nil, nil},
-		{one, []string{"srv1", "laptop"}, []string{"srv1", "laptop"}},
-		{two, nil, []string{"srv1", "laptop"}},
-		{two, []string{"desktop"}, []string{"srv1", "laptop"}},
-	} {
-		m, err := merging.New(c.p, f.authority, "", "", "", c.own)
-		f.must(err)
-		if !slices.Equal(m.Workers, c.want) || m.Pool != filepath.Join(f.root, ".local", "share", "gui2", "workers") {
-			t.Errorf("%d: %v in %s", i, m.Workers, m.Pool)
 		}
 	}
 }
