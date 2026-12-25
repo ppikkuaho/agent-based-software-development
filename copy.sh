@@ -118,7 +118,7 @@ restore() { # DATE
 	done
 	rm -rf "$NEW"
 	day=$1; shift
-	for w; do echo "Everything from $day is back. Sign in to Claude again, then open the project with gui2 resume $w."; done
+	for w; do echo "Everything from $day is back. Do not open $w yet, because its agents would start at once. README.md in the code of GUI 2 says what to do first, under \"After the loss of this Mac\"."; done
 }
 stop() {
 	launchctl bootout "$DOMAIN/$JOB" 2> /dev/null || : # there may be none
