@@ -198,13 +198,17 @@ func TestOnlyAnAgentOutOfReachIsReported(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	const ran = `,"model":"m"}'; exit 1`
 	for _, c := range []struct {
 		status, words, problem string
 		reports                int
+		end                    string // the rest of the result, and the exit
 	}{
-		{"stopped_usage_limit", "Usage limit reached", sessions.Unanswered + ": Usage limit reached", 0},
-		{"stopped_unanswered", "No answer", sessions.Unanswered + ": No answer", 0},
-		{"error", "Prompt is too long", "Prompt is too long", 1},
+		{"stopped_usage_limit", "Usage limit reached", sessions.Unanswered + ": Usage limit reached", 0, ran},
+		{"stopped_unanswered", "No answer", sessions.Unanswered + ": No answer", 0, ran},
+		{"error", "Prompt is too long", "Prompt is too long", 1, ran},
+		// Freehand refuses the turn before it asks the model, and names none.
+		{"error", "The login m has no saved key.", "The login m has no saved key.", 1, `}'; exit 2`},
 	} {
 		t.Run(c.words, func(t *testing.T) {
 			root, err := filepath.EvalSymlinks(t.TempDir())
@@ -213,9 +217,7 @@ func TestOnlyAnAgentOutOfReachIsReported(t *testing.T) {
 			dir, err := p.Operations()
 			must(err)
 			must(Settings{Home: root}.Record(p))
-			freehand(t, `echo '{"type":"result","session":"'"$d"'","model":"m","status":"`+c.status+`","summary":"`+c.words+`"}'
-exit 1
-`)
+			freehand(t, `echo '{"type":"result","session":"'"$d"'","status":"`+c.status+`","summary":"`+c.words+`"`+c.end)
 			must(os.Mkdir(filepath.Join(root, ".git"), 0700))
 			must(os.WriteFile(lockPath(dir, root), nil, 0600))
 			worker := a.Target.Session

@@ -219,7 +219,9 @@ func (h Headless) observe(events *json.Decoder, attach func(project.Session) err
 		if err = json.Unmarshal(raw, &next); err != nil {
 			return out, fmt.Errorf("incomplete headless result: %w", err)
 		}
-		if next.Session != e.Path || next.Model != h.Model {
+		// Freehand names no model when it refuses the turn, as without a login.
+		refused := next.Status == "error" && next.Model == ""
+		if next.Session != e.Path || next.Model != h.Model && !refused {
 			return out, errors.New("headless result mismatch")
 		}
 		out.Status, out.Summary, out.Usage = next.Status, next.Summary, next.Usage
