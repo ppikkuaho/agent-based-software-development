@@ -64,7 +64,6 @@ func standard() map[string]RoleSetting {
 		"manager":       {Model: model, Effort: "high", Cache: "1h"},
 		"architect":     {Model: model, Effort: "xhigh", Cache: "1h"},
 		"coordinator":   {Model: model, Effort: "medium", Cache: "1h"},
-		"delegate":      {Model: model, Effort: "medium", Cache: "5m"},
 		"designer":      {Model: model, Effort: "high", Cache: "5m"},
 		"planner":       {Model: model, Effort: "high", Cache: "1h"},
 		"implementer":   {Model: model, Effort: "medium", Cache: "1h"},
