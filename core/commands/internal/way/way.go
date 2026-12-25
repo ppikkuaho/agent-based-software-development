@@ -11,6 +11,8 @@ import (
 	"io/fs"
 	"net"
 	"os"
+	"os/exec"
+	"syscall"
 	"time"
 )
 
@@ -23,11 +25,15 @@ type Request struct {
 }
 
 // Answer is what the caller reads, and the exit. With Ask it is not over yet: the
-// caller prints Text, waits a second and asks again with these words.
+// caller prints Text, waits a second and asks again with these words. With Become
+// the caller prints Text and then turns into the program of this command line,
+// which gets its terminal and gives the exit.
 type Answer struct {
-	Text string
-	Exit int
-	Ask  []string
+	Text   string
+	Note   string // for stderr: about Text, but no part of it
+	Exit   int
+	Ask    []string
+	Become []string
 }
 
 const lost = "The answer was lost because core ended. The command may have been carried out. core list shows what is open.\n"
@@ -61,9 +67,10 @@ func Serve(socket string, do func(Request) Answer) error {
 	}
 }
 
-// Call sends r, writes what is answered to out and gives the exit. A first
-// request is sent once only, because carried out twice it could start two
-// builders on one order. A question from Ask is asked until it is answered.
+// Call sends r, writes what is answered to out and gives the exit, unless the
+// answer has it become another program. A first request is sent once only, because
+// carried out twice it could start two builders on one order. A question from Ask
+// is asked until it is answered.
 func Call(socket string, r Request, out io.Writer) (exit int) {
 	for first := true; ; first = false {
 		answer, err := ask(socket, r)
@@ -72,7 +79,12 @@ func Call(socket string, r Request, out io.Writer) (exit int) {
 			return 1
 		}
 		if err == nil {
+			io.WriteString(os.Stderr, answer.Note)
 			io.WriteString(out, answer.Text)
+			if answer.Become != nil {
+				fmt.Fprintf(os.Stderr, "%s could not be started: %v\n", answer.Become[0], become(answer.Become))
+				return 1
+			}
 			if answer.Ask == nil {
 				return answer.Exit
 			}
@@ -80,6 +92,15 @@ func Call(socket string, r Request, out io.Writer) (exit int) {
 		}
 		time.Sleep(time.Second)
 	}
+}
+
+// become returns only if the program could not be started.
+func become(words []string) error {
+	program, err := exec.LookPath(words[0])
+	if err != nil {
+		return err
+	}
+	return syscall.Exec(program, words, os.Environ())
 }
 
 // ask waits until the program answers the door. An error means that r may have
