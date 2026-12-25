@@ -67,8 +67,8 @@ func (set Settings) slow(p project.Project, s *work.Store) (about, text string, 
 	if err != nil {
 		return "", "", err
 	}
-	about, middle, budget, err := s.Slow(m.Budget)
-	return about, overBudget(middle, budget), err
+	about, middle, budget, itself, err := s.Slow(m.Budget)
+	return about, overBudget(middle, budget, itself), err
 }
 
 // back is a version that keeper.sh turned back, and to which build.

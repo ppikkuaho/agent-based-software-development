@@ -57,7 +57,7 @@ func Names(repository string) ([]string, error) {
 			}
 		}
 	}
-	// Whole: its words, such as Mac and Pro, stand in code. hostname is one of them.
+	// Whole: its words, such as Mac and Pro, stand in code.
 	for _, which := range []string{"ComputerName", "LocalHostName"} {
 		name, err := system("/usr/sbin/scutil", "--get", which)
 		if unset := (*exec.ExitError)(nil); err != nil && !errors.As(err, &unset) {
@@ -66,6 +66,13 @@ func Names(repository string) ([]string, error) {
 			add(name)
 		}
 	}
+	// It can be a third name, from the network, and change with it. After its first dot can be the owner's domain.
+	host, err := system("/bin/hostname")
+	if err != nil {
+		return nil, err
+	}
+	short, _, _ := strings.Cut(host, ".")
+	add(host, short)
 	people = append(people, me.Name+"\x00"+me.Username+"\x00"+me.HomeDir)
 	for _, person := range people {
 		names = append(names, "/Users/"+strings.Split(person, "\x00")[1])

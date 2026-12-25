@@ -10,15 +10,14 @@ import (
 	"gui2/internal/project"
 )
 
-// Freehand also reports what it does between the session and its result, with
-// fields of its own. A failed request that it repeats successfully must not
-// turn a finished turn into a lost one.
-func TestOtherEventsDoNotSpoilTheResult(t *testing.T) {
+// saved is a home with the conversation "one", and the folder of that.
+func saved(t *testing.T) (home, dir string) {
+	t.Helper()
 	home, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
-	dir := filepath.Join(home, "sessions", "one")
+	dir = filepath.Join(home, "sessions", "one")
 	if err = os.MkdirAll(dir, 0700); err != nil {
 		t.Fatal(err)
 	}
@@ -30,6 +29,14 @@ func TestOtherEventsDoNotSpoilTheResult(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	return home, dir
+}
+
+// Freehand also reports what it does between the session and its result, with
+// fields of its own. A failed request that it repeats successfully must not
+// turn a finished turn into a lost one.
+func TestOtherEventsDoNotSpoilTheResult(t *testing.T) {
+	home, dir := saved(t)
 	h := Headless{Home: home, Directory: "/work", Model: "m", Effort: "high"}
 	stream := `{"type":"session","id":"one","path":"` + dir + `","resumed":false}
 {"type":"retry","reason":"HTTP 500","status":500,"wait_s":1.0,"summary":["busy"]}
@@ -38,6 +45,35 @@ func TestOtherEventsDoNotSpoilTheResult(t *testing.T) {
 	out, err := h.observe(json.NewDecoder(strings.NewReader(stream)), func(project.Session) error { return nil })
 	if err != nil || out.Status != "done" || out.Summary != "finished" {
 		t.Fatal(out, err)
+	}
+}
+
+// Freehand refuses a turn of an earlier conversation, as when its login does not
+// work, with a result that names no model. Its sentence has to arrive, and no
+// other result that does not fit may be taken for one of this turn.
+func TestRefusedTurnSaysWhy(t *testing.T) {
+	home, dir := saved(t)
+	h := Headless{Home: home, Directory: "/work", Model: "m", Effort: "high", Resume: &project.Session{Home: home, ID: "one"}}
+	const why = `Claude needs "claude": {"program": "/absolute/path"} in config.json; found '/gone/claude'.`
+	for name, c := range map[string]struct {
+		status, session, model string
+		taken                  bool
+	}{
+		"as Freehand prints it": {"error", dir, "", true},
+		"another conversation":  {"error", dir + "2", "", false},
+		"another model":         {"error", dir, `, "model": "other"`, false},
+		"another status":        {"done", dir, "", false},
+	} {
+		stream := `{"type": "session", "id": "one", "path": "` + dir + `", "resumed": true}
+{"type": "result", "status": "` + c.status + `", "summary": "Claude needs \"claude\": {\"program\": \"/absolute/path\"} in config.json; found '/gone/claude'.", "session": "` + c.session + `"` + c.model + `}
+`
+		out, err := h.observe(json.NewDecoder(strings.NewReader(stream)), func(project.Session) error { return nil })
+		if c.taken && (err != nil || out.Status != "error" || out.Summary != why) {
+			t.Error(name, out, err)
+		}
+		if !c.taken && (err == nil || err.Error() != "headless result mismatch" || out.Status != "") {
+			t.Error(name, out, err)
+		}
 	}
 }
 

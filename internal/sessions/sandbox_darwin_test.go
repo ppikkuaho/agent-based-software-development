@@ -37,8 +37,9 @@ func TestServices(t *testing.T) {
 	}
 }
 
-// Protects: one loop in the sandbox cannot fill the disk with a file or take all
-// processes of this Mac. Without the limits every command works all the same.
+// Protects: what one command writes to a file ends at 2 GB (architecture.md names
+// the exceptions), and a loop cannot take all processes of this Mac. Without the
+// limits every command works all the same.
 func TestLimitsHoldInTheSandbox(t *testing.T) {
 	if os.Getenv("GUI2_TEST_SANDBOX") == "" { // See newClosed in cmd/dev.
 		t.Skip("only in trials/uncached.sh, or with GUI2_TEST_SANDBOX=1")

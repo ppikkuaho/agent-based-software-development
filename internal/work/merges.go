@@ -138,49 +138,63 @@ func (s *Store) MergedAs(version string) (id int64, err error) {
 
 // Slow says that the last ten merges took longer than the budget in the middle,
 // how long, and what a notice of it is about. It says so until somebody was
-// told since they became slow. All times are in seconds, from submission to main.
+// told since they became slow. All times are in seconds, from submission to main,
+// but itself is the middle of the same ten from the beginning of the last try. It
+// is nil if that is not known for one of them.
 // It asks for the budget only when there are ten.
-func (s *Store) Slow(budget func() (float64, error)) (about string, middle, allowed float64, err error) {
-	rows, err := s.db.Query(`SELECT ended,(julianday(ended)-julianday(submitted))*86400 FROM merges WHERE outcome='merged' ORDER BY julianday(ended) DESC,id DESC`)
+func (s *Store) Slow(budget func() (float64, error)) (about string, middle, allowed float64, itself *float64, err error) {
+	rows, err := s.db.Query(`SELECT ended,(julianday(ended)-julianday(submitted))*86400,(julianday(ended)-julianday(json_extract(result,'$.Began')))*86400 FROM merges WHERE outcome='merged' ORDER BY julianday(ended) DESC,id DESC`)
 	if err != nil {
-		return "", 0, 0, err
+		return "", 0, 0, nil, err
 	}
 	defer rows.Close()
 	var ends []string
-	var took []float64
+	var took, tries []float64
 	since := ""
 	for rows.Next() { // Back to the merge that made them slow.
 		var end string
 		var seconds float64
-		if err = rows.Scan(&end, &seconds); err != nil {
-			return "", 0, 0, err
+		var try sql.NullFloat64
+		if err = rows.Scan(&end, &seconds, &try); err != nil {
+			return "", 0, 0, nil, err
+		}
+		if try.Valid {
+			tries = append(tries, try.Float64)
 		}
 		if ends, took = append(ends, end), append(took, seconds); len(took) < 10 {
 			continue
 		} else if len(took) == 10 {
 			if allowed, err = budget(); err != nil {
-				return "", 0, 0, err
+				return "", 0, 0, nil, err
 			}
 		}
-		ten := slices.Sorted(slices.Values(took[len(took)-10:]))
-		now := (ten[4] + ten[5]) / 2
+		now := middleOfTen(took[len(took)-10:])
 		if now <= allowed {
 			break
 		}
 		if since == "" {
 			middle = now
+			if len(tries) == 10 {
+				of := middleOfTen(tries)
+				itself = &of
+			}
 		}
 		since = ends[len(ends)-10]
 	}
 	if err = errors.Join(rows.Err(), rows.Close()); since == "" || err != nil {
-		return "", 0, 0, err
+		return "", 0, 0, nil, err
 	}
 	var told bool
 	err = s.db.QueryRow(`SELECT EXISTS(SELECT 1 FROM messages WHERE about LIKE 'slow %' AND julianday(sent)>=julianday(?))`, since).Scan(&told)
 	if told || err != nil {
-		return "", 0, 0, err
+		return "", 0, 0, nil, err
 	}
-	return "slow " + since, middle, allowed, nil
+	return "slow " + since, middle, allowed, itself, nil
+}
+
+func middleOfTen(seconds []float64) float64 {
+	ten := slices.Sorted(slices.Values(seconds))
+	return (ten[4] + ten[5]) / 2
 }
 
 // InLine has the commits in line that nobody has looked at yet, the oldest first.

@@ -140,9 +140,6 @@ func (o *normalOrder) bind(tx *sql.Tx) error {
 	if err := o.inputs.current(tx, o.Ticket, o.detail); err != nil {
 		return err
 	}
-	if err := planDependencies(tx); err != nil {
-		return err
-	}
 	var owned bool
 	if err := tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM tickets WHERE ticket=?)`, o.Ticket).Scan(&owned); err != nil {
 		return err
