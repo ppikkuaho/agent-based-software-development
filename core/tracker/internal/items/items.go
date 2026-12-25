@@ -207,6 +207,7 @@ func (t Items) Met(a *storage.Act, id number.N, bad string) bool {
 	if !ok {
 		return false
 	}
+	r.Queued = false
 	if bad != "" {
 		if !t.builds(a, r.With) { // nobody who hands in without a name means another builder
 			r.Next = r.With
@@ -222,7 +223,7 @@ func (t Items) Met(a *storage.Act, id number.N, bad string) bool {
 	case builder:
 		r.Queued = true
 	default:
-		if bad == "" && r.Named && !t.builds(a, r.With) {
+		if bad == "" && r.Named && t.builds(a, r.From) && !t.builds(a, r.With) {
 			r.Place = false // its change is on main
 		}
 		t.hand(a, r)

@@ -291,6 +291,13 @@ func TestTheOldestOrderBeginsWhenAPlaceIsFree(t *testing.T) {
 		w.pass(fifth, "planner-1", "architect", "", nil,
 			fmt.Sprintf("architect-1 hears: %d from planner-1\n\nfive", fifth))
 
+		question := w.change()
+		w.pass(first, "coordinator-1", "coordinator-1", "", []number.N{question},
+			fmt.Sprintf("builder-1 hears: Ticket %d was taken from you: “”. Nothing more is needed on it.", first))
+		w.end(question, number.Good, "", fmt.Sprintf("coordinator-1 hears: %d from coordinator-1\n\none", first))
+		w.pass(first, "coordinator-1", "builder-1", "", nil,
+			fmt.Sprintf("builder-1 hears: %d from coordinator-1\n\none", first))
+
 		conflicting, right := w.change(), w.change()
 		w.pass(first, "builder-1", "done", "", []number.N{conflicting})
 		w.end(conflicting, number.Bad, "conflict in a.go",
@@ -369,19 +376,17 @@ func TestARepairOfMainBeginsAndComesBackUntilMainIsGreen(t *testing.T) {
 			fmt.Sprintf("builder-2 hears: %d from test-engineer\n\n%s", item, text))
 		w.order("planner-1", "builder", "two", nil)
 
-		w.pass(item, "builder-2", "done", "", []number.N{repair})
+		w.pass(item, "builder-2", "reviewer", "", []number.N{repair})
 		w.end(stuck, number.Open, "")
 		w.news.Main.Why = "red: TestY"
 		w.end(repair, number.Open, "", fmt.Sprintf(
-			"builder-2 hears: %d from main is red\n\n%s\n\nmain is red: %d: red: TestY", item, text, repair))
+			"builder-2 hears: %d from builder-2\n\n%s\n\n%d: red: TestY", item, text, repair))
 		w.end(repair, number.Open, "")
 
-		w.pass(item, "builder-2", "done", "", []number.N{right})
+		w.pass(item, "builder-2", w.item(item).Next, "", []number.N{right}) // as a hand-in without a name does
 		w.news.Main = number.State{Is: number.Good}
-		w.end(right, number.Good, "")
-		if is := w.item(item).State.Is; is != number.Good {
-			t.Errorf("main is mended, and its item is %v", is)
-		}
+		w.end(right, number.Good, "", fmt.Sprintf(
+			"reviewer-1 hears: %d from builder-2\n\n%s\n\n%d: red: TestY", item, text, repair))
 	})
 }
 
