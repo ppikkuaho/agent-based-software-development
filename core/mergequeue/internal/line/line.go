@@ -5,6 +5,7 @@ package line
 import (
 	"errors"
 	"fmt"
+	"log"
 	"strings"
 	"time"
 
@@ -51,11 +52,13 @@ type Line struct {
 	machines machines.Door
 	house    housekeeping.Door
 	changed  func(a *storage.Act, n number.N)
-	news     chan struct{} // has room for one, so nobody waits to wake the loop
+	folder   func(project string) string // the person's own, or ""
+	news     chan struct{}               // has room for one, so nobody waits to wake the loop
 }
 
-func New(s *storage.Store, m machines.Door, h housekeeping.Door, changed func(a *storage.Act, n number.N)) *Line {
-	return &Line{s, m, h, changed, make(chan struct{}, 1)}
+func New(s *storage.Store, m machines.Door, h housekeeping.Door, changed func(a *storage.Act, n number.N),
+	folder func(project string) string) *Line {
+	return &Line{s, m, h, changed, folder, make(chan struct{}, 1)}
 }
 
 func (l *Line) HandIn(a *storage.Act, project, commit string) number.N {
@@ -113,8 +116,18 @@ func (l *Line) wake() {
 }
 
 // loop takes steps as long as one leads to the next. Then it waits for news, and
-// while a change is open at most a second, for the limits and for Again.
+// while a change is open at most a second, for the limits and for Again. At first
+// the folders catch up, because the program can end between a move and follow.
 func (l *Line) loop() {
+	projects := map[string]bool{}
+	l.record(func(a *storage.Act) {
+		for _, c := range changes.All(a) {
+			projects[c.Project] = true
+		}
+	})
+	for project := range projects {
+		l.follow(project)
+	}
 	for {
 		turns, open := l.turns()
 		on := false
@@ -295,6 +308,7 @@ func (l *Line) move(c change) {
 			changes.Put(a, c.N, c)
 			mainMoved(a, c.Project)
 		})
+		l.follow(c.Project)
 	}
 }
 
@@ -321,6 +335,22 @@ func (l *Line) end(c change, state number.State) {
 		}
 		l.changed(a, c.N)
 	})
+	if state.Is == number.Good {
+		l.follow(c.Project)
+	}
+}
+
+// follow brings the person's folder to the newest main, once it is recorded that
+// main has moved. If that fails the next move tries again, and the change that
+// moved main is good all the same. So the reason only goes to the log.
+func (l *Line) follow(project string) {
+	folder := l.folder(project)
+	if folder == "" {
+		return
+	}
+	if err := repository.At(project).Follow(folder); err != nil {
+		log.Printf("the folder %s stays behind main: %v", folder, err)
+	}
 }
 
 // mainMoved has all that wait in the project tried again at once.

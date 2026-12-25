@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"os/exec"
+	"slices"
 	"strings"
 )
 
@@ -106,11 +107,16 @@ func (r Repository) Move(from, to string) (there bool, err error) {
 	return false, nil
 }
 
-// git runs one command in the repository, without its hooks, and gives what it
-// printed, also beside an error. A worker has no name for Git, so it comes along.
 func (r Repository) git(args ...string) (string, error) {
-	cmd := exec.Command("git", append([]string{"--git-dir", r.path, "-c", "core.hooksPath=/dev/null",
-		"-c", "user.name=GUI 2", "-c", "user.email=gui2@localhost"}, args...)...)
+	return git([]string{"--git-dir", r.path}, args...)
+}
+
+// git runs one command in the repository that place, an option of Git, names. It
+// runs without the hooks there, and gives what it printed, also beside an error. A
+// worker has no name for Git, so it comes along.
+func git(place []string, args ...string) (string, error) {
+	cmd := exec.Command("git", slices.Concat(place, []string{"-c", "core.hooksPath=/dev/null",
+		"-c", "user.name=GUI 2", "-c", "user.email=gui2@localhost"}, args)...)
 	var words strings.Builder
 	cmd.Stderr = &words
 	out, err := cmd.Output()
