@@ -112,15 +112,14 @@ def used_up() -> Path:
     return auth.home() / "claude-plan-used-up-until"
 
 
-def environment(cfg: dict[str, Any], once: bool) -> dict[str, str]:
+def environment(cfg: dict[str, Any]) -> dict[str, str]:
     """Nothing is inherited except where things are and how long the cache of this role lives, so no key and no other
     setting from outside reaches the program."""
     env = {k: os.environ[k] for k in ("HOME", "PATH", "TMPDIR", "LANG", "LC_ALL", "LC_CTYPE", "TZ") if k in os.environ}
     # The Keychain entry of the login belongs to the account's name. GUI 2 gives its workers a neutral one.
     env["USER"] = env["LOGNAME"] = pwd.getpwuid(os.getuid()).pw_name
     env["CLAUDE_CONFIG_DIR"] = str(cfg["claude"]["config_dir"])
-    # Nobody reads Freehand's separate call for a summary from the cache again, and it writes the whole context.
-    if life := "5m" if once else os.environ.get("CLAUDE_CODE_PROMPT_CACHE_TTL"):
+    if life := os.environ.get("CLAUDE_CODE_PROMPT_CACHE_TTL"):
         env["CLAUDE_CODE_PROMPT_CACHE_TTL"] = life
     if limit := cfg.get("max_output_tokens"):
         env["CLAUDE_CODE_MAX_OUTPUT_TOKENS"] = str(limit)
@@ -225,8 +224,7 @@ class Claude(providers.Anthropic):
             if time.time() < (until := float(used_up().read_text())):
                 raise limit(f"The plan is used up until {time.strftime('%H:%M on %B %d', time.localtime(until))}. "
                             "Until then an answer would use paid credits, so Claude is not asked.")
-        once = agent._compacting                        # for a summary: no session is left
-        held = agent.meta.get("claude") if not once or agent.branch else None
+        held = agent.meta.get("claude")
         new = self.unsent(agent, held)
         if new is None:
             held, new = None, {"prompt": self.whole(agent)}
@@ -236,8 +234,8 @@ class Claude(providers.Anthropic):
         agent._last_transport = "claude"
         with tempfile.TemporaryDirectory(prefix="claude-", dir=agent.state_dir) as name:
             folder = Path(name)
-            argv = self.command(agent, folder, new, session, held, once)
-            if new.get("call") and not once:
+            argv = self.command(agent, folder, new, session, held)
+            if new.get("call"):
                 # Should Freehand die in this run, nobody knows whether the session took the result.
                 agent.meta["claude"] = None
                 agent.save_meta()
@@ -246,14 +244,11 @@ class Claude(providers.Anthropic):
             try:
                 out = run.read(argv, folder)
             except Unknown as exc:
-                if not once:
-                    agent.meta["claude"] = None
+                agent.meta["claude"] = None
                 raise error(200, "unknown_behavior",
                             f"Claude Code {run.version} did something Freehand does not know, so nothing of this "
                             f"answer was kept: {exc}") from None
         agent._last_wire = None
-        if once:
-            return out
         items = agent.items + self.digest(out, bool(cfg.get("keep_reasoning_items", True)))[0]
         agent.meta["claude"] = None if run.cut else {
             "id": session, "items": len(items), "print": compaction.fingerprint(items), "call": out["call"],
@@ -263,8 +258,7 @@ class Claude(providers.Anthropic):
             self.apply_window(agent)
         return out
 
-    def command(self, agent: Any, folder: Path, new: dict[str, Any], session: str, held: dict[str, Any] | None,
-                once: bool) -> list[str]:
+    def command(self, agent: Any, folder: Path, new: dict[str, Any], session: str, held: dict[str, Any] | None) -> list[str]:
         """The command line. Its files, and the prompt on standard input, lie in the private *folder*."""
         def put(name: str, data: Any) -> str:
             (folder / name).write_text(data if isinstance(data, str) else json.dumps(data), encoding="utf-8")
@@ -290,12 +284,11 @@ class Claude(providers.Anthropic):
                          "type": "stdio", "command": child[0], "args": [*child[1:], "serve", plan]}}}),
                      "--allowedTools", ",".join(PREFIX + t["name"] for t in agent.tools)]
         argv += ["--settings", put("settings.json", settings)]
-        if once:
-            argv.append("--no-session-persistence")
         if held:
-            argv += ["--resume", session, *([] if held["call"] else ["--resume-session-at", held["at"]]),
-                     *(["--fork-session"] if once else [])]
-        elif not once:
+            argv += ["--resume", session, *([] if held["call"] else ["--resume-session-at", held["at"]])]
+        if agent._compacting:                           # a summary leaves no session and changes none
+            argv += ["--no-session-persistence", *(["--fork-session"] if held else [])]
+        elif not held:
             argv += ["--session-id", session]
         blocks = [{k: v for k, v in b.items() if k != "role"} for b in new.get("prompt", [])]
         # client_composed: an application wrote this, so no /command is run and no @file read
@@ -347,8 +340,7 @@ class Run:
         alive = os.open(folder / "alive", os.O_RDWR)    # see watch()
         with (folder / "prompt.jsonl").open("rb") as given, errors.open("wb") as err:
             try:
-                env = environment(agent.cfg, agent._compacting and not agent.branch)
-                proc = subprocess.Popen(argv, cwd=agent.cfg.get("workdir"), env=env,
+                proc = subprocess.Popen(argv, cwd=agent.cfg.get("workdir"), env=environment(agent.cfg),
                                         stdin=given, stdout=subprocess.PIPE, stderr=err, start_new_session=True)
             except OSError as exc:
                 os.close(alive)
@@ -455,10 +447,9 @@ class Run:
             if not self.given or self.told != bool(self.new["context"]):
                 raise Unknown("it asks Claude without our tool result or without the messages that belong to it")
             agent = self.agent
-            if not agent._compacting:                   # a branch leaves the session as it is
-                agent.meta["claude"] = {"id": self.session, "items": len(agent.items), "call": None, "at": self.at,
-                                        "print": compaction.fingerprint(agent.items)}
-                agent.save_meta()
+            agent.meta["claude"] = {"id": self.session, "items": len(agent.items), "call": None, "at": self.at,
+                                    "print": compaction.fingerprint(agent.items)}
+            agent.save_meta()
         self.ready = True
 
     def assistant(self, e: dict[str, Any]) -> None:
