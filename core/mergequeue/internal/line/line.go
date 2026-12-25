@@ -17,8 +17,8 @@ import (
 )
 
 // Report is how a change stands. Good: it is on main, and Main is that commit.
-// Bad: Files are in conflict, or a check failed with Output. Project is the one it
-// was handed in for, however it stands.
+// Files are then those that it touched. Bad: Files are in conflict, or a check
+// failed with Output. Project is the one it was handed in for, however it stands.
 type Report struct {
 	number.State
 	Project string
@@ -28,17 +28,23 @@ type Report struct {
 }
 
 // change is all that is recorded of one. It has at most one run that is open:
-// Run, or OnMain once Run counts as red.
+// Run, or OnMain once Run counts as red. Between two tries it has neither Run nor
+// Ready, and Joined and Touched are of the last one.
 type change struct {
 	N               number.N
 	Project, Commit string
 	State           number.State // Why belongs to the latest result
 	Files           []string     // in conflict
 	Main, Joined    string       // joined with this main, to this commit; once good, Main is the one that has it
+	Touched         []string     // by Joined
+	Ready           bool         // Joined needs no check
 	Limit           int          // seconds, of the check that runs
 	Run, OnMain     number.N     // the check of Joined; the same on Main alone
 	Again           time.Time    // not before
 }
+
+// tried says whether the change is joined and has its check, or needs none.
+func (c change) tried() bool { return c.Run != 0 || c.Ready }
 
 var changes = storage.Of[change]("mergequeue", "change")
 
@@ -77,7 +83,7 @@ func (l *Line) Look(a *storage.Act, n number.N) (Report, bool) {
 	c, ok := changes.Get(a, n)
 	r := Report{State: c.State, Project: c.Project, Files: c.Files}
 	if c.State.Is == number.Good { // Until then c.Main is only what it was joined with.
-		r.Main = c.Main
+		r.Main, r.Files = c.Main, c.Touched
 	}
 	if c.State.Is == number.Bad && c.Run != 0 {
 		run, _ := l.machines.Look(a, c.Run)
@@ -87,12 +93,12 @@ func (l *Line) Look(a *storage.Act, n number.N) (Report, bool) {
 }
 
 // Main goes by the change that began to wait last, because main can have moved
-// since the others did. One that has a run does not count: its Why can be the
-// output of its own check. Nor does one without Again: main has moved since.
+// since the others did. One that is being tried does not count: its Why can be
+// the output of its own check. Nor does one without Again: main has moved since.
 func (l *Line) Main(a *storage.Act, project string) number.State {
 	var last change
 	for _, c := range changes.All(a) {
-		if c.State.Is == number.Open && c.Project == project && c.Run == 0 && c.Again.After(last.Again) {
+		if c.State.Is == number.Open && c.Project == project && !c.tried() && c.Again.After(last.Again) {
 			last = c
 		}
 	}
@@ -155,7 +161,7 @@ type turn struct {
 	paused bool
 }
 
-// turns gives for each project the change that has a run, otherwise, of those
+// turns gives for each project the change that is being tried, otherwise, of those
 // whose Again has passed, the one with the earliest, and the oldest if that is
 // equal. So one that has not waited yet, as a repair of main, goes before those
 // that have. Open: there are changes in line, also if all of them wait.
@@ -169,7 +175,7 @@ func (l *Line) turns() (turns []turn, open bool) {
 			}
 			open = true
 			first, taken := next[c.Project]
-			if c.Run == 0 && (taken && (first.Run != 0 || !c.Again.Before(first.Again)) || time.Now().Before(c.Again)) {
+			if !c.tried() && (taken && (first.tried() || !c.Again.Before(first.Again)) || time.Now().Before(c.Again)) {
 				continue
 			}
 			if !taken {
@@ -182,8 +188,10 @@ func (l *Line) turns() (turns []turn, open bool) {
 			if run := max(t.Run, t.OnMain); run != 0 { // OnMain is the later one.
 				report, _ := l.machines.Look(a, run)
 				t.result = result(report, t.Limit)
+			} else if t.Ready {
+				t.result.Is = number.Good
 			}
-			if t.Run != 0 && t.OnMain == 0 && t.result.Is == number.Good {
+			if t.OnMain == 0 && t.result.Is == number.Good {
 				t.paused = l.house.Paused(a)
 			}
 			turns = append(turns, t)
@@ -210,7 +218,7 @@ func result(r machines.Report, limit int) number.State {
 func (l *Line) step(t turn) bool {
 	c := t.change
 	switch {
-	case c.Run == 0:
+	case !c.tried():
 		if err := l.begin(c); err != nil {
 			l.end(c, number.State{Is: number.Bad, Why: err.Error()})
 		}
@@ -233,8 +241,9 @@ func (l *Line) step(t turn) bool {
 	return true
 }
 
-// begin joins the change with the newest main and has that checked. An error is
-// what Git says against it, and nothing is recorded.
+// begin joins the change with the newest main and has that checked, if it needs
+// that. An error is what Git or project.json says against it, and nothing is
+// recorded.
 func (l *Line) begin(c change) error {
 	git := repository.At(c.Project)
 	main, err := git.Main()
@@ -259,24 +268,30 @@ func (l *Line) begin(c change) error {
 		l.end(c, number.State{Is: number.Bad, Why: "Conflicts: " + strings.Join(conflicts, ", ")})
 		return nil
 	}
-	check, err := git.Check(joined)
+	touched, err := git.Touched(joined)
 	if err != nil {
 		return err
 	}
-	c.Joined, c.Limit = joined, check.Limit
+	check, err := git.Check(joined, joined)
+	if err != nil {
+		return err
+	}
+	c.Joined, c.Touched, c.Ready, c.Limit = joined, touched, check.Run == "", check.Limit
 	l.record(func(a *storage.Act) {
-		c.Run = l.run(a, c.Project, joined, check)
+		if !c.Ready {
+			c.Run = l.run(a, c.Project, joined, check)
+		}
 		changes.Put(a, c.N, c)
 	})
 	return nil
 }
 
 // tryMain has main alone checked, after the check of the change was red for the
-// reason why. It takes main's own check: a change could bring one that main
-// cannot pass, and would then wait for ever for its own fault.
+// reason why. It takes main's own checks, for the same files: a change could bring
+// one that main cannot pass, and would then wait for ever for its own fault.
 func (l *Line) tryMain(c change, why string) {
-	check, err := repository.At(c.Project).Check(c.Main)
-	if errors.As(err, new(repository.NoCheck)) { // counts as green
+	check, err := repository.At(c.Project).Check(c.Main, c.Joined)
+	if errors.As(err, new(repository.NoCheck)) || err == nil && check.Run == "" { // counts as green
 		l.end(c, number.State{Is: number.Bad, Why: why})
 		return
 	}
@@ -292,8 +307,8 @@ func (l *Line) tryMain(c change, why string) {
 	})
 }
 
-// move puts a change with a green check on main, if main is still the one that it
-// was checked with.
+// move puts a change that is green, or needs no check, on main, if main is still
+// the one that it was joined with.
 func (l *Line) move(c change) {
 	there, err := repository.At(c.Project).Move(c.Main, c.Joined)
 	switch {
@@ -303,7 +318,7 @@ func (l *Line) move(c change) {
 		c.Main = c.Joined
 		l.end(c, number.State{Is: number.Good})
 	default:
-		c.Run = 0
+		c.Run, c.Ready = 0, false
 		l.record(func(a *storage.Act) {
 			changes.Put(a, c.N, c)
 			mainMoved(a, c.Project)
@@ -317,7 +332,7 @@ func (l *Line) move(c change) {
 func (l *Line) wait(c change, why string) {
 	l.record(func(a *storage.Act) {
 		l.stop(a, c)
-		c.Run, c.OnMain = 0, 0
+		c.Run, c.OnMain, c.Ready = 0, 0, false
 		c.State.Why, c.Again = why, time.Now().Add(later)
 		changes.Put(a, c.N, c)
 		l.changed(a, c.N)
