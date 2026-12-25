@@ -171,10 +171,10 @@ func TestAnOrderReachesMain(t *testing.T) {
 		w.pass(first, "builder-1", "done", "", []number.N{conflicting})
 		w.end(mistaken, number.Bad, "red")
 		w.end(conflicting, number.Bad, "conflict in a.go",
-			fmt.Sprintf("builder-1 hears: %d from builder-1\n\nbuild it\n\n%d: conflict in a.go", first, conflicting))
+			fmt.Sprintf("builder-1 hears: %d from %d\n\nbuild it\n\n%[2]d: conflict in a.go", first, conflicting))
 		w.pass(first, "builder-1", "done", "", []number.N{right})
 		w.end(right, number.Good, "",
-			fmt.Sprintf("builder-2 hears: %d from planner-1\n\nbuild on it", second))
+			fmt.Sprintf("builder-2 hears: %d from planner-1 after %d\n\nbuild on it", second, first))
 		w.end(right, number.Good, "")
 		if is := w.item(first).State.Is; is != number.Good {
 			t.Errorf("the order on main is %v", is)
@@ -192,19 +192,19 @@ func TestAStageOutlivesADroppedOrder(t *testing.T) {
 		acceptance := w.order("coordinator-1", "coordinator", "accept", []number.N{test, review})
 
 		w.pass(dropped, "planner-1", "dropped", "new design", nil,
-			fmt.Sprintf("coordinator-1 hears: %d from coordinator-1\n\ntest\n\n%d: new design", test, dropped),
-			fmt.Sprintf("coordinator-1 hears: %d from coordinator-1\n\nreview\n\n%d: new design", review, dropped),
+			fmt.Sprintf("coordinator-1 hears: %d from %d\n\ntest\n\n%[2]d: new design", test, dropped),
+			fmt.Sprintf("coordinator-1 hears: %d from %d\n\nreview\n\n%[2]d: new design", review, dropped),
 			fmt.Sprintf("builder-2 hears: Ticket %d was taken from you: “new design”. Nothing more is needed on it.", dropped))
 		instead := w.order("planner-1", "builder", "three", nil, "builder-3 hears: # from planner-1\n\nthree")
 		w.pass(test, "coordinator-1", "tester", "", []number.N{kept, instead})
 		w.pass(review, "coordinator-1", "reviewer", "", []number.N{kept, instead})
 		w.pass(kept, "builder-1", "done", "", nil)
 		w.pass(instead, "builder-3", "done", "", nil,
-			fmt.Sprintf("tester-1 hears: %d from coordinator-1\n\ntest\n\n%d: new design", test, dropped),
-			fmt.Sprintf("reviewer-1 hears: %d from coordinator-1\n\nreview\n\n%d: new design", review, dropped))
+			fmt.Sprintf("tester-1 hears: %d from coordinator-1 after %d %d\n\ntest\n\n%d: new design", test, kept, instead, dropped),
+			fmt.Sprintf("reviewer-1 hears: %d from coordinator-1 after %d %d\n\nreview\n\n%d: new design", review, kept, instead, dropped))
 		w.pass(test, "tester-1", "done", "", nil)
 		w.pass(review, "reviewer-1", "done", "", nil,
-			fmt.Sprintf("coordinator-1 hears: %d from coordinator-1\n\naccept", acceptance))
+			fmt.Sprintf("coordinator-1 hears: %d from coordinator-1 after %d %d\n\naccept", acceptance, test, review))
 	})
 }
 
@@ -220,7 +220,7 @@ func TestAnAgentThatStopsIsRemindedOnce(t *testing.T) {
 		red := w.change()
 		w.pass(item, "builder-1", "done", "", []number.N{red})
 		text := fmt.Sprintf("build it\n\n%d: red: TestX", red)
-		w.end(red, number.Bad, "red: TestX", fmt.Sprintf("builder-1 hears: %d from builder-1\n\n%s", item, text))
+		w.end(red, number.Bad, "red: TestX", fmt.Sprintf("builder-1 hears: %d from %d\n\n%s", item, red, text))
 		w.end(run, number.Good, "", "builder-1 hears: the run has ended")
 
 		reminder := fmt.Sprintf(" hears: You stopped, and your assignment is still open: %d. If you need an answer first, "+
@@ -261,13 +261,13 @@ func TestTheManagerAnswersForThePerson(t *testing.T) {
 		change := w.change()
 		yes := w.order("coordinator-1", "person", "may it?", []number.N{change})
 		test := w.order("coordinator-1", "tester", "test", []number.N{yes})
-		w.end(change, number.Good, "", fmt.Sprintf("manager-1 hears: %d from coordinator-1 for person\n\nmay it?", yes))
+		w.end(change, number.Good, "", fmt.Sprintf("manager-1 hears: %d from coordinator-1 after %d for person\n\nmay it?", yes, change))
 		if with := w.item(yes).With; with != "person" {
 			t.Errorf("the item is with %s", with)
 		}
 		w.rested("manager-1")
 		w.pass(yes, "manager-1", "done", "yes", nil,
-			fmt.Sprintf("tester-1 hears: %d from coordinator-1\n\ntest", test))
+			fmt.Sprintf("tester-1 hears: %d from coordinator-1 after %d\n\ntest", test, yes))
 	})
 }
 
@@ -291,10 +291,17 @@ func TestTheOldestOrderBeginsWhenAPlaceIsFree(t *testing.T) {
 		w.pass(fifth, "planner-1", "architect", "", nil,
 			fmt.Sprintf("architect-1 hears: %d from planner-1\n\nfive", fifth))
 
+		question := w.change()
+		w.pass(first, "coordinator-1", "coordinator-1", "", []number.N{question},
+			fmt.Sprintf("builder-1 hears: Ticket %d was taken from you: “”. Nothing more is needed on it.", first))
+		w.end(question, number.Good, "", fmt.Sprintf("coordinator-1 hears: %d from coordinator-1 after %d\n\none", first, question))
+		w.pass(first, "coordinator-1", "builder-1", "", nil,
+			fmt.Sprintf("builder-1 hears: %d from coordinator-1\n\none", first))
+
 		conflicting, right := w.change(), w.change()
 		w.pass(first, "builder-1", "done", "", []number.N{conflicting})
 		w.end(conflicting, number.Bad, "conflict in a.go",
-			fmt.Sprintf("builder-1 hears: %d from builder-1\n\none\n\n%d: conflict in a.go", first, conflicting))
+			fmt.Sprintf("builder-1 hears: %d from %d\n\none\n\n%[2]d: conflict in a.go", first, conflicting))
 		w.pass(first, "builder-1", "done", "", []number.N{right})
 		w.end(right, number.Good, "", fmt.Sprintf("builder-3 hears: %d from planner-1\n\nnew four", fourth))
 	})
@@ -369,19 +376,17 @@ func TestARepairOfMainBeginsAndComesBackUntilMainIsGreen(t *testing.T) {
 			fmt.Sprintf("builder-2 hears: %d from test-engineer\n\n%s", item, text))
 		w.order("planner-1", "builder", "two", nil)
 
-		w.pass(item, "builder-2", "done", "", []number.N{repair})
+		w.pass(item, "builder-2", "reviewer", "", []number.N{repair})
 		w.end(stuck, number.Open, "")
 		w.news.Main.Why = "red: TestY"
 		w.end(repair, number.Open, "", fmt.Sprintf(
-			"builder-2 hears: %d from main is red\n\n%s\n\nmain is red: %d: red: TestY", item, text, repair))
+			"builder-2 hears: %d from %d\n\n%s\n\n%[2]d: red: TestY", item, repair, text))
 		w.end(repair, number.Open, "")
 
-		w.pass(item, "builder-2", "done", "", []number.N{right})
+		w.pass(item, "builder-2", w.item(item).Next, "", []number.N{right}) // as a hand-in without a name does
 		w.news.Main = number.State{Is: number.Good}
-		w.end(right, number.Good, "")
-		if is := w.item(item).State.Is; is != number.Good {
-			t.Errorf("main is mended, and its item is %v", is)
-		}
+		w.end(right, number.Good, "", fmt.Sprintf(
+			"reviewer-1 hears: %d from builder-2 after %d\n\n%s\n\n%d: red: TestY", item, right, text, repair))
 	})
 }
 
@@ -428,7 +433,7 @@ func TestAPromiseForATimeIsKeptOnce(t *testing.T) {
 		})
 		w.end(early, number.Good, "")
 		w.end(bad, number.Bad, "red",
-			fmt.Sprintf("planner-1 hears: %d from planner-1\n\na bad number\n\n%d: red", back, bad))
+			fmt.Sprintf("planner-1 hears: %d from %d\n\na bad number\n\n%[2]d: red", back, bad))
 		clock(nine.Add(-time.Hour))
 		w.rested("tester-1") // has nothing yet
 		waits(alone, nine)
@@ -437,12 +442,12 @@ func TestAPromiseForATimeIsKeptOnce(t *testing.T) {
 
 		clock(nine,
 			fmt.Sprintf("tester-1 hears: %d from planner-1\n\nonly the time", alone),
-			fmt.Sprintf("tester-1 hears: %d from planner-1\n\nthe number first", first),
+			fmt.Sprintf("tester-1 hears: %d from planner-1 after %d\n\nthe number first", first, early),
 			"builder-1 hears: it is nine")
 		clock(nine.Add(time.Hour))
 		waits(alone, time.Time{})
 		waits(last, time.Time{}, late)
-		w.end(late, number.Good, "", fmt.Sprintf("tester-1 hears: %d from planner-1\n\nthe number last", last))
+		w.end(late, number.Good, "", fmt.Sprintf("tester-1 hears: %d from planner-1 after %d\n\nthe number last", last, late))
 		w.step(func(a *storage.Act) {
 			w.tracker.Wake(a, "builder-1", "it was nine", tracker.After{Time: nine})
 		}, "builder-1 hears: it was nine")

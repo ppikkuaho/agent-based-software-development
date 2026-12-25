@@ -128,26 +128,26 @@ func TestOnlyWhoMayMovesAnItem(t *testing.T) {
 
 		gone := w.items.Open(a, project, "planner-1", "builder", "order", After{}, false)
 		pass(gone, "planner-1", dropped, "not needed")
-		refused(gone, "builder-1", fmt.Sprintf("%d: dropped: not needed", gone))
-		refused(gone, "planner-1", fmt.Sprintf("%d: dropped: not needed", gone))
+		refused(gone, "builder-1", fmt.Sprintf("%d is dropped: not needed", gone))
+		refused(gone, "planner-1", fmt.Sprintf("%d is dropped: not needed", gone))
 		refused(99, "planner-1", "There is no item 99.")
 
 		item := w.items.Open(a, project, "planner-1", "builder", "order", After{}, false)
 		pass(item, "coordinator-1", "builder-2", "go on")
-		refused(item, "builder-1", fmt.Sprintf("%d: builder-2", item))
-		refused(item, "manager", fmt.Sprintf("%d: builder-2", item))
+		refused(item, "builder-1", fmt.Sprintf("%d is with builder-2", item))
+		refused(item, "manager", fmt.Sprintf("%d is with builder-2", item))
 
 		first, second := a.Number(), a.Number()
 		w.end(a, first, number.Open, "")
 		w.end(a, second, number.Open, "")
 		pass(item, "builder-2", "reviewer-1", "", first)
-		refused(item, "reviewer-1", fmt.Sprintf("%d: builder-2", item)) // gets it only then
+		refused(item, "reviewer-1", fmt.Sprintf("%d is with builder-2", item)) // gets it only then
 		pass(item, "builder-2", done, "", second)
 		w.end(a, first, number.Bad, "conflict")
 		if now, _ := w.items.Look(a, item); now.State.Is != number.Open || !slices.Equal(now.After.Numbers, []number.N{second}) {
 			t.Errorf("passed on again, the item does not wait only for %d: %+v", second, now)
 		}
 		w.end(a, second, number.Good, "")
-		refused(item, "builder-2", fmt.Sprintf("%d: done", item))
+		refused(item, "builder-2", fmt.Sprintf("%d is done", item))
 	})
 }

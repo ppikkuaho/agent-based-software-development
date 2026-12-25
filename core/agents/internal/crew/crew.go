@@ -31,7 +31,6 @@ type Report struct {
 
 type agent struct {
 	Name, Project, Role string
-	Model, Effort       string // as it began: with another one it would read its whole conversation anew
 	Folder              machines.Folder
 	Run                 number.N // its turn; 0 at rest
 	Since               time.Time
@@ -175,22 +174,12 @@ func (c *Crew) Talk(a *storage.Act, project, role string) (attach []string, ok b
 			return nil, false
 		}
 		x = c.fresh(a, project, role, text.Text)
+		agents.Put(a, x.Name, x)
 		a.After(c.look)
 	}
-	begin, attach := c.turns.Window(x.Name, c.role(&x))
-	agents.Put(a, x.Name, x)
+	begin, attach := c.turns.Window(x.Name, c.turns.Role(role))
 	c.machines.Run(a, x.Folder, begin, machines.InIt)
 	return attach, true
-}
-
-// role is what x runs with. Its model and effort are settled the first time.
-func (c *Crew) role(x *agent) turn.Role {
-	role := c.turns.Role(x.Role)
-	if x.Model == "" {
-		x.Model, x.Effort = role.Model, role.Effort
-	}
-	role.Model, role.Effort = x.Model, x.Effort
-	return role
 }
 
 func (c *Crew) Changed(a *storage.Act, n number.N) {
@@ -293,7 +282,7 @@ func (c *Crew) begin(there map[number.N]bool) (paused bool) {
 				paused = true
 				return nil
 			}
-			x.Run = c.machines.Run(a, x.Folder, c.turns.Command(x.Name, c.role(&x)), machines.InIt)
+			x.Run = c.machines.Run(a, x.Folder, c.turns.Command(x.Name, c.turns.Role(x.Role)), machines.InIt)
 			x.Due, x.Since = false, time.Now()
 			agents.Put(a, x.Name, x)
 		}

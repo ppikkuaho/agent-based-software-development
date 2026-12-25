@@ -2,6 +2,7 @@ package items
 
 import (
 	"fmt"
+	"strings"
 
 	"core/number"
 )
@@ -15,6 +16,14 @@ func message(n number.N, from, to, text string) string {
 	return fmt.Sprintf("%d from %s\n\n%s", n, from, text)
 }
 
+// sender is who passed the item on, and the numbers that it has waited for.
+func sender(r record) string {
+	if len(r.Waited) == 0 {
+		return r.From
+	}
+	return r.From + " after " + strings.Trim(fmt.Sprint(r.Waited), "[]")
+}
+
 func taken(n number.N, reason string) string {
 	return fmt.Sprintf("Ticket %d was taken from you: “%s”. Nothing more is needed on it.", n, reason)
 }
@@ -22,7 +31,10 @@ func taken(n number.N, reason string) string {
 // added is the text of an item with what somebody wrote when he passed it on.
 func added(text, by, more string) string { return fmt.Sprintf("%s\n\n%s: %s", text, by, more) }
 
-// about is one fact about a number: a refusal, or why something still waits.
+// stands refuses to move an item: it says how the item stands.
+func stands(n number.N, how string) string { return fmt.Sprintf("%d is %s", n, how) }
+
+// about is why something still waits for a number.
 func about(n number.N, fact string) string { return fmt.Sprintf("%d: %s", n, fact) }
 
 // noItem refuses to move what is no item.

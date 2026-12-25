@@ -187,7 +187,7 @@ class Claude(providers.Anthropic):
     def whole(self, agent: Any) -> list[dict[str, Any]]:
         """The prompt of a new session. Images stay images. An order that stays goes out as in the first session, so that
         it comes from the cache."""
-        n = 0
+        n = int(compaction.user_start(agent.items[0]))  # what begins the conversation, see front() in turn.py
         first, blocks = self.wire(agent, 0, n), self.wire(agent, n)
         if first and first[-1]["type"] == "text":       # the provider drops white space at the end of a message
             first[-1]["text"] = first[-1]["text"].rstrip()

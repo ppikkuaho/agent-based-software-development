@@ -133,10 +133,7 @@ func (x Automations) red(a *storage.Act, w Automation, n number.N, output string
 	if last, ok := x.Items.Look(a, c.Last); ok && last.State.Is == number.Open {
 		waits := len(last.After.Numbers) > 0 || !last.After.Time.IsZero() || last.With == "builder" // for a place
 		if slices.Contains(last.After.Numbers, n) || waits && time.Since(last.Since) >= long {
-			why := fmt.Sprintf("%d: %s", n, output)
-			if err := x.Items.Pass(a, last.N, w.Name, last.From, why, items.After{}); err != nil {
-				panic(err) // it is open, and w has opened it
-			}
+			x.Waiting.End(a, last.N, fmt.Sprintf("%d: %s", n, output))
 		}
 		return
 	}
