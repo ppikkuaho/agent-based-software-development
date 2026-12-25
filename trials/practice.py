@@ -221,7 +221,7 @@ def measured(t, copies):
         for outcome, what, seconds in t.sql("""SELECT outcome, group_concat(coalesce(ticket,'the checks of Base'),', '), max(json_extract(result,'$.Seconds'))
                 FROM merges WHERE outcome IS NOT NULL GROUP BY outcome, coalesce(joined,id) ORDER BY max(id)"""):
             ran = sorted(json.loads(seconds or "{}"))
-            print(f"{outcome}: {what}: {len(ran)} checks ran{': ' * bool(ran)}{', '.join(ran)}")
+            print(f"{outcome}: {what}: {len(ran)} of the checks ran{': ' * bool(ran)}{', '.join(ran)}")
         print(BESIDE.format(copies))
     sizes = ", ".join(f"{name} {megabytes(t.records() / 'merging' / name)} MB" for name in CACHES)
     print(f"{t.sql('SELECT count(*) FROM completions')[0][0]} tickets are merged. Compiled code: {sizes}. gocache began with "
