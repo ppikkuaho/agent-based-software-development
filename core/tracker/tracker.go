@@ -42,7 +42,9 @@ type Door interface {
 	// the manager, and while it waits whoever passed it on; whoever gets it later may
 	// not yet. An item for the person stays with the person, and the manager is told.
 	// He ends it with the answer: done, and what waited for it goes on; dropped, and
-	// that comes back with the reason.
+	// that comes back with the reason. An answer with more than yes or no, such as a
+	// yes with a condition, he passes back to whoever asked and does not end it:
+	// whoever waits for the item hears only that it has ended.
 	// It returns an error if by is nobody of these, if there is no such item, or if
 	// it has ended. That the item is already handed in is no error: the new after
 	// takes the place of the old one.

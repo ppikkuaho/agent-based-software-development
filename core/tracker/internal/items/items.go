@@ -5,6 +5,7 @@ package items
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -270,15 +271,29 @@ func (t Items) fill(a *storage.Act, project string) {
 }
 
 // places gives how many places are taken, and the order that is next: one that
-// has its place already, or else the oldest. False: none is queued.
+// has its place already or for which one with a place waits, also through others,
+// or else the oldest. False: none is queued.
 func (t Items) places(a *storage.Act, project string) (taken int, next record, ok bool) {
+	var first []number.N // all with a place, then all that these wait for
+	for _, r := range records.All(a) {
+		if r.State.Is == number.Open && r.Project == project && r.Place {
+			first = append(first, r.N)
+		}
+	}
+	taken = len(first)
+	for i := 0; i < len(first); i++ {
+		numbers, _ := t.waiting.Left(a, first[i])
+		for _, n := range numbers {
+			if !slices.Contains(first, n) {
+				first = append(first, n)
+			}
+		}
+	}
 	for _, r := range records.All(a) {
 		if r.State.Is != number.Open || r.Project != project {
 			continue
 		}
-		if r.Place {
-			taken++
-		}
+		r.Place = slices.Contains(first, r.N)
 		if r.Queued && (!ok || r.Place && !next.Place) {
 			next, ok = r, true
 		}
