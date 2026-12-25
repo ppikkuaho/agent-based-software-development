@@ -40,7 +40,7 @@ import tempfile
 from pathlib import Path
 
 SANDBOX = True                                          # for kit.py: the tests of some tickets start one. A scenario says it itself
-from kit import HERE, MANAGER, NOBODY, REPO, answer, answers, command, trial
+from kit import HERE, MANAGER, NOBODY, REPO, answer, answers, cannot_judge, command, trial
 
 SOURCES = "sources"
 SHARE = Path.home() / ".local/share"
@@ -344,6 +344,8 @@ def main():
         with practice(t, a.list, a.which, a.places, a.model, a.effort, a.maker):
             if a.real:                                  # GUI 2 itself tells the manager when nobody goes on
                 t.until("all is reviewed or stands still", lambda: reviewed() or t.sql("SELECT 1 FROM messages WHERE recipient=? AND about LIKE 'open %'", MANAGER), 6 * 3600)
+                if a.maker and not t.sql("SELECT 1 FROM targets"):
+                    cannot_judge(f"no ticket has begun: {t.silent}")
                 for row in tickets:
                     print(f"{row['Ticket']} is {'' if t.complete(row['Ticket']) else 'not '}merged", flush=True)
                 return
