@@ -32,6 +32,7 @@ type world struct {
 	runs   []run
 	rested []string
 	paused bool
+	texts  map[string]documents.Text // the charter and the current work
 }
 
 type run struct {
@@ -47,8 +48,11 @@ type (
 		machines.Door
 		w *world
 	}
-	itsDocuments struct{ documents.Door }
-	itsHouse     struct {
+	itsDocuments struct {
+		documents.Door
+		w *world
+	}
+	itsHouse struct {
 		housekeeping.Door
 		w *world
 	}
@@ -75,8 +79,17 @@ func (m itsMachines) Look(_ *storage.Act, n number.N) (machines.Report, bool) {
 	return m.w.runs[i].Report, true
 }
 
-func (itsDocuments) Read(_ *storage.Act, _, name string, _ int) (documents.Text, bool) {
-	return documents.Text{Text: "text of " + name}, slices.Contains([]string{"role builder", "role architect", "role designer"}, name)
+func (d itsDocuments) Read(_ *storage.Act, _, name string, _ int) (documents.Text, bool) {
+	if text, ok := d.w.texts[name]; ok {
+		return text, true
+	}
+	roles := []string{"role builder", "role architect", "role designer", "role manager"}
+	return documents.Text{Text: "text of " + name}, slices.Contains(roles, name)
+}
+
+func (d itsDocuments) Look(_ *storage.Act, _, name string) (version int, at time.Time, by string, ok bool) {
+	text, ok := d.w.texts[name]
+	return text.Version, text.At, text.By, ok
 }
 
 func (h itsHouse) Paused(*storage.Act) bool { return h.w.paused }
@@ -86,7 +99,7 @@ func inWorld(t *testing.T, do func(w *world)) {
 	t.Setenv("HOME", "/home/it's me")
 	home := filepath.Join(t.TempDir(), "with a space")
 	synctest.Test(t, func(t *testing.T) {
-		w := &world{t: t, home: home}
+		w := &world{t: t, home: home, texts: map[string]documents.Text{}}
 		w.open()
 		defer func() { w.store.Close() }()
 		do(w)
@@ -99,7 +112,7 @@ func (w *world) open() {
 	if w.store, err = storage.Open(w.home); err != nil {
 		w.t.Fatal(err)
 	}
-	w.door = agents.New(w.store, itsMachines{w: w}, itsDocuments{}, itsHouse{w: w},
+	w.door = agents.New(w.store, itsMachines{w: w}, itsDocuments{w: w}, itsHouse{w: w},
 		[]string{"CORE_HOME=" + w.home, "PATH=/its folder:/bin"},
 		func(_ *storage.Act, agent string) { w.rested = append(w.rested, agent) })
 }
@@ -155,9 +168,11 @@ func (w *world) begins(agent, want string) {
 func (w *world) inbox(agent string) (files []string, texts []string) {
 	folder := filepath.Join(w.home, "agents/sessions", agent, "inbox")
 	for n := range 100 {
-		file := filepath.Join(folder, fmt.Sprint(n))
-		if text, err := os.ReadFile(file); err == nil {
-			files, texts = append(files, file), append(texts, string(text))
+		for _, kind := range []string{"", ".quiet"} {
+			file := filepath.Join(folder, fmt.Sprint(n)+kind)
+			if text, err := os.ReadFile(file); err == nil {
+				files, texts = append(files, file), append(texts, string(text))
+			}
 		}
 	}
 	return files, texts
@@ -171,7 +186,7 @@ func (w *world) hear(agent string, want ...string) {
 		w.t.Fatalf("the inbox has %q, not %q", texts, want)
 	}
 	for _, file := range files {
-		if err := os.Rename(file, file+".heard"); err != nil {
+		if err := os.Rename(file, strings.TrimSuffix(file, ".quiet")+".heard"); err != nil {
 			w.t.Fatal(err)
 		}
 	}
@@ -287,5 +302,81 @@ func TestOneArchitectButADesignerForEachOrder(t *testing.T) {
 		if one, two := both("designer"); one == "" || one == two {
 			t.Errorf("two orders reached the designers %q and %q", one, two)
 		}
+	})
+}
+
+// Without this the manager works by words that the person has changed, and nobody
+// notices.
+func TestManagerHearsOfEachEditOnce(t *testing.T) {
+	inWorld(t, func(w *world) {
+		edit := func(name, by string) { // in an act, because the loop reads it in one
+			w.act(func(*storage.Act) {
+				n := w.texts[name].Version + 1
+				w.texts[name] = documents.Text{Text: fmt.Sprintf("%s %d", name, n), Version: n, By: by, At: time.Now()}
+			})
+		}
+		second := func() { time.Sleep(time.Second); synctest.Wait() }
+		notice := func(called string) string {
+			return "[Message from GUI 2, not from an agent or the user]\nThe " + called + " was edited at " +
+				time.Now().Local().Format("15:04") + ". You have not read the latest version."
+		}
+		var manager string
+		begins := func(charter, work int) {
+			t.Helper()
+			w.begins(manager, fmt.Sprintf("text of role manager\n\ncharter, version %d\ncharter %[1]d"+
+				"\n\ncurrent work, version %d\ncurrent work %[2]d", charter, work))
+		}
+		stands := func(runs, rested int) {
+			t.Helper()
+			if len(w.runs) != runs || len(w.rested) != rested || w.look(manager).Waiting {
+				t.Fatalf("%d turns, rested %d times, not %d and %d, or a notice counts as waiting: %+v",
+					len(w.runs), len(w.rested), runs, rested, w.look(manager))
+			}
+		}
+
+		edit("charter", "")
+		edit("current work", "")
+		manager = w.tell("manager", "first")
+		begins(1, 1)
+		w.hear(manager, "first")
+
+		first := notice("charter")
+		edit("charter", "")
+		second()
+		time.Sleep(time.Hour)
+		edit("charter", "coordinator-9")
+		second()
+		begins(3, 1)
+		stands(1, 0)
+		w.end(number.Good, time.Hour, false)
+		second()
+		stands(1, 1) // at rest, though the notice is not heard
+
+		work := notice("current work list")
+		edit("current work", "")
+		second()
+		begins(3, 2)
+		stands(1, 1)
+		w.hear(manager, first, work)
+
+		edit("charter", manager)
+		second()
+		begins(4, 2)
+		w.hear(manager)
+
+		w.tell(manager, "second")
+		w.hear(manager, "second")
+		w.store.Close() // no second may pass from here on: the old program would go on in it
+		text := w.texts["charter"]
+		text.Version, text.Text, text.By, text.At = 5, "charter 5", "", time.Now()
+		w.texts["charter"] = text
+		w.open()
+		w.act(w.door.Start)
+		w.act(w.door.Start)
+		begins(5, 2)
+		stands(2, 1)
+		w.hear(manager, notice("charter"))
+		w.act(w.door.Start)
+		w.hear(manager)
 	})
 }
