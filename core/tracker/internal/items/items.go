@@ -262,8 +262,10 @@ func (t Items) reader(a *storage.Act, who string) string {
 
 // role gives the role of an agent, "" if who is none.
 func (t Items) role(a *storage.Act, who string) string {
-	agent, _ := t.agents.Look(a, who)
-	return agent.Role
+	if agent, ok := t.agents.Look(a, who); ok {
+		return agent.Role
+	}
+	return ""
 }
 
 func (t Items) waits(a *storage.Act, item number.N) bool { return len(t.waiting.Left(a, item)) > 0 }
