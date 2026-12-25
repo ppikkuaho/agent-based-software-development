@@ -31,6 +31,11 @@ type Item struct {
 	State                     number.State
 	Since                     time.Time
 
+	// Next is whom the item was going to, or done or dropped, when a number turned
+	// bad and it came back. It is empty if that was a builder. A pass with after
+	// empties it, because it names anew who gets the item; a plain pass leaves it.
+	Next string
+
 	// Wake is what the agent that has the item waits to be woken for. Only List
 	// of the door fills it in; here it is always empty.
 	Wake []number.N
@@ -101,6 +106,8 @@ type record struct {
 	// meanwhile. Queued: it waits only for a place, or for fill to begin it.
 	Place, Queued bool
 	Named         bool // the last pass named numbers to wait for
+
+	Next string // as in Item
 }
 
 var records = storage.Of[record]("tracker", "item")
@@ -198,6 +205,9 @@ func (t Items) Met(a *storage.Act, id number.N, bad string) bool {
 		return false
 	}
 	if bad != "" {
+		if !t.builds(a, r.With) { // nobody who hands in without a name means another builder
+			r.Next = r.With
+		}
 		r.With = r.From
 		t.write(a, r, r.From, t.text(a, r)+"\n\n"+bad)
 	}
@@ -209,7 +219,7 @@ func (t Items) Met(a *storage.Act, id number.N, bad string) bool {
 	case builder:
 		r.Queued = true
 	default:
-		if bad == "" && r.Named && t.role(a, r.With) != builder {
+		if bad == "" && r.Named && !t.builds(a, r.With) {
 			r.Place = false // its change is on main
 		}
 		t.hand(a, r)
@@ -271,6 +281,9 @@ func (t Items) places(a *storage.Act, project string) (taken int, next record, o
 func (t Items) move(a *storage.Act, r record, by, to, reason string, after After) {
 	r.From, r.With, r.Reason, r.Since = by, to, reason, time.Now()
 	r.Queued, r.Named = false, len(after.Numbers) > 0
+	if r.Named || !after.Time.IsZero() {
+		r.Next = ""
+	}
 	records.Put(a, r.N, r)
 	t.waiting.Until(a, r.N, after.Numbers, after.Time)
 	t.fill(a, r.Project) // Met may not have come
@@ -336,6 +349,11 @@ func (t Items) role(a *storage.Act, who string) string {
 	return ""
 }
 
+// builds says whether who is a builder: the role or an agent of it.
+func (t Items) builds(a *storage.Act, who string) bool {
+	return who == builder || t.role(a, who) == builder
+}
+
 // waits says whether nobody has the item yet: it waits for numbers, for a time or
 // for a place.
 func (t Items) waits(a *storage.Act, r record) bool {
@@ -346,7 +364,7 @@ func (t Items) waits(a *storage.Act, r record) bool {
 func (t Items) item(a *storage.Act, r record) Item {
 	numbers, at := t.waiting.Left(a, r.N)
 	return Item{N: r.N, Project: r.Project, From: r.From, With: r.With, Text: t.text(a, r),
-		After: After{numbers, at}, State: r.State, Since: r.Since}
+		After: After{numbers, at}, State: r.State, Since: r.Since, Next: r.Next}
 }
 
 func (t Items) text(a *storage.Act, r record) string {
