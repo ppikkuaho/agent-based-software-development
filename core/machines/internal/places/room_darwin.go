@@ -60,9 +60,9 @@ func full(percent, ours, needs int) string {
 	case !known:
 		return "this Mac is being measured"
 	case max(used, float64(ours))+float64(needs) > float64(runtime.NumCPU()*(100-percent))/100:
-		return fmt.Sprintf("this Mac is to stay %d percent free and has no %d processors left", percent, needs)
+		return fmt.Sprintf("this Mac has less than %d processors left beside the %d percent to stay free", needs, percent)
 	case int(memory) < percent+3:
-		return fmt.Sprintf("this Mac is to stay %d percent free and has too little memory left", percent)
+		return fmt.Sprintf("this Mac has too little memory left beside the %d percent to stay free", percent)
 	}
 	return ""
 }
