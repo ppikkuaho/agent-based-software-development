@@ -143,16 +143,19 @@ def hold():
     Server(socket, Caller).serve_forever()
 
 
-# What follows runs in the helper, one for each run. SIGCHLD and SIGTERM (stop)
-# are blocked and only taken in step, so a stop cannot fall between two lines.
-WAKE = {signal.SIGCHLD, signal.SIGTERM}
+# What follows runs in the helper, one for each run. SIGCHLD, SIGTERM (stop) and
+# SIGALRM (the limit) are blocked and only taken in step, so none can fall between
+# two lines.
+WAKE = {signal.SIGCHLD, signal.SIGTERM, signal.SIGALRM}
 
 
 def inside():
     signal.pthread_sigmask(signal.SIG_BLOCK, WAKE)
-    signal.signal(signal.SIGCHLD, lambda *_: None)  # macOS drops what has no handler.
+    for wake in signal.SIGCHLD, signal.SIGALRM:
+        signal.signal(wake, lambda *_: None)  # macOS drops what has no handler.
     began = time.monotonic_ns()
     job = json.load(sys.stdin)
+    signal.alarm(job["Limit"])  # 0 is never.
     exit = copy(job) if job["Commit"] else step(["/bin/bash", "-c", job["Command"]], job["Folder"])
     used = resource.getrusage(resource.RUSAGE_CHILDREN)
     print(json.dumps({"Exit": exit, "Used": {
@@ -173,8 +176,9 @@ def copy(job):
     for folder in files, memory:
         clear(folder)
         os.mkdir(folder, 0o700)
-    if os.path.exists(index):
-        os.remove(index)
+    for left in index, index + ".lock":  # Git leaves the second if it is killed, and then refuses.
+        if os.path.exists(left):
+            os.remove(left)
     os.makedirs(home, exist_ok=True)
     env = {"HOME": home, "TMPDIR": memory, "GOMAXPROCS": PROCESSORS,
            "PATH": "/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"}
@@ -186,7 +190,7 @@ def copy(job):
                  "read-tree", "--reset", "-u", job["Commit"]], files, dict(os.environ, GIT_INDEX_FILE=index))
     if exit == 0 and job["Prepare"]:
         with open(os.path.join(FOLDER, "prepare.lock"), "w") as lock:
-            while signal.SIGTERM not in signal.sigpending():
+            while not signal.sigpending() & {signal.SIGTERM, signal.SIGALRM}:
                 try:
                     fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
                     break
@@ -197,21 +201,28 @@ def copy(job):
         exit = shell(job["Command"])
     end_all()
     clear(memory)
+    if exit is None:  # Said only now, when nobody is left who could write after it.
+        print("\nThe check did not end within %d seconds." % job["Limit"], file=sys.stderr, flush=True)
+        exit = shell_code(-signal.SIGKILL)
     return exit
 
 
 def step(command, folder, env=None):
     """Runs one command to its end, or to a stop, and ends its process group.
-    After a stop it never gives 0, so that no other step follows."""
+    After a stop it never gives 0, so that no other step follows. None: the limit
+    has ended it, or was over before it."""
     if signal.SIGTERM in signal.sigpending():
         return shell_code(-signal.SIGKILL)
-    stopped = False
+    if signal.SIGALRM in signal.sigpending():
+        return None
+    stopped = over = False
     child = subprocess.Popen(command, cwd=folder, env=env, stdin=subprocess.DEVNULL, stdout=sys.stderr,
                              start_new_session=True,
                              preexec_fn=lambda: signal.pthread_sigmask(signal.SIG_UNBLOCK, WAKE))
     while child.returncode is None:
-        if signal.sigwait(WAKE) == signal.SIGTERM:
-            stopped = True
+        woken = signal.sigwait(WAKE)
+        if woken != signal.SIGCHLD:
+            stopped, over = stopped or woken == signal.SIGTERM, over or woken == signal.SIGALRM
             end_group(child.pid)
         try:
             pid = -1
@@ -222,6 +233,10 @@ def step(command, folder, env=None):
         except ChildProcessError:
             pass
     end_group(child.pid)
+    if over and child.returncode == -signal.SIGKILL:
+        return None
+    if over:  # It had just ended by itself. That counts, but no other step follows.
+        os.kill(os.getpid(), signal.SIGALRM)
     return shell_code(child.returncode or (-signal.SIGKILL if stopped else 0))
 
 
