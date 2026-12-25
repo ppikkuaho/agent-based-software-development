@@ -516,7 +516,7 @@ func (m Merger) StartWorkers() error {
 
 // RunCommand runs a command with the files of a worktree as they are, in the first
 // place that takes it, and with the inputs of all fast checks. It says whether the
-// command passed.
+// command passed. With a mistake in pipeline.json the command does not start.
 func (m Merger) RunCommand(root, command string, out io.Writer) (bool, error) {
 	place, err := os.MkdirTemp(m.Runs, "gui2-run-")
 	if err != nil {
@@ -537,14 +537,15 @@ func (m Merger) RunCommand(root, command string, out io.Writer) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	d := definition{Run: command, On: p.goOn}
-	if wrong == nil { // Otherwise a name could lead out of the folder for inputs.
-		for _, check := range p.Fast {
-			d.Inputs = append(d.Inputs, check.Inputs...)
-		}
-		slices.Sort(d.Inputs)
-		d.Inputs = slices.Compact(d.Inputs)
+	if wrong != nil && wrong != errNoChecks { // Without a check there are no inputs to lose.
+		return false, fmt.Errorf("dev run did not start the command: %w. Correct the file first; without it the command would not get the inputs of the checks.", wrong)
 	}
+	d := definition{Run: command, On: p.goOn}
+	for _, check := range p.Fast {
+		d.Inputs = append(d.Inputs, check.Inputs...)
+	}
+	slices.Sort(d.Inputs)
+	d.Inputs = slices.Compact(d.Inputs)
 	j, err := m.prepare(place, tree, d, p.limit())
 	if err != nil {
 		return false, err
