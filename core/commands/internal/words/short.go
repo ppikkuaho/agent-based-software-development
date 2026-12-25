@@ -205,9 +205,11 @@ func parseAfter(words []string) (after tracker.After, err error) {
 	return after, nil
 }
 
-// stands says with whom an item is, since when, and what it waits for.
+// stands says with whom an item is, since when, what it waits for, and what its
+// agent waits to be woken for. That comes last: the reason belongs to the item.
 func stands(i tracker.Item) string {
-	return fmt.Sprintf("with %s since %s%s%s", i.With, when(i.Since), waits(", after ", i.After), because(i.State))
+	return fmt.Sprintf("with %s since %s%s%s%s", i.With, when(i.Since), waits(", after ", i.After), because(i.State),
+		waits(", to be woken after ", tracker.After{Numbers: i.Wake}))
 }
 
 // waits is empty if after is.
