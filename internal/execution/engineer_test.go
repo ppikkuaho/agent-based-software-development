@@ -2,6 +2,7 @@ package execution
 
 import (
 	"database/sql"
+	"encoding/json"
 	"fmt"
 	"os"
 	"os/exec"
@@ -220,7 +221,8 @@ func TestTestEngineerStartsOnceAndOwesNothing(t *testing.T) {
 
 // Slow merges are told when they become slow, and not at every merge after it.
 // Nothing is stored for this, so only a run of merges shows a repeated or a
-// missing message.
+// missing message. The message tells a slow merge from a long line, from the
+// same ten merges, and says nothing of it if one of them has no beginning.
 func TestSlowMergesAreToldOnceUntilTheyWereFastAgain(t *testing.T) {
 	must := func(err error) {
 		t.Helper()
@@ -251,12 +253,20 @@ func TestSlowMergesAreToldOnceUntilTheyWereFastAgain(t *testing.T) {
 	must(err)
 	defer db.Close()
 	w := &watcher{Runner: Runner{Project: p, Settings: Settings{Authority: filepath.Join(repo, ".git"), Modules: filepath.Join(root, "modules")}}, s: s}
-	merges := func(n int, took time.Duration, messages int) {
+	const first = "The last ten merges took 40 seconds in the middle. The budget is 30 seconds."
+	texts := []string{first, first + " The merge itself took 12 seconds in the middle; before that the changes waited in line."}
+	merges := func(n int, took, itself time.Duration, messages int) { // Without itself the beginning is not known.
 		t.Helper()
 		for range n {
 			time.Sleep(2 * time.Millisecond) // The records compare milliseconds.
 			ended := time.Now()
-			_, err := db.Exec(`INSERT INTO merges(who,revision,report,files,submitted,outcome,ended) VALUES('w','r','{}','',?,'merged',?)`, ended.Add(-took).Format(time.RFC3339Nano), ended.Format(time.RFC3339Nano))
+			answer := work.MergeAnswer{Outcome: work.Merged}
+			if itself != 0 {
+				answer.Began = ended.Add(-itself)
+			}
+			result, err := json.Marshal(answer)
+			must(err)
+			_, err = db.Exec(`INSERT INTO merges(who,revision,report,files,submitted,outcome,result,ended) VALUES('w','r','{}','',?,'merged',?,?)`, ended.Add(-took).Format(time.RFC3339Nano), string(result), ended.Format(time.RFC3339Nano))
 			must(err)
 		}
 		for range 2 { // The second look finds it told.
@@ -268,19 +278,21 @@ func TestSlowMergesAreToldOnceUntilTheyWereFastAgain(t *testing.T) {
 		if len(told) != messages {
 			t.Fatalf("%d messages, want %d: %v", len(told), messages, told)
 		}
-		for _, m := range told {
-			if m.Text != "The last ten merges took 40.0 seconds in the middle. The budget is 30 seconds." {
+		for i, m := range told {
+			if m.Text != texts[i] {
 				t.Fatal(m.Text)
 			}
 		}
 	}
 	const fast, slow = 10 * time.Second, 40 * time.Second
-	merges(9, slow, 0) // fewer than ten
-	merges(1, slow, 1)
-	merges(12, slow, 1) // still above
-	merges(10, fast, 1) // below again
-	merges(4, slow, 1)  // not yet the middle
-	merges(6, slow, 2)
+	const short, long = 2 * time.Second, 12 * time.Second
+	merges(9, slow, long, 0) // fewer than ten
+	merges(1, slow, 0, 1)    // the only one without a beginning
+	merges(12, slow, 0, 1)   // still above
+	merges(6, fast, 0, 1)
+	merges(4, fast, short, 1) // below again
+	merges(4, slow, long, 1)  // not yet the middle
+	merges(2, slow, long, 2)  // ten with a beginning, after others without
 }
 
 // keeper.sh turns a version back without a word to anybody, so this message is
