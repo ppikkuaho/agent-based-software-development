@@ -276,8 +276,7 @@ chmod 0 shut/in
 
 // Protects: what an implementer in the sandbox wrote is checked there also after
 // the list has given up the model, and so is every change that is checked together
-// with it. trials/closed.py has one such change alone; which ones are checked
-// together it cannot say.
+// with it.
 func TestChangeFromClosedFolderIsCheckedInside(t *testing.T) {
 	if merging.Apart(t) {
 		return
