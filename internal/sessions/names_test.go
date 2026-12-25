@@ -1,6 +1,7 @@
 package sessions
 
 import (
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -26,7 +27,11 @@ func TestNamesHasEveryAuthorAndTheAccount(t *testing.T) {
 	}
 	defer func(old func(string, ...string) (string, error)) { system = old }(system)
 	called := map[string]string{"ComputerName": "Rose's MacBook Pro", "LocalHostName": "Roses-MacBook-Pro"}
-	system = func(_ string, args ...string) (string, error) {
+	host, hostErr := "rose-laptop.virtanen.example", error(nil)
+	system = func(program string, args ...string) (string, error) {
+		if program == "/bin/hostname" {
+			return host, hostErr
+		}
 		if args[0] == "-q" {
 			return "name: _www\nuid: 70\ngecos: World Wide Web Server\n\nname: anna\npassword: ********\nuid: 502\ngid: 20\ndir: /Users/anna\ngecos: Anna Virtanen\n\nname: webpool\nuid: 650\ndir: /var/webpool\ngecos: Webbot pool jobs\n\nname: nobody\nuid: -2\ngecos: Unprivileged User\n", nil
 		}
@@ -54,7 +59,7 @@ func TestNamesHasEveryAuthorAndTheAccount(t *testing.T) {
 	account := strings.TrimSpace(string(id))
 	for _, want := range []string{account, "/Users/" + account, "Mark J. Will", "will@example.org",
 		"Anna-Liisa Mäki", "Anna", "Mäki", "12+alm@users.noreply.github.com", "12+alm", "alm",
-		"Rose's MacBook Pro", "Roses-MacBook-Pro", "anna", "/Users/anna", "Anna Virtanen", "Virtanen",
+		"Rose's MacBook Pro", "Roses-MacBook-Pro", "rose-laptop.virtanen.example", "rose-laptop", "anna", "/Users/anna", "Anna Virtanen", "Virtanen",
 		"webpool", "Webbot pool jobs", "github-actions[bot]", "41+github-actions[bot]@users.noreply.github.com", "renovate[bot]@example.org"} {
 		if !slices.Contains(names, want) {
 			t.Errorf("%q is missing in %q", want, names)
@@ -70,5 +75,21 @@ func TestNamesHasEveryAuthorAndTheAccount(t *testing.T) {
 	called = map[string]string{"ComputerName": "Will"} // one ordinary word, and one that is not set
 	if names, err = Names(dir); err != nil || slices.Contains(names, "Will") || slices.Contains(names, "") {
 		t.Fatal(names, err)
+	}
+	for _, c := range []struct {
+		host string
+		want []string // of these: what hostname prints, and the part before its first dot
+	}{{"rose-laptop", []string{"rose-laptop"}}, {"Will", nil}, {"will.example.net", []string{"will.example.net"}}, {"Roses-Mac", []string{"Roses-Mac"}}} {
+		host, called = c.host, map[string]string{"LocalHostName": "Roses-Mac"}
+		names, err = Names(dir)
+		short, _, _ := strings.Cut(host, ".")
+		got := slices.DeleteFunc(names, func(n string) bool { return n != host && n != short })
+		if err != nil || !slices.Equal(got, c.want) {
+			t.Errorf("hostname %q: %q, %v", host, got, err)
+		}
+	}
+	host, hostErr = "", &exec.ExitError{}
+	if _, err = Names(dir); !errors.Is(err, hostErr) {
+		t.Errorf("hostname cannot be asked: %v", err)
 	}
 }
