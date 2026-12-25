@@ -42,7 +42,7 @@ func TestServices(t *testing.T) {
 // limits every command works all the same.
 func TestLimitsHoldInTheSandbox(t *testing.T) {
 	if os.Getenv("GUI2_TEST_SANDBOX") == "" { // See newClosed in cmd/dev.
-		t.Skip("only in trials/uncached.sh, or with GUI2_TEST_SANDBOX=1")
+		t.Skip("only with GUI2_TEST_SANDBOX=1, as in the long tests closed and uncached")
 	}
 	folder, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {

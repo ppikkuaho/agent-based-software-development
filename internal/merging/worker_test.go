@@ -457,7 +457,7 @@ rm "busy-$1"; exit 41
 // Protects: whoever made a dev run that took too long knows where to run it. A
 // check does not say it: Unjudged and the key figures read the end of its output.
 func TestLateDevRunSaysWhereToRunIt(t *testing.T) {
-	const end = "begun\n\nThe check did not end within 1 seconds."
+	const end = "The check did not end within 1 seconds." // On a busy Mac the command may not even have begun.
 	for name, want := range map[string]string{
 		"check":   end + "\nRan on this Mac.\n",
 		"dev run": end + "\nRun it in your own shell: dev run ends everything after that time.\nRan on this Mac.\n",
@@ -468,7 +468,7 @@ func TestLateDevRunSaysWhereToRunIt(t *testing.T) {
 		output := filepath.Join(dir, "output")
 		status, _, err := m.runCheck(j, output, nowhere)
 		text, _ := os.ReadFile(output)
-		if err != nil || status != late || string(text) != want {
+		if err != nil || status != late || !strings.HasSuffix(string(text), want) {
 			t.Errorf("%s: status %d, %v, %q", name, status, err, text)
 		}
 	}
