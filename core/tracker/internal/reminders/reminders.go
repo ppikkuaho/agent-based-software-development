@@ -26,7 +26,10 @@ const all = "all"
 // item has moved, it no longer fits.
 var reminded = storage.Of[time.Time]("tracker", "reminded")
 
-const coordinator = "coordinator"
+const (
+	coordinator = "coordinator"
+	manager     = "manager"
+)
 
 // Reminders brings its messages through Agents.
 type Reminders struct {
@@ -68,8 +71,9 @@ func (r Reminders) Open(a *storage.Act, who string) []number.N {
 
 // Rested is called when the agent's turn has ended. An agent that has a wake open
 // goes on with that. Otherwise it is reminded once of each item that it has; one
-// that it was reminded of before goes to the coordinator, in the agent's name, so
-// that the agent is not told and woken. The coordinator keeps its own.
+// that it was reminded of before goes to the coordinator, and from the coordinator
+// to the manager, in the agent's name, so that the agent is not told and woken. The
+// manager keeps his own.
 func (r Reminders) Rested(a *storage.Act, agent string) {
 	if len(r.Open(a, agent)) > 0 {
 		return
@@ -84,9 +88,14 @@ func (r Reminders) Rested(a *storage.Act, agent string) {
 		remind = append(remind, item.N)
 		reminded.Put(a, item.N, item.Since) // before anybody is told: Tell may end in another Rested
 	}
-	if report.Role != coordinator {
+	next := coordinator
+	if report.Role == coordinator {
+		next = manager
+	}
+	if report.Role != manager {
 		for _, n := range again {
-			if err := r.Items.Pass(a, n, agent, coordinator, stoppedAgain(n, report.Ended), items.After{}); err != nil {
+			r.Agents.Tell(a, report.Project, next, stoppedAgain(n)) // not in the item: it is only true now
+			if err := r.Items.Pass(a, n, agent, next, report.Ended, items.After{}); err != nil {
 				panic("tracker: pass on what the agent has: " + err.Error())
 			}
 		}
