@@ -373,6 +373,11 @@ exec {shlex.quote(str(place / "scripted"))} "$@"
                     self.answered = max(self.answered, at)  # whoever got it: a merged ticket's agent is not asked again
                 self.calls[meta] = noted["model_calls"]
         silent = self.failed[1] if self.failed[0] > self.answered else None
+        # A login is refused before there is a conversation. That stands until the ticket has one: others can go on meanwhile.
+        refused = self.maker and not silent and self.sql("""SELECT body FROM messages WHERE about LIKE 'unstarted %' AND body LIKE 'Ticket %'
+            AND NOT EXISTS (SELECT 1 FROM targets WHERE about LIKE 'unstarted '||ticket||' %') ORDER BY id DESC LIMIT 1""")
+        if refused:
+            silent = refused[0][0].split(" could not be started: ", 1)[1].split(". Nothing is running for it.")[0]
         if silent != self.silent:
             print(time.strftime("%H:%M"), f"{self.service} answers nobody, which counts for no ticket: {silent}" if silent else f"{self.service} answers again", flush=True)
             if silent and not self.maker and ours(silent):

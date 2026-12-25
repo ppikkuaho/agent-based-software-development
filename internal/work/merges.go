@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 )
 
 // A row for each try to get a commit to main, also a refused one. While it
@@ -45,6 +46,7 @@ type MergeAnswer struct {
 	Conflicts       []string           `json:",omitempty"`
 	Failed          []FailedCheck      `json:",omitempty"`
 	Seconds         map[string]float64 `json:",omitempty"` // of each check that ran
+	Began           time.Time          `json:",omitzero"`  // its last try; before that it waited. Not known if it was found on main, or for one of an earlier build
 }
 
 type FailedCheck struct{ Check, Output, Last string }

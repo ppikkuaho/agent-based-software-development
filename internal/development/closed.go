@@ -280,7 +280,7 @@ func (c *Closed) HandIn() (revision, changed string, err error) {
 	if err != nil {
 		return "", "", err
 	}
-	if _, err = git(c.p.Workspace, "fetch", "-q", "--no-tags", "--no-write-fetch-head", "--no-recurse-submodules", taken, "refs/heads/out"); err != nil {
+	if _, err = GitAgain(c.p.Workspace, "fetch", "-q", "--no-tags", "--no-write-fetch-head", "--no-recurse-submodules", taken, "refs/heads/out"); err != nil {
 		return "", "", err
 	}
 	if revision, err = c.commit(head, base.Main, strings.TrimSpace(messages)+"\n", date); err != nil {
