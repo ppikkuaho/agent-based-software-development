@@ -14,7 +14,7 @@ from typing import TYPE_CHECKING, Any, Iterator
 from . import auth, compaction
 
 if TYPE_CHECKING:
-    from .agent import Agent
+    from .agent import Agent, ModelError
 
 
 def resume_cwd(directory: Path, expected_id: str) -> Path:
@@ -341,6 +341,18 @@ def unavailable(exc: Exception) -> bool:
     if exc.status == 200:
         return exc.code not in REFUSED and not image_input_error(exc.body)
     return exc.status in (0, 401, 402, 408, 429) or exc.status >= 500 or exc.code in EMPTY
+
+
+def unanswered(agent: Agent, exc: ModelError) -> str:
+    """Freehand's own text, but it advises to save a refused key in a file, which would then count before the keychain."""
+    from urllib.parse import urlparse
+    from . import providers
+
+    env = providers.key_env(agent.cfg, agent.provider)
+    if exc.status != 401 or agent.meta.get("auth") != "api_key" or env not in keychain or providers.api_key(env) != keychain[env]:
+        return agent.failure_text(exc)
+    maker = urlparse(str(agent.cfg.get("api_base") or "")).hostname or "the service"
+    return f"{maker} refused the key {env} from the keychain. Put the right one there; do not save it with freehand login."
 
 
 @contextmanager
