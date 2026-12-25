@@ -166,6 +166,8 @@ def inside():
 
 def copy(job):
     """Runs prepare and the command in the files of the commit, and ends all that they started."""
+    if sys.platform == "darwin":
+        os.nice(10)  # The person's own programs go first.
     if sys.platform == "linux":  # Adopt what a run leaves behind: PR_SET_CHILD_SUBREAPER.
         if ctypes.CDLL(None, use_errno=True).prctl(36, 1, 0, 0, 0) != 0:
             raise OSError(ctypes.get_errno(), "prctl")
@@ -248,7 +250,23 @@ def end_group(leader):
 
 
 def end_all():
-    """Ends all that is below this process. Whoever loses its parent comes up to it."""
+    """Ends all that is below this process. Whoever loses its parent comes up to it.
+    Not so on macOS: there it ends all that work in a folder of this place."""
+    while sys.platform == "darwin":
+        listed = subprocess.run(["/usr/sbin/lsof", "-w", "-a", "-u", str(os.getuid()), "-d", "cwd", "-Fpn"],
+                                stdout=subprocess.PIPE).stdout.decode(errors="replace")
+        found, pid = False, 0
+        for line in listed.splitlines():  # pPID, and then nFOLDER for it
+            if line[0] == "p":
+                pid = int(line[1:])
+            elif line[0] == "n" and (line[1:] + "/").startswith(os.path.realpath(PLACE) + "/"):
+                found = True
+                try:
+                    os.kill(pid, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
+        if not found:
+            return
     while True:
         parents = {}
         for path in glob.glob("/proc/[0-9]*/stat"):

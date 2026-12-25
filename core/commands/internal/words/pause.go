@@ -1,8 +1,8 @@
 package words
 
 import (
-	"errors"
 	"slices"
+	"strconv"
 	"strings"
 
 	"core/storage"
@@ -33,9 +33,11 @@ func resume(a *storage.Act, p Parts, _ caller, words []string, _ string) (string
 
 var _ = command("leave-free", "core leave-free 75|50|25|0                     how many percent of this Mac stay free", inOneAct(leaveFree))
 
-func leaveFree(_ *storage.Act, _ Parts, _ caller, words []string, _ string) (string, error) {
+func leaveFree(a *storage.Act, p Parts, _ caller, words []string, _ string) (string, error) {
 	if len(words) != 1 || !slices.Contains([]string{"75", "50", "25", "0"}, words[0]) {
 		return "", errForm
 	}
-	return "", errors.New("Not built yet. Nothing was done.") // the door would end the program
+	percent, _ := strconv.Atoi(words[0]) // it is one of the four
+	p.Machines.LeaveFree(a, percent)
+	return words[0] + " percent of this Mac stay free.", nil
 }
