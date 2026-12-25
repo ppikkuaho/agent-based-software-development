@@ -2,6 +2,7 @@ package sessions
 
 import (
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -33,5 +34,27 @@ func TestServices(t *testing.T) {
 				t.Fatal(ports, err)
 			}
 		})
+	}
+}
+
+// Protects: one loop in the sandbox cannot fill the disk with a file or take all
+// processes of this Mac. Without the limits every command works all the same.
+func TestLimitsHoldInTheSandbox(t *testing.T) {
+	if os.Getenv("GUI2_TEST_SANDBOX") == "" { // See newClosed in cmd/dev.
+		t.Skip("only in trials/uncached.sh, or with GUI2_TEST_SANDBOX=1")
+	}
+	folder, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	words, err := Sandbox{Write: []string{folder}}.Command()
+	if err != nil {
+		t.Fatal(err)
+	}
+	const ask = `for more in "-f 2097153" "-f unlimited" "-u 6001"; do ulimit $more 2>/dev/null && echo "raised: $more"; done
+echo $(ulimit -Sf) $(ulimit -Hf) $(ulimit -Su) $(ulimit -Hu)`
+	out, err := exec.Command(words[0], append(words[1:], "/bin/bash", "-c", ask)...).CombinedOutput()
+	if got := strings.TrimSpace(string(out)); err != nil || got != "2097152 2097152 6000 6000" {
+		t.Fatal(got, err)
 	}
 }
