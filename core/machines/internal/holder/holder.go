@@ -62,22 +62,23 @@ type answer struct {
 	End    *End
 }
 
-// Who gives a word that only this one holder has. An error: none answers there.
-func Who(socket string) (token string, err error) {
-	a, err := once(socket, question{Do: "who"})
+// Who gives a word that only this one holder has. An error: none answers there
+// within that time.
+func Who(socket string, within time.Duration) (token string, err error) {
+	a, err := once(socket, question{Do: "who"}, within)
 	return a.Token, err
 }
 
 // Begin starts the job. The same number again is the same run. A copy first ends
 // what still runs in that place.
 func Begin(socket string, job Job) error {
-	_, err := once(socket, question{Do: "begin", Job: &job})
+	_, err := once(socket, question{Do: "begin", Job: &job}, patience)
 	return err
 }
 
 // Stop ends the run; Follow gives its end. A run that has ended stays as it is.
 func Stop(socket string, n number.N) error {
-	_, err := once(socket, question{Do: "stop", N: n})
+	_, err := once(socket, question{Do: "stop", N: n}, patience)
 	return err
 }
 
@@ -95,7 +96,7 @@ func Follow(socket string, n number.N, output string) (End, error) {
 	if err != nil {
 		return End{}, err
 	}
-	c, err := ask(socket, question{Do: "follow", N: n, From: info.Size()})
+	c, err := ask(socket, question{Do: "follow", N: n, From: info.Size()}, patience)
 	if err != nil {
 		return End{}, err
 	}
@@ -116,11 +117,12 @@ func Follow(socket string, n number.N, output string) (End, error) {
 
 type connection struct {
 	net.Conn
-	from *bufio.Reader
+	from     *bufio.Reader
+	patience time.Duration
 }
 
-func once(socket string, q question) (answer, error) {
-	c, err := ask(socket, q)
+func once(socket string, q question, patience time.Duration) (answer, error) {
+	c, err := ask(socket, q, patience)
 	if err != nil {
 		return answer{}, err
 	}
@@ -128,7 +130,7 @@ func once(socket string, q question) (answer, error) {
 	return c.answer()
 }
 
-func ask(socket string, q question) (connection, error) {
+func ask(socket string, q question, patience time.Duration) (connection, error) {
 	c, err := net.DialTimeout("unix", socket, patience)
 	if err != nil {
 		return connection{}, err
@@ -137,13 +139,13 @@ func ask(socket string, q question) (connection, error) {
 		c.Close()
 		return connection{}, err
 	}
-	return connection{c, bufio.NewReader(c)}, nil
+	return connection{c, bufio.NewReader(c), patience}, nil
 }
 
 // answer reads one line. What comes after it also has to come in time.
 func (c connection) answer() (answer, error) {
 	var a answer
-	if err := c.SetReadDeadline(time.Now().Add(patience)); err != nil {
+	if err := c.SetReadDeadline(time.Now().Add(c.patience)); err != nil {
 		return a, err
 	}
 	line, err := c.from.ReadBytes('\n')

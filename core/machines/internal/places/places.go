@@ -1,5 +1,6 @@
 // Package places knows which machines there are and where on them something can
-// run. This file has the machine that the program itself runs on, `here`.
+// run. This file has the machine that the program itself runs on, `here`; pool.go
+// has the others.
 package places
 
 import (
@@ -25,6 +26,7 @@ import (
 type Place struct {
 	ID, Machine, Socket string
 	Repository          string // on that machine, of the project that Bring was last called for
+	folder              string // what our places on that machine share
 }
 
 // Places are all places, for turns and for copies.
@@ -40,6 +42,9 @@ type machine struct{ Places, Processors int }
 const (
 	here  = "here"
 	turns = "turns" // the place for turns; those for copies are 1, 2, ...
+
+	now      = 2 * time.Second // for an answer when somebody only looks who is there
+	patience = time.Minute     // after that a place is gone
 )
 
 // New reads the setting machines.json in folder, which is the part's own.
@@ -66,58 +71,87 @@ func (p *Places) Here() (Place, error) { return p.hold(turns, 0) }
 // Ready gives the places for copies that answer now.
 func (p *Places) Ready() []Place {
 	var ready []Place
-	for i := 1; i <= p.machines[here].Places; i++ {
-		if place, err := p.at(strconv.Itoa(i)); err == nil {
-			ready = append(ready, place)
+	for machine, m := range p.machines {
+		for i := 1; i <= m.Places; i++ {
+			if place, err := p.at(machine, strconv.Itoa(i), now); err == nil {
+				ready = append(ready, place)
+			}
 		}
 	}
 	return ready
 }
 
 // More says that somebody waits for a place for copies. If the setting allows one
-// more, there will be one.
+// more, there will be one. A machine is asked for one at a time.
 func (p *Places) More() {
-	for i := 1; i <= p.machines[here].Places; i++ {
-		name := strconv.Itoa(i)
-		if _, err := p.at(name); err == nil {
-			continue
+	for machine, m := range p.machines {
+		for i := 1; i <= m.Places; i++ {
+			name := strconv.Itoa(i)
+			if _, err := p.at(machine, name, now); err == nil {
+				continue
+			}
+			var err error
+			if machine == here {
+				_, err = p.hold(name, m.Processors)
+			} else {
+				err = p.request(machine, name, m.Processors)
+			}
+			if err != nil {
+				log.Printf("one more place on %s: %v", machine, err)
+			}
+			break
 		}
-		if _, err := p.hold(name, p.machines[here].Processors); err != nil {
-			log.Print("one more place here: ", err)
-		}
-		return
 	}
 }
 
-// Find gives the place with this ID; false once it is gone.
+// Find gives the place with this ID; false once it is gone. If one of the pool does
+// not answer, Find waits for it, up to a minute.
 func (p *Places) Find(id string) (Place, bool) {
 	parts := strings.Split(id, "/") // machine, name, token
-	if len(parts) != 3 || parts[0] != here {
+	if len(parts) != 3 {
 		return Place{}, false
 	}
-	place, err := p.at(parts[1])
-	return place, err == nil && place.ID == id
+	for gone := time.Now().Add(patience); ; time.Sleep(time.Second) {
+		place, err := p.at(parts[0], parts[1], patience)
+		if err == nil || parts[0] == here || time.Now().After(gone) {
+			return place, err == nil && place.ID == id
+		}
+	}
 }
 
 // Bring sees to it that the place has the commit of the project, and sets
 // Repository to where. Here the project's own repository has it.
 func (p *Place) Bring(project, commit string) error {
+	if p.Machine != here {
+		return p.push(project, commit)
+	}
 	p.Repository = project
 	return nil
 }
 
-// at gives the place with this name here, if its holder answers.
-func (p *Places) at(name string) (Place, error) {
-	socket := filepath.Join(p.folder, here, name+".sock")
-	token, err := holder.Who(socket)
-	return Place{ID: here + "/" + name + "/" + token, Machine: here, Socket: socket}, err
+// at gives the place with this name on the machine, if its holder answers within
+// that time. If one of the pool does not, it is connected for the next time.
+func (p *Places) at(machine, name string, within time.Duration) (Place, error) {
+	place := Place{Machine: machine, Socket: filepath.Join(p.folder, machine, name+".sock")}
+	if machine != here {
+		var err error
+		if place.folder, err = p.given(machine, name); err != nil {
+			return Place{}, err
+		}
+	}
+	token, err := holder.Who(place.Socket, within)
+	if err != nil && machine != here {
+		return Place{}, errors.Join(err, p.connect(place, name))
+	}
+	place.ID = machine + "/" + name + "/" + token
+	return place, err
 }
 
 // hold gives the place with this name here, and starts its holder if none answers.
 func (p *Places) hold(name string, processors int) (Place, error) {
 	p.starting.Lock()
 	defer p.starting.Unlock()
-	if place, err := p.at(name); err == nil {
+	if place, err := p.at(here, name, patience); err == nil {
 		return place, nil
 	}
 	folder := filepath.Join(p.folder, here)
@@ -135,7 +169,7 @@ func (p *Places) hold(name string, processors int) (Place, error) {
 		return Place{}, err
 	}
 	defer words.Close()
-	cmd := exec.Command("python3", program, folder, name, strconv.Itoa(processors))
+	cmd := exec.Command("python3", program, folder, name, strconv.Itoa(processors), "0")
 	cmd.Dir, cmd.Stdout, cmd.Stderr = folder, words, words
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true} // It goes on when this program ends.
 	if err := cmd.Start(); err != nil {
@@ -144,7 +178,7 @@ func (p *Places) hold(name string, processors int) (Place, error) {
 	ended := make(chan error, 1)
 	go func() { ended <- cmd.Wait() }()
 	for {
-		if place, err := p.at(name); err == nil {
+		if place, err := p.at(here, name, patience); err == nil {
 			return place, nil
 		}
 		select {
