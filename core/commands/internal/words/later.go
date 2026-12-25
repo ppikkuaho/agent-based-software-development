@@ -13,8 +13,11 @@ var _ = command("wake", `core wake after [N...] [[DATE] TIME]           the mess
 
 func wake(a *storage.Act, p Parts, by caller, words []string, text string) (string, error) {
 	after, err := parseAfter(words, time.Now())
-	if len(words) == 0 || err != nil {
+	if len(words) == 0 {
 		return "", errForm
+	}
+	if err != nil {
+		return "", err
 	}
 	if err := needText(text); err != nil {
 		return "", err
@@ -27,10 +30,13 @@ func wake(a *storage.Act, p Parts, by caller, words []string, text string) (stri
 }
 
 // parseTime reads `[DATE] TIME`. A TIME alone is the next time after now that the
-// clock shows it.
+// clock shows it. A DATE that has passed is a slip, often in the year.
 func parseTime(words []string, now time.Time) (time.Time, error) {
 	if len(words) == 2 {
 		if t, err := time.ParseInLocation("2006-01-02 15:04", strings.Join(words, " "), now.Location()); err == nil {
+			if !t.After(now) {
+				return t, fmt.Errorf("%s has passed, it is %s. Nothing was done.", strings.Join(words, " "), now.Format("2006-01-02 15:04"))
+			}
 			return t, nil
 		}
 		return time.Time{}, errForm

@@ -13,7 +13,9 @@ import (
 	"core/tracker"
 )
 
-var _ = command("open", "core open WHO [after [N...] [[DATE] TIME]]     the text of the order on stdin", inOneAct(open))
+var _ = command("open", `core open WHO [after [N...] [[DATE] TIME]]     the text of the order on stdin
+                                               below a line "## Files" in it, one path on each line, up to an empty line or the
+                                               next "## " heading: a new agent has these files in full from the start`, inOneAct(open))
 
 func open(a *storage.Act, p Parts, by caller, words []string, text string) (string, error) {
 	if len(words) == 0 {
@@ -48,8 +50,11 @@ func pass(a *storage.Act, p Parts, by caller, words []string, text string) (stri
 	}
 	item, to := parseNumber(words[0]), words[1]
 	after, err := parseAfter(words[2:], time.Now())
-	if item == 0 || err != nil {
+	if item == 0 {
 		return "", errForm
+	}
+	if err != nil {
+		return "", err
 	}
 	if to == "dropped" { // whoever opened it has to hear why
 		err = needText(text)
