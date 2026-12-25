@@ -14,7 +14,8 @@ import (
 	"core/storage"
 )
 
-// After is what something waits for: numbers that all have to be good, or a time.
+// After is what something waits for: numbers that all have to be good. Time is
+// for later and has to be empty.
 type After struct {
 	Numbers []number.N
 	Time    time.Time

@@ -1,12 +1,14 @@
-// Package reminders knows who asked to be woken.
+// Package reminders knows who asked to be woken, and who was reminded of what.
 package reminders
 
 import (
 	"slices"
+	"time"
 
 	"core/agents"
 	"core/number"
 	"core/storage"
+	"core/tracker/internal/items"
 )
 
 // wake is a message that an agent gets when id no longer waits.
@@ -20,8 +22,17 @@ var wakes = storage.Of[[]wake]("tracker", "wake")
 
 const all = "all"
 
+// reminded has, for an item, the Since for which its holder was reminded. Once the
+// item has moved, it no longer fits.
+var reminded = storage.Of[time.Time]("tracker", "reminded")
+
+const coordinator = "coordinator"
+
 // Reminders brings its messages through Agents.
-type Reminders struct{ Agents agents.Door }
+type Reminders struct {
+	Agents agents.Door
+	Items  items.Items
+}
 
 // Wake records that who gets text once, and gives the number under which Met is
 // to be called for it.
@@ -41,4 +52,46 @@ func (r Reminders) Met(a *storage.Act, id number.N, bad string) {
 	wakes.Put(a, all, slices.Delete(list, i, i+1))
 	agent, _ := r.Agents.Look(a, w.Who)
 	r.Agents.Tell(a, agent.Project, w.Who, woken(w.Text, bad))
+}
+
+// Open gives the numbers of the wakes that who still waits for.
+func (r Reminders) Open(a *storage.Act, who string) []number.N {
+	list, _ := wakes.Get(a, all)
+	var open []number.N
+	for _, w := range list {
+		if w.Who == who {
+			open = append(open, w.ID)
+		}
+	}
+	return open
+}
+
+// Rested is called when the agent's turn has ended. An agent that has a wake open
+// goes on with that. Otherwise it is reminded once of each item that it has; one
+// that it was reminded of before goes to the coordinator, in the agent's name, so
+// that the agent is not told and woken. The coordinator keeps its own.
+func (r Reminders) Rested(a *storage.Act, agent string) {
+	if len(r.Open(a, agent)) > 0 {
+		return
+	}
+	report, _ := r.Agents.Look(a, agent)
+	var remind, again []number.N
+	for _, item := range r.Items.Held(a, agent) {
+		if since, ok := reminded.Get(a, item.N); ok && since.Equal(item.Since) {
+			again = append(again, item.N)
+			continue
+		}
+		remind = append(remind, item.N)
+		reminded.Put(a, item.N, item.Since) // before anybody is told: Tell may end in another Rested
+	}
+	if report.Role != coordinator {
+		for _, n := range again {
+			if err := r.Items.Pass(a, n, agent, coordinator, stoppedAgain(n, report.Ended), items.After{}); err != nil {
+				panic("tracker: pass on what the agent has: " + err.Error())
+			}
+		}
+	}
+	if len(remind) > 0 {
+		r.Agents.Tell(a, report.Project, agent, stopped(remind))
+	}
 }
