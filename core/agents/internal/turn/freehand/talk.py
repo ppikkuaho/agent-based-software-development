@@ -16,6 +16,7 @@ from freehand import session, ui  # noqa: E402
 from freehand.runtime import agent as freehand, auth  # noqa: E402
 
 GO_ON = "(goes on without a new word)"
+PLAN = "Claude plan"
 
 
 class Window(turn.Worker):
@@ -91,12 +92,25 @@ class Window(turn.Worker):
             return status, said
 
 
+class Renderer(ui.Renderer):
+    def replay(self, entry):
+        """Freehand calls a command without a result failed. One that a turn is still at has not."""
+        wanted = auth.home() / "sessions" / os.environ["CORE_AGENT"] / "wanted"
+        if entry["kind"] != "bash" or entry["result"] or entry.get("stopped") or not wanted.exists():
+            return super().replay(entry)
+        self.gap("tool")
+        self.c.print(self.header("bash", {"command": entry["args"].get("_truncated"), **entry["args"]}))
+
+
 class Terminal(ui.Interactive):
     titling = True                                      # or Freehand asks Claude for a title, in a call of its own
 
     def open(self, session_dir):
         super().open(session_dir)
         self.agent.show = lambda why: self.renderer.notice(why, "warn")
+
+    def credentials(self):
+        return [PLAN]                                   # for /status, which else says "none: /login"
 
     def save_messages(self, records):
         """Freehand counts these against what the person typed, to find the files as they were before a message."""
@@ -139,7 +153,11 @@ def main(model, effort):
     turn.prepare(model, effort)
     if not (h / "session.json").exists():               # for Freehand's /resume and /rename
         (h / "session.json").write_text(json.dumps({"id": h.name, "cwd": os.getcwd(), "interactive": True}))
-    ui.Agent, ui.WARM = Window, False                   # it would ask the maker's address for a list of models
+    ui.Agent, ui.Renderer = Window, Renderer
+    ui.WARM = False                                     # it would ask the maker's address for a list of models
+    ui.PLAN_SERVICES += (PLAN,)
+    ui.service_text = lambda cfg, kind="": PLAN         # Freehand knows no Claude plan, and would ask for a login
+    ui.plan_text = lambda agent: "Using the Claude plan through the claude program"
     (h / "wanted").unlink(missing_ok=True)              # of a turn that broke off
     with open(h / "window", "a") as there:
         fcntl.flock(there, fcntl.LOCK_EX)

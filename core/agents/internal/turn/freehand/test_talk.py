@@ -1,8 +1,10 @@
 """core-window beside core-freehand, in a pseudo-terminal and with a scripted Claude: test_talk.py BUILD."""
+import contextlib
 import fcntl
 import os
 import pty
 import struct
+import subprocess
 import sys
 import termios
 import threading
@@ -41,8 +43,14 @@ class Talk(Conversation):
             time.sleep(0.02)
 
     def close(self, window):
-        os.write(self.keys, b"\x04")
-        self.assertEqual(window.wait(30), 0)
+        """Again and again: while the window still works, Freehand only asks at the first key."""
+        end = time.time() + 30
+        while window.poll() is None:
+            self.assertLess(time.time(), end, self.shown[-1000:])
+            with contextlib.suppress(OSError, subprocess.TimeoutExpired):       # it has just ended, or not yet
+                os.write(self.keys, b"\x04")
+                window.wait(0.5)
+        self.assertEqual(window.returncode, 0)
 
     def test_a_turn_gives_way_and_takes_over_again(self):
         # Protects the conversation, which two processes change: a result, a message or a typed word is lost or there
@@ -70,11 +78,13 @@ class Talk(Conversation):
 
     def test_an_open_window_answers(self):
         # Protects against a manager without its role, because the person was faster than the first message, and against
-        # a message that nobody answers, or two do, while the window is open.
+        # a message that nobody answers, or two do, while the window is open. And the owner against a key that costs
+        # money, which Freehand's own first line asks for.
         words = ["the text of the role.", "typed word.", "message number 1."]
         (self.talk / "front").write_text(words[0])
         self.answers = [say("Hello."), say("All is done.")]
         window = self.open()
+        self.assertIn(b"the Claude plan through the claude program", self.shown)
         os.write(self.keys, b"typed word.\r")
         self.until(lambda: b"Worked for" in self.shown)
         self.tell(1, words[2])
@@ -83,6 +93,7 @@ class Talk(Conversation):
         self.assertEqual([heard.count(w) for w in words], [1] * 3)
         self.assertEqual(sorted(words, key=heard.index), words)
         self.assertEqual(len(self.asked), 2)
+        self.assertNotIn(b"Not signed in", self.shown)
         self.close(window)
 
 
