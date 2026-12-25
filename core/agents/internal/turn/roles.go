@@ -15,6 +15,7 @@ type Role struct {
 	One                  bool // there is one agent of it in a project, not a new one for each order
 	Window               bool // the person can talk with it
 	Model, Effort, Cache string
+	Limit                int // from so many tokens on a conversation is shortened; 0: when the model's window is nearly full
 }
 
 const opus = "claude-opus-5-6"
@@ -23,18 +24,18 @@ const opus = "claude-opus-5-6"
 // added by writing its text.
 var (
 	roles = map[string]Role{
-		"manager":        {true, true, opus, "high", "1h"},
-		"planner":        {true, false, opus, "high", "1h"},
-		"test-engineer":  {true, false, opus, "high", "1h"},
-		"architect":      {true, false, opus, "xhigh", "1h"},
-		"coordinator":    {true, false, opus, "medium", "1h"},
-		"design-planner": {false, false, opus, "high", "1h"},
-		"builder":        {false, false, opus, "medium", "1h"},
-		"designer":       {false, false, opus, "high", "5m"},
-		"reviewer":       {false, false, opus, "high", "5m"},
-		"tester":         {false, false, opus, "high", "5m"},
+		"manager":        {true, true, opus, "high", "1h", 400_000},
+		"planner":        {true, false, opus, "high", "1h", 400_000},
+		"test-engineer":  {true, false, opus, "high", "1h", 400_000},
+		"architect":      {true, false, opus, "xhigh", "1h", 400_000},
+		"coordinator":    {true, false, opus, "medium", "1h", 400_000},
+		"design-planner": {false, false, opus, "high", "1h", 0},
+		"builder":        {false, false, opus, "medium", "1h", 0},
+		"designer":       {false, false, opus, "high", "5m", 0},
+		"reviewer":       {false, false, opus, "high", "5m", 0},
+		"tester":         {false, false, opus, "high", "5m", 0},
 	}
-	other = Role{false, false, opus, "high", "1h"}
+	other = Role{false, false, opus, "high", "1h", 0}
 )
 
 // One says whether there is one agent of that role in a project.
@@ -42,7 +43,7 @@ func One(role string) bool { return roles[role].One }
 
 // Role gives what holds for a turn that begins now: the table, with what
 // roles.json changes of it. The file is written by hand and names only that:
-// {"designer": {"model": "...", "effort": "high", "cache": "1h"}}.
+// {"designer": {"model": "...", "effort": "high", "cache": "1h", "limit": 400000}}.
 func (t Turns) Role(name string) Role {
 	r, ok := roles[name]
 	if !ok {
@@ -52,6 +53,7 @@ func (t Turns) Role(name string) Role {
 	r.Model = cmp.Or(set.Model, r.Model)
 	r.Effort = cmp.Or(set.Effort, r.Effort)
 	r.Cache = cmp.Or(set.Cache, r.Cache)
+	r.Limit = cmp.Or(set.Limit, r.Limit)
 	return r
 }
 
