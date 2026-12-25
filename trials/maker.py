@@ -1,9 +1,10 @@
 """maker.py BUILD: a ticket built by a model of another maker, which is a scripted service of this trial, so no call leaves this
 Mac. Its entry has a Maker and no Sandbox. While .gui2 is on main the service gets nothing; after that the ticket is built, in the
 sandbox, waits while the service answers nobody for three reasons, and is merged after a conflict. Before that .gui2 comes onto main
-once more, and it gets that main only when .gui2 is gone. A second model has an effort that the service does not have. At the end
-everything that the service got is searched for names and for what was before. The key is only in a keychain of the trial's home;
-the sandbox does not get at it, and no file or output has it. It needs BUILD and macOS, and three to six minutes, most of it
+once more, and it gets that main only when .gui2 is gone. A second model has an effort that the service does not have. The login is of
+the kind openai-chat, where Freehand sends no effort for this model by itself: its request_extra has it, and every request must.
+At the end everything that the service got is searched for names and for what was before. The key is only in a keychain of the trial's
+home; the sandbox does not get at it, and no file or output has it. It needs BUILD and macOS, and three to six minutes, most of it
 waiting for the look once a minute."""
 import contextlib
 import http.server
@@ -143,7 +144,8 @@ ROLES = planning([{"Stage": "s", "Criteria": "c"}], [])
 with trial(sys.argv[1], ROLES | {"planner": planner, "implementer": implementer}) as t:
     service = serve()
     port = service.server_port
-    login = {"provider": "openai-chat", "api_base": f"http://127.0.0.1:{port}/v1", "api_key_env": "THE_KEY", "auth": "api_key", "model": "its-own"}
+    login = {"provider": "openai-chat", "api_base": f"http://127.0.0.1:{port}/v1", "api_key_env": "THE_KEY", "auth": "api_key", "model": "its-own",
+             "request_extra": {"reasoning_effort": "high"}}
     config = json.loads((t.freehand / "config.json").read_text())
     (t.freehand / "config.json").write_text(json.dumps(config | {"active_connection": "c0", "connections": {
         "c0": {"name": "claude", "config": {"provider": "claude"}}, "c1": {"name": MAKER, "config": login}}}))
@@ -218,6 +220,9 @@ with trial(sys.argv[1], ROLES | {"planner": planner, "implementer": implementer}
     assert not t.sql("SELECT body FROM messages WHERE body LIKE '%could not be reached%'")
     config = json.loads((t.freehand / "sessions" / session / "config.json").read_text())
     assert (config["model"], config["reasoning_effort"], config["connection"]) == (MODEL, "high", MAKER), config
+    efforts = {b["body"].get("reasoning_effort") for b in got}
+    assert efforts == {"high"}, f"the service got the efforts {efforts}"
+    print(f"every request had the effort high, by request_extra; this holds for a login of the kind {login['provider']}", flush=True)
     assert {b["body"]["model"] for b in got} == {MODEL} and {b["headers"]["Authorization"] for b in got} == {f"Bearer {KEY}"}
     assert t.git("show", "main:notes.txt", cwd=t.authority) == f"by {AUTHOR}, {ADDRESS}\nnow both"
 
