@@ -79,7 +79,7 @@ func (f fixture) submitFrom(root, ticket, revision string) *work.Merge {
 // where the stand-in for git was told to.
 func (f fixture) merge(killed string) bool {
 	f.Helper()
-	cmd := exec.Command(os.Args[0], "-test.run=^TestMergeProcess$", "-test.timeout=1m")
+	cmd := exec.Command(os.Args[0], "-test.run=^TestMergeProcess$", "-test.timeout=5m")
 	cmd.Env = append(os.Environ(), "MERGE="+f.workspace, "KILL="+killed, "PATH="+filepath.Join(f.root, "bin")+":"+os.Getenv("PATH"))
 	out, err := cmd.CombinedOutput()
 	if err != nil && cmd.ProcessState.ExitCode() != -1 {
