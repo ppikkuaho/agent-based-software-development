@@ -72,7 +72,7 @@ func (m itsMachines) Look(_ *storage.Act, n number.N) (machines.Report, bool) {
 }
 
 func (itsDocuments) Read(_ *storage.Act, _, name string, _ int) (documents.Text, bool) {
-	return documents.Text{Text: "text of " + name}, name == "role builder" || name == "role coordinator"
+	return documents.Text{Text: "text of " + name}, slices.Contains([]string{"role builder", "role architect", "role designer"}, name)
 }
 
 func (h itsHouse) Paused(*storage.Act) bool { return h.w.paused }
@@ -232,5 +232,38 @@ func TestTurnThatBrokeOffIsBegunAgainOnce(t *testing.T) {
 		w.tell(builder, "third")
 		w.stands(builder, 3, 1)
 		w.hear(builder, "second", "third")
+	})
+}
+
+// Without this there could be two architects, and nobody would notice.
+func TestOneArchitectButADesignerForEachOrder(t *testing.T) {
+	inWorld(t, func(w *world) {
+		both := func(role string) (first, second string) {
+			w.act(func(a *storage.Act) {
+				first = w.door.Tell(a, project, role, "first")
+				second = w.door.Tell(a, project, role, "second")
+			})
+			return first, second
+		}
+		w.paused = true // no turn begins
+		architect, same := both("architect")
+		later := w.tell("architect", "third")
+		w.paused = false
+		time.Sleep(time.Second)
+		synctest.Wait()
+		atWork := w.tell("architect", "fourth")
+		if architect == "" || same != architect || later != architect || atWork != architect || len(w.runs) != 1 {
+			t.Errorf("four orders reached %q, %q, %q and %q in %d turns", architect, same, later, atWork, len(w.runs))
+		}
+		w.hear(architect, "text of role architect\n\nfirst", "second", "third", "fourth")
+
+		var elsewhere string
+		w.act(func(a *storage.Act) { elsewhere = w.door.Tell(a, "/projects/b.git", "architect", "first") })
+		if elsewhere == architect {
+			t.Error("two projects have the same architect")
+		}
+		if one, two := both("designer"); one == "" || one == two {
+			t.Errorf("two orders reached the designers %q and %q", one, two)
+		}
 	})
 }

@@ -29,6 +29,9 @@ type world struct {
 	ended    string // what every agent said last
 	texts    map[string]documents.Text
 	states   map[number.N]number.State
+	orders   int // how many may be under way at once
+	news     tracker.Change
+	isChange bool // whether what has news is a change
 }
 
 // itsDocuments stands in for Documents, which has a Look of its own.
@@ -77,7 +80,8 @@ func (w *world) open() {
 	if w.store, err = storage.Open(w.folder); err != nil {
 		w.Fatal(err)
 	}
-	w.tracker = tracker.New(w.store, w, itsDocuments{w: w}, w.state, nil, nil)
+	w.tracker = tracker.New(w.store, w, itsDocuments{w: w}, w.state, func(string) int { return w.orders },
+		func(*storage.Act, number.N) (tracker.Change, bool) { return w.news, w.isChange })
 }
 
 // step does one act and compares all that agents hear in it.
@@ -145,7 +149,7 @@ func bothWays(t *testing.T, do func(w *world)) {
 	for name, restarts := range map[string]bool{"straight": false, "with restarts": true} {
 		t.Run(name, func(t *testing.T) {
 			w := &world{T: t, restarts: restarts, folder: t.TempDir(), begun: map[string]int{},
-				texts: map[string]documents.Text{}, states: map[number.N]number.State{}}
+				texts: map[string]documents.Text{}, states: map[number.N]number.State{}, orders: 8}
 			w.open()
 			defer func() { w.store.Close() }()
 			do(w)
@@ -263,4 +267,87 @@ func TestTheManagerAnswersForThePerson(t *testing.T) {
 		w.pass(yes, "manager-1", "done", "yes", nil,
 			fmt.Sprintf("tester-1 hears: %d from coordinator-1\n\ntest", test))
 	})
+}
+
+// Every order begins once, when there is a place for it, and no builder is
+// started for one that still waits.
+func TestTheOldestOrderBeginsWhenAPlaceIsFree(t *testing.T) {
+	bothWays(t, func(w *world) {
+		w.orders = 2
+		first := w.order("planner-1", "builder", "one", nil, "builder-1 hears: # from planner-1\n\none")
+		w.order("planner-1", "builder", "two", nil, "builder-2 hears: # from planner-1\n\ntwo")
+		third := w.order("planner-1", "builder", "three", nil)
+		fourth := w.order("planner-1", "builder", "four", nil)
+		fifth := w.order("planner-1", "builder", "five", nil)
+
+		w.step(func(a *storage.Act) {
+			if err := w.tracker.Change(a, fourth, "planner-1", "new four"); err != nil {
+				t.Error(err)
+			}
+		})
+		w.pass(third, "planner-1", "dropped", "not needed", nil)
+		w.pass(fifth, "planner-1", "architect", "", nil,
+			fmt.Sprintf("architect-1 hears: %d from planner-1\n\nfive", fifth))
+
+		conflicting, right := w.change(), w.change()
+		w.pass(first, "builder-1", "done", "", []number.N{conflicting})
+		w.end(conflicting, number.Bad, "conflict in a.go",
+			fmt.Sprintf("builder-1 hears: %d from builder-1\n\none\n\n%d: conflict in a.go", first, conflicting))
+		w.pass(first, "builder-1", "done", "", []number.N{right})
+		w.end(right, number.Good, "", fmt.Sprintf("builder-3 hears: %d from planner-1\n\nnew four", fourth))
+	})
+}
+
+// Main does not stay red without somebody who has to mend it, and he has that once.
+func TestTheTestEngineerHasAnItemWhenMainIsRed(t *testing.T) {
+	const words = "Main does not pass its check. Nothing is merged until a change makes it pass. The output:"
+	bothWays(t, func(w *world) {
+		// news tells of a change in the project while main is red, and gives the item
+		// that is expected with this text; "": none is.
+		news := func(project, output, text string) (item number.N) {
+			t.Helper()
+			w.news = tracker.Change{Project: project, Main: number.State{Is: number.Bad, Why: output}}
+			n := w.change()
+			w.step(func(a *storage.Act) {
+				w.tracker.Changed(a, n)
+				for _, open := range w.tracker.List(a, project) {
+					item = open.N
+				}
+				if text != "" && len(w.told) == 1 {
+					w.told[0] = strings.Replace(w.told[0], fmt.Sprint(item), "#", 1)
+				}
+			}, hears(text)...)
+			return item
+		}
+		news(project, "red: TestX", "")
+		w.isChange = true
+		first := news(project, "red: TestX", words+"\n\nred: TestX")
+		news(project, "red: TestX", "")
+		news("/projects/b.git", "red: TestY", words+"\n\nred: TestY")
+
+		w.pass(first, "test-engineer", "builder-7", "", nil,
+			fmt.Sprintf("builder-7 hears: %d from test-engineer\n\n%s\n\nred: TestX", first, words))
+		news(project, "red: TestX", "")
+		repair := w.change()
+		w.pass(first, "builder-7", "done", "", []number.N{repair})
+		news(project, "red: TestX", "")
+		w.news.Main = number.State{Is: number.Good}
+		w.end(repair, number.Good, "")
+		if is := w.item(first).State.Is; is != number.Good {
+			t.Errorf("the repair is on main, and the item is %v", is)
+		}
+
+		if second := news(project, "", words); second == first {
+			t.Error("main is red again, and there is no new item")
+		}
+		news(project, "", "")
+	})
+}
+
+// hears is what test-engineer is to hear of an item with this text; "": nothing.
+func hears(text string) []string {
+	if text == "" {
+		return nil
+	}
+	return []string{"test-engineer hears: # from main is red\n\n" + text}
 }

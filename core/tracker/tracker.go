@@ -66,11 +66,13 @@ type Door interface {
 	Look(a *storage.Act, item number.N) (Item, bool)
 
 	// List gives what is open in the project. For an item that waits, State.Why
-	// has what is known of the numbers it waits for.
+	// has what is known of the numbers it waits for, or how many places are taken.
 	List(a *storage.Act, project string) []Item
 
 	// Changed is called by main.go when something that has a number has news. A
-	// number that nothing waits for is ignored.
+	// number that nothing waits for is ignored. If it is a change and main is red,
+	// test-engineer gets an item with main's output, unless the last one is still
+	// open. Nobody has to set that up.
 	Changed(a *storage.Act, n number.N)
 
 	// Rested is called by main.go when an agent's turn has ended. If an item is
@@ -87,24 +89,26 @@ type Door interface {
 }
 
 type door struct {
-	waiting   waiting.Waiting
-	items     items.Items
-	reminders reminders.Reminders
+	waiting     waiting.Waiting
+	items       items.Items
+	reminders   reminders.Reminders
+	automations automations.Automations
 }
 
 // New makes the part. look gives the state of anything that has a number: an
 // item, a run or a change. False: nothing has that number.
 // orders gives how many orders may be under way at once in a project; a new
 // answer counts from the next question. change gives a change, false if n is
-// none. Nothing asks orders or change yet.
+// none.
 func New(s *storage.Store, x agents.Door, d documents.Door,
 	look func(a *storage.Act, n number.N) (number.State, bool),
 	orders func(project string) int,
 	change func(a *storage.Act, n number.N) (Change, bool)) Door {
 	t := &door{}
 	t.waiting = waiting.New(look, t.met)
-	t.items = items.New(x, d, t.waiting, look)
+	t.items = items.New(x, d, t.waiting, look, orders)
 	t.reminders = reminders.Reminders{Agents: x, Items: t.items}
+	t.automations = automations.Automations{Items: t.items, Change: change}
 	return t
 }
 
@@ -152,7 +156,10 @@ func (t *door) List(a *storage.Act, project string) []Item {
 	return list
 }
 
-func (t *door) Changed(a *storage.Act, n number.N) { t.waiting.Changed(a, n) }
+func (t *door) Changed(a *storage.Act, n number.N) {
+	t.waiting.Changed(a, n)
+	t.automations.Changed(a, n)
+}
 
 func (t *door) Rested(a *storage.Act, agent string) { t.reminders.Rested(a, agent) }
 

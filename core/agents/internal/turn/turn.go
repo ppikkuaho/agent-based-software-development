@@ -1,4 +1,4 @@
-// Package turn knows the harness: which model each role has, what a turn finds
+// Package turn knows the harness: what each role runs with, what a turn finds
 // in its environment, and how a message gets into a conversation. The other side
 // of it is the program core-freehand.
 package turn
@@ -24,27 +24,15 @@ type Turns struct {
 // reach this program.
 func New(home string, env []string) Turns { return Turns{home, env} }
 
-// models has the model and the effort of each role; other is for all the rest.
-var (
-	models = map[string][]string{
-		"builder":     {"claude-opus-5-6", "medium"},
-		"coordinator": {"claude-opus-5-6", "medium"},
-	}
-	other = []string{"claude-opus-5-6", "high"}
-)
-
 // Command is the line for a turn, run in the agent's folder. The same line begins
 // a conversation, continues it, and goes on after a break.
-func (t Turns) Command(agent, role string) string {
+func (t Turns) Command(agent string, role Role) string {
 	words := []string{"HOME=" + os.Getenv("HOME"), "USER=local", "LOGNAME=local"}
 	words = append(words, t.env...)
-	words = append(words, "CORE_AGENT="+agent, "FREEHAND_HOME="+t.home, "CLAUDE_CODE_PROMPT_CACHE_TTL=1h", "core-freehand")
-	model, ok := models[role]
-	if !ok {
-		model = other
-	}
+	words = append(words, "CORE_AGENT="+agent, "FREEHAND_HOME="+t.home, "CLAUDE_CODE_PROMPT_CACHE_TTL="+role.Cache,
+		"core-freehand", role.Model, role.Effort)
 	line := "env -i"
-	for _, word := range append(words, model...) {
+	for _, word := range words {
 		line += " '" + strings.ReplaceAll(word, "'", `'\''`) + "'"
 	}
 	return line

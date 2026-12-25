@@ -1,6 +1,7 @@
 package mergequeue_test
 
 import (
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -41,6 +42,7 @@ type pool struct {
 	machines.Door
 	folders map[machines.Folder]string
 	checked []string // the commit of each run
+	given   []string // the command of each run
 	runs    map[number.N]machines.Report
 	check   func(commit string) machines.Report
 }
@@ -53,8 +55,9 @@ func (p *pool) Folder(_ *storage.Act, _, name, commit string) machines.Folder {
 	return f
 }
 
-func (p *pool) Run(a *storage.Act, f machines.Folder, _ string, _ machines.How) number.N {
+func (p *pool) Run(a *storage.Act, f machines.Folder, command string, _ machines.How) number.N {
 	n := a.Number()
+	p.given = append(p.given, command)
 	p.checked = append(p.checked, p.folders[f])
 	p.runs[n] = p.check(p.folders[f])
 	return n
@@ -83,7 +86,7 @@ func setUp(t *testing.T, paused func() bool) *fixture {
 	f.pool = &pool{folders: map[machines.Folder]string{}, runs: map[number.N]machines.Report{}}
 	f.pool.check = func(string) machines.Report { return green }
 	f.git("init", "-q", "-b", "main")
-	f.write("project.json", `{"check": "test", "limit": 1}`)
+	f.write("project.json", `{"checks": [{"run": "test"}], "limit": 1}`)
 	f.git("add", "-A")
 	f.git("commit", "-qm", "first")
 	f.git("checkout", "-q", "--detach")
@@ -98,7 +101,7 @@ func setUp(t *testing.T, paused func() bool) *fixture {
 var green = machines.Report{State: number.State{Is: number.Good}}
 
 func red(output string) machines.Report {
-	return machines.Report{State: number.State{Is: number.Bad}, Output: output}
+	return machines.Report{State: number.State{Is: number.Bad, Why: "exit 1"}, Output: output}
 }
 
 func (f *fixture) start(paused func() bool) {
@@ -125,7 +128,8 @@ func (f *fixture) git(args ...string) string {
 }
 
 func (f *fixture) write(name, text string) {
-	if err := os.WriteFile(filepath.Join(f.work, name), []byte(text), 0600); err != nil {
+	name = filepath.Join(f.work, name)
+	if err := errors.Join(os.MkdirAll(filepath.Dir(name), 0700), os.WriteFile(name, []byte(text), 0600)); err != nil {
 		f.Fatal(err)
 	}
 }
@@ -211,12 +215,45 @@ func TestChangesGetInOneAfterTheOther(t *testing.T) {
 	}
 }
 
+// No code gets in without the checks that its files need, and nothing waits for
+// one that it does not need.
+func TestChangeGetsTheChecksItsFilesNeed(t *testing.T) {
+	f := setUp(t, never)
+	checks := []string{"test core", "test build", "test always"}
+	for _, c := range []struct{ file, text, needs string }{
+		{"project.json", `{"checks": [{"run": "test core", "uses": ["core"]}, {"run": "test build", "uses": ["build.sh"]}], "limit": 1}`,
+			"test core, test build"},
+		{"core/a", "code", "test core"},
+		{"core/build.sh", "in the folder", "test core"},
+		{"build.sh", "the file", "test build"},
+		{"core2/a", "a document", ""},
+		{"project.json", `{"checks": [{"run": "test core", "uses": ["core"]}, {"run": "test always"}], "limit": 1}`,
+			"test core, test always"},
+		{"core2/a", "another", "test always"},
+	} {
+		f.pool.given = nil
+		r := f.good(f.handIn(f.commit("main", c.file, c.text))[0])
+		var ran []string
+		for _, check := range checks {
+			if strings.Contains(strings.Join(f.pool.given, "\n"), check) {
+				ran = append(ran, check)
+			}
+		}
+		if strings.Join(ran, ", ") != c.needs || len(f.pool.given) > 1 || !slices.Equal(r.Files, []string{c.file}) {
+			t.Errorf("%s needs %q; given were %q, and the files are %v", c.file, c.needs, f.pool.given, r.Files)
+		}
+	}
+}
+
 // Nobody is refused for another's fault, the way to main stays open, and whoever
 // is told of a change learns whether main itself is red.
 func TestRedCountsAgainstWhoeverCausedIt(t *testing.T) {
 	f := setUp(t, never)
 	first := f.git("rev-parse", "main")
 	f.pool.check = func(commit string) machines.Report {
+		if f.has(commit, "silent") {
+			return red(" \n")
+		}
 		if f.has(commit, "fault") || f.has(commit, "needs repair") && !f.has(commit, "repair") {
 			return red("red at " + commit)
 		}
@@ -225,6 +262,10 @@ func TestRedCountsAgainstWhoeverCausedIt(t *testing.T) {
 	n := f.handIn(f.commit(first, "fault", "fault"))[0]
 	if r := f.next(n); r.Is != number.Bad || r.Output != "red at "+f.pool.checked[0] || r.Why != r.Output || r.Main != "" {
 		t.Errorf("red, and main alone green: %+v", r)
+	}
+	n = f.handIn(f.commit(first, "silent", "silent"))[0]
+	if r := f.next(n); r.Is != number.Bad || r.Why != "test: exit 1" {
+		t.Errorf("red without a word: %+v", r)
 	}
 
 	main := f.commit(first, "needs repair", "somebody else")
