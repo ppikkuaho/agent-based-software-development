@@ -53,7 +53,9 @@ FAKE = REPO / "internal/sessions/freehand/tests/fake_claude.py"
 MANAGER = "manager"
 FREEHAND = Path.home() / ".local/share/gui2/freehand"     # GUI 2's own, with the login. Only real models use it
 USED_UP = "claude-plan-used-up-until"
-NOBODY = "Nobody can add anything in this trial. Decide by the order, and say in your report what was unclear."
+# An order can say that an implementer stops at a size and asks. Three of the first twenty small models then stopped for good.
+NOBODY = ("Nobody can add anything in this trial. Decide by the order, and say in your report what was unclear. If only its limit of size "
+          "stands against the change, go on above it, and say in the report why it needs more.")
 LIMIT = 300                                             # seconds for one wait or one command, generous on a busy machine
 HERE = '"$GUI2_PROJECT"'
 # What only the order of this role has. The first that fits counts.
