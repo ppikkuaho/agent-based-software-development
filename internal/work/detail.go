@@ -165,6 +165,14 @@ func (s *Store) Detail(actor project.Session, d TicketDetail) (DetailReceipt, er
 		if err != nil {
 			return DetailReceipt{}, err
 		}
+		if len(d.Plans) == 0 && d.Previous == "" {
+			// The first order may have been one without a design.
+			if plans, err := plansInForce(s.db, d.Ticket); err != nil {
+				return DetailReceipt{}, err
+			} else if len(plans) != 0 {
+				return DetailReceipt{}, fmt.Errorf("ticket %s has an order already; give its revision as Previous. gui2 plan orders WORKSPACE shows it.", d.Ticket)
+			}
+		}
 		if len(d.Plans) == 0 {
 			return DetailReceipt{}, fmt.Errorf("no plan in force has ticket %s; without a design it takes Title, Reason and Acceptance", d.Ticket)
 		}

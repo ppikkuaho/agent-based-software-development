@@ -9,6 +9,7 @@ import (
 	"os"
 	"reflect"
 	"regexp"
+	"slices"
 	"strings"
 
 	"gui2/internal/execution"
@@ -90,6 +91,11 @@ func object(text string, t reflect.Type) ([]byte, error) {
 		case kind == reflect.String:
 			fields[name] = value
 		case kind == reflect.Slice && types[name].Elem().Kind() == reflect.String:
+			var texts []*string // null is no text
+			if json.Unmarshal([]byte(value), &texts) == nil && texts != nil && !slices.Contains(texts, nil) {
+				fields[name] = texts
+				break
+			}
 			list := []string{}
 			for _, line := range strings.Split(value, "\n") {
 				if line = strings.TrimSpace(line); line != "" {
