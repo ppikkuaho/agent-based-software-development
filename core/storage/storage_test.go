@@ -2,6 +2,10 @@ package storage_test
 
 import (
 	"errors"
+	"net"
+	"os"
+	"os/exec"
+	"path/filepath"
 	"slices"
 	"testing"
 	"time"
@@ -113,4 +117,96 @@ func TestSecondOpenWaitsForClose(t *testing.T) {
 	if err := <-opened; err != nil {
 		t.Fatal(err)
 	}
+}
+
+// One can go on from a copy that was made while everybody worked, and nothing is
+// missing in it.
+func TestCopyMadeWhileActsGoOn(t *testing.T) {
+	home, err := os.MkdirTemp("", "home") // short, for the path of the socket
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.RemoveAll(home)
+	s := open(t, home)
+	defer s.Close()
+	s.Folder("housekeeping")
+	copied := []string{"projects.json", "agents/top.txt", "agents/crew/builder-1/cache/work.txt", "later/new/file"}
+	left := []string{"machines/cache/go/made", "housekeeping/cache/made"}
+	for _, name := range slices.Concat(copied, left) {
+		path := filepath.Join(home, name)
+		if err := errors.Join(os.MkdirAll(filepath.Dir(path), 0700), os.WriteFile(path, []byte(name), 0600)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	socket, err := net.Listen("unix", filepath.Join(home, "agents/crew/sock"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer socket.Close()
+	git := func(args ...string) {
+		t.Helper()
+		args = append([]string{"-c", "user.name=t", "-c", "user.email=t@localhost"}, args...)
+		if out, err := exec.Command("git", args...).CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v: %s", args, err, out)
+		}
+	}
+	work := t.TempDir()
+	git("init", "-q", "-b", "main", work)
+	git("-C", work, "commit", "-q", "--allow-empty", "-m", "one")
+	git("clone", "-q", "--bare", work, filepath.Join(home, "projects/p.git"))
+
+	var before number.N
+	act(t, s, func(a *storage.Act) {
+		before = a.Number()
+		items.Put(a, before, item{"before"})
+	})
+	stop, stopped := make(chan bool), make(chan bool)
+	go func() {
+		defer close(stopped)
+		for {
+			select {
+			case <-stop:
+				return
+			default:
+				s.Act(func(a *storage.Act) error { runs.Put(a, a.Number(), "meanwhile"); return nil })
+			}
+		}
+	}()
+	to, alone := filepath.Join(home, "housekeeping/cache/copy"), t.TempDir()
+	err = errors.Join(s.Copy(to), s.CopyRecords(filepath.Join(alone, "records.db")))
+	close(stop)
+	<-stopped
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for _, folder := range []string{to, alone} {
+		c := open(t, folder)
+		act(t, c, func(a *storage.Act) {
+			if one, ok := items.Get(a, before); !ok || one.Text != "before" {
+				t.Errorf("the record in the copy: %v, %v", one, ok)
+			}
+			if n := a.Number(); n <= before+100000 {
+				t.Errorf("the copy gives %d, after %d in the home", n, before)
+			}
+		})
+		c.Close()
+	}
+	act(t, s, func(a *storage.Act) {
+		if n := a.Number(); n >= 100000 {
+			t.Errorf("the home itself counts on at %d", n)
+		}
+	})
+	for _, name := range copied {
+		if text, err := os.ReadFile(filepath.Join(to, name)); err != nil || string(text) != name {
+			t.Errorf("%s in the copy: %q, %v", name, text, err)
+		}
+	}
+	for _, name := range []string{"machines/cache", "housekeeping/cache"} {
+		if _, err := os.Stat(filepath.Join(to, name)); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("%s is in the copy: %v", name, err)
+		}
+	}
+	git("-C", filepath.Join(to, "projects/p.git"), "fsck", "--connectivity-only")
+	git("-C", filepath.Join(to, "projects/p.git"), "rev-parse", "--verify", "main^{commit}")
 }
