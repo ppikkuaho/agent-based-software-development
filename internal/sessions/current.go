@@ -54,7 +54,8 @@ func current(interactive bool) (project.Session, error) {
 }
 
 // freehandHome is GUI 2's own, where its login and provider are, unless another
-// one is named.
+// one is named. In every agent's shell the real one is named, so a test gets an
+// error for that folder and all in it.
 func freehandHome() (string, error) {
 	home := os.Getenv("FREEHAND_HOME")
 	if home == "" {
@@ -63,6 +64,12 @@ func freehandHome() (string, error) {
 	}
 	if !filepath.IsAbs(home) {
 		return "", errors.New("Freehand home must be absolute")
+	}
+	if person := project.RealHomeInTest(); person != "" {
+		inside, err := filepath.Rel(filepath.Join(person, ".local", "share", "gui2", "freehand"), home)
+		if err == nil && filepath.IsLocal(inside) {
+			return "", fmt.Errorf("FREEHAND_HOME is in the real folder of all agents, %s: set FREEHAND_HOME in the test, as with t.Setenv(\"FREEHAND_HOME\", t.TempDir())", home)
+		}
 	}
 	return home, nil
 }
