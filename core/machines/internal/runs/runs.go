@@ -174,6 +174,9 @@ func (r *Runs) step(x run) error {
 		}
 		r.end(x.N, "stopped")
 		return nil
+	case x.How == OnCopy && x.Commit == "": // before a place, because whoever asked works on while it waits
+		r.take(x)
+		return nil
 	case x.Place == "" && x.How == InIt:
 		place, err := r.places.Here()
 		if err == nil {
@@ -193,6 +196,27 @@ func (r *Runs) step(x run) error {
 		}
 	}
 	return r.follow(x.N, place)
+}
+
+// take records the folder as it is, for the copy. What Git says against the folder
+// ends the run, because it would say so each time.
+func (r *Runs) take(x run) {
+	path, err := r.path(x)
+	if err == nil {
+		x.Commit, err = r.folders.AsItIs(path)
+	}
+	if err != nil {
+		r.end(x.N, err.Error())
+		return
+	}
+	r.record(x.N, func(now *run) { now.Commit = x.Commit })
+}
+
+// path is where the folder of a run lies. It is made if it is not there yet.
+func (r *Runs) path(x run) (string, error) {
+	var from folder
+	r.act(func(a *storage.Act) { from, _ = named.Get(a, x.Folder) })
+	return r.folders.Make(from.Project, from.Name, from.Commit)
 }
 
 // choose gives a copy a place that no other run has, if it is the first of those
@@ -238,25 +262,18 @@ func (r *Runs) choose(n number.N) error {
 // because it would say so each time.
 func (r *Runs) begin(x run, place places.Place) error {
 	job := holder.Job{N: x.N, Command: x.Command}
-	if x.How == InIt || x.Commit == "" {
-		var from folder
-		r.act(func(a *storage.Act) { from, _ = named.Get(a, x.Folder) })
-		path, err := r.folders.Make(from.Project, from.Name, from.Commit)
-		if err == nil && x.How == OnCopy {
-			x.Commit, err = r.folders.AsItIs(path)
-		}
+	if x.How == InIt {
+		path, err := r.path(x)
 		if err != nil {
 			r.end(x.N, err.Error())
 			return nil
 		}
 		job.Folder = path
-	}
-	if x.How == OnCopy {
-		r.record(x.N, func(now *run) { now.Commit = x.Commit })
+	} else {
 		if err := place.Bring(x.Project, x.Commit); err != nil {
 			return err
 		}
-		job.Folder, job.Repository, job.Commit = "", place.Repository, x.Commit
+		job.Repository, job.Commit = place.Repository, x.Commit
 		job.Prepare = r.folders.Prepare(x.Project, x.Commit)
 	}
 	// Follow goes on behind what is in the file, and that may be of an earlier try.
