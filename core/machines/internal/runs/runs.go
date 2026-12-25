@@ -69,6 +69,7 @@ type run struct {
 var (
 	named = storage.Of[folder]("machines", "folder")
 	all   = storage.Of[run]("machines", "run")
+	free  = storage.Of[int]("machines", "leave free") // one, with the key "": percent of this Mac
 )
 
 // Runs is the door of Machines; what it does is described there.
@@ -138,6 +139,8 @@ func (r *Runs) Stop(a *storage.Act, n number.N) {
 		}
 	})
 }
+
+func (r *Runs) LeaveFree(a *storage.Act, percent int) { free.Put(a, "", percent) }
 
 func (r *Runs) Start(a *storage.Act) {
 	for _, x := range all.All(a) {
@@ -232,7 +235,7 @@ func (r *Runs) choose(me run) error {
 		on = r.folders.Settings(me.Project, me.Commit).On
 	}
 	ready, why := r.places.Ready(on)
-	found := false
+	found, last := false, false
 	taken := map[string]bool{}
 	r.act(func(a *storage.Act) {
 		me, _ = all.Get(a, me.N)
@@ -250,18 +253,27 @@ func (r *Runs) choose(me run) error {
 				before = append(before, x) // It looks within a second.
 			}
 		}
+		percent, _ := free.Get(a, "") // 0 until somebody has said it
 		for _, place := range ready {
-			if !taken[place.ID] && !slices.ContainsFunc(before, func(x run) bool { return x.On == "" || x.On == place.Kind }) {
-				me.Place, found = place.ID, true
-				all.Put(a, me.N, me)
-				return
+			if taken[place.ID] || slices.ContainsFunc(before, func(x run) bool { return x.On == "" || x.On == place.Kind }) {
+				continue
 			}
+			if why = r.places.Full(place, percent, taken); why != "" {
+				continue
+			}
+			me.Place, found, elsewhere = place.ID, true, place.Last()
+			taken[place.ID] = true
+			all.Put(a, me.N, me)
+			return
 		}
 	})
+	if found && !last {
+		return nil
+	}
+	r.places.More(on, taken) // Also if it runs here, or no other machine would be asked while this Mac has room.
 	if found {
 		return nil
 	}
-	r.places.More(on, taken)
 	waits := "waits for a place"
 	if on != "" {
 		waits += " on " + on

@@ -47,7 +47,7 @@ type Door interface {
 	Stop(a *storage.Act, n number.N)
 
 	// LeaveFree keeps 75, 50, 25 or 0 percent of this Mac free. Until it is
-	// called, that is 0.
+	// called, that is 0. It holds for copies that have not begun; no turn waits for it.
 	LeaveFree(a *storage.Act, percent int)
 
 	// Start goes on with the runs that are still open, after the program has
@@ -66,5 +66,3 @@ func New(s *storage.Store, changed func(a *storage.Act, n number.N)) Door {
 	}
 	return door{r}
 }
-
-func (door) LeaveFree(a *storage.Act, percent int) { panic("not built yet: machines.LeaveFree") }

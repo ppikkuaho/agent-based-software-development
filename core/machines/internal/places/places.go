@@ -1,6 +1,6 @@
 // Package places knows which machines there are and where on them something can
 // run. This file has the machine that the program itself runs on, `here`; pool.go
-// has the others.
+// has the others, and room_darwin.go how full this Mac is.
 package places
 
 import (
@@ -71,14 +71,21 @@ func kind(machine string) string {
 	return "linux"
 }
 
-// of gives the machines of this kind, or all if it is empty, in the order of their names.
+// of gives the machines of this kind, or all if it is empty, in the order of their
+// names, but `here` last: it serves only when no other has a place.
 func (p *Places) of(on string) []string {
-	return slices.DeleteFunc(slices.Sorted(maps.Keys(p.machines)), func(machine string) bool { return on != "" && kind(machine) != on })
+	names := slices.DeleteFunc(slices.Sorted(maps.Keys(p.machines)), func(machine string) bool { return on != "" && kind(machine) != on })
+	if i := slices.Index(names, here); i >= 0 {
+		names = append(slices.Delete(names, i, i+1), here)
+	}
+	return names
 }
 
 // New reads the setting machines.json in folder, which is the part's own.
 func New(folder string) (*Places, error) {
-	p := &Places{folder: filepath.Join(folder, "cache"), machines: map[string]machine{"srv1": {Places: 2, Processors: 2}}}
+	p := &Places{folder: filepath.Join(folder, "cache"), machines: map[string]machine{
+		"srv1": {Places: 2, Processors: 2}, here: {Places: 3, Processors: 2}}}
+	measure()
 	setting := filepath.Join(folder, "machines.json")
 	text, err := os.ReadFile(setting)
 	if errors.Is(err, fs.ErrNotExist) {
@@ -133,6 +140,25 @@ func (p *Places) Ready(on string) (ready []Place, why string) {
 		return nil, "no machine is of that kind"
 	}
 	return nil, strings.Join(reasons, ", ")
+}
+
+// Last tells whether the place is on this Mac, which serves when no other machine does.
+func (p Place) Last() bool { return p.Machine == here }
+
+// Full says why no copy can begin in this place now, though it is there, if percent
+// of this Mac is to stay free and the places with the IDs in taken are given away.
+// Empty: it can. Only this Mac is ever full.
+func (p *Places) Full(place Place, percent int, taken map[string]bool) string {
+	if !place.Last() {
+		return ""
+	}
+	needs, ours := p.machines[here].Processors, 0
+	for id := range taken {
+		if strings.HasPrefix(id, here+"/") {
+			ours += needs
+		}
+	}
+	return full(percent, ours, needs)
 }
 
 // More says that somebody waits for a place for copies, on a machine as in Ready. If the setting allows one
