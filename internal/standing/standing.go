@@ -15,8 +15,8 @@ import (
 // View is what the owners said at about the same moment.
 type View struct {
 	Project   project.Project
-	Entered   bool // into production
-	Open      []work.Matter
+	Entered   bool          // into production
+	Open      []work.Matter // empty also if a part that it follows from is Unread
 	Progress  []work.AssignmentProgress
 	Tickets   []work.TicketProgress
 	Orders    work.Orders
@@ -30,7 +30,7 @@ type View struct {
 	Untold    []work.Trial    // failures without a message yet
 	Working   map[string]bool // by ticket and by job
 	Continued bool
-	Unread    map[string]error // by part: open, progress, tickets, orders, decisions, findings, roles, messages, presence
+	Unread    map[string]error // by part: progress, tickets, orders, decisions, findings, roles, messages, presence
 }
 
 // Pause is the time between two looks.
@@ -68,7 +68,6 @@ func look(p project.Project) (*View, error) {
 	if !v.Entered {
 		return v, nil
 	}
-	read(v, "open", &v.Open, s.Open)
 	read(v, "progress", &v.Progress, s.Progress)
 	read(v, "tickets", &v.Tickets, s.Tickets)
 	read(v, "orders", &v.Orders, s.Orders)
@@ -77,6 +76,9 @@ func look(p project.Project) (*View, error) {
 	read(v, "roles", &v.Duties, s.Duties)
 	read(v, "roles", &v.Agents, s.Agents)
 	read(v, "roles", &v.Due, s.Due)
+	if v.Complete() { // Otherwise nobody can say what is open.
+		v.Open = work.Matters(v.Progress, v.Tickets, v.Orders, v.Decisions, v.Findings, v.Duties, v.Due)
+	}
 	read(v, "messages", &v.Untaken, s.Untaken)
 	read(v, "messages", &v.Pending, s.PendingRecipients)
 	read(v, "messages", &v.Untold, s.UntoldFailures)
