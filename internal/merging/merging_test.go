@@ -442,10 +442,12 @@ func TestFaultIsSoughtOnlyWhereItCanBe(t *testing.T) {
 				t.Error("withdrawn during its merge")
 			}
 		}, rounds: "abcdeghx abcd abcdex abcde abcdex abcde abcdeghi"},
-		{name: "somebody else brings one of the rest to main", line: "abcdefgh", fails: []int{1}, during: 3, happens: func(string) {
-			h := rows["h"].Revision
-			tree := f.git(f.authority, "merge-tree", "--write-tree", "main", h)
-			f.git(f.authority, "update-ref", "refs/heads/main", f.git(f.authority, "commit-tree", tree, "-p", "main", "-p", h, "-m", "by hand"))
+		{name: "somebody else brings two of them to main", line: "abcdefgh", fails: []int{1}, during: 3, happens: func(string) {
+			for _, letter := range []string{"f", "h"} { // one that is being tried, and one of the rest
+				revision := rows[letter].Revision
+				tree := f.git(f.authority, "merge-tree", "--write-tree", "main", revision)
+				f.git(f.authority, "update-ref", "refs/heads/main", f.git(f.authority, "commit-tree", tree, "-p", "main", "-p", revision, "-m", "by hand"))
+			}
 		}, rounds: "abcdefgh abcd abcdef abcdefh abcdefgh"},
 	} {
 		prefix := fmt.Sprintf("case%d-", i)

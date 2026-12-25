@@ -175,12 +175,14 @@ func (l *line) round(waiting []work.Merge) error {
 	for err == nil && len(group) > 0 {
 		var a work.MergeAnswer
 		group, a, err = l.try(group)
-		if len(group) == 0 && err == nil && !l.replaced() {
-			rest, err = l.record(rest, nil) // One can have come to main with another.
-			group, rest = halves(rest)
+		if err == nil && a.Outcome == "" {
+			if len(group) == 0 && !l.replaced() {
+				group, rest = halves(rest)
+			}
+			group, err = l.record(group, nil) // One can have come to main with another.
 			continue
 		}
-		if len(group) == 0 || err == nil && a.Outcome == "" {
+		if len(group) == 0 {
 			continue
 		}
 		if len(group) == 1 {
