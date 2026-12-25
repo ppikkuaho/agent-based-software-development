@@ -25,7 +25,7 @@ def call(*commands, **more):
                          "input": {"command": c}} for c in commands], "stop_reason": "tool_use", **more}
 
 
-class Turn(unittest.TestCase):
+class Conversation(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
@@ -63,15 +63,16 @@ class Turn(unittest.TestCase):
         (self.talk / "inbox/new").write_text(text)
         (self.talk / "inbox/new").rename(self.talk / f"inbox/{n}")
 
-    def start(self, **more):
+    def start(self, program="core-freehand", stdin=None, stdout=subprocess.PIPE, **more):
         """The line that Agents gives to Machines, which starts it as a process group of its own."""
         turn = subprocess.Popen(
-            ["core-freehand", "claude-opus-5-6", "medium"], cwd=self.work, start_new_session=True, text=True,
-            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env={
+            [program, "claude-opus-5-6", "medium"], cwd=self.work, start_new_session=True, text=True,
+            stdin=stdin, stdout=stdout, stderr=subprocess.STDOUT, env={
                 "HOME": str(self.dir / "home"), "USER": "local", "LOGNAME": "local", "CORE_HOME": str(self.dir / "core"),
                 "PATH": f"{BUILD}:{os.environ['PATH']}", "CORE_AGENT": "builder-43",
                 "FREEHAND_HOME": str(self.dir / "core/agents"), "CLAUDE_CODE_PROMPT_CACHE_TTL": "1h", **more})
-        self.addCleanup(turn.stdout.close)
+        if turn.stdout:
+            self.addCleanup(turn.stdout.close)
         self.addCleanup(turn.wait)
         self.addCleanup(lambda: turn.poll() is None and os.killpg(turn.pid, signal.SIGKILL))
         return turn
@@ -86,6 +87,8 @@ class Turn(unittest.TestCase):
             self.assertLess(time.time(), end, f"{file} did not come")
             time.sleep(0.02)
 
+
+class Turn(Conversation):
     def test_messages_and_work_survive_a_kill(self):
         # Protects against a message or work that is lost, or heard or done twice, and nobody notices.
         words = {n: f"message number {n}." for n in (9, 10, 11, 12, 13)}

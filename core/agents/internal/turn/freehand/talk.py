@@ -20,7 +20,6 @@ GO_ON = "(goes on without a new word)"
 
 class Window(turn.Worker):
     mine = False                                        # whether this process holds the lock
-    show = None                                         # set by Terminal
 
     @contextlib.contextmanager
     def _session_lock(self):
