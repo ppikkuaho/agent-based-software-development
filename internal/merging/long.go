@@ -47,12 +47,13 @@ type round struct {
 	closed  bool // all of it runs in the sandbox, and use not at all
 }
 
-// usable says whether the version is to be put into use now.
+// usable says whether the version is to be put into use now. The command has to
+// write outside, so it never is while everything runs in the sandbox.
 func (r round) usable(s *work.Store, version string) (bool, error) {
-	if r.Use == "" {
+	if r.Use == "" || r.closed {
 		return false, nil
 	}
-	if last, err := s.LastTrial(use); err != nil || last != nil && (last.Version == version || r.closed && wasNotRun(*last)) {
+	if last, err := s.LastTrial(use); err != nil || last != nil && last.Version == version {
 		return false, err
 	}
 	marked := map[string]bool{}
@@ -236,13 +237,7 @@ func (m Merger) Long(s *work.Store) (err error) {
 			if outcome, err := try(build, r.Build); err != nil || outcome != work.Pass {
 				return err
 			}
-			keep := []string{filepath.Base(kept)}
-			if last, err := s.LastTrial(use); err != nil {
-				return err
-			} else if last != nil && wasNotRun(*last) { // The command that was told needs its build.
-				keep = append(keep, last.Version+".closed")
-			}
-			if err = clear(filepath.Dir(kept), keep...); err != nil {
+			if err = clear(filepath.Dir(kept), filepath.Base(kept)); err != nil {
 				return err
 			}
 		}
@@ -254,8 +249,6 @@ func (m Merger) Long(s *work.Store) (err error) {
 		good, err := r.usable(s, r.version)
 		switch {
 		case err != nil:
-		case good && r.closed:
-			err = m.notRun(s, r, output, own)
 		case good:
 			_, err = try(use, r.Use)
 		case len(r.due) == 0:
@@ -272,14 +265,14 @@ func (m Merger) Long(s *work.Store) (err error) {
 
 // clear removes every other build, unless a process has its folder in its
 // command: that one runs from it, or was given it.
-func clear(builds string, keep ...string) error {
+func clear(builds string, keep string) error {
 	running, err := run(exec.Command("ps", "-axwwo", "command="))
 	if err != nil {
 		return err
 	}
 	old, err := os.ReadDir(builds)
 	for _, b := range old {
-		if place := filepath.Join(builds, b.Name()); !slices.Contains(keep, b.Name()) && !strings.Contains(running, place) {
+		if place := filepath.Join(builds, b.Name()); b.Name() != keep && !strings.Contains(running, place) {
 			err = errors.Join(err, os.RemoveAll(place))
 		}
 	}

@@ -6,7 +6,10 @@ import (
 )
 
 // TicketPlanner is the answer that permission, messages and requests ask for.
-func (s *Store) TicketPlanner(ticket string) (string, error) { return ticketPlanner(s.db, ticket) }
+func (s *Store) TicketPlanner(ticket string) (job string, err error) {
+	err = s.db.QueryRow(`SELECT `+plannerOf("?1"), ticket).Scan(&job)
+	return job, err
+}
 
 // Demand is the request to the only planner of a project, or nil.
 func (s *Store) Demand(have Supply) (*Demand, error) {
