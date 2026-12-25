@@ -158,7 +158,7 @@ func TestHandInTiesTheItemToTheCommit(t *testing.T) {
 
 	t.Setenv("CORE_AGENT", "builder-2") // with no item of his own
 	expect(answer{"5\n", 0}, "an order for somebody else", "open", "tester", "after", "4")
-	since := time.Time{}.Local().Format("2 Jan 15:04")
+	since := time.Time{}.Local().Format("2 Jan 2006 15:04")
 	expect(answer{"Nothing was handed in: builder-2 has no open item. If one that you passed on is meant, say so with core hand-in N:\n" +
 		"5 with tester since " + since + ", after 4: an order for somebody else\n", 1}, "report", "hand-in")
 	expect(answer{"5: reviewer after 6\n", 0}, "correction", "hand-in", "5", "reviewer")

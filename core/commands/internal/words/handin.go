@@ -92,8 +92,7 @@ func openItem(a *storage.Act, p Parts, by caller) (number.N, error) {
 	var lines, passedOn string
 	for _, i := range p.Tracker.List(a, by.project) {
 		holder := i.With
-		first, _, _ := strings.Cut(strings.TrimSpace(i.Text), "\n")
-		line := fmt.Sprintf("\n%d %s: %s", i.N, stands(i), first)
+		line := "\n" + inOneLine(i)
 		if isWaiting(i) {
 			if i.With != "done" && i.With != i.From {
 				if i.From == by.name {
