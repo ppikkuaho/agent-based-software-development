@@ -23,9 +23,10 @@ From the manager:
              take messages in it; a message for anyone else waits for the end of the pause
   resume     continue production, after a pause or when everything has stopped
 From anyone:
-  inspect    the entry, the assignment in force and its changes, the pause and the places (Slots); each
-             first start of a role (Initial) and each unfinished ticket (Attempts) with its session, and
-             whether a turn of it is running (OwnerLive). It changes nothing. The rest of the records:
+  inspect    the entry, the assignment in force and its changes, the pause and the places (Slots); the
+             first starts of roles (Initial), only if a turn is running or the start is uncertain, with
+             neither a session nor a reason for not starting; and each unfinished ticket (Attempts); both
+             with session and whether a turn is running (OwnerLive). It changes nothing. The rest of the records:
              plan show and orders, design show and history, architecture show, review show and decisions
   stage      Stage, Revision (show ticket criteria and attempts and any recorded acceptance)
 Production starts and merges tickets by itself.

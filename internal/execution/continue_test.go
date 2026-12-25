@@ -1362,3 +1362,17 @@ func TestFolderThatStaysIsLookedAtOnce(t *testing.T) {
 	stays = false
 	look(3)
 }
+
+// The architect and the designer of the fixture have ended, its planner is at work and the coordinator's start is uncertain.
+func TestInspectListsOnlyStartsThatMatter(t *testing.T) {
+	p, s, a := working(t, t.TempDir())
+	inv, err := work.Inspect(p)
+	uncertain, reserved := s.ReserveInitial(inv.Entry.CoordinatorJob, t.TempDir())
+	dir, opened := p.Operations()
+	lock, locked := lockJob(initialLock(dir, work.Planner), work.ErrOwned)
+	defer lock.Close()
+	out, inspected := Inspect(p)
+	if err = errors.Join(err, reserved, opened, locked, inspected); err != nil || len(inv.Launches) != 3 || len(out.Initial) != 2 || out.Initial[0].Job != work.Planner || !out.Initial[0].OwnerLive || out.Initial[1].Job != uncertain.Job || len(out.Attempts) != 1 || out.Attempts[0].Attempt != a.Attempt {
+		t.Fatalf("%+v %+v %v", inv.Launches, out, err)
+	}
+}
