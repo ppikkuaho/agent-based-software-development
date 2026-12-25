@@ -67,7 +67,7 @@ func Open(folder string) (*Store, error) {
 // program runs, and for FULL, because go-sqlite3 otherwise takes NORMAL with wal:
 // an act whose After has run could then be gone after a crash of the system.
 func openDatabase(path string) (*sql.DB, error) {
-	name := url.URL{Scheme: "file", Path: path, RawQuery: "_journal_mode=wal&_synchronous=FULL"}
+	name := url.URL{Scheme: "file", OmitHost: true, Path: path, RawQuery: "_journal_mode=wal&_synchronous=FULL"}
 	db, err := sql.Open("sqlite3", name.String())
 	if err != nil {
 		return nil, err
