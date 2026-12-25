@@ -4,8 +4,8 @@ tries to get out, in two turns, and is merged all the same. What its killed dev 
 second implementer reads the folder of the first. When the list is empty again, an agent inside stays there with its dev
 run, and so do the next one of its ticket and the check of that one's change. A ticket that starts only then is built
 outside. Before that, a small production without rules that hold: nobody starts. It needs BUILD, macOS, two to three minutes, and
-GUI 2's inputs, for a module that takes long to compile. In pipeline.json it is the long test `border`; `closed` there is a Go
-test of dev run in the sandbox."""
+GUI 2's inputs, for a module that takes long to compile. In pipeline.json it is the long test `border`; `closed` there is all
+Go tests on this Mac, also those that need sandboxes."""
 import functools
 import json
 import os

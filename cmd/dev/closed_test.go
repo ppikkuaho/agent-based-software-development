@@ -113,7 +113,7 @@ func (f closed) remove(stays bool) {
 func newClosed(t *testing.T) closed {
 	// Each sandbox looks at all ports, which takes seconds on a busy Mac: too long for the budget of a merge.
 	if os.Getenv("GUI2_TEST_SANDBOX") == "" {
-		t.Skip("only in trials/uncached.sh, or with GUI2_TEST_SANDBOX=1")
+		t.Skip("only with GUI2_TEST_SANDBOX=1, as in the long tests closed and uncached")
 	}
 	home, err := filepath.EvalSymlinks(t.TempDir())
 	f := closed{T: t, home: home, bin: filepath.Join(home, "bin"), authority: filepath.Join(home, "authority.git"), ran: filepath.Join(home, "ran")}
