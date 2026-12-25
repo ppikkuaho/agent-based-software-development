@@ -25,6 +25,9 @@ func added(text, by, more string) string { return fmt.Sprintf("%s\n\n%s: %s", te
 // about is one fact about a number: a refusal, or why something still waits.
 func about(n number.N, fact string) string { return fmt.Sprintf("%d: %s", n, fact) }
 
+// noItem refuses to move what is no item.
+func noItem(n number.N) error { return fmt.Errorf("There is no item %d.", n) }
+
 // placesTaken is why an order waits that waits for nothing else.
 func placesTaken(taken, orders int) string {
 	return fmt.Sprintf("Implementer places taken: %d of %d.", taken, orders)

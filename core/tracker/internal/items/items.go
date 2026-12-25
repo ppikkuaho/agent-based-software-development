@@ -298,7 +298,7 @@ func (t Items) move(a *storage.Act, r record, by, to, reason string, after After
 func (t Items) movable(a *storage.Act, item number.N, by string) (record, error) {
 	r, ok := records.Get(a, item)
 	if !ok {
-		return r, fmt.Errorf("%d:", item)
+		return r, noItem(item)
 	}
 	switch r.State.Is {
 	case number.Good:

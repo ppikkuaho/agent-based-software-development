@@ -151,7 +151,7 @@ func TestHandInTiesTheItemToTheCommit(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	expect(answer{"Nothing was handed in: 99:\n", 1}, "report", "hand-in", "99")
+	expect(answer{"Nothing was handed in: There is no item 99.\n", 1}, "report", "hand-in", "99")
 	expect(answer{"1: done after 3\n", 0}, "first report", "hand-in")
 	second := commit("two")
 	expect(answer{"1: done after 4\n", 0}, "second report\n", "hand-in")
