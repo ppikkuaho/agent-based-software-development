@@ -178,11 +178,14 @@ class Claude:
         before = json.loads(self.last.read_text()) if self.last.exists() else {**front, "ended": False}
         if not (HERE / "anew").exists() and not (HERE / "refused").exists():
             said = [b.get("text", "") for e in self.entries[-3:] if "message" in e for b in e["message"]["content"] if isinstance(b, dict)]
+            # Freehand's sentence stands in the first text, or in the second after an order that stays in front.
+            anew = next((i for i, t in enumerate(said[:2]) if t.lstrip().startswith("This is our conversation so far")), None)
+            said = re.split(r"\n\n(?=\[(?:User|Assistant|Tool result)[^]\n]*\]:)", "".join(said[anew or 0:]))
             asked = max((i for i, t in enumerate(said) if t.startswith("[Assistant")), default=0)
             # More than the program passes on beside a tool result. Freehand has no other way yet.
             long = sum(len(t) for t in said[asked + 1:] if not t.startswith("[Tool result]: ")) > 10_000
             changed = [k for k, v in front.items() if before[k] != v]
-            if changed or before["ended"] and not long and said and said[0].startswith("This is our conversation so far"):
+            if changed or before["ended"] and not long and anew is not None:
                 (HERE / "refused").write_text(f"{self.last}: " + (f"other {' and '.join(changed)} than in the call before"
                                               if changed else "the conversation was sent anew as text"))
         if (HERE / "refused").exists():

@@ -53,7 +53,7 @@ scp 'srv1:backups/gui2/nightly/DATE/projects/PROJECT*/authority.bundle' .
 git clone -b main authority.bundle gui2 && sh gui2/copy.sh restore DATE
 ```
 
-It refuses if one of the projects is there already. Every project then has its code, records, conversations and documents as in that night. The rest is made in this order. Do not run `gui2 resume` yet, although the last line of `restore` names it.
+It refuses if one of the projects is there already. Every project then has its code, records, conversations and documents as in that night. The rest is made in this order. Do not run `gui2 resume` yet.
 
 1. A build. The head of `inputs.sh` says which programs it needs; `build.sh` also needs a "Developer ID Application" certificate. `use.sh` needs an earlier build to be in use, so the first one is linked by hand:
 

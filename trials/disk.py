@@ -3,6 +3,7 @@ lies on a small disk image of its own, which shows nowhere on the screen. After 
 each change exactly once, the records have to be whole, and gui2 and dev submit have to have named the full disk. It prints what was said.
 It needs BUILD and macOS, and five minutes, nearly all of it waiting."""
 import contextlib
+import itertools
 import re
 import shutil
 import subprocess
@@ -37,14 +38,15 @@ def fill():
 
 def names_it(said):
     print("said on the full disk:", said, flush=True)
-    assert re.search(r"^(gui2|dev): the disk is full: .", said, re.M), "a full disk is not named"
+    # Git can be the first that meets it, and its own words then follow.
+    assert re.search(r"^(gui2|dev): (the disk is full: .|.*(Out of diskspace|No space left on device))", said, re.M), "a full disk is not named"
 
 
 def refused():
-    """What gui2 says if it cannot record. It can if others have just removed files."""
+    """What gui2 says if it cannot record. It can if others have just removed files, and what it has recorded it does not write again."""
     fill()
     try:
-        t.manager("gui2", "production", "allowance", t.project, Slots=1, Decision="on the full disk")
+        t.manager("gui2", "production", "allowance", t.project, Slots=1, Decision=f"on the full disk, try {next(tries)}")
     except SystemExit as said:
         return str(said)
 
@@ -54,6 +56,7 @@ def on_main(ticket):
     return subjects.count(f"{ticket} is made"), subjects.count(f"Merge {ticket}")
 
 
+tries = itertools.count(1)
 place = Path(tempfile.mkdtemp(prefix="gui2-disk-", dir="/tmp")).resolve()
 image, disk = place / "disk.dmg", place / "disk"
 quiet = {"check": True, "stdout": subprocess.DEVNULL}

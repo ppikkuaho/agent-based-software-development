@@ -158,15 +158,20 @@ func saveJSON(dir, name string, result any) error {
 // headless is a conversation in root with the programs of this build.
 func (r Runner) headless(role sessions.Role, root, lock string) sessions.Headless {
 	dir := filepath.Dir(lock) // that of the project's records
+	env := append(merging.GoEnv(dir), role.Env()...)
+	switch role.Name { // They have one job, and their first message is all of it. The others need today's instruction.
+	case "implementer", "designer", "delegate", "qa", "code":
+		env = append(env, "GUI2_FIRST_STAYS=1") // for Freehand, whose compaction leaves that message as it is
+	}
 	return sessions.Headless{
 		Binary: filepath.Join(r.Bin, "gui2-freehand"), Home: r.Home, Directory: root,
 		Model: role.Model, Effort: role.Effort,
-		Env: append(append(merging.GoEnv(dir), role.Env()...),
+		Env: append(env,
 			"HOME="+os.Getenv("HOME"), "USER=local", "LOGNAME=local",
 			"PATH="+r.Bin+string(os.PathListSeparator)+os.Getenv("PATH"),
 			"GUI2_PROJECT="+r.Project.Workspace, "GUI2_BRIDGE="+filepath.Join(r.Bin, "gui2"),
 			"PYTHONDONTWRITEBYTECODE=1",          // An ignored __pycache__ would keep a finished worktree for good.
-			"GUI2_INSTRUCTION="+role.Instruction, // for Freehand, which puts it before the summary of a compaction
+			"GUI2_INSTRUCTION="+role.Instruction, // for Freehand, which puts it before the summary of a compaction if the first message goes
 		),
 	}
 }

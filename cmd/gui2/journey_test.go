@@ -29,7 +29,7 @@ func TestMain(m *testing.M) {
 		}
 		return
 	}
-	os.Exit(m.Run())
+	os.Exit(worktest.WithDisk(m.Run))
 }
 
 // session makes the folder that Freehand has for a conversation, and holds its

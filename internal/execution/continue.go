@@ -219,7 +219,7 @@ type watcher struct {
 	running, tried map[string]bool         // what this process has started
 	stayed         map[work.Done]time.Time // what a look in the sandbox left, and sessions.Noted then
 	ended          chan ended
-	again          bool      // what ended in order may have been refused and still be due
+	again          bool      // what ended in order may have been refused and still be due, or the disk holds up a start
 	checked        time.Time // the last regular check
 	still          string    // what was open when everything first stood still, or ""
 	since          time.Time // when that was
@@ -499,6 +499,14 @@ func (w *watcher) look() (open bool, problem error) {
 	problem = errors.Join(problem, err, problems)
 	if err == nil && problems == nil {
 		problem = errors.Join(problem, w.replenish(ready, busy))
+	}
+	if len(ready.Ready) > 0 {
+		free, err := FreeDisk(w.Project)
+		problem = errors.Join(problem, err)
+		if err == nil && free < LeastFree {
+			w.again = true // No record changes when there is room again.
+			return open, problem
+		}
 	}
 	for _, order := range ready.Ready {
 		problem = errors.Join(problem, w.start("ticket", order.Ticket, order.Key()))
