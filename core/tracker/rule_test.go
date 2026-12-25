@@ -29,6 +29,8 @@ type world struct {
 	told     []string // since the last step
 	begun    map[string]int
 	ended    string // what every agent said last
+	atWork   bool   // whether every agent is
+	unheard  bool   // whether a message waits for every agent
 	texts    map[string]documents.Text
 	states   map[number.N]number.State
 	orders   int // how many may be under way at once
@@ -65,7 +67,7 @@ func (d itsDocuments) Write(_ *storage.Act, _, name, text, by string, seen int) 
 
 func (w *world) Look(_ *storage.Act, agent string) (agents.Report, bool) {
 	role, _, ok := strings.Cut(agent, "-")
-	return agents.Report{Project: project, Role: role, Ended: w.ended}, ok
+	return agents.Report{Project: project, Role: role, Ended: w.ended, AtWork: w.atWork, Waiting: w.unheard}, ok
 }
 
 func (w *world) state(a *storage.Act, n number.N) (number.State, bool) {
@@ -251,6 +253,52 @@ func TestAnAgentThatStopsIsRemindedOnce(t *testing.T) {
 		w.pass(item, "coordinator-1", "builder", "", nil,
 			fmt.Sprintf("builder-2 hears: %d from coordinator-1\n\n%s", item, text),
 			fmt.Sprintf("manager-1 hears: Ticket %d was taken from you: “”. Nothing more is needed on it.", item))
+	})
+}
+
+// An agent that asks and stops keeps its item until the answer can be there, and
+// no longer.
+func TestAnAgentThatAsksKeepsItsItemForAWhile(t *testing.T) {
+	defer func() { waiting.Now = time.Now }()
+	bothWays(t, func(w *world) {
+		now := time.Date(2026, 12, 27, 9, 0, 0, 0, time.UTC)
+		waiting.Now = func() time.Time { return now }
+		asks := func() {
+			t.Helper()
+			w.step(func(a *storage.Act) {
+				w.tracker.Wake(a, "builder-1", "", tracker.After{Time: now.Add(15 * time.Minute)}) // as core tell does
+			})
+		}
+		later := func(minutes int, want ...string) {
+			t.Helper()
+			now = now.Add(time.Duration(minutes) * time.Minute)
+			w.step(func(a *storage.Act) { w.tracker.Start(a) }, want...)
+		}
+		item := w.order("planner-1", "builder", "build it", nil, "builder-1 hears: # from planner-1\n\nbuild it")
+		reminder := fmt.Sprintf("builder-1 hears: You stopped, and your assignment is still open: %d. If you need an answer first, "+
+			"ask with core tell. If you cannot go on, tell the coordinator why.", item)
+
+		asks()
+		w.atWork = true
+		later(15)
+		w.atWork = false
+		asks()
+		w.unheard = true
+		later(15)
+		w.unheard = false
+
+		asks()
+		w.rested("builder-1")
+		later(14)
+		w.rested("builder-1")
+		if with := w.item(item).With; with != "builder-1" {
+			t.Errorf("the item is with %s", with)
+		}
+		later(1, reminder)
+		later(15)
+		w.rested("builder-1",
+			fmt.Sprintf("coordinator-1 hears: The agent on %d stopped again before it was finished. Nobody else has been started.", item),
+			fmt.Sprintf("coordinator-1 hears: %d from builder-1\n\nbuild it", item))
 	})
 }
 

@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 
 	"core/commands/internal/way"
@@ -18,13 +19,21 @@ func write(a *storage.Act, p Parts, by caller, words []string, text string) (way
 	if err != nil {
 		return way.Answer{}, err
 	}
+	// The word version was forgotten, and this would become a text of its own.
+	if _, err := strconv.Atoi(name[strings.LastIndex(name, " ")+1:]); err == nil {
+		return way.Answer{}, fmt.Errorf("The name %s ends with a number. Nothing was written; the version you have read is given as version N.", name)
+	}
 	if err := needText(text); err != nil {
 		return way.Answer{}, err
 	}
 	version, err := p.Documents.Write(a, by.project, name, text, by.name, seen)
 	var newer documents.Newer
 	if !errors.As(err, &newer) {
-		return way.Answer{Text: fmt.Sprintf("%s, version %d\n", name, version)}, err
+		said := fmt.Sprintf("%s, version %d", name, version)
+		if version == 1 { // a slip in the name shows
+			said += ": a new text"
+		}
+		return way.Answer{Text: said + "\n"}, err
 	}
 	if newer.Text == (documents.Text{}) {
 		return way.Answer{}, fmt.Errorf("There is no text called %s here. Nothing was written; a new one is written without a version.", name)

@@ -55,6 +55,8 @@ type Door interface {
 	// Wake brings the agent who one message, when all in after is met or a number
 	// is bad, also if that is so already: text, and below it the bad number with its
 	// reason. A number that does not exist is bad. Nothing is owed.
+	// Without a text it brings no message: who is only left alone until then, and
+	// after that, if it is at rest with nothing unheard, looked at as by Rested.
 	Wake(a *storage.Act, who, text string, after After)
 
 	// Whenever sets up an automation, in place of the one that has the same name
@@ -83,9 +85,9 @@ type Door interface {
 
 	// Rested is called by main.go when an agent's turn has ended. If an item is
 	// still with the agent, it is reminded once; then the coordinator has the item.
-	// An agent that waits to be woken is left alone. The coordinator is reminded
-	// once too, then the manager has it. He is reminded once and keeps the item.
-	// Nobody is reminded of what the person has.
+	// An agent that waits to be woken, also without a text, is left alone. The
+	// coordinator is reminded once too, then the manager has it. He is reminded once
+	// and keeps the item. Nobody is reminded of what the person has.
 	Rested(a *storage.Act, agent string)
 
 	// Start answers whatever waited for a time that came while the program was
