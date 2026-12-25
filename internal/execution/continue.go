@@ -552,13 +552,13 @@ func (w *watcher) plannersAtWork() (busy []project.Session, err error) {
 	return busy, err
 }
 
-// replenish asks each planner that is not at work for its share of the missing
-// orders, once until it answers.
+// replenish asks each planner that is not at work for orders, once for each list
+// of its tickets that could be ordered.
 func (w *watcher) replenish(ready work.Supply, busy []project.Session) error {
 	due, problem := w.s.Demands(ready)
 	for _, d := range due {
 		if !slices.Contains(busy, d.Planner) {
-			_, err := tell(w.Project, w.s, d.Planner, d.Fact, wanted(d, w.Project.Workspace))
+			_, err := tell(w.Project, w.s, d.Planner, d.Fact, wanted(d))
 			problem = errors.Join(problem, err)
 		}
 	}

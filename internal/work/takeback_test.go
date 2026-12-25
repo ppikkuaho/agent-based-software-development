@@ -15,7 +15,7 @@ import (
 func TestAnOrderIsTakenBackBeforeItStarts(t *testing.T) {
 	f := producing(t)
 	f.must(f.s.SetAllowance(f.p.Manager, "fixture", 1))
-	plan := f.plan(f.read, "read", "", "T", "U T")
+	plan := f.plan(f.read, "read", "", "T", "U")
 	back := func(actor project.Session, refused string) {
 		t.Helper()
 		err := f.s.TakeBack(actor, work.Ended{Ticket: "T", Reason: "too early"})

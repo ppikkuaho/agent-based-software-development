@@ -8,9 +8,8 @@ import (
 	"gui2/internal/work"
 )
 
-// Protects: the architect orders what has no design and nothing else, and such
-// an order does not wake a planner that said it can prepare no more. It starts
-// also before there is a planner.
+// Protects: the architect orders what has no design and nothing else. Such an
+// order starts also before there is a planner.
 func TestTheArchitectOrdersWithoutADesign(t *testing.T) {
 	f := producing(t)
 	f.must(f.s.SetAllowance(f.p.Manager, "fixture", 4))
@@ -36,27 +35,14 @@ func TestTheArchitectOrdersWithoutADesign(t *testing.T) {
 	back := func(actor project.Session, ticket string) error {
 		return f.s.TakeBack(actor, work.Ended{Ticket: ticket, Reason: "early"})
 	}
-	asked := func(want bool, when string) {
-		t.Helper()
-		if d, err := f.s.Demand(work.Supply{}); err != nil || (d != nil) != want {
-			t.Fatal(when, "asked:", d, err)
-		}
-	}
-
-	f.must(f.s.Exhausted(f.planner, "waits", "D"))
-	asked(false, "after its word")
 	first := record(architect, direct("D", ""))
 	refused(back(somebody, "D"))
 	f.must(back(architect, "D"))
-	asked(false, "after an order without a design was taken back")
 	_, err := f.s.Detail(somebody, direct("E", ""))
 	refused(err)
-	started := f.start("D", record(architect, direct("D", first)))
+	f.start("D", record(architect, direct("D", first)))
 	record(f.planner, direct("P", "")) // The planner still can.
 	f.must(back(architect, "P"))
-	asked(false, "after orders without a design")
-	f.land(started.Attempt)
-	asked(true, "after the merge of the ticket that it named")
 
 	_, err = f.s.Detail(architect, work.TicketDetail{Ticket: "U", Plans: []string{plan}, Goal: "g", Boundaries: "b", Sources: "s", Verification: "v"})
 	refused(err)

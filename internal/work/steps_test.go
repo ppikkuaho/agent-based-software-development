@@ -91,7 +91,7 @@ func TestPlanInSteps(t *testing.T) {
 	}
 	ready, err := f.s.Ready(nil)
 	f.must(err)
-	if d, err := f.s.Demand(ready); err != nil || d != nil || len(ready.Ready)+len(ready.Stale) != 0 {
+	if d, err := f.s.Demand(ready); err != nil || d != nil || len(ready.Ready) != 0 {
 		t.Fatal("started too early, or asked for again", ready, d, err)
 	}
 	// The first one missing is named in the order of the plan.

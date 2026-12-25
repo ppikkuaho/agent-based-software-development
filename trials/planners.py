@@ -62,8 +62,6 @@ def planner(order):
                 yield from write(found[1])
             elif text == "Who are you?":
                 answer((yield from run(f"echo 'I plan {name}.' | gui2 message reply {number}")))
-            elif "more orders are wanted" in text:
-                yield from run(command(f"gui2 plan exhausted {HERE}", Reason="not yet"))
         yield from run(None)
 
 

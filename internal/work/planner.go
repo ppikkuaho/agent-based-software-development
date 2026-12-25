@@ -26,9 +26,6 @@ CREATE TEMP VIEW IF NOT EXISTS design_planners AS SELECT r.source,r.output,a.pla
 CREATE TEMP VIEW IF NOT EXISTS ticket_planners AS SELECT t.ticket,d.planner FROM tickets t JOIN design_planners d ON d.output=t.revision
  UNION ALL SELECT t.ticket,a.planner FROM plan_tickets t JOIN effective_plans p USING(revision) JOIN planner_assignments a USING(job)
  WHERE t.ticket NOT IN (SELECT ticket FROM tickets);
--- Who wrote an order that has Plans: the planner of the plan that had the ticket then, also if none has it now.
-CREATE TEMP VIEW IF NOT EXISTS order_planners AS SELECT d.revision,d.ticket,a.planner FROM ticket_details d JOIN detail_waits w USING(revision)
- JOIN json_each(w.plans) j JOIN plan_tickets t ON t.revision=j.value AND t.ticket=d.ticket JOIN plans p ON p.revision=t.revision JOIN planner_assignments a USING(job);
 -- The planner still owes these a plan. A version that was returned, or whose assignment has another text by now,
 -- is not owed. One on hold is.
 CREATE TEMP VIEW IF NOT EXISTS open_planning AS SELECT a.*,(SELECT count(*) FROM planner_assignments n WHERE n.planner=a.planner)=1 AS first
@@ -36,7 +33,7 @@ CREATE TEMP VIEW IF NOT EXISTS open_planning AS SELECT a.*,(SELECT count(*) FROM
  JOIN design_assignments b USING(revision,assignment) WHERE NOT EXISTS(SELECT 1 FROM plans p WHERE p.job=a.job)
  AND 'return'<>(SELECT decision FROM planning_reviews WHERE output=r.output ORDER BY rowid DESC LIMIT 1)
  AND EXISTS(SELECT 1 FROM ` + currentOffer + ` JOIN design_assignments c USING(revision) WHERE c.assignment=b.assignment AND c.basis=b.basis);
--- This planner said that it can prepare no more. Demands says how long this holds.
+-- Nothing uses this table any more. An earlier build may open these records and needs it.
 CREATE TABLE IF NOT EXISTS exhausted (reason TEXT NOT NULL, supply TEXT NOT NULL, recorded TEXT NOT NULL, awaited TEXT,
  planner TEXT NOT NULL DEFAULT 'planner');`
 
@@ -184,7 +181,7 @@ func (s *Store) assignPlanning(tx *sql.Tx, planner string, request PlanningReque
 // oldest release first, each as the first start of its planner. A new version
 // stays with the planner of the design, who may be there already.
 func planningDue(tx *sql.Tx) (due []FirstStart, err error) {
-	released, err := planningRequests(tx, `SELECT job,output,ref FROM planning_reviews r WHERE decision='release'
+	released, err := list(tx, func(r *sql.Rows, p *PlanningRequest) error { return r.Scan(&p.Job, &p.Output, &p.Release) }, `SELECT job,output,ref FROM planning_reviews r WHERE decision='release'
  AND NOT EXISTS(SELECT 1 FROM planning_reviews n WHERE n.output=r.output AND n.rowid>r.rowid)
  AND NOT EXISTS(SELECT 1 FROM planner_assignments a WHERE a.job=r.job) ORDER BY r.rowid`)
 	if err != nil {
@@ -195,6 +192,11 @@ func planningDue(tx *sql.Tx) (due []FirstStart, err error) {
 		return nil, err
 	}
 	for _, r := range released {
+		if err = checkCurrentPlanning(tx, r); errors.Is(err, ErrStale) {
+			continue // Its design is no longer released, or its architecture does not stand.
+		} else if err != nil {
+			return nil, err
+		}
 		job, err := designPlanner(tx, r.Release)
 		if err == nil && job == "" {
 			if job = Planner; taken { // This expression alone says who plans a new design.
@@ -208,35 +210,6 @@ func planningDue(tx *sql.Tx) (due []FirstStart, err error) {
 		due = append(due, FirstStart{Job: job, Kind: Planning, Planning: r})
 	}
 	return due, nil
-}
-
-// planningRequests keeps those whose design is still released for planning, on
-// an architecture that still stands.
-func planningRequests(tx *sql.Tx, query string) ([]PlanningRequest, error) {
-	rows, err := tx.Query(query)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var found, current []PlanningRequest
-	for rows.Next() {
-		var r PlanningRequest
-		if err = rows.Scan(&r.Job, &r.Output, &r.Release); err != nil {
-			return nil, err
-		}
-		found = append(found, r)
-	}
-	if err = rows.Err(); err != nil {
-		return nil, err
-	}
-	for _, r := range found {
-		if err = checkCurrentPlanning(tx, r); err == nil {
-			current = append(current, r)
-		} else if !errors.Is(err, ErrStale) {
-			return nil, err
-		}
-	}
-	return current, nil
 }
 
 // Inspect from the assignment side too: a return can move the original

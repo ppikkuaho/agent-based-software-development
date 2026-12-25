@@ -374,7 +374,7 @@ func (s *Store) buildOrder(d TicketDetail) (Order, []PlanningRequest, error) {
 	for _, stage := range input.Functional.Stages {
 		stages[stage.Stage] = stage
 	}
-	var criteria, required []string
+	var criteria []string
 	for _, name := range covered {
 		stage, ok := stages[name]
 		if !ok {
@@ -382,20 +382,29 @@ func (s *Store) buildOrder(d TicketDetail) (Order, []PlanningRequest, error) {
 		}
 		criteria = append(criteria, name+": "+stage.Criteria)
 		o.Planned.Coverage = append(o.Planned.Coverage, OrderStage{StageRef{name, plan.Output}, d.Plans[0], input.Source.ReviewedRevision, stage.Criteria, stage.Requires})
-		for _, need := range stage.Requires {
-			// The order does not wait for a stage that this very ticket supplies.
-			// One of another design holds up nothing: the planner names its tickets.
-			if _, own := stages[need]; own && !slices.Contains(covered, need) {
-				required = addNames(required, []string{need})
-			}
-		}
 	}
 	o.Acceptance = strings.Join(criteria, "\n")
-	slices.Sort(required)
-	for _, name := range required {
-		o.RequiresStages = append(o.RequiresStages, StageRef{name, plan.Output})
-	}
+	o.RequiresStages = input.Functional.needed(plan.Output, covered)
 	return o, []PlanningRequest{plan.PlanningRequest}, nil
+}
+
+// needed are the stages that a ticket for the covered ones waits for. It does
+// not wait for one that it supplies itself. One of another design holds up
+// nothing: the planner names its tickets.
+func (d FunctionalDesign) needed(output string, covered []string) (refs []StageRef) {
+	var names []string
+	for _, stage := range d.Stages {
+		if slices.Contains(covered, stage.Stage) {
+			names = addNames(names, stage.Requires)
+		}
+	}
+	slices.Sort(names)
+	for _, name := range names {
+		if !slices.Contains(covered, name) && slices.ContainsFunc(d.Stages, func(s FunctionalStage) bool { return s.Stage == name }) {
+			refs = append(refs, StageRef{name, output})
+		}
+	}
+	return refs
 }
 
 // checkOrderInputs refuses an order whose plan does not have the ticket any more,
