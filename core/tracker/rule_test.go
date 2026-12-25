@@ -29,8 +29,7 @@ type world struct {
 	told     []string // since the last step
 	begun    map[string]int
 	ended    string // what every agent said last
-	atWork   bool   // whether every agent is
-	unheard  bool   // whether a message waits for every agent
+	atWork   bool   // whether every agent has a turn or is about to
 	texts    map[string]documents.Text
 	states   map[number.N]number.State
 	orders   int // how many may be under way at once
@@ -67,7 +66,7 @@ func (d itsDocuments) Write(_ *storage.Act, _, name, text, by string, seen int) 
 
 func (w *world) Look(_ *storage.Act, agent string) (agents.Report, bool) {
 	role, _, ok := strings.Cut(agent, "-")
-	return agents.Report{Project: project, Role: role, Ended: w.ended, AtWork: w.atWork, Waiting: w.unheard}, ok
+	return agents.Report{Project: project, Role: role, Ended: w.ended, AtWork: w.atWork}, ok
 }
 
 func (w *world) state(a *storage.Act, n number.N) (number.State, bool) {
@@ -282,10 +281,6 @@ func TestAnAgentThatAsksKeepsItsItemForAWhile(t *testing.T) {
 		w.atWork = true
 		later(15)
 		w.atWork = false
-		asks()
-		w.unheard = true
-		later(15)
-		w.unheard = false
 
 		asks()
 		w.rested("builder-1")

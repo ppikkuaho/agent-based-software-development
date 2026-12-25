@@ -57,7 +57,7 @@ func (r Reminders) Met(a *storage.Act, id number.N, bad string) {
 	wakes.Put(a, all, slices.Delete(list, i, i+1))
 	agent, _ := r.Agents.Look(a, w.Who)
 	if w.Text == "" {
-		if !agent.AtWork && !agent.Waiting {
+		if !agent.AtWork {
 			r.Rested(a, w.Who)
 		}
 		return

@@ -58,7 +58,7 @@ type Door interface {
 	// is bad, also if that is so already: text, and below it the bad number with its
 	// reason. A number that does not exist is bad. Nothing is owed.
 	// Without a text it brings no message: who is only left alone until then, and
-	// after that, if it is at rest with nothing unheard, looked at as by Rested.
+	// after that, if it is at rest with no turn about to begin, looked at as by Rested.
 	Wake(a *storage.Act, who, text string, after After)
 
 	// Whenever sets up an automation, in place of the one that has the same name
