@@ -43,7 +43,7 @@ func (p *Places) request(machine, name string, processors int) error {
 		return err
 	}
 	return keep(send, filepath.Join(folder, name+".log"), "offload", machine, "--project", "gui2", "-n", "core-holder",
-		"--class", "background", "--resumable", "--ncpus", strconv.Itoa(processors), "--mem", "1G", "--wait-for-memory",
+		"--class", "background", "--resumable", "--ncpus", strconv.Itoa(processors), "--mem", "1G", "--wait-for-memory", "--no-memory-retry",
 		"-o", filepath.Join(folder, name+".back"), "--", "bash", "-c", job, "job", name, strconv.Itoa(processors))
 }
 
@@ -60,6 +60,23 @@ func (p *Places) given(machine, name string) (string, error) {
 	}
 	return string(folder), nil
 }
+
+// The last word of offload, once the pool has cleared a place away, and what it says
+// before that if the place went over its memory.
+const (
+	removed = "\noffload: removed "
+	usedUp  = "Job has gone over cgroup memory limit"
+)
+
+// says tells whether offload has said this of the place with the ID machine/name/token.
+func (p *Places) says(id, what string) bool {
+	words, _ := os.ReadFile(filepath.Join(p.folder, path.Dir(id)+".log"))
+	return bytes.Contains(words, []byte(what))
+}
+
+// UsedUp says of a place that is gone whether that is because it used more memory
+// than it had.
+func (p *Places) UsedUp(id string) bool { return p.says(id, usedUp) }
 
 // connect leads the place's socket to its holder, unless that is still under way.
 // The connection ends some seconds after the holder, so that a place that is gone
