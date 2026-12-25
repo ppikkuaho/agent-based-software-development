@@ -28,6 +28,7 @@ dev run -- COMMAND...
                    any command with the files of your worktree as they are, also uncommitted ones, without .git: on a worker of
                    the pool that is free or else on this Mac, from an empty environment with Go and its modules if the
                    project has given the archives of them; in a Go project without them always on this Mac.
+                   $GUI2_INPUTS has the inputs of all checks, so each check can be run here with its command from pipeline.json.
                    Without a ticket, as in a review, it takes the checkout that you call it in, also with your own changes;
                    dev submit and dev wait need a ticket.
                    Prints what came out. It ends after three times the budget in pipeline.json and does not count for dev submit
@@ -35,7 +36,9 @@ dev wait           after asking with gui2 message: you are not reminded of the t
                    from another agent. Then end the turn; the message gives you a new one. You can submit all the same
 The project names its checks in pipeline.json. gui2 architecture --help lists what it can contain.
 Ask with gui2 message send planner|coordinator|manager (order, routine operations, user intent).
-Submit reads a JSON report on stdin: Changes, Verification, Tests (including prior rationale), Refactoring, Limits, OpenIssues.`
+Submit reads a JSON report on stdin. Each value is a text or a list of texts, never an object:
+{"Changes": "...", "Verification": "...", "Tests": ["TestX in x_test.go, new: protects ..., which no other check shows"],
+ "Refactoring": "...", "Limits": "...", "OpenIssues": "..."}`
 
 func main() {
 	err := sessions.ThroughDoor("dev", os.Args[1:])
