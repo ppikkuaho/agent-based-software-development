@@ -68,7 +68,7 @@ func pass(a *storage.Act, p Parts, by caller, words []string, text string) (stri
 		return "", fmt.Errorf("Nothing was passed: %w", err)
 	}
 	if err := p.Tracker.Pass(a, item, by.name, to, text, after); err != nil {
-		return "", err
+		return "", fmt.Errorf("Nothing was passed: %w", err)
 	}
 	return fmt.Sprintf("%d: %s%s", item, to, waits(" after ", after)), nil
 }
@@ -84,7 +84,7 @@ func change(a *storage.Act, p Parts, by caller, words []string, text string) (st
 	}
 	n := parseNumber(words[0])
 	if err := p.Tracker.Change(a, n, by.name, text); err != nil {
-		return "", err
+		return "", fmt.Errorf("Nothing was changed: %w", err)
 	}
 	said := fmt.Sprintf("%d changed", n)
 	// Handed in: nobody hears of the new text unless the item comes back.
@@ -119,8 +119,7 @@ func list(a *storage.Act, p Parts, by caller, words []string, _ string) (string,
 	}
 	var lines []string
 	for _, i := range p.Tracker.List(a, by.project) {
-		first, _, _ := strings.Cut(strings.TrimSpace(i.Text), "\n")
-		lines = append(lines, fmt.Sprintf("%d %s: %s", i.N, stands(i), first))
+		lines = append(lines, inOneLine(i))
 	}
 	if lines == nil {
 		return "Nothing is open.", nil
@@ -241,6 +240,18 @@ func parseAfter(words []string, now time.Time) (after tracker.After, err error) 
 	return after, nil
 }
 
+// inOneLine is an item in a list. The reason can be the whole output of a check;
+// core read shows all of it.
+func inOneLine(i tracker.Item) string {
+	i.State.Why = firstLine(i.State.Why)
+	return fmt.Sprintf("%d %s: %s", i.N, stands(i), firstLine(i.Text))
+}
+
+func firstLine(text string) string {
+	first, _, _ := strings.Cut(strings.TrimSpace(text), "\n")
+	return first
+}
+
 // stands says with whom an item is, since when, what it waits for, and what its
 // agent waits to be woken for. That comes last: the reason belongs to the item.
 func stands(i tracker.Item) string {
@@ -279,4 +290,10 @@ func below(output string) string {
 
 func is(s number.State) string { return [...]string{"open", "good", "bad"}[s.Is] }
 
-func when(t time.Time) string { return t.Local().Format("2 Jan 15:04") }
+// when shows the year only if it is not this one: there it can be a slip.
+func when(t time.Time) string {
+	if t.Local().Year() != time.Now().Year() {
+		return t.Local().Format("2 Jan 2006 15:04")
+	}
+	return t.Local().Format("2 Jan 15:04")
+}

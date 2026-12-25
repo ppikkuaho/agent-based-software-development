@@ -273,7 +273,7 @@ func TestRedCountsAgainstWhoeverCausedIt(t *testing.T) {
 	f.git("update-ref", "refs/heads/main", main)
 	waits := f.handIn(f.commit(first, "a", "innocent"))[0]
 	r, is := f.nextWithMain(waits)
-	if r.Is != number.Open || r.Why != "red at "+main || r.Main != "" || r.Project != f.project() {
+	if r.Is != number.Open || r.Why != "waits because of main, not because of this change\nred at "+main || r.Main != "" || r.Project != f.project() {
 		t.Errorf("red, and main alone red: %+v", r)
 	}
 	if is != (number.State{Is: number.Bad, Why: "red at " + main}) {

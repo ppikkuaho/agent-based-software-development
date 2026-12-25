@@ -91,6 +91,9 @@ func (l *Line) Look(a *storage.Act, n number.N) (Report, bool) {
 	if c.State.Is == number.Good { // Until then c.Main is only what it was joined with.
 		r.Main, r.Files = c.Main, c.Touched
 	}
+	if c.State.Is == number.Open && c.State.Why != "" && !c.tried() {
+		r.Why = "waits because of main, not because of this change\n" + r.Why
+	}
 	return r, ok
 }
 
