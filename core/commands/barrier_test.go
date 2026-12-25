@@ -69,6 +69,9 @@ If GUI 2 cannot work at all and this gets it going again, begin with "Repair:" a
 		{"reads", "speaks", "Agent", `{"prompt":"Read only: build nothing. Compare"}`, false, ""},
 		{"repair", "speaks", "Agent", `{"prompt":"Repair: core does not start"}`, false, "repair  Agent  Repair: core does not start"},
 		{"another receiver", "speaks", "SendMessage", `{"to":"audit","message":"Build it"}`, false, ""},
+		{"address", "speaks", "SendMessage", `{"to":"uds:/tmp/cc-socks/1.sock","message":"Build it"}`, true, "refused  SendMessage  Build it"},
+		{"own agent", "speaks", "SendMessage", `{"to":"a82b2ffe565020e7c","message":"Mend it"}`, true, "refused  SendMessage  Mend it"},
+		{"another session named like an agent", "speaks", "SendMessage", `{"to":"a82b2ffe565020e7c review","message":"Build it"}`, false, ""},
 		{"another conversation", "another", "Agent", `{"prompt":"Build it"}`, false, ""},
 		{"message of another conversation", "another", "SendMessage", `{"to":"The other","message":"Build it"}`, false, ""},
 	} {
