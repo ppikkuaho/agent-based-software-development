@@ -325,7 +325,7 @@ func TestTheOldestOrderBeginsWhenAPlaceIsFree(t *testing.T) {
 	bothWays(t, func(w *world) {
 		w.orders = 2
 		first := w.order("planner-1", "builder", "one", nil, "builder-1 hears: # from planner-1\n\none")
-		w.order("planner-1", "builder", "two", nil, "builder-2 hears: # from planner-1\n\ntwo")
+		second := w.order("planner-1", "builder", "two", nil, "builder-2 hears: # from planner-1\n\ntwo")
 		third := w.order("planner-1", "builder", "three", nil)
 		fourth := w.order("planner-1", "builder", "four", nil)
 		fifth := w.order("planner-1", "builder", "five", nil)
@@ -352,6 +352,15 @@ func TestTheOldestOrderBeginsWhenAPlaceIsFree(t *testing.T) {
 			fmt.Sprintf("builder-1 hears: %d from %d\n\none\n\n%[2]d: conflict in a.go", first, conflicting))
 		w.pass(first, "builder-1", "done", "", []number.N{right})
 		w.end(right, number.Good, "", fmt.Sprintf("builder-3 hears: %d from planner-1\n\nnew four", fourth))
+
+		w.order("planner-1", "builder", "six", nil)
+		seventh := w.order("planner-1", "builder", "seven", nil)
+		w.pass(second, "builder-2", "builder-2", "", []number.N{seventh},
+			fmt.Sprintf("builder-4 hears: %d from planner-1\n\nseven", seventh))
+		eighth := w.order("planner-1", "builder", "eight", nil)
+		ninth := w.order("planner-1", "builder", "nine", []number.N{eighth})
+		w.pass(seventh, "builder-4", "builder-4", "", []number.N{ninth},
+			fmt.Sprintf("builder-5 hears: %d from planner-1\n\neight", eighth))
 	})
 }
 
