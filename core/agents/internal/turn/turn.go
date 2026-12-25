@@ -27,11 +27,22 @@ func New(home string, env []string) Turns { return Turns{home, env} }
 // Command is the line for a turn, run in the agent's folder. The same line begins
 // a conversation, continues it, and goes on after a break.
 func (t Turns) Command(agent string, role Role) string {
+	return t.begin(agent, role) + quoted("core-freehand", role.Model, role.Effort)
+}
+
+// begin is how the line of a turn and that of a window begin.
+func (t Turns) begin(agent string, role Role) string {
 	words := []string{"HOME=" + os.Getenv("HOME"), "USER=local", "LOGNAME=local"}
 	words = append(words, t.env...)
-	words = append(words, "CORE_AGENT="+agent, "FREEHAND_HOME="+t.home, "CLAUDE_CODE_PROMPT_CACHE_TTL="+role.Cache,
-		"core-freehand", role.Model, role.Effort)
-	line := "env -i"
+	words = append(words, "CORE_AGENT="+agent, "FREEHAND_HOME="+t.home, "CLAUDE_CODE_PROMPT_CACHE_TTL="+role.Cache)
+	if role.Window { // in every turn: with other tools the whole conversation would be read anew
+		words = append(words, "CORE_WINDOW=1")
+	}
+	return "env -i" + quoted(words...)
+}
+
+// quoted gives the words for a shell, with a space before each.
+func quoted(words ...string) (line string) {
 	for _, word := range words {
 		line += " '" + strings.ReplaceAll(word, "'", `'\''`) + "'"
 	}

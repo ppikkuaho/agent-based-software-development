@@ -80,13 +80,11 @@ func (c *Crew) Tell(a *storage.Act, project, who, text string) string {
 			to, there = one(a, project, who)
 		}
 		if !there {
-			to = agent{Name: fmt.Sprintf("%s-%d", who, a.Number()), Project: project, Role: who, Since: time.Now()}
-			to.Folder = c.machines.Folder(a, project, to.Name, "")
 			begins := []string{role.Text}
 			if !turn.One(who) { // else an order from days ago would stand in front for ever
 				begins, text = append(begins, text), ""
 			}
-			to.Front, to.Files = c.front(a, project, begins...)
+			to = c.fresh(a, project, who, begins...)
 		}
 	}
 	if text != "" {
@@ -96,6 +94,14 @@ func (c *Crew) Tell(a *storage.Act, project, who, text string) string {
 	agents.Put(a, to.Name, to)
 	a.After(c.look)
 	return to.Name
+}
+
+// fresh is a new agent, whose conversation begins with the texts.
+func (c *Crew) fresh(a *storage.Act, project, role string, begins ...string) agent {
+	x := agent{Name: fmt.Sprintf("%s-%d", role, a.Number()), Project: project, Role: role, Since: time.Now()}
+	x.Folder = c.machines.Folder(a, project, x.Name, "")
+	x.Front, x.Files = c.front(a, project, begins...)
+	return x
 }
 
 // front puts together what begins a conversation: the texts, and behind them those
@@ -159,7 +165,32 @@ func (c *Crew) unheard(x agent) []message {
 }
 
 func (c *Crew) Talk(a *storage.Act, project, role string) (attach []string, ok bool) {
-	panic("not built yet: agents.Talk")
+	if !c.turns.Role(role).Window {
+		return nil, false
+	}
+	x, there := one(a, project, role)
+	if !there {
+		text, ok := c.documents.Read(a, project, "role "+role, 0)
+		if !ok {
+			return nil, false
+		}
+		x = c.fresh(a, project, role, text.Text)
+		a.After(c.look)
+	}
+	begin, attach := c.turns.Window(x.Name, c.role(&x))
+	agents.Put(a, x.Name, x)
+	c.machines.Run(a, x.Folder, begin, machines.InIt)
+	return attach, true
+}
+
+// role is what x runs with. Its model and effort are settled the first time.
+func (c *Crew) role(x *agent) turn.Role {
+	role := c.turns.Role(x.Role)
+	if x.Model == "" {
+		x.Model, x.Effort = role.Model, role.Effort
+	}
+	role.Model, role.Effort = x.Model, x.Effort
+	return role
 }
 
 func (c *Crew) Changed(a *storage.Act, n number.N) {
@@ -262,12 +293,7 @@ func (c *Crew) begin(there map[number.N]bool) (paused bool) {
 				paused = true
 				return nil
 			}
-			role := c.turns.Role(x.Role)
-			if x.Model == "" {
-				x.Model, x.Effort = role.Model, role.Effort
-			}
-			role.Model, role.Effort = x.Model, x.Effort
-			x.Run = c.machines.Run(a, x.Folder, c.turns.Command(x.Name, role), machines.InIt)
+			x.Run = c.machines.Run(a, x.Folder, c.turns.Command(x.Name, c.role(&x)), machines.InIt)
 			x.Due, x.Since = false, time.Now()
 			agents.Put(a, x.Name, x)
 		}

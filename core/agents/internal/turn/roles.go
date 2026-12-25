@@ -13,6 +13,7 @@ import (
 // Role is what the program knows of a role beside its text.
 type Role struct {
 	One                  bool // there is one agent of it in a project, not a new one for each order
+	Window               bool // the person can talk with it
 	Model, Effort, Cache string
 }
 
@@ -22,18 +23,18 @@ const opus = "claude-opus-5-6"
 // added by writing its text.
 var (
 	roles = map[string]Role{
-		"manager":        {true, opus, "high", "1h"},
-		"planner":        {true, opus, "high", "1h"},
-		"test-engineer":  {true, opus, "high", "1h"},
-		"architect":      {true, opus, "xhigh", "1h"},
-		"coordinator":    {true, opus, "medium", "1h"},
-		"design-planner": {false, opus, "high", "1h"},
-		"builder":        {false, opus, "medium", "1h"},
-		"designer":       {false, opus, "high", "5m"},
-		"reviewer":       {false, opus, "high", "5m"},
-		"tester":         {false, opus, "high", "5m"},
+		"manager":        {true, true, opus, "high", "1h"},
+		"planner":        {true, false, opus, "high", "1h"},
+		"test-engineer":  {true, false, opus, "high", "1h"},
+		"architect":      {true, false, opus, "xhigh", "1h"},
+		"coordinator":    {true, false, opus, "medium", "1h"},
+		"design-planner": {false, false, opus, "high", "1h"},
+		"builder":        {false, false, opus, "medium", "1h"},
+		"designer":       {false, false, opus, "high", "5m"},
+		"reviewer":       {false, false, opus, "high", "5m"},
+		"tester":         {false, false, opus, "high", "5m"},
 	}
-	other = Role{false, opus, "high", "1h"}
+	other = Role{false, false, opus, "high", "1h"}
 )
 
 // One says whether there is one agent of that role in a project.
