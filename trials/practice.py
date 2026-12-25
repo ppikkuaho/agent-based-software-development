@@ -249,7 +249,7 @@ def fold(t, copies):
     t.git("read-tree", "--empty")
     for k in range(1, copies + 1):
         t.git("read-tree", f"--prefix=c{k}/", tree)
-    t.git("clean", "-q", "-ffdx", "-e", f"/{SOURCES}")
+    t.git("clean", "-q", "-ffdx", "-e", f"/{SOURCES}", "-e", "/.gui2")
     t.git("checkout-index", "-a")
     (t.project / "pipeline.json").write_text(json.dumps({"fast": {"none": {"run": "true"}}}))
     return [{"fast": {f"{name}-c{n}": d | {"run": f"cd c{n} && {{ {d['run']}; }}", "uses": [f"c{n}/{use}" for use in d["uses"]]}
