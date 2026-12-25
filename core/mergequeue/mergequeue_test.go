@@ -98,7 +98,7 @@ func setUp(t *testing.T, paused func() bool) *fixture {
 var green = machines.Report{State: number.State{Is: number.Good}}
 
 func red(output string) machines.Report {
-	return machines.Report{State: number.State{Is: number.Bad}, Output: output}
+	return machines.Report{State: number.State{Is: number.Bad, Why: "exit 1"}, Output: output}
 }
 
 func (f *fixture) start(paused func() bool) {
@@ -217,6 +217,9 @@ func TestRedCountsAgainstWhoeverCausedIt(t *testing.T) {
 	f := setUp(t, never)
 	first := f.git("rev-parse", "main")
 	f.pool.check = func(commit string) machines.Report {
+		if f.has(commit, "silent") {
+			return red(" \n")
+		}
 		if f.has(commit, "fault") || f.has(commit, "needs repair") && !f.has(commit, "repair") {
 			return red("red at " + commit)
 		}
@@ -225,6 +228,10 @@ func TestRedCountsAgainstWhoeverCausedIt(t *testing.T) {
 	n := f.handIn(f.commit(first, "fault", "fault"))[0]
 	if r := f.next(n); r.Is != number.Bad || r.Output != "red at "+f.pool.checked[0] || r.Why != r.Output || r.Main != "" {
 		t.Errorf("red, and main alone green: %+v", r)
+	}
+	n = f.handIn(f.commit(first, "silent", "silent"))[0]
+	if r := f.next(n); r.Is != number.Bad || r.Why != "test: exit 1" {
+		t.Errorf("red without a word: %+v", r)
 	}
 
 	main := f.commit(first, "needs repair", "somebody else")
