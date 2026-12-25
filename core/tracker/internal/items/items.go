@@ -36,6 +36,10 @@ type Item struct {
 	// empties it, because it names anew who gets the item; a plain pass leaves it.
 	Next string
 
+	// Waited has the numbers that the last pass named to wait for, also once they
+	// are met.
+	Waited []number.N
+
 	// Wake is what the agent that has the item waits to be woken for. Only List
 	// of the door fills it in; here it is always empty.
 	Wake []number.N
@@ -106,9 +110,9 @@ type record struct {
 	// meanwhile; the item of a red main is one from the time it is opened. Queued:
 	// it waits only for a place, or for fill to begin it.
 	Place, Queued bool
-	Named         bool // the last pass named numbers to wait for
 
-	Next string // as in Item
+	Next   string     // as in Item
+	Waited []number.N // as in Item
 }
 
 var records = storage.Of[record]("tracker", "item")
@@ -208,11 +212,13 @@ func (t Items) Met(a *storage.Act, id number.N, bad string) bool {
 		return false
 	}
 	r.Queued = false
+	from := sender(r)
 	if bad != "" {
 		if !t.builds(a, r.With) { // nobody who hands in without a name means another builder
 			r.Next = r.With
 		}
 		r.With = r.From
+		from, _, _ = strings.Cut(bad, ":") // the number, because From is now he who reads it
 		t.write(a, r, r.From, t.text(a, r)+"\n\n"+bad)
 	}
 	switch r.With {
@@ -223,10 +229,10 @@ func (t Items) Met(a *storage.Act, id number.N, bad string) bool {
 	case builder:
 		r.Queued = true
 	default:
-		if bad == "" && r.Named && t.builds(a, r.From) && !t.builds(a, r.With) {
+		if bad == "" && len(r.Waited) > 0 && t.builds(a, r.From) && !t.builds(a, r.With) {
 			r.Place = false // its change is on main
 		}
-		t.hand(a, r)
+		t.hand(a, r, from)
 		t.fill(a, r.Project)
 		return true
 	}
@@ -239,12 +245,12 @@ func (t Items) Met(a *storage.Act, id number.N, bad string) bool {
 	return true
 }
 
-// hand gives the item to r.With and tells him. It is recorded before too, because
+// hand gives the item to r.With and tells him from whom or what it comes. It is recorded before too, because
 // Tell may lead back here.
-func (t Items) hand(a *storage.Act, r record) {
+func (t Items) hand(a *storage.Act, r record, from string) {
 	r.Since = time.Now()
 	records.Put(a, r.N, r)
-	if agent := t.tell(a, r.Project, r.With, message(r.N, r.From, r.With, t.text(a, r))); agent != "" {
+	if agent := t.tell(a, r.Project, r.With, message(r.N, from, r.With, t.text(a, r))); agent != "" {
 		r.With = agent
 		records.Put(a, r.N, r)
 	}
@@ -259,7 +265,7 @@ func (t Items) fill(a *storage.Act, project string) {
 			return
 		}
 		next.Place, next.Queued = true, false
-		t.hand(a, next)
+		t.hand(a, next, sender(next))
 	}
 }
 
@@ -284,8 +290,8 @@ func (t Items) places(a *storage.Act, project string) (taken int, next record, o
 // Until returns, so nobody may record the r of before after this.
 func (t Items) move(a *storage.Act, r record, by, to, reason string, after After) {
 	r.From, r.With, r.Reason, r.Since = by, to, reason, time.Now()
-	r.Queued, r.Named = false, len(after.Numbers) > 0
-	if r.Named || !after.Time.IsZero() {
+	r.Queued, r.Waited = false, after.Numbers
+	if len(r.Waited) > 0 || !after.Time.IsZero() {
 		r.Next = ""
 	}
 	records.Put(a, r.N, r)
@@ -303,9 +309,9 @@ func (t Items) movable(a *storage.Act, item number.N, by string) (record, error)
 	}
 	switch r.State.Is {
 	case number.Good:
-		return r, errors.New(about(item, done))
+		return r, errors.New(stands(item, done))
 	case number.Bad:
-		return r, errors.New(about(item, dropped+": "+r.State.Why))
+		return r, errors.New(stands(item, dropped+": "+r.State.Why))
 	}
 	has := r.With
 	if t.waits(a, r) {
@@ -317,7 +323,7 @@ func (t Items) movable(a *storage.Act, item number.N, by string) (record, error)
 	if role := t.role(a, by); role == coordinator || role == manager { // they may move every item
 		return r, nil
 	}
-	return r, errors.New(about(item, has))
+	return r, errors.New(stands(item, "with "+has))
 }
 
 // tell gives the agent that has the message. What is for the person the manager
@@ -368,7 +374,7 @@ func (t Items) waits(a *storage.Act, r record) bool {
 func (t Items) item(a *storage.Act, r record) Item {
 	numbers, at := t.waiting.Left(a, r.N)
 	return Item{N: r.N, Project: r.Project, From: r.From, With: r.With, Text: t.text(a, r),
-		After: After{numbers, at}, State: r.State, Since: r.Since, Next: r.Next}
+		After: After{numbers, at}, State: r.State, Since: r.Since, Next: r.Next, Waited: r.Waited}
 }
 
 func (t Items) text(a *storage.Act, r record) string {
