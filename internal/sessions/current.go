@@ -58,7 +58,7 @@ func current(interactive bool) (project.Session, error) {
 func freehandHome() (string, error) {
 	home := os.Getenv("FREEHAND_HOME")
 	if home == "" {
-		user, err := os.UserHomeDir()
+		user, err := project.Home()
 		return filepath.Join(user, ".local", "share", "gui2", "freehand"), err
 	}
 	if !filepath.IsAbs(home) {
