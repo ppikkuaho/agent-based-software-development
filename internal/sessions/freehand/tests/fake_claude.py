@@ -34,7 +34,7 @@ BUILT_IN = ["Bash", "Edit", "Read", "Write"]                                    
 def options() -> argparse.Namespace:
     p = argparse.ArgumentParser(allow_abbrev=False)
     for flag in ("--verbose", "--include-partial-messages", "--strict-mcp-config", "--disable-slash-commands",
-                 "--no-session-persistence"):
+                 "--no-session-persistence", "--fork-session"):
         p.add_argument(flag, action="store_true")
     p.add_argument("-p", action="store_true", required=True)
     for flag in ("--output-format", "--input-format", "--model", "--effort", "--system-prompt-file", "--mcp-config",
@@ -85,6 +85,10 @@ class Claude:
                 self.left = any("waiting" in e for e in rest)
                 self.entries = self.entries[:ids.index(o.resume_session_at) + 1]
                 self.save({"uuid": "", "cut": len(self.entries)})
+        if o.fork_session:                      # DOCUMENTED: what comes now goes into a copy
+            self.session = str(uuid.uuid4())
+            self.file = self.file.with_name(f"{self.session}.jsonl")
+        self.summed = False                     # whether the answer is the summary that Freehand asked the agent for
         self.servers: dict[str, subprocess.Popen[str]] = {}
         self.tools: dict[str, tuple[str, dict[str, Any]]] = {}
         self.connect()
@@ -171,8 +175,10 @@ class Claude:
     # ---- the cache ---- #
     def keeps_cache(self, system: str, tools: list[dict[str, Any]]) -> None:
         """The prompt and the tools of an agent stay until its conversation is compacted, and the conversation is not
-        sent anew as text, except after a compaction or after a call that broke off."""
-        if self.o.no_session_persistence or not self.o.system_prompt_file:
+        sent anew as text, except after a compaction or after a call that broke off. The branch in which the agent is
+        asked for its summary has the same front, or nothing of it comes from the cache."""
+        branch = self.o.fork_session
+        if self.o.no_session_persistence and not branch or not self.o.system_prompt_file:
             return
         front = {"system": system, "tools": tools}
         before = json.loads(self.last.read_text()) if self.last.exists() else {**front, "ended": False}
@@ -190,11 +196,13 @@ class Claude:
                                               if changed else "the conversation was sent anew as text"))
         if (HERE / "refused").exists():
             sys.exit((HERE / "refused").read_text())
-        self.keep({**front, "ended": False})
+        if not branch:
+            self.keep({**front, "ended": False})
 
     def ended(self) -> None:
-        if self.o.no_session_persistence:               # Freehand's summary: the conversation is compacted now
-            self.last.unlink(missing_ok=True)
+        if self.o.no_session_persistence:               # a summary: the conversation is compacted now
+            if self.summed or not self.o.fork_session:
+                self.last.unlink(missing_ok=True)
         elif self.last.exists():
             self.keep({**json.loads(self.last.read_text()), "ended": True})
 
@@ -362,6 +370,7 @@ class Claude:
                 self.add(waiting=waiting)
                 self.end("deferred", deferred_tool_use=waiting, **usage)
             if not calls:
+                self.summed = a["stop_reason"] == "end_turn" and "## Goal" in text(a["content"])
                 self.end("result", stop_reason=a["stop_reason"], result=text(a["content"]), **usage)
 
 

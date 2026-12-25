@@ -459,14 +459,15 @@ class Front(unittest.TestCase):
             return json.dumps(agent.items[len(kept):] if front else agent.items)
 
         def compact(name: str, room: int) -> None:
-            """This much room is left without the front, which Freehand does not count."""
+            """This much room is left without the front, which Freehand does not count. With none, the manager writes the
+            summary, with the front that it has: the scripted Claude refuses another. Otherwise it is too late for that."""
             agent.cfg["compaction"] = {"enabled": False, "keep_recent_tokens": 10}
             agent.meta.pop("compaction_usage")                      # the scripted Claude's figures have nothing to do with the size
             agent.cfg["context_window"] = compaction.settings(agent.cfg)["reserve_tokens"] + compaction.context_tokens(agent) + room
             asked = len(self.asked)
-            after = step(name, test_claude.say("the summary"), front=False)
+            after = step(name, test_claude.say("## Goal\nthe summary"), front=False)
             agent.cfg["context_window"] = 1_000_000
-            self.assertEqual((len(self.asked) - asked, self.asked[asked]["tools"]), (2, []))
+            self.assertEqual((len(self.asked) - asked, self.asked[asked]["tools"]), (2, self.asked[asked - 1]["tools"] if room < 0 else []))
             self.assertNotIn("edited at", after)
             for file in files.values():
                 self.assertEqual(self.asked[-1]["system"].count(file.read_text()), 1)

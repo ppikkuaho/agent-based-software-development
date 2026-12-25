@@ -144,6 +144,15 @@ class Manager:
                              f"{doc['Path']}\n{doc['Text']}")
         return texts
 
+    def running(self, agent: Agent) -> str:
+        """The prompt with the front that this conversation has had so far."""
+        self.front, self.instruction = (json.loads(f.read_text(encoding="utf-8")) for f in (
+            front(agent), agent.state_dir / "gui2-instruction.json"))
+        return self.prompt(agent)
+
+    def prompt(self, agent: Agent) -> str:
+        return "\n\n".join([agent.prompt, self.instruction, *(d["Path"] + "\n" + d["Text"] for d in self.front.values())])
+
     def notice(self, agent: Agent) -> None:
         """Say which steering file somebody else edited, once, before a call that does not bring the files anew."""
         if self.accepted is not None and any(self.known(agent, key) != doc["Revision"]
@@ -175,9 +184,7 @@ class Manager:
         try:
             snapshot = self.snapshot(agent)
             texts = self.missing(agent, snapshot)
-            prompt = original + "\n\n" + self.instruction
-            for doc in self.front.values():
-                prompt += "\n\n" + doc["Path"] + "\n" + doc["Text"]
+            prompt = self.prompt(agent)
             if snapshot is not None:
                 window = agent.cfg.get("context_window")
                 # An unknown window is not a rejection. Keep the provider's
