@@ -10,9 +10,14 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"net/url"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"runtime"
+	"slices"
+	"strings"
 	"sync"
 	"syscall"
 
@@ -121,8 +126,109 @@ func (s *Store) Folder(part string) string {
 	return folder
 }
 
-// Copy writes a copy of the records to a new place, while work goes on.
-func (s *Store) Copy(to string) error { panic("not built yet: storage.Copy") }
+// Copy makes a complete home in the new folder to, while work goes on: everything
+// but sockets and what lies in a folder cache directly in a part's folder. There to
+// may lie, or outside the home. After an error what is in to is no copy.
+func (s *Store) Copy(to string) error {
+	if err := os.Mkdir(to, 0700); err != nil {
+		return fmt.Errorf("storage: make the folder of the copy: %w", err)
+	}
+	// The records first: what they name is in the files by then.
+	if err := s.CopyRecords(filepath.Join(to, "records.db")); err != nil {
+		return err
+	}
+	objects, err := s.copyFolder(".", to)
+	// Last, or a branch in the copy could name a commit that is not in it.
+	for _, path := range objects {
+		err = errors.Join(err, s.copyFiles(path, to))
+	}
+	if err != nil {
+		return fmt.Errorf("storage: copy the files: %w", err)
+	}
+	return nil
+}
+
+// copyFolder copies what is in folder, a path in the home, but gives back the
+// objects of repositories, which come last. The last name comes first: Git moves
+// branches from refs to packed-refs, and one that moves meanwhile would otherwise
+// be in neither copy.
+func (s *Store) copyFolder(folder, to string) (objects []string, err error) {
+	entries, err := os.ReadDir(filepath.Join(s.folder, folder))
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return nil, err
+	}
+	for _, e := range slices.Backward(entries) {
+		path := filepath.Join(folder, e.Name())
+		switch parent := filepath.Dir(folder); {
+		case slices.Contains([]string{"records.db", "records.db-wal", "records.db-shm", "lock"}, path):
+		case folder != "." && parent == "." && e.Name() == "cache" && e.IsDir():
+		case parent == "projects" && e.Name() == "objects":
+			objects = append(objects, path)
+		case e.IsDir() && (folder == "." || folder == "projects"):
+			if err := os.Mkdir(filepath.Join(to, path), 0700); err != nil {
+				return nil, err
+			}
+			more, err := s.copyFolder(path, to)
+			if err != nil {
+				return nil, err
+			}
+			objects = append(objects, more...)
+		default:
+			if err := s.copyFiles(path, to); err != nil {
+				return nil, err
+			}
+		}
+	}
+	return objects, nil
+}
+
+// copyFiles copies path, a file or a folder of the home, to the same path in to.
+// Clones take no space; only the cp of macOS makes them with -c. It goes on after
+// a file that has gone away or is a socket, and only its words tell this from a failure.
+func (s *Store) copyFiles(path, to string) error {
+	how := "-Rp"
+	if runtime.GOOS == "darwin" {
+		how = "-cRp"
+	}
+	cmd := exec.Command("cp", how, filepath.Join(s.folder, path), filepath.Join(to, path))
+	cmd.Env = append(os.Environ(), "LC_ALL=C")
+	words, err := cmd.CombinedOutput()
+	if err == nil {
+		return nil
+	}
+	for _, line := range strings.Split(strings.TrimSpace(string(words)), "\n") {
+		if cmd.ProcessState == nil || cmd.ProcessState.ExitCode() != 1 ||
+			!strings.HasSuffix(line, ": No such file or directory") && !strings.HasSuffix(line, " is a socket (not copied).") {
+			return fmt.Errorf("cp %s: %w: %s", path, err, line)
+		}
+	}
+	return nil
+}
+
+// CopyRecords writes the records alone to the new file to, while work goes on. After
+// an error, or if the program ends meanwhile, what is in to is no copy.
+//
+// The copy counts on 100,000 further. Otherwise it would give numbers again that
+// were given after it was made, and whose files are still there.
+func (s *Store) CopyRecords(to string) error {
+	// A connection of its own, so that no act waits.
+	db, err := openDatabase(filepath.Join(s.folder, "records.db"))
+	if err != nil {
+		return fmt.Errorf("storage: open the records to copy them: %w", err)
+	}
+	_, err = db.Exec("vacuum into ?", to)
+	if err := errors.Join(err, db.Close()); err != nil {
+		return fmt.Errorf("storage: copy the records: %w", err)
+	}
+	if db, err = openDatabase(to); err != nil {
+		return fmt.Errorf("storage: open the copy of the records: %w", err)
+	}
+	_, err = db.Exec("update record set value = value + 100000 where part = ? and kind = ?", numbers.part, numbers.kind)
+	if err := errors.Join(err, db.Close()); err != nil {
+		return fmt.Errorf("storage: raise the number in the copy: %w", err)
+	}
+	return nil
+}
 
 // Close is the end of the program. It waits for the act that is going on; then the
 // next program may open the records.
