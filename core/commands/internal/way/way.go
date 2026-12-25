@@ -4,6 +4,7 @@
 package way
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -12,6 +13,7 @@ import (
 	"net"
 	"os"
 	"os/exec"
+	"sync"
 	"syscall"
 	"time"
 )
@@ -38,10 +40,12 @@ type Answer struct {
 
 const lost = "The answer was lost because core ended. The command may have been carried out. core list shows what is open.\n"
 
-// Serve gives do every request that comes through socket, until the program ends.
-// Several can come at once. The caller has made sure that no other program uses
-// the socket.
-func Serve(socket string, do func(Request) Answer) error {
+// Serve gives do every request that comes through socket, until ctx is done.
+// Then it removes the socket, waits until the requests in hand are answered, and
+// returns nil. A request is in hand once all of it has been read; one that comes
+// later is not carried out. Several can come at once. The caller has made sure
+// that no other program uses the socket.
+func Serve(ctx context.Context, socket string, do func(Request) Answer) error {
 	if err := os.Remove(socket); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return err
 	}
@@ -50,8 +54,14 @@ func Serve(socket string, do func(Request) Answer) error {
 		return err
 	}
 	defer door.Close()
+	defer context.AfterFunc(ctx, func() { door.Close() })()
+	var inHand sync.RWMutex // read-locked by each request in hand, locked for good at the end
 	for {
 		caller, err := door.Accept()
+		if ctx.Err() != nil {
+			inHand.Lock()
+			return nil
+		}
 		if err != nil {
 			return err
 		}
@@ -61,6 +71,10 @@ func Serve(socket string, do func(Request) Answer) error {
 			if json.NewDecoder(caller).Decode(&r) != nil {
 				return // the caller ended before it had said everything
 			}
+			if !inHand.TryRLock() {
+				return // the program is ending
+			}
+			defer inHand.RUnlock()
 			// If the caller has ended meanwhile, nobody is there to read the answer.
 			json.NewEncoder(caller).Encode(do(r))
 		}()

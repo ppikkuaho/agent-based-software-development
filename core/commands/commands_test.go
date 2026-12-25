@@ -4,10 +4,13 @@ import (
 	"bytes"
 	"context"
 	"io"
+	"net"
 	"os"
 	"os/exec"
+	"os/signal"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -19,8 +22,8 @@ import (
 	"core/tracker"
 )
 
-// program is `core serve` with stand-ins, in a process of its own: Serve ends
-// only with its program, and a test may want to end it.
+// program is `core serve` with stand-ins, in a process of its own, because a test
+// may want to end it. SIGTERM ends the ctx of Serve.
 type program struct {
 	home    string
 	running *exec.Cmd
@@ -44,7 +47,11 @@ func newProgram(t *testing.T, parts func(home string) commands.Parts) *program {
 		}
 		p := parts(home)
 		p.Store = store
-		t.Fatal(commands.Serve(context.Background(), filepath.Join(home, "core.sock"), p))
+		ctx, _ := signal.NotifyContext(context.Background(), syscall.SIGTERM)
+		if err := commands.Serve(ctx, filepath.Join(home, "core.sock"), p); err != nil {
+			t.Fatal(err)
+		}
+		os.Exit(0)
 	}
 	home, err := os.MkdirTemp("", "core") // t.TempDir is too long for a socket on macOS
 	if err != nil {
@@ -183,5 +190,87 @@ func TestCallIsCarriedOutOnce(t *testing.T) {
 	}
 	if got := opened(); got != "first\n"+deadly+"\nlast\n" {
 		t.Errorf("opened in the end: %q", got)
+	}
+}
+
+// slow works on each order until the test lets it finish.
+type slow struct {
+	tracker.Door
+	home string
+}
+
+func (s slow) Open(a *storage.Act, _, _, _, _ string, _ tracker.After) number.N {
+	if err := os.WriteFile(filepath.Join(s.home, "begun"), nil, 0600); err != nil {
+		panic(err)
+	}
+	for !exists(filepath.Join(s.home, "finish")) {
+		time.Sleep(10 * time.Millisecond)
+	}
+	return a.Number()
+}
+
+func exists(file string) bool {
+	_, err := os.Stat(file)
+	return err == nil
+}
+
+// No order is opened twice because the program was exchanged: when it is to end,
+// the command in hand still gets its answer, and a later one waits for the next
+// program. A caller who says nothing does not hold up the end.
+func TestCommandInHandIsAnsweredAtTheEnd(t *testing.T) {
+	p := newProgram(t, func(home string) commands.Parts {
+		return commands.Parts{Agents: noAgents{}, Documents: anyRole{}, Tracker: slow{home: home}}
+	})
+	t.Setenv("CORE_AGENT", "person")
+	t.Setenv("CORE_PROJECT", "/some/project.git")
+	socket := filepath.Join(p.home, "core.sock")
+	until := func(what string, done func() bool) {
+		t.Helper()
+		for end := time.Now().Add(20 * time.Second); !done(); time.Sleep(10 * time.Millisecond) {
+			if time.Now().After(end) {
+				t.Fatalf("waited in vain until %s", what)
+			}
+		}
+	}
+
+	p.start(t)
+	var silent net.Conn
+	until("the program answers the door", func() (ok bool) {
+		var err error
+		silent, err = net.Dial("unix", socket)
+		return err == nil
+	})
+	defer silent.Close()
+	inHand := p.call("first", "open", "builder")
+	until("the command is in hand", func() bool { return exists(filepath.Join(p.home, "begun")) })
+
+	p.running.Process.Signal(syscall.SIGTERM)
+	until("the socket is gone", func() bool { return !exists(socket) })
+	later := p.call("later", "open", "builder")
+	select {
+	case a := <-later:
+		t.Fatalf("the call after the end got %+v before there was a next program", a)
+	case <-time.After(500 * time.Millisecond):
+	}
+	if err := os.WriteFile(filepath.Join(p.home, "finish"), nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if a := receive(t, inHand); a != (answer{"1\n", 0}) {
+		t.Errorf("the command in hand got %+v", a)
+	}
+	ended := make(chan error, 1)
+	go func() { ended <- p.running.Wait() }()
+	select {
+	case err := <-ended:
+		if err != nil {
+			t.Errorf("the program ended with %v", err)
+		}
+	case <-time.After(20 * time.Second):
+		t.Fatal("the program did not end")
+	}
+
+	p.start(t)
+	if a := receive(t, later); a != (answer{"2\n", 0}) {
+		t.Errorf("the call after the end got %+v", a)
 	}
 }
