@@ -17,6 +17,7 @@ import (
 type Report struct {
 	Project string
 	AtWork  bool
+	Waiting bool // a message is there that the agent has not heard yet
 	Since   time.Time
 	Ended   string
 	Folder  machines.Folder
@@ -26,7 +27,8 @@ type Report struct {
 type Door interface {
 	// Tell brings a message, between two commands or by waking the agent. who is
 	// an agent or a role: "builder" gets a new agent, "coordinator" the one there
-	// is. It gives the agent that has the message.
+	// is. It gives the agent that has the message. If who is neither a role nor
+	// an agent, it gives "" and records nothing.
 	Tell(a *storage.Act, project, who, text string) (agent string)
 
 	// Look says how an agent stands. False: there is no such agent.
