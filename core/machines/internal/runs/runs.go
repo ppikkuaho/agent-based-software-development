@@ -185,6 +185,8 @@ func (r *Runs) step(x run) error {
 		return err
 	case x.Place == "":
 		return r.choose(x.N)
+	case !there && begun && x.How == OnCopy && r.places.UsedUp(x.Place):
+		return r.usedUp(x.N)
 	case !there:
 		r.lost(x)
 		return nil
@@ -223,21 +225,21 @@ func (r *Runs) path(x run) (string, error) {
 // that wait: checks before all others, and among each the lower number.
 func (r *Runs) choose(n number.N) error {
 	ready, why := r.places.Ready()
-	found := false
+	first, found := true, false
+	taken := map[string]bool{}
 	r.act(func(a *storage.Act) {
 		me, _ := all.Get(a, n)
-		taken := map[string]bool{}
 		for _, x := range all.All(a) {
 			switch {
 			case x.State.Is != number.Open || x.How != OnCopy:
 			case x.Place != "":
 				taken[x.Place] = true
 			case !x.Stopped && (x.Check && !me.Check || x.Check == me.Check && x.N < me.N):
-				return // It goes first, and looks within a second.
+				first = false // The other looks within a second.
 			}
 		}
 		for _, place := range ready {
-			if !taken[place.ID] {
+			if first && !taken[place.ID] {
 				me.Place, found = place.ID, true
 				all.Put(a, n, me)
 				return
@@ -247,7 +249,7 @@ func (r *Runs) choose(n number.N) error {
 	if found {
 		return nil
 	}
-	r.places.More()
+	r.places.More(taken)
 	if why != "" {
 		return errors.New("waits for a place: " + why)
 	}
@@ -308,6 +310,21 @@ func (r *Runs) lost(x run) {
 		return
 	}
 	r.record(x.N, func(x *run) { x.Place, x.Where, x.Since = "", "", time.Time{} })
+}
+
+// usedUp ends a copy that took its place with it. It would do so in every place.
+func (r *Runs) usedUp(n number.N) error {
+	const why = "it used more memory than its place has"
+	output, err := os.OpenFile(r.output(n), os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0600)
+	if err != nil {
+		return err
+	}
+	defer output.Close()
+	if _, err := fmt.Fprintf(output, "\ncore: %s\n", why); err != nil {
+		return err
+	}
+	r.end(n, why)
+	return nil
 }
 
 // end makes a run bad that the holder says nothing of.

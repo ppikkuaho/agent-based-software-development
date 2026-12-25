@@ -270,6 +270,49 @@ func TestCheckGetsAPlaceBeforeBuilders(t *testing.T) {
 	begins(check4, test3)
 	end("check3")
 	begins(test3)
+	for name, n := range map[string]number.N{"check4": check4, "test3": test3} { // An open run would get a new holder after the test.
+		end(name)
+		f.until(n, "at its end", func(r machines.Report) bool { return r.Is != number.Open })
+	}
+}
+
+// Protects the way to main from a check that uses up the memory of its place: it
+// would be made again for ever, and nobody told. The pool is played by an offload
+// and an ssh of the test. It takes the first place back; the second goes over its memory.
+func TestCopyThatUsesUpTheMemoryIsBad(t *testing.T) {
+	f := setUp(t)
+	f.must(os.WriteFile(filepath.Join(f.home, "machines/machines.json"), []byte(`{"far": {"places": 1, "processors": 2}}`), 0600))
+	f.must(os.Mkdir(filepath.Join(f.home, "far"), 0700))
+	f.must(os.WriteFile(filepath.Join(f.home, "offload"), []byte(`#!/bin/bash
+cd "${0%/*}/far"; base=$PWD; cp "$OLDPWD/holder.py" .
+printf 'offload: start\ncore has a place in %s\n' "$base"
+python3 holder.py "$base" "${@: -2:1}" "${@: -1}" 1800
+[ -e second ] && echo "offload: x held-removed (Error from far: Job has gone over cgroup memory limit of 1024 megabytes.)"
+touch second
+echo "offload: removed x"
+`), 0700))
+	f.must(os.WriteFile(filepath.Join(f.home, "ssh"), []byte(`#!/bin/bash
+while [ $# -gt 2 ]; do
+	[ "$1" = -L ] && exec ln -sf "${2#*:}" "${2%%:*}"
+	shift
+done
+exec sh -c "$2"
+`), 0700))
+	f.start()
+	n := f.run(f.waiting(), machines.OnCopy)
+	next := f.run("echo next", machines.OnCopy) // Its request for a place must not empty the log.
+	for starts := 1; starts <= 2; starts++ {
+		f.until(n, "under way", func(r machines.Report) bool { return r.Starts == starts && saysWaiting(r) })
+		f.must(exec.Command("pkill", "-KILL", "-f", "--", `holder\.py .*`+f.home+"/far").Run())
+	}
+	f.ended(n, next)
+	const why = "it used more memory than its place has"
+	if r := f.look(n); r.Is != number.Bad || r.Why != why || r.Starts != 2 || r.Output != "waiting\n\ncore: "+why+"\n" {
+		t.Errorf("%+v", r)
+	}
+	if r := f.look(next); r.Is != number.Good || r.Output != "next\n" {
+		t.Errorf("the next one: %+v", r)
+	}
 }
 
 // Protects all builders of a project from one whose test hangs.

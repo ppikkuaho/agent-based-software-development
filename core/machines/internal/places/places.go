@@ -13,6 +13,7 @@ import (
 	"maps"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -117,11 +118,15 @@ func (p *Places) Ready() (ready []Place, why string) {
 
 // More says that somebody waits for a place for copies. If the setting allows one
 // more, there will be one. A machine is asked for one at a time, and for none while
-// its disk is nearly full.
-func (p *Places) More() {
+// its disk is nearly full. The places with the IDs in taken are left alone, also
+// when they are gone: a new one in the same place would empty the log that says why.
+func (p *Places) More(taken map[string]bool) {
 	for machine, m := range p.machines {
 		for i := 1; i <= m.Places; i++ {
 			name := ours(strconv.Itoa(i))
+			if slices.ContainsFunc(slices.Collect(maps.Keys(taken)), func(id string) bool { return path.Dir(id) == machine+"/"+name }) {
+				continue
+			}
 			place, err := p.at(machine, name, now)
 			if err == nil && place.free < least {
 				break
@@ -143,7 +148,7 @@ func (p *Places) More() {
 }
 
 // Find gives the place with this ID; false once it is gone. If one of the pool does
-// not answer, Find waits for it, up to a minute.
+// not answer, Find waits for it, up to a minute, unless the pool has cleared it away.
 func (p *Places) Find(id string) (Place, bool) {
 	parts := strings.Split(id, "/") // machine, name, token
 	if len(parts) != 3 {
@@ -151,7 +156,7 @@ func (p *Places) Find(id string) (Place, bool) {
 	}
 	for gone := time.Now().Add(patience); ; time.Sleep(time.Second) {
 		place, err := p.at(parts[0], parts[1], patience)
-		if err == nil || parts[0] == here || time.Now().After(gone) {
+		if err == nil || parts[0] == here || p.says(id, removed) || time.Now().After(gone) {
 			return place, err == nil && place.ID == id
 		}
 	}
