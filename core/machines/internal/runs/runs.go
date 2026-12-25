@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"time"
 
 	"core/machines/internal/folders"
@@ -54,6 +55,7 @@ type run struct {
 	Command      string
 	How          How
 	Check        bool   // a copy of the commit that its folder was given, where nobody has worked
+	On           string // of a check that has looked for a place: the kind of machine that it needs, or empty
 	Commit       string // of a copy, the same each time that it is made again
 	Place, Where string // the ID and the machine
 	Since        time.Time
@@ -184,7 +186,7 @@ func (r *Runs) step(x run) error {
 		}
 		return err
 	case x.Place == "":
-		return r.choose(x.N)
+		return r.choose(x)
 	case !there && begun && x.How == OnCopy && r.places.UsedUp(x.Place):
 		return r.usedUp(x.N)
 	case !there:
@@ -222,26 +224,36 @@ func (r *Runs) path(x run) (string, error) {
 }
 
 // choose gives a copy a place that no other run has, if it is the first of those
-// that wait: checks before all others, and among each the lower number.
-func (r *Runs) choose(n number.N) error {
-	ready, why := r.places.Ready()
-	first, found := true, false
+// that wait and can use it: checks before all others, and among each the lower
+// number. A check can use only what its project says, all others any place.
+func (r *Runs) choose(me run) error {
+	on := ""
+	if me.Check {
+		on = r.folders.Settings(me.Project, me.Commit).On
+	}
+	ready, why := r.places.Ready(on)
+	found := false
 	taken := map[string]bool{}
 	r.act(func(a *storage.Act) {
-		me, _ := all.Get(a, n)
+		me, _ = all.Get(a, me.N)
+		if me.On != on { // The others have to know what this one leaves to them.
+			me.On = on
+			all.Put(a, me.N, me)
+		}
+		var before []run
 		for _, x := range all.All(a) {
 			switch {
 			case x.State.Is != number.Open || x.How != OnCopy:
 			case x.Place != "":
 				taken[x.Place] = true
 			case !x.Stopped && (x.Check && !me.Check || x.Check == me.Check && x.N < me.N):
-				first = false // The other looks within a second.
+				before = append(before, x) // It looks within a second.
 			}
 		}
 		for _, place := range ready {
-			if first && !taken[place.ID] {
+			if !taken[place.ID] && !slices.ContainsFunc(before, func(x run) bool { return x.On == "" || x.On == place.Kind }) {
 				me.Place, found = place.ID, true
-				all.Put(a, n, me)
+				all.Put(a, me.N, me)
 				return
 			}
 		}
@@ -249,11 +261,15 @@ func (r *Runs) choose(n number.N) error {
 	if found {
 		return nil
 	}
-	r.places.More(taken)
-	if why != "" {
-		return errors.New("waits for a place: " + why)
+	r.places.More(on, taken)
+	waits := "waits for a place"
+	if on != "" {
+		waits += " on " + on
 	}
-	return errors.New("waits for a place")
+	if why != "" {
+		waits += ": " + why
+	}
+	return errors.New(waits)
 }
 
 // begin has the place begin the run. What Git says against its folder ends it,
@@ -272,7 +288,8 @@ func (r *Runs) begin(x run, place places.Place) error {
 			return err
 		}
 		job.Repository, job.Commit = place.Repository, x.Commit
-		job.Prepare, job.Limit = r.folders.Settings(x.Project, x.Commit)
+		says := r.folders.Settings(x.Project, x.Commit)
+		job.Prepare, job.Limit = says.Prepare, says.Limit
 	}
 	// Follow goes on behind what is in the file, and that may be of an earlier try.
 	if err := os.Remove(r.output(x.N)); err != nil && !errors.Is(err, fs.ErrNotExist) {
