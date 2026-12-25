@@ -433,40 +433,23 @@ func TestWaitingChangesAreMergedTogether(t *testing.T) {
 // that find it, and what is remembered for that refuses nobody else, leaves
 // nobody in line and merges nobody twice, whatever happens meanwhile.
 func TestFaultIsSoughtOnlyWhereItCanBe(t *testing.T) {
-	if merging.Apart(t) {
-		return
-	}
-	f := newFixture(t)
-	at := func(name string) string { return filepath.Join(f.root, name) }
-	write := func(name, text string) { f.must(os.WriteFile(at(name), []byte(text), 0600)) }
-	// A round writes down the changes of its case that it has, with those on main.
-	// x and y are faulty, and v and w are if they are together. After one that
-	// fails alone comes main's own check.
-	run := fmt.Sprintf(`cd '%s'; p=$(cat case); n=$(ls "$OLDPWD" | sed -n "s/^$p-//p" | tr -d '\n'); echo $n >>ran; r=$(wc -l <ran | tr -d ' '); while test -e hold-$r; do sleep 0.05; done; test ! -e fails-$r && case $n in *[xy]*|*v*w*) false;; esac`, f.root)
-	text, err := json.Marshal(map[string]any{"fast": map[string]any{"all": map[string]any{"run": run}}})
-	f.must(err)
-	write("project/pipeline.json", string(text))
-	f.git(f.workspace, "commit", "-qam", "rounds")
-	f.git(f.workspace, "tag", "-f", "start")
-	f.git(f.workspace, "push", "-q", f.authority, "start^{commit}:refs/heads/main")
-	rows := map[string]*work.Merge{}
-	for i, c := range []struct {
+	for _, c := range []struct {
 		name, line string
 		fails      []int // rounds that fail for nothing
 		during     int   // the round in which this happens:
-		happens    func(prefix string)
+		happens    func(f fixture, rows map[string]*work.Merge)
 		rounds     string
 	}{
 		{name: "one in each half", line: "axcy", rounds: "acxy ax a ax a acy ac acy ac"},
 		{name: "two that fail only together", line: "avcw", rounds: "acvw av acv acvw acv"},
 		{name: "the group and its half for nothing", line: "abcd", fails: []int{1, 2}, rounds: "abcd ab a ab abcd"},
-		{name: "a new change, and one is to be taken back", line: "abcdexgh", during: 2, happens: func(prefix string) {
-			rows["i"] = f.outside(f.commit(prefix + "i"))
-			if err := f.s.End(project.Session{Home: f.root, ID: "manager"}, work.Ended{Ticket: prefix + "h", Reason: "too late"}, false); err == nil {
-				t.Error("withdrawn during its merge")
+		{name: "a new change, and one is to be taken back", line: "abcdexgh", during: 2, happens: func(f fixture, rows map[string]*work.Merge) {
+			rows["i"] = f.outside(f.commit("i"))
+			if err := f.s.End(project.Session{Home: f.root, ID: "manager"}, work.Ended{Ticket: "h", Reason: "too late"}, false); err == nil {
+				f.Error("withdrawn during its merge")
 			}
 		}, rounds: "abcdeghx abcd abcdex abcde abcdex abcde abcdeghi"},
-		{name: "somebody else brings two of them to main", line: "abcdefgh", fails: []int{1}, during: 3, happens: func(string) {
+		{name: "somebody else brings two of them to main", line: "abcdefgh", fails: []int{1}, during: 3, happens: func(f fixture, rows map[string]*work.Merge) {
 			for _, letter := range []string{"f", "h"} { // one that is being tried, and one of the rest
 				revision := rows[letter].Revision
 				tree := f.git(f.authority, "merge-tree", "--write-tree", "main", revision)
@@ -474,54 +457,66 @@ func TestFaultIsSoughtOnlyWhereItCanBe(t *testing.T) {
 			}
 		}, rounds: "abcdefgh abcd abcdef abcdefh abcdefgh"},
 	} {
-		prefix := fmt.Sprintf("case%d-", i)
-		clear(rows)
-		f.must(os.RemoveAll(at("ran")))
-		write("case", strings.TrimSuffix(prefix, "-"))
-		for _, letter := range strings.Split(c.line, "") {
-			if revision := f.commit(prefix + letter); letter == "h" {
-				rows[letter] = f.submit(prefix+letter, revision)
-			} else {
-				rows[letter] = f.outside(revision)
+		t.Run(c.name, func(t *testing.T) {
+			if merging.Apart(t) {
+				return
 			}
-		}
-		for _, n := range c.fails {
-			write(fmt.Sprint("fails-", n), "")
-		}
-		rounds := func() []string {
-			text, _ := os.ReadFile(at("ran"))
-			return strings.Fields(string(text))
-		}
-		hold := fmt.Sprint("hold-", c.during)
-		if c.happens != nil {
-			write(hold, "")
-		}
-		done := make(chan bool)
-		go func() { defer close(done); f.merge("") }()
-		if c.happens != nil {
-			for began := time.Now(); len(rounds()) < c.during && time.Since(began) < 40*time.Second; {
-				time.Sleep(10 * time.Millisecond)
+			f := newFixture(t)
+			at := func(name string) string { return filepath.Join(f.root, name) }
+			write := func(name, text string) { f.must(os.WriteFile(at(name), []byte(text), 0600)) }
+			// A round writes down the changes that it has, with those on main.
+			// x and y are faulty, and v and w are if they are together. After one that
+			// fails alone comes main's own check.
+			run := fmt.Sprintf(`cd '%s'; n=$(ls "$OLDPWD" | grep -x . | tr -d '\n'); echo $n >>ran; r=$(wc -l <ran | tr -d ' '); while test -e hold-$r; do sleep 0.05; done; test ! -e fails-$r && case $n in *[xy]*|*v*w*) false;; esac`, f.root)
+			text, err := json.Marshal(map[string]any{"fast": map[string]any{"all": map[string]any{"run": run}}})
+			f.must(err)
+			write("project/pipeline.json", string(text))
+			f.git(f.workspace, "commit", "-qam", "rounds")
+			f.git(f.workspace, "tag", "-f", "start")
+			f.git(f.workspace, "push", "-q", f.authority, "start^{commit}:refs/heads/main")
+			rows := map[string]*work.Merge{}
+			for _, letter := range strings.Split(c.line, "") {
+				if revision := f.commit(letter); letter == "h" {
+					rows[letter] = f.submit(letter, revision)
+				} else {
+					rows[letter] = f.outside(revision)
+				}
 			}
-			c.happens(prefix)
-			f.must(os.Remove(at(hold)))
-		}
-		<-done
-		for _, n := range c.fails {
-			f.must(os.Remove(at(fmt.Sprint("fails-", n))))
-		}
-		if got := strings.Join(rounds(), " "); got != c.rounds {
-			t.Errorf("%s: the rounds were\n%s, not\n%s", c.name, got, c.rounds)
-		}
-		parents := f.git(f.authority, "log", "--first-parent", "--format=%P", "main")
-		for letter, m := range rows {
-			want, times := work.Merged, 1
-			if strings.Contains("xyw", letter) {
-				want, times = work.NotMerged, 0
+			for _, n := range c.fails {
+				write(fmt.Sprint("fails-", n), "")
 			}
-			if a := f.answer(m); a.Outcome != want || strings.Count(parents, m.Revision) != times {
-				t.Errorf("%s: %s is on main %d times, %+v", c.name, letter, strings.Count(parents, m.Revision), a)
+			rounds := func() []string {
+				text, _ := os.ReadFile(at("ran"))
+				return strings.Fields(string(text))
 			}
-		}
+			hold := fmt.Sprint("hold-", c.during)
+			if c.happens != nil {
+				write(hold, "")
+			}
+			done := make(chan bool)
+			go func() { defer close(done); f.merge("") }()
+			if c.happens != nil {
+				for began := time.Now(); len(rounds()) < c.during && time.Since(began) < 40*time.Second; {
+					time.Sleep(10 * time.Millisecond)
+				}
+				c.happens(f, rows)
+				f.must(os.Remove(at(hold)))
+			}
+			<-done
+			if got := strings.Join(rounds(), " "); got != c.rounds {
+				t.Errorf("%s: the rounds were\n%s, not\n%s", c.name, got, c.rounds)
+			}
+			parents := f.git(f.authority, "log", "--first-parent", "--format=%P", "main")
+			for letter, m := range rows {
+				want, times := work.Merged, 1
+				if strings.Contains("xyw", letter) {
+					want, times = work.NotMerged, 0
+				}
+				if a := f.answer(m); a.Outcome != want || strings.Count(parents, m.Revision) != times {
+					t.Errorf("%s: %s is on main %d times, %+v", c.name, letter, strings.Count(parents, m.Revision), a)
+				}
+			}
+		})
 	}
 }
 
