@@ -61,7 +61,6 @@ func serve(home, socket string) error {
 	if err != nil {
 		return err
 	}
-	defer store.Close()
 	ctx, end := context.WithCancel(context.Background())
 	defer end()
 	known := projects(filepath.Join(home, "projects.json"))
@@ -120,7 +119,16 @@ func serve(home, socket string) error {
 	if err != nil {
 		return err
 	}
-	return commands.Serve(ctx, socket, p)
+	err = commands.Serve(ctx, socket, p)
+	// The program ends inside an act, so none is cut off and none can begin any
+	// more. The next program gets the records once this one is gone.
+	return store.Act(func(*storage.Act) error {
+		if err == nil {
+			os.Exit(0)
+		}
+		log.Fatal(err)
+		return nil
+	})
 }
 
 // projects is the path of projects.json, which says what the program has to know
