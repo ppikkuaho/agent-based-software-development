@@ -47,6 +47,11 @@ func (q queueOfTest) HandIn(a *storage.Act, project, commit string) number.N {
 	return n
 }
 
+func (q queueOfTest) Look(a *storage.Act, n number.N) (mergequeue.Report, bool) {
+	_, ok := testChanges.Get(a, n)
+	return mergequeue.Report{}, ok // still in line
+}
+
 // trackerOfTest keeps items as the Tracker does, but nothing it waits for ever comes.
 type trackerOfTest struct {
 	tracker.Door
