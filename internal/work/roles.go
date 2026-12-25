@@ -218,8 +218,7 @@ func handedIn(tx *sql.Tx) ([]Judgment, error) {
 	result, err := judgments(tx, `SELECT 'architecture','manager',revision,(SELECT coalesce(group_concat(assignment,', '),'') FROM design_state WHERE revision=o.revision AND review IS NULL),'','',revision,0 FROM `+currentOffer+` o
  UNION ALL SELECT 'design','manager',output,assignment,'','',output,0 FROM (SELECT json_extract(finished,'$.Output') AS output,assignment FROM design_starts WHERE finished IS NOT NULL)
   WHERE output NOT IN (SELECT output FROM planning_reviews)
- UNION ALL SELECT 'plan','manager',p.job||(SELECT group_concat(x,' ') FROM (SELECT ticket||'='||basis AS x FROM ticket_versions WHERE revision=p.revision
-  UNION ALL SELECT c.stage||'>'||c.ticket||'='||v.basis FROM shared_coverage c JOIN ticket_versions v ON v.revision=c.owner_plan AND v.ticket=c.ticket WHERE c.revision=p.revision ORDER BY 1)),
+ UNION ALL SELECT 'plan','manager',p.job||(SELECT group_concat(x,' ') FROM (SELECT ticket||'='||basis AS x FROM ticket_versions WHERE revision=p.revision ORDER BY 1)),
   p.previous,'','',p.revision,0 FROM effective_plans p`)
 	for i, j := range result { // What identifies a plan is long.
 		_, basis, _ := strings.Cut(j.Fact, " ")
@@ -366,12 +365,10 @@ type Demand struct {
 const leastReady = 4
 
 // supply is what a planner's word that it can prepare no more depends on: what
-// has ended of the tickets it waits for, whoever planned them, its orders, those
-// of them that no longer fit because another plan links the ticket, and its plans.
+// has ended of the tickets it waits for, whoever planned them, its orders and its plans.
 func supply(planner, awaited string) string {
 	return `(SELECT count(*) FROM json_each(` + awaited + `) WHERE value IN (SELECT ticket FROM tickets WHERE completed IS NOT NULL UNION SELECT ticket FROM withdrawn))
  ||' '||(SELECT count(*) FROM order_planners WHERE planner=` + planner + `)||' '||(SELECT count(*) FROM orders_taken_back JOIN order_planners USING(revision) WHERE planner=` + planner + `)
- ||' '||(SELECT count(DISTINCT ticket) FROM order_planners WHERE planner=` + planner + ` AND ticket NOT IN (SELECT ticket FROM tickets) AND ticket NOT IN (SELECT ticket FROM (` + currentDetails + `)))
  ||' '||coalesce((SELECT group_concat(revision,' ') FROM (SELECT revision FROM effective_plans JOIN planner_assignments a USING(job) WHERE a.planner=` + planner + ` ORDER BY revision)),'')`
 }
 

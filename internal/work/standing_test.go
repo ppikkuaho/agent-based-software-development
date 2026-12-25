@@ -63,9 +63,9 @@ func (f production) plan(r work.PlanningRequest, stage, previous string, tickets
 	return recorded.Revision
 }
 
-func (f production) order(plan, ticket string, stages ...work.StageRef) string {
+func (f production) order(plan, ticket string, after ...string) string {
 	f.t.Helper()
-	r, err := f.s.Detail(f.planner, work.TicketDetail{Ticket: ticket, Plans: []string{plan}, Goal: "test", Boundaries: "fixture", Sources: "notes", Verification: "verify", RequiresStages: stages})
+	r, err := f.s.Detail(f.planner, work.TicketDetail{Ticket: ticket, Plans: []string{plan}, Goal: "test", Boundaries: "fixture", Sources: "notes", Verification: "verify", RequiresTickets: after})
 	f.must(err)
 	return r.Revision
 }
@@ -270,7 +270,7 @@ func TestAnOrderWaitsForWhatItsClaimSays(t *testing.T) {
 	f.must(f.s.AssignPlanning(work.Planner, f.edit))
 	editor := f.plan(f.edit, "edit", "", "E")
 	one, two := f.order(reader, "T"), f.order(reader, "V")
-	three := f.order(editor, "E", work.StageRef{Stage: "read", Revision: f.read.Output})
+	three := f.order(editor, "E", "T")
 	if o := ask(t, f.p, (*work.Store).Orders); !slices.Equal(o.Unordered, []string{"Title W"}) || o.Slots != nil {
 		t.Fatal(o)
 	}

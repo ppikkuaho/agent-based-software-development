@@ -1,7 +1,6 @@
 package work_test
 
 import (
-	"encoding/json"
 	"errors"
 	"slices"
 	"strings"
@@ -154,36 +153,20 @@ func TestOnlyAHoldStopsStartedWork(t *testing.T) {
 }
 
 // An order can start once what it needs is on main, whether or not anybody has
-// judged it. What is accepted stays so: if a new decision about its design could
-// shut it again, whatever is built on it would wait for a version nobody has.
+// judged it. An accepted stage counts too, also with a withdrawn ticket that the
+// plan still has: that one will never be on main.
 func TestOrderStartsWhenWhatItNeedsIsOnMain(t *testing.T) {
-	f := producing(t)
-	f.must(f.s.SetAllowance(f.p.Manager, "fixture", 1))
-	reader := f.plan(f.read, "read", "", "T", "I")
-	f.must(f.s.AssignPlanning(work.Planner, f.edit))
-	plan, ref := f.plan(f.edit, "edit", "", "E", "G"), work.StageRef{Stage: "read", Revision: f.read.Output}
-	before := f.order(plan, "E", ref)
+	f, r := stepwise(t)
+	plan, err := f.record(r, "", "T a", "I a", "E b", "G b")
+	f.must(err)
+	before := f.order(plan, "E")
 	f.waits("E", before, work.NeedsTicket, "Title T", work.ErrDependency)
-	f.land(f.start("T", f.order(reader, "T")).Attempt)
+	f.land(f.start("T", f.order(plan, "T")).Attempt)
 	f.waits("E", before, work.NeedsTicket, "Title I", work.ErrDependency) // Nobody has ordered it yet.
-	f.land(f.start("I", f.order(reader, "I")).Attempt)
+	f.start("I", f.order(plan, "I"))
+	f.must(f.s.End(f.coordinator, work.Ended{Ticket: "I", Reason: "not needed"}, false))
+	f.waits("E", before, work.NeedsTicket, "Title I", work.ErrDependency)
+	f.must(f.accept(r, "a", "T"))
 	f.waits("E", "", "", "", nil)
-	f.land(f.start("E", before).Attempt)
-
-	_, err := f.s.Assess(f.coordinator, work.StageAssessment{StageRef: ref, IntegratedVersion: "main-I", Evidence: "shown"}, []string{"main-I", "main-T"})
-	f.must(err)
-	returned := f.review(f.read, f.read.Release, "return")
-	f.must(f.s.ReturnDesign(returned))
-	raw, err := f.p.Revision(f.read.Output)
-	f.must(err)
-	var design work.FunctionalDesign
-	f.must(json.Unmarshal([]byte(raw), &design))
-	design.Design = "read differently"
-	next, err := f.s.OfferFunctional(project.Session{Home: f.p.Manager.Home, ID: "designer"}, design)
-	f.must(err)
-	replacing := work.PlanningRequest{Job: next.PlanningJob, Output: next.Output}
-	replacing.Release = f.review(replacing, "", "release")
-	f.must(f.s.AssignPlanning(work.Planner, replacing))
-	f.plan(replacing, "read", "", "N")
-	f.start("G", f.order(plan, "G", ref))
+	f.start("G", f.order(plan, "G"))
 }

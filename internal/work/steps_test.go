@@ -112,23 +112,11 @@ func TestPlanInSteps(t *testing.T) {
 	f.ripe("a")
 	f.start("B", b)
 	f.must(f.accept(r, "a", "Z", "A"))
-}
-
-// The other design has a stage edit too, which needs read. That is not the edit
-// that read needs, so the two do not wait for each other.
-func TestStageLeftOutIsNotItsNamesake(t *testing.T) {
-	f, r := redesigned(t, work.FunctionalStage{Stage: "edit", Criteria: "edits"}, work.FunctionalStage{Stage: "read", Criteria: "reads", Requires: []string{"edit"}})
-	one, err := f.record(r, "", "B read")
+	view, err := work.Stage(f.p, "b", r.Output)
 	f.must(err)
-	f.must(f.s.AssignPlanning(work.Planner, f.edit))
-	other, err := f.record(f.edit, "", "X edit")
-	f.must(err)
-	b := f.order(one, "B")
-	f.order(other, "X", work.StageRef{Stage: "read", Revision: r.Output})
-	f.waits("B", b, work.Unclear, "", work.ErrDependency)
-	_, err = f.record(r, one, "A edit", "B read")
-	f.must(err)
-	f.waits("B", b, work.NeedsTicket, "Title A", work.ErrDependency)
+	if len(view.Prerequisites) != 1 || view.Prerequisites[0].IntegratedVersion != "tip" {
+		t.Fatal(view.Prerequisites)
+	}
 }
 
 // Whether a stage is good enough without a withdrawn ticket is for the

@@ -84,9 +84,6 @@ func (s *Store) Inspect() (Inventory, error) {
 			}
 			inv.Architecture = &v
 			inv.PlannerAssignments, err = plannerAssignments(tx, v)
-			if err == nil {
-				err = sharedImpact(tx, inv.PlannerAssignments)
-			}
 			if err != nil {
 				return inv, err
 			}

@@ -347,8 +347,6 @@ func (v view) ordered(w *writer) {
 			}
 		case work.NeedsTicket:
 			text = fmt.Sprintf("Until the ticket %q is merged.", o.Name)
-		case work.NeedsDesign:
-			text = fmt.Sprintf("Until the manager releases the design of the stage %q.", o.Name)
 		case work.NeedsImplementer:
 			text = "Until an implementer is free."
 			if v.Orders.Slots != nil && v.Orders.Taken < *v.Orders.Slots {

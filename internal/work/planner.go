@@ -22,7 +22,7 @@ CREATE TABLE IF NOT EXISTS planner_assignments (
 CREATE TEMP VIEW IF NOT EXISTS design_planners AS SELECT r.source,r.output,a.planner
  FROM planner_assignments a JOIN planning_reviews r ON r.ref=a.release;
 -- Who plans a ticket that has a design: the design it was started from, also for a correction, or else the
--- plan that has it. One that only links it does not count. Ask plannerOf, which knows the others too.
+-- plan that has it. Ask plannerOf, which knows the others too.
 CREATE TEMP VIEW IF NOT EXISTS ticket_planners AS SELECT t.ticket,d.planner FROM tickets t JOIN design_planners d ON d.output=t.revision
  UNION ALL SELECT t.ticket,a.planner FROM plan_tickets t JOIN effective_plans p USING(revision) JOIN planner_assignments a USING(job)
  WHERE t.ticket NOT IN (SELECT ticket FROM tickets);

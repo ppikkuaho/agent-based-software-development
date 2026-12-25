@@ -25,8 +25,8 @@ const orderedUndesigned = `(SELECT revision FROM detail_waits WHERE json_array_l
 // directOrder is what buildOrder takes from the plans of any other ticket.
 // Retaining the same text again, when the order is rebuilt, changes nothing.
 func (s *Store) directOrder(o Order, d TicketDetail) (Order, []PlanningRequest, error) {
-	if len(d.Plans) != 0 || !completeRefs(d.Title, d.Reason, d.Acceptance) || len(d.RequiresStages) != 0 {
-		return Order{}, nil, errors.New("either the current Plans, or for a ticket without a design Title, Reason and Acceptance, optional FromTicket, ExpectedLines, Kind and Sensitive, and no RequiresStages")
+	if len(d.Plans) != 0 || !completeRefs(d.Title, d.Reason, d.Acceptance) {
+		return Order{}, nil, errors.New("either the current Plans, or for a ticket without a design Title, Reason and Acceptance, optional FromTicket, ExpectedLines, Kind and Sensitive")
 	}
 	stage := FunctionalStage{Stage: d.Title, Criteria: d.Acceptance}
 	data, err := json.Marshal(struct {

@@ -5,9 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"gui2/internal/project"
 	"gui2/internal/work"
-	"gui2/internal/work/worktest"
 )
 
 // A withdrawn ticket will never land. The stage it belonged to must still be
@@ -50,44 +48,4 @@ func checkWithdrawnTicket(t *testing.T, alone bool) {
 	}
 	_, err := f.s.Assess(f.coordinator, work.StageAssessment{StageRef: work.StageRef{Stage: "read", Revision: f.read.Output}, IntegratedVersion: "main-right", Evidence: "shown"}, mainline)
 	f.must(err)
-}
-
-// One ticket can serve stages of two designs. Finished, it must not keep one
-// stage waiting for a change in the design of the other.
-func TestSharedTicketCountsForEachDesignAlone(t *testing.T) {
-	p, s, read, edit := planningPair(t)
-	must := func(err error) {
-		t.Helper()
-		if err != nil {
-			t.Fatal(err)
-		}
-	}
-	planner, coordinator := project.Session{Home: p.Manager.Home, ID: "planner"}, project.Session{Home: p.Manager.Home, ID: "coordinator"}
-	first, err := s.TakeFirstPlanning(work.Planner, read, t.TempDir())
-	must(err)
-	must(s.AttachInitial(first, planner))
-	inv, err := work.Inspect(p)
-	must(err)
-	must(s.SetAllowance(p.Manager, "fixture allowance", 1))
-	role, err := s.ReserveInitial(inv.Entry.CoordinatorJob, t.TempDir())
-	must(err)
-	must(s.AttachInitial(role, coordinator))
-	one, err := s.RecordPlan(planner, work.ImplementationPlan{PlanningRequest: read, Sequence: "read", Verification: "show", Tickets: []work.PlannedTicket{{Ticket: "T", Stage: "read", Title: "Both", Description: "Read and edit", Size: "small"}}})
-	must(err)
-	must(s.AssignPlanning(work.Planner, edit))
-	two, err := s.RecordPlan(planner, work.ImplementationPlan{PlanningRequest: edit, Sequence: "with T", Verification: "edit", Shared: []work.SharedCoverage{{Stage: "edit", Ticket: "T", Plan: one.Revision}}})
-	must(err)
-	order, err := s.Detail(planner, work.TicketDetail{Ticket: "T", Plans: []string{one.Revision, two.Revision}, Goal: "test", Boundaries: "fixture", Sources: "notes", Verification: "verify"})
-	must(err)
-	a, err := s.Take("T", order.Revision)
-	must(err)
-	must(s.Attach(work.Target{Attempt: a.Attempt, Root: t.TempDir(), Base: "main", Session: project.Session{Home: p.Manager.Home, ID: "worker"}}))
-	worktest.Land(t, s, a.Attempt, "main")
-	_, err = s.ReviewPlanning(p.Manager, work.Comparison{Revision: edit.Output, Assignment: edit.Job, Previous: edit.Release, Decision: "return", Reason: "edit differently", Evidence: "new case"})
-	must(err)
-	if told := judged(t, s, work.Assessable); len(told) != 1 || told[0].Subject != "read" {
-		t.Fatal(told)
-	}
-	_, err = s.Assess(coordinator, work.StageAssessment{StageRef: work.StageRef{Stage: "read", Revision: read.Output}, IntegratedVersion: "main", Evidence: "shown"}, []string{"main"})
-	must(err)
 }

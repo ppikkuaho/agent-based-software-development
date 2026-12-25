@@ -20,11 +20,6 @@ func TestTicketWithoutADesign(t *testing.T) {
 		t.Fatal("ordered without a criterion")
 	}
 	d.Acceptance = "it works again"
-	needs := d
-	needs.RequiresStages = []work.StageRef{{Stage: "read", Revision: f.read.Output}}
-	if _, err := f.s.Detail(f.planner, needs); err == nil {
-		t.Fatal("ordered although it would not wait for the stage it names")
-	}
 	r, err := f.s.Detail(f.planner, d)
 	f.must(err)
 	if o := ask(t, f.p, (*work.Store).Orders); len(o.Orders) != 1 || o.Orders[0].Title != "Repair" || o.Orders[0].Needs != "" {

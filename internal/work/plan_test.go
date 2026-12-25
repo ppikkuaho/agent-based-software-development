@@ -3,13 +3,10 @@ package work_test
 import (
 	"encoding/json"
 	"errors"
-	"path/filepath"
-	"strings"
 	"testing"
 
 	"gui2/internal/project"
 	"gui2/internal/work"
-	"gui2/internal/work/worktest"
 )
 
 func TestRecordedPlanIsNotAnOrder(t *testing.T) {
@@ -42,7 +39,6 @@ func TestRecordedPlanIsNotAnOrder(t *testing.T) {
 		"no coverage":          func(p *work.ImplementationPlan) { p.Tickets = nil },
 		"outside scope":        func(p *work.ImplementationPlan) { p.Tickets[0].Stage = "edit" },
 		"collision":            func(p *work.ImplementationPlan) { p.Tickets[1].Ticket = "load" },
-		"cycle":                func(p *work.ImplementationPlan) { p.Tickets[0].Requires = []string{"view"} },
 		"missing prerequisite": func(p *work.ImplementationPlan) { p.Tickets[1].Requires = []string{"missing"} },
 	} {
 		bad = plan
@@ -126,39 +122,68 @@ func TestPlanNeedNotRepeatWhatIsOnMain(t *testing.T) {
 	f.plan(next, "read", "", "rest")
 }
 
-// An order can close a cycle that no plan has: it says which of two stages of
-// the same name it needs. Its start does not look for cycles any more, so this
-// is the only place that refuses one; both tickets would wait for good.
-func TestOrderCannotCloseACycle(t *testing.T) {
-	home := t.TempDir()
-	t.Setenv("HOME", home)
-	p, err := project.Establish(project.Session{Home: home, ID: "manager"}, "test", filepath.Join(home, "workspace"))
-	if err != nil {
-		t.Fatal(err)
+func TestCorrectedDesignRetiresOnlySupersededPlanEdges(t *testing.T) {
+	p, s, read, edit := planningPair(t)
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
 	}
-	s, err := work.Open(p)
-	if err != nil {
-		t.Fatal(err)
+	planner := project.Session{Home: p.Manager.Home, ID: "planner"}
+	first, err := s.TakeFirstPlanning(work.Planner, read, t.TempDir())
+	must(err)
+	must(s.AttachInitial(first, planner))
+	take := func(req work.PlanningRequest) {
+		t.Helper()
+		must(s.AssignPlanning(work.Planner, req))
 	}
-	t.Cleanup(func() { s.Close() })
-	stage := func(name string, requires ...string) work.FunctionalStage {
-		return work.FunctionalStage{Stage: name, Criteria: "c", Requires: requires}
+	owner := work.ImplementationPlan{PlanningRequest: read, Sequence: "read", Parallel: "none", Verification: "show", Alignment: "checked", Tickets: []work.PlannedTicket{{Ticket: "T", Stage: "read", Title: "Note", Description: "Read and edit", Size: "small"}}}
+	initial, err := s.RecordPlan(planner, owner)
+	must(err)
+	take(edit)
+	old := work.ImplementationPlan{PlanningRequest: edit, Sequence: "after T", Parallel: "none", Verification: "edit", Alignment: "checked", Tickets: []work.PlannedTicket{{Ticket: "U", Stage: "edit", Title: "Save", Description: "Save edits", Size: "small", Requires: []string{"T"}}}}
+	earlier, err := s.RecordPlan(planner, old)
+	must(err)
+	returned, err := s.ReviewPlanning(p.Manager, work.Comparison{Revision: edit.Output, Assignment: edit.Job, Previous: edit.Release, Decision: "return", Reason: "edit independently", Evidence: "new case"})
+	must(err)
+	raw, err := p.Revision(edit.Output)
+	must(err)
+	var design work.FunctionalDesign
+	must(json.Unmarshal([]byte(raw), &design))
+	editor := project.Session{Home: p.Manager.Home, ID: "editor"}
+	must(s.ReturnDesign(returned.Ref))
+	design.Design = "independent edit"
+	fixed, err := s.OfferFunctional(editor, design)
+	must(err)
+	released, err := s.ReviewPlanning(p.Manager, work.Comparison{Revision: fixed.Output, Assignment: fixed.PlanningJob, Decision: "release", Reason: "corrected", Evidence: "checked"})
+	must(err)
+	next := old
+	next.PlanningRequest = work.PlanningRequest{Job: fixed.PlanningJob, Output: fixed.Output, Release: released.Ref}
+	take(next.PlanningRequest)
+	owner.Previous = initial.Revision
+	owner.Tickets[0].Ticket = "new"
+	if _, err = s.RecordPlan(planner, owner); err == nil {
+		t.Fatal("left out what another plan needs, before that is replaced")
 	}
-	o := worktest.Offer(t, p, s, stage("read"))
-	first := worktest.Released(t, p, s, o.Output)
-	second := o.Another(t, p, s, "second", stage("read", "edit"))
-	third := o.Another(t, p, s, "third", stage("edit", "read"))
-	f := production{t: t, p: p, s: s, planner: worktest.Plan(t, p, s, work.Planner, first)}
-	f.plan(first, "read", "", "R1")
-	f.must(s.AssignPlanning(work.Planner, second))
-	f.plan(second, "read", "", "R2")
-	f.must(s.AssignPlanning(work.Planner, third))
-	d := work.TicketDetail{Ticket: "E", Plans: []string{f.plan(third, "edit", "", "E")}, Goal: "g", Boundaries: "b", Sources: "s", Verification: "v"}
-	d.RequiresStages = []work.StageRef{{Stage: "read", Revision: second.Output}} // R2 waits for E already.
-	if _, err := s.Detail(f.planner, d); err == nil || !strings.Contains(err.Error(), "cycle") {
-		t.Fatal("an order that closes a cycle:", err)
+	next.Tickets = append([]work.PlannedTicket(nil), old.Tickets...)
+	next.Tickets[0].Requires = nil
+	_, err = s.RecordPlan(planner, next)
+	must(err)
+	replay, err := s.RecordPlan(planner, old)
+	must(err)
+	if replay != earlier {
+		t.Fatal(replay)
 	}
-	d.RequiresStages[0].Revision = first.Output
-	_, err = s.Detail(f.planner, d)
-	f.must(err)
+	old.Previous = earlier.Revision
+	if _, err = s.RecordPlan(planner, old); !errors.Is(err, work.ErrStale) {
+		t.Fatal("historical job revised", err)
+	}
+	_, err = s.RecordPlan(planner, owner)
+	must(err)
+	inv, err := work.Inspect(p)
+	must(err)
+	if len(inv.PlannerAssignments) != 3 || !inv.PlannerAssignments[1].Superseded || inv.PlannerAssignments[0].NeedsImpactReview || inv.PlannerAssignments[2].NeedsImpactReview {
+		t.Fatal(inv)
+	}
 }
