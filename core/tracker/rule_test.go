@@ -346,6 +346,45 @@ func TestTheTestEngineerHasAnItemWhenMainIsRed(t *testing.T) {
 	})
 }
 
+// The way to main does not stay closed in silence: the repair of a red main begins
+// although every place is taken by an order that waits for main, and whoever hands
+// in one that does not mend main has the item again.
+func TestARepairOfMainBeginsAndComesBackUntilMainIsGreen(t *testing.T) {
+	bothWays(t, func(w *world) {
+		w.orders = 1
+		order := w.order("planner-1", "builder", "one", nil, "builder-1 hears: # from planner-1\n\none")
+		stuck, repair, right := w.change(), w.change(), w.change()
+		w.pass(order, "builder-1", "done", "", []number.N{stuck})
+
+		w.isChange = true
+		w.news = tracker.Change{Project: project, Main: number.State{Is: number.Bad, Why: "red: TestX"}}
+		var item number.N
+		w.step(func(a *storage.Act) {
+			w.tracker.Changed(a, stuck)
+			item = w.tracker.List(a, project)[1].N
+			w.told = nil // what he hears, the test above shows
+		})
+		text := w.item(item).Text
+		w.pass(item, "test-engineer", "builder", "", nil,
+			fmt.Sprintf("builder-2 hears: %d from test-engineer\n\n%s", item, text))
+		w.order("planner-1", "builder", "two", nil)
+
+		w.pass(item, "builder-2", "done", "", []number.N{repair})
+		w.end(stuck, number.Open, "")
+		w.news.Main.Why = "red: TestY"
+		w.end(repair, number.Open, "", fmt.Sprintf(
+			"builder-2 hears: %d from main is red\n\n%s\n\nmain is red: %d: red: TestY", item, text, repair))
+		w.end(repair, number.Open, "")
+
+		w.pass(item, "builder-2", "done", "", []number.N{right})
+		w.news.Main = number.State{Is: number.Good}
+		w.end(right, number.Good, "")
+		if is := w.item(item).State.Is; is != number.Good {
+			t.Errorf("main is mended, and its item is %v", is)
+		}
+	})
+}
+
 // hears is what test-engineer is to hear of an item with this text; "": nothing.
 func hears(text string) []string {
 	if text == "" {

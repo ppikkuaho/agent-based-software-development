@@ -126,13 +126,13 @@ func TestOnlyWhoMayMovesAnItem(t *testing.T) {
 			}
 		}
 
-		gone := w.items.Open(a, project, "planner-1", "builder", "order", After{})
+		gone := w.items.Open(a, project, "planner-1", "builder", "order", After{}, false)
 		pass(gone, "planner-1", dropped, "not needed")
 		refused(gone, "builder-1", fmt.Sprintf("%d: dropped: not needed", gone))
 		refused(gone, "planner-1", fmt.Sprintf("%d: dropped: not needed", gone))
-		refused(99, "planner-1", "99:")
+		refused(99, "planner-1", "There is no item 99.")
 
-		item := w.items.Open(a, project, "planner-1", "builder", "order", After{})
+		item := w.items.Open(a, project, "planner-1", "builder", "order", After{}, false)
 		pass(item, "coordinator-1", "builder-2", "go on")
 		refused(item, "builder-1", fmt.Sprintf("%d: builder-2", item))
 		refused(item, "manager", fmt.Sprintf("%d: builder-2", item))

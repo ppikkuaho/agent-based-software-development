@@ -3,6 +3,7 @@
 package automations
 
 import (
+	"fmt"
 	"slices"
 	"strings"
 	"time"
@@ -65,6 +66,9 @@ const mainIsRed = "main is red"
 
 const testEngineer = "test-engineer"
 
+// long is how long an item may wait while main stays red.
+const long = 30 * time.Minute
+
 // Automations opens items and does nothing else. Change gives a change, false if
 // n is none.
 type Automations struct {
@@ -112,7 +116,7 @@ func (x Automations) Changed(a *storage.Act, n number.N) {
 	}
 	for _, w := range of(a, change.Project) {
 		if w.When.Red && change.Main.Is == number.Bad {
-			x.red(a, w, change.Main.Why)
+			x.red(a, w, n, change.Main.Why)
 		}
 		if w.When.Changes > 0 && isNew {
 			x.count(a, w, n, change.Files)
@@ -120,14 +124,23 @@ func (x Automations) Changed(a *storage.Act, n number.N) {
 	}
 }
 
-// red opens the item with main's output, unless the last one is still open.
-func (x Automations) red(a *storage.Act, w Automation, output string) {
+// red opens the item with main's output, unless the last one is still open. That one
+// does not wait in silence: it goes back to whoever passed it on if n was to mend
+// main, or if it has waited long, whatever for.
+func (x Automations) red(a *storage.Act, w Automation, n number.N, output string) {
 	key := w.Project + "\n" + w.Name
 	c, _ := counts.Get(a, key)
-	if x.open(a, c.Last) {
+	if last, ok := x.Items.Look(a, c.Last); ok && last.State.Is == number.Open {
+		waits := len(last.After.Numbers) > 0 || !last.After.Time.IsZero() || last.With == "builder" // for a place
+		if slices.Contains(last.After.Numbers, n) || waits && time.Since(last.Since) >= long {
+			why := fmt.Sprintf("%d: %s", n, output)
+			if err := x.Items.Pass(a, last.N, w.Name, last.From, why, items.After{}); err != nil {
+				panic(err) // it is open, and w has opened it
+			}
+		}
 		return
 	}
-	c.Last = x.Items.Open(a, w.Project, w.Name, w.To, withOutput(w.Text, output), items.After{})
+	c.Last = x.Items.Open(a, w.Project, w.Name, w.To, withOutput(w.Text, output), items.After{}, true)
 	counts.Put(a, key, c)
 }
 
@@ -186,7 +199,7 @@ func (x Automations) due(a *storage.Act, c count) {
 	case x.open(a, c.Last):
 		x.Waiting.Until(a, c.ID, []number.N{c.Last}, time.Time{})
 	default:
-		c.Last = x.Items.Open(a, w.Project, w.Name, w.To, withChanges(w.Text, c.Folder, c.Changes), items.After{})
+		c.Last = x.Items.Open(a, w.Project, w.Name, w.To, withChanges(w.Text, c.Folder, c.Changes), items.After{}, false)
 		c.Changes = nil
 		counts.Put(a, c.key(), c)
 	}
