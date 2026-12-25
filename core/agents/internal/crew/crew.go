@@ -4,6 +4,7 @@ package crew
 
 import (
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"sync"
@@ -23,7 +24,7 @@ type Report struct {
 	Project string
 	Role    string // the role with which the agent was started, for example "coordinator" or "builder"
 	AtWork  bool
-	Waiting bool // a message is there that the agent has not heard yet
+	Waiting bool // a message is there that the agent has not heard yet; one about a steering text does not count
 	Since   time.Time
 	Ended   string
 	Folder  machines.Folder
@@ -35,18 +36,25 @@ type agent struct {
 	Folder              machines.Folder
 	Run                 number.N // its turn; 0 at rest
 	Since               time.Time
-	Said                string    // at the end of its last turn
-	Waiting             []message // what it had not heard when its last turn ended, and all that came since
-	Due                 bool      // at rest, and a turn has to begin
-	Again               bool      // this turn was begun because the one before broke off
-	Front               string    // what begins its conversation, as long as it is not written; no turn begins before
-	Files               []string  // written with it: the paths whose text belongs behind it
+	Said                string         // at the end of its last turn
+	Waiting             []message      // what it had not heard when its last turn ended, and all that came since
+	Due                 bool           // at rest, and a turn has to begin
+	Again               bool           // this turn was begun because the one before broke off
+	Front               string         // what begins its conversation, as long as it is not written; no turn begins before
+	Files               []string       // written with it: the paths whose text belongs behind it
+	Known               map[string]int // of the steering texts, the version it began with or was last told of
 }
 
 type message struct {
-	N    number.N
-	Text string
+	N     number.N
+	Text  string
+	Quiet string // the steering text it is about; it begins no turn. "": an ordinary message
 }
+
+func loud(m message) bool { return m.Quiet == "" }
+
+// steering has the texts that the manager works by, and what a notice calls them.
+var steering = []struct{ Name, Called string }{{"charter", "charter"}, {"current work", "current work list"}}
 
 var agents = storage.Of[agent]("agents", "agent")
 
@@ -88,7 +96,7 @@ func (c *Crew) Tell(a *storage.Act, project, who, text string) string {
 		}
 	}
 	if text != "" {
-		to.Waiting = append(to.Waiting, message{a.Number(), text})
+		to.Waiting = append(to.Waiting, message{N: a.Number(), Text: text})
 	}
 	to.Due = to.Run == 0
 	agents.Put(a, to.Name, to)
@@ -100,29 +108,51 @@ func (c *Crew) Tell(a *storage.Act, project, who, text string) string {
 func (c *Crew) fresh(a *storage.Act, project, role string, begins ...string) agent {
 	x := agent{Name: fmt.Sprintf("%s-%d", role, a.Number()), Project: project, Role: role, Since: time.Now()}
 	x.Folder = c.machines.Folder(a, project, x.Name, "")
-	x.Front, x.Files = c.front(a, project, begins...)
+	x.Known = c.front(a, &x, begins...)
 	return x
 }
 
-// front puts together what begins a conversation: the texts, and behind them those
-// of Documents that they name. Every other name is a path in files.
-func (c *Crew) front(a *storage.Act, project string, texts ...string) (front string, files []string) {
+// anew has x's conversation begin with the texts as they are now, from its next
+// summary on. That tells x nothing, so Known stays.
+func (c *Crew) anew(a *storage.Act, x *agent) {
+	if x.Front == "" && !c.turns.HasFront(x.Name) {
+		return
+	}
+	if role, ok := c.documents.Read(a, x.Project, "role "+x.Role, 0); ok {
+		c.front(a, x, role.Text)
+	}
+}
+
+// front puts together what begins x's conversation: the texts, behind them those of
+// Documents that they name, and for the manager the steering texts, whose versions it
+// gives. Every other name is a path in Files.
+func (c *Crew) front(a *storage.Act, x *agent, texts ...string) (versions map[string]int) {
 	var names []string
 	for _, text := range texts {
 		names = append(names, named(text)...)
 	}
-	front = strings.Join(texts, "\n\n")
+	front, files := strings.Join(texts, "\n\n"), []string(nil)
 	for i, name := range names {
 		if slices.Contains(names[:i], name) {
 			continue
 		}
-		if text, ok := c.documents.Read(a, project, name, 0); ok {
+		if text, ok := c.documents.Read(a, x.Project, name, 0); ok {
 			front += "\n\n<file path=\"" + name + "\">\n" + text.Text + "\n</file>"
 		} else {
 			files = append(files, name)
 		}
 	}
-	return front, files
+	versions = map[string]int{}
+	if x.Role == "manager" {
+		for _, s := range steering {
+			if text, ok := c.documents.Read(a, x.Project, s.Name, 0); ok {
+				front += fmt.Sprintf("\n\n%s, version %d\n%s", s.Name, text.Version, text.Text)
+				versions[s.Name] = text.Version
+			}
+		}
+	}
+	x.Front, x.Files = front, files
+	return versions
 }
 
 // named gives the names below "## Files" in a text. The section ends at an empty
@@ -156,7 +186,7 @@ func one(a *storage.Act, project, role string) (agent, bool) {
 
 func (c *Crew) Look(a *storage.Act, name string) (Report, bool) {
 	x, ok := agents.Get(a, name)
-	return Report{Project: x.Project, Role: x.Role, AtWork: x.Run != 0, Waiting: len(c.unheard(x)) > 0,
+	return Report{Project: x.Project, Role: x.Role, AtWork: x.Run != 0, Waiting: slices.ContainsFunc(c.unheard(x), loud),
 		Since: x.Since, Ended: x.Said, Folder: x.Folder}, ok
 }
 
@@ -204,11 +234,8 @@ func (c *Crew) Changed(a *storage.Act, n number.N) {
 
 func (c *Crew) Start(a *storage.Act) {
 	for _, x := range agents.All(a) { // this version can have another text of the role
-		if !turn.One(x.Role) || x.Front == "" && !c.turns.HasFront(x.Name) {
-			continue
-		}
-		if role, ok := c.documents.Read(a, x.Project, "role "+x.Role, 0); ok {
-			x.Front, x.Files = c.front(a, x.Project, role.Text)
+		if turn.One(x.Role) {
+			c.anew(a, &x)
 			agents.Put(a, x.Name, x)
 		}
 	}
@@ -233,7 +260,7 @@ func (c *Crew) follow(a *storage.Act, x agent) {
 	}
 	x.Waiting = c.unheard(x)
 	x.Again = broke && !(x.Again && run.Used.Took < time.Minute) // the time it ran, not the time it waited for a machine
-	x.Due = x.Again || !broke && len(x.Waiting) > 0
+	x.Due = x.Again || !broke && slices.ContainsFunc(x.Waiting, loud)
 	agents.Put(a, x.Name, x)
 	if x.Due {
 		a.After(c.look)
@@ -250,10 +277,50 @@ func (c *Crew) look() {
 	if c.later != nil {
 		c.later.Stop()
 	}
-	if c.begin(c.bring()) {
+	manager := c.steer()
+	if c.begin(c.bring()) || manager {
 		c.later = time.AfterFunc(time.Second, c.look)
 	}
 }
+
+// steer looks whether a steering text has a version that its manager does not know.
+// The manager gets a quiet message, unless it wrote that version itself or has not
+// heard the last one about the text. It says whether there is a manager.
+func (c *Crew) steer() (manager bool) {
+	c.store.Act(func(a *storage.Act) error {
+		for _, x := range agents.All(a) {
+			if x.Role != "manager" {
+				continue
+			}
+			manager = true
+			known := map[string]int{}
+			for _, s := range steering {
+				version, at, by, ok := c.documents.Look(a, x.Project, s.Name)
+				if !ok {
+					continue
+				}
+				known[s.Name] = version
+				if version == x.Known[s.Name] || by == x.Name {
+					continue
+				}
+				x.Waiting = c.unheard(x)
+				if !slices.ContainsFunc(x.Waiting, func(m message) bool { return m.Quiet == s.Name }) {
+					x.Waiting = append(x.Waiting, message{a.Number(), fmt.Sprintf(notice, s.Called, at.Local().Format("15:04")), s.Name})
+				}
+			}
+			if !maps.Equal(known, x.Known) {
+				x.Known = known
+				c.anew(a, &x)
+				agents.Put(a, x.Name, x)
+			}
+		}
+		return nil
+	})
+	return manager
+}
+
+// notice has the owner's words, as SteeringEdited of today's version.
+const notice = "[Message from GUI 2, not from an agent or the user]\nThe %s was edited at %s. You have not read the latest version."
 
 // bring writes every front that is recorded, puts every message that waits into
 // its inbox, and says which those are.
@@ -274,7 +341,7 @@ func (c *Crew) bring() map[number.N]bool {
 			})
 		}
 		for _, m := range x.Waiting {
-			c.turns.Put(x.Name, m.N, m.Text)
+			c.turns.Put(x.Name, m.N, m.Text, !loud(m))
 			there[m.N] = true
 		}
 	}
