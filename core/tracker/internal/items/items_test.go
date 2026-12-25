@@ -92,7 +92,7 @@ func inAct(t *testing.T, do func(a *storage.Act, w *world)) {
 	}
 	defer s.Close()
 	w := &world{states: map[number.N]number.State{}, left: map[number.N][]number.N{}}
-	w.items = New(w, documents.New(s, nil), w, w.state)
+	w.items = New(w, documents.New(s, nil), w, w.state, func(string) int { return 8 })
 	s.Act(func(a *storage.Act) error { do(a, w); return nil })
 }
 
