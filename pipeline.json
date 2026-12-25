@@ -18,6 +18,11 @@
       "run": "python3 trials/sandbox.py",
       "uses": ["internal/sessions", "internal/project", "docs/principles.go", "docs/principles.md", "go.mod", "go.sum", "trials/sandbox.py", "trials/sandbox.go"],
       "on": "mac"
+    },
+    "core": {
+      "run": "cd core && go vet ./... && go test ./...",
+      "uses": ["core"],
+      "on": "linux"
     }
   },
   "build": "FREEHAND=$GUI2_INPUTS/FreeHand-5415e45.zip PYTHON=$GUI2_INPUTS/python/bin/python ./build.sh \"$GUI2_BUILD\"",
