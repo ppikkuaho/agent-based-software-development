@@ -16,7 +16,7 @@ var _ = command("hand-in", "core hand-in [N] [WHO]                         the r
 
 // handIn is `core hand-in [N] [WHO]`: the commit of the caller's folder goes in line
 // for main, and once it is there, WHO gets the caller's item. Without WHO it is done
-// then, or goes to whom it already waits to go to.
+// then, or goes to whom it already waits to go to, or was going to when it came back.
 func handIn(p Parts, r way.Request) way.Answer {
 	if len(r.Words) > 3 || len(r.Words) == 3 && parseNumber(r.Words[1]) == 0 {
 		return refused(errForm)
@@ -41,8 +41,15 @@ func handIn(p Parts, r way.Request) way.Answer {
 			if err := exists(a, p, by.project, to); err != nil {
 				return "", err
 			}
-		} else if i, _ := p.Tracker.Look(a, item); isWaiting(i) && i.With != by.name && i.With != "dropped" {
-			to = i.With // a second commit does not take it from the reviewer
+		} else {
+			i, _ := p.Tracker.Look(a, item)
+			next := i.Next
+			if isWaiting(i) {
+				next = i.With
+			}
+			if next != "" && next != by.name && next != "dropped" {
+				to = next // a second commit does not take it from the reviewer
+			}
 		}
 		after := tracker.After{Numbers: []number.N{p.Queue.HandIn(a, by.project, commit)}}
 		if err := p.Tracker.Pass(a, item, by.name, to, report, after); err != nil {

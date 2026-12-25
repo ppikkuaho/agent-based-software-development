@@ -1,7 +1,6 @@
 package commands_test
 
 import (
-	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -11,6 +10,7 @@ import (
 	"time"
 
 	"core/commands"
+	"core/documents"
 	"core/mergequeue"
 	"core/number"
 	"core/storage"
@@ -20,12 +20,10 @@ import (
 type handedIn struct {
 	N               number.N
 	Project, Commit string
+	State           number.State
 }
 
-var (
-	testChanges = storage.Of[handedIn]("test", "change")
-	testItems   = storage.Of[tracker.Item]("test", "item")
-)
+var testChanges = storage.Of[handedIn]("test", "change")
 
 // called notes in a file that a door was called, which stays also when the act is
 // not recorded.
@@ -43,57 +41,60 @@ type queueOfTest struct {
 func (q queueOfTest) HandIn(a *storage.Act, project, commit string) number.N {
 	called(q.called)
 	n := a.Number()
-	testChanges.Put(a, n, handedIn{n, project, commit})
+	testChanges.Put(a, n, handedIn{N: n, Project: project, Commit: commit})
 	return n
 }
 
 func (q queueOfTest) Look(a *storage.Act, n number.N) (mergequeue.Report, bool) {
-	_, ok := testChanges.Get(a, n)
-	return mergequeue.Report{}, ok // still in line
+	c, ok := testChanges.Get(a, n)
+	return mergequeue.Report{State: c.State}, ok
 }
 
-// trackerOfTest keeps items as the Tracker does, but nothing it waits for ever comes.
-type trackerOfTest struct {
+// notedTracker is the Tracker, but it notes its calls, and List knows no time.
+type notedTracker struct {
 	tracker.Door
 	called string
 }
 
-func (t trackerOfTest) Open(a *storage.Act, project, by, to, text string, after tracker.After) number.N {
-	n := a.Number()
-	testItems.Put(a, n, tracker.Item{N: n, Project: project, From: by, With: to, Text: text, After: after})
-	return n
-}
-
-func (t trackerOfTest) List(a *storage.Act, project string) []tracker.Item {
+func (t notedTracker) List(a *storage.Act, project string) []tracker.Item {
 	called(t.called)
-	return testItems.All(a)
-}
-
-func (t trackerOfTest) Look(a *storage.Act, n number.N) (tracker.Item, bool) {
-	return testItems.Get(a, n)
-}
-
-func (t trackerOfTest) Pass(a *storage.Act, n number.N, by, to, text string, after tracker.After) error {
-	called(t.called)
-	i, ok := testItems.Get(a, n)
-	if !ok {
-		return errors.New("There is no such item.")
+	list := t.Door.List(a, project)
+	for i := range list {
+		list[i].Since = time.Time{}
 	}
-	i.From, i.With, i.Text, i.After = by, to, text, after
-	testItems.Put(a, n, i)
-	return nil
+	return list
+}
+
+func (t notedTracker) Pass(a *storage.Act, n number.N, by, to, text string, after tracker.After) error {
+	called(t.called)
+	return t.Door.Pass(a, n, by, to, text, after)
+}
+
+// handInParts has the real Tracker: what it keeps of an item that came back decides
+// where the next hand-in sends it.
+func handInParts(home string) commands.Parts {
+	file := filepath.Join(home, "called")
+	p := commands.Parts{Agents: anyAgent{}, Queue: queueOfTest{called: file},
+		Documents: documents.New(nil, func(string) string { return "" })}
+	p.Tracker = notedTracker{called: file, Door: tracker.New(nil, p.Agents, p.Documents,
+		func(a *storage.Act, n number.N) (number.State, bool) {
+			if item, ok := p.Tracker.Look(a, n); ok {
+				return item.State, true
+			}
+			change, ok := p.Queue.Look(a, n)
+			return change.State, ok
+		}, func(string) int { return 8 },
+		func(*storage.Act, number.N) (tracker.Change, bool) { return tracker.Change{}, false })}
+	return p
 }
 
 // No work is lost at a hand-in: what is not committed is named, an item waits for
 // exactly the commit that was handed in last, and no change is in line for which
-// nobody waits. A second commit does not end a finding without its reviewer.
+// nobody waits. A second commit does not end a finding without its reviewer, also
+// if the first one came back and another builder hands in.
 func TestHandInTiesTheItemToTheCommit(t *testing.T) {
 	const project = "/some/project.git"
-	p := newProgram(t, func(home string) commands.Parts {
-		file := filepath.Join(home, "called")
-		return commands.Parts{Agents: noAgents{}, Documents: anyRole{},
-			Queue: queueOfTest{called: file}, Tracker: trackerOfTest{called: file}}
-	})
+	p := newProgram(t, handInParts)
 	folder := t.TempDir()
 	git := func(words ...string) string {
 		t.Helper()
@@ -150,7 +151,7 @@ func TestHandInTiesTheItemToTheCommit(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	expect(answer{"Nothing was handed in: There is no such item.\n", 1}, "report", "hand-in", "99")
+	expect(answer{"Nothing was handed in: 99:\n", 1}, "report", "hand-in", "99")
 	expect(answer{"1: done after 3\n", 0}, "first report", "hand-in")
 	second := commit("two")
 	expect(answer{"1: done after 4\n", 0}, "second report\n", "hand-in")
@@ -164,26 +165,42 @@ func TestHandInTiesTheItemToTheCommit(t *testing.T) {
 	third := commit("three")
 	expect(answer{"5: reviewer after 7\n", 0}, "better correction", "hand-in", "5")
 
-	p.end()
-	store, err := storage.Open(p.home)
-	if err != nil {
-		t.Fatal(err)
+	// records does one act on what the program has recorded, while it does not run.
+	records := func(do func(a *storage.Act, tracker tracker.Door)) {
+		t.Helper()
+		p.end()
+		store, err := storage.Open(p.home)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer store.Close()
+		store.Act(func(a *storage.Act) error { do(a, handInParts(p.home).Tracker); return nil })
 	}
-	defer store.Close()
-	store.Act(func(a *storage.Act) error {
+	red := number.State{Is: number.Bad, Why: "red: TestX"}
+	records(func(a *storage.Act, tracker tracker.Door) {
+		testChanges.Put(a, 7, handedIn{7, project, third, red})
+		tracker.Changed(a, 7)
+	})
+	p.start(t)
+	expect(answer{"5: builder-3\n", 0}, "please go on", "pass", "5", "builder-3")
+	t.Setenv("CORE_AGENT", "builder-3")
+	expect(answer{"5: reviewer after 8\n", 0}, "mended", "hand-in")
+
+	records(func(a *storage.Act, tracker tracker.Door) {
 		// Not three: the one that the Tracker refused is not there.
-		want := []handedIn{{3, project, first}, {4, project, second}, {6, project, second}, {7, project, third}}
+		want := []handedIn{{3, project, first, number.State{}}, {4, project, second, number.State{}},
+			{6, project, second, number.State{}}, {7, project, third, red}, {8, project, third, number.State{}}}
 		if got := testChanges.All(a); !reflect.DeepEqual(got, want) {
 			t.Errorf("handed in: %+v, not %+v", got, want)
 		}
-		i, _ := testItems.Get(a, 1)
-		if i.With != "done" || i.Text != "second report\n" || !reflect.DeepEqual(i.After.Numbers, []number.N{4}) {
+		i, _ := tracker.Look(a, 1)
+		if i.With != "done" || !strings.HasSuffix(i.Text, "second report\n") || !reflect.DeepEqual(i.After.Numbers, []number.N{4}) {
 			t.Errorf("the item is %+v", i)
 		}
-		i, _ = testItems.Get(a, 5)
-		if i.With != "reviewer" || !reflect.DeepEqual(i.After.Numbers, []number.N{7}) {
+		testChanges.Put(a, 8, handedIn{8, project, third, number.State{Is: number.Good}})
+		tracker.Changed(a, 8)
+		if i, _ = tracker.Look(a, 5); i.With != "reviewer" || len(i.After.Numbers) > 0 || i.State.Is != number.Open {
 			t.Errorf("the finding is %+v", i)
 		}
-		return nil
 	})
 }
