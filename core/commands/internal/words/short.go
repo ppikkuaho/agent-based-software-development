@@ -1,0 +1,225 @@
+package words
+
+import (
+	"errors"
+	"fmt"
+	"strconv"
+	"strings"
+	"time"
+
+	"core/number"
+	"core/storage"
+	"core/tracker"
+)
+
+func open(a *storage.Act, p Parts, by caller, words []string, text string) (string, error) {
+	if len(words) == 0 {
+		return "", errForm
+	}
+	after, err := parseAfter(words[1:])
+	if err != nil {
+		return "", err
+	}
+	if err := needText(text); err != nil {
+		return "", err
+	}
+	if err := exists(a, p, by.project, words[0]); err != nil {
+		return "", err
+	}
+	return fmt.Sprint(p.Tracker.Open(a, by.project, by.name, words[0], text, after)), nil
+}
+
+func pass(a *storage.Act, p Parts, by caller, words []string, text string) (string, error) {
+	if len(words) < 2 {
+		return "", errForm
+	}
+	item, to := parseNumber(words[0]), words[1]
+	after, err := parseAfter(words[2:])
+	if item == 0 || err != nil {
+		return "", errForm
+	}
+	if to != "done" && to != "dropped" {
+		if err := exists(a, p, by.project, to); err != nil {
+			return "", err
+		}
+	}
+	if err := p.Tracker.Pass(a, item, by.name, to, text, after); err != nil {
+		return "", err
+	}
+	return fmt.Sprintf("%d: %s%s", item, to, waits(" after ", after)), nil
+}
+
+func change(a *storage.Act, p Parts, by caller, words []string, text string) (string, error) {
+	if len(words) != 1 || parseNumber(words[0]) == 0 {
+		return "", errForm
+	}
+	if err := needText(text); err != nil {
+		return "", err
+	}
+	n := parseNumber(words[0])
+	if err := p.Tracker.Change(a, n, by.name, text); err != nil {
+		return "", err
+	}
+	said := fmt.Sprintf("%d changed", n)
+	// Handed in: nobody hears of the new text unless the item comes back.
+	if item, _ := p.Tracker.Look(a, n); item.With == "done" {
+		said += waits("\nit already waits for ", item.After)
+	}
+	return said, nil
+}
+
+func tell(a *storage.Act, p Parts, by caller, words []string, text string) (string, error) {
+	if len(words) != 1 {
+		return "", errForm
+	}
+	if err := needText(text); err != nil {
+		return "", err
+	}
+	message := fmt.Sprintf("[Agent message from %s]\n%s[End of message]", by.name, line(text))
+	agent := p.Agents.Tell(a, by.project, words[0], message)
+	if agent == "" {
+		return "", nobody(words[0])
+	}
+	return agent, nil
+}
+
+func list(a *storage.Act, p Parts, by caller, words []string, _ string) (string, error) {
+	if len(words) != 0 {
+		return "", errForm
+	}
+	var lines []string
+	for _, i := range p.Tracker.List(a, by.project) {
+		first, _, _ := strings.Cut(strings.TrimSpace(i.Text), "\n")
+		lines = append(lines, fmt.Sprintf("%d %s: %s", i.N, stands(i), first))
+	}
+	if lines == nil {
+		return "Nothing is open.", nil
+	}
+	return strings.Join(lines, "\n"), nil
+}
+
+func read(a *storage.Act, p Parts, by caller, words []string, _ string) (string, error) {
+	if len(words) == 0 {
+		return "", errForm
+	}
+	name := strings.Join(words, " ") // most names have two words, such as role builder
+	n := parseNumber(name)
+	if n == 0 {
+		text, ok := p.Documents.Read(a, by.project, name, 0)
+		if !ok {
+			return "", fmt.Errorf("There is no text called %s here.", name)
+		}
+		if text.Version == 0 {
+			return fmt.Sprintf("%s, as it comes with core\n\n%s", name, text.Text), nil
+		}
+		return fmt.Sprintf("%s, version %d by %s, %s\n\n%s", name, text.Version, text.By, when(text.At), text.Text), nil
+	}
+	if i, ok := p.Tracker.Look(a, n); ok {
+		return fmt.Sprintf("%d %s, %s, from %s\n\n%s", n, is(i.State), stands(i), i.From, i.Text), nil
+	}
+	if c, ok := p.Queue.Look(a, n); ok {
+		said := fmt.Sprintf("%d %s%s", n, is(c.State), because(c.State))
+		if c.Main != "" {
+			said += ", on main as " + c.Main
+		}
+		if len(c.Files) > 0 {
+			said += "\n\nIn conflict:\n" + strings.Join(c.Files, "\n")
+		}
+		return said + below(c.Output), nil
+	}
+	if r, ok := p.Machines.Look(a, n); ok {
+		said := fmt.Sprintf("%d %s%s", n, is(r.State), because(r.State))
+		if r.Where != "" {
+			said += ", on " + r.Where
+		}
+		if r.Is == number.Open {
+			said += ", since " + when(r.Since)
+		} else {
+			said += fmt.Sprintf(", exit %d, %s", r.Exit, r.Used.Took.Round(time.Second))
+		}
+		return said + below(r.Output), nil
+	}
+	return "", fmt.Errorf("There is no %d.", n)
+}
+
+// exists refuses a slip of the pen at once. An item may start much later, and
+// would then be given to nobody.
+func exists(a *storage.Act, p Parts, project, who string) error {
+	if who == "person" {
+		return nil
+	}
+	if _, ok := p.Agents.Look(a, who); ok {
+		return nil
+	}
+	if _, ok := p.Documents.Read(a, project, "role "+who, 0); ok {
+		return nil
+	}
+	return nobody(who)
+}
+
+func nobody(who string) error { return fmt.Errorf("Nobody is called %s here. Nothing was done.", who) }
+
+func needText(text string) error {
+	if strings.TrimSpace(text) == "" {
+		return errors.New("The text on stdin is empty. Nothing was done.")
+	}
+	return nil
+}
+
+// parseNumber gives 0 if word is no number of an item, a run or a change.
+func parseNumber(word string) number.N {
+	n, err := strconv.ParseInt(word, 10, 64)
+	if err != nil || n < 0 {
+		return 0
+	}
+	return number.N(n)
+}
+
+// parseAfter reads `after N...`, or nothing.
+func parseAfter(words []string) (after tracker.After, err error) {
+	if len(words) == 0 {
+		return after, nil
+	}
+	if words[0] != "after" || len(words) == 1 {
+		return after, errForm
+	}
+	for _, word := range words[1:] {
+		n := parseNumber(word)
+		if n == 0 {
+			return after, errForm
+		}
+		after.Numbers = append(after.Numbers, n)
+	}
+	return after, nil
+}
+
+// stands says with whom an item is, since when, and what it waits for.
+func stands(i tracker.Item) string {
+	return fmt.Sprintf("with %s since %s%s%s", i.With, when(i.Since), waits(", after ", i.After), because(i.State))
+}
+
+// waits is empty if after is.
+func waits(lead string, after tracker.After) string {
+	if len(after.Numbers) == 0 {
+		return ""
+	}
+	return lead + strings.Trim(fmt.Sprint(after.Numbers), "[]")
+}
+
+func because(s number.State) string {
+	if s.Why == "" {
+		return ""
+	}
+	return " (" + s.Why + ")"
+}
+
+func below(output string) string {
+	if output == "" {
+		return ""
+	}
+	return "\n\n" + output
+}
+
+func is(s number.State) string { return [...]string{"open", "good", "bad"}[s.Is] }
+
+func when(t time.Time) string { return t.Local().Format("2 Jan 15:04") }
