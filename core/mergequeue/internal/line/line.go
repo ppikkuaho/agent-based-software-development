@@ -70,7 +70,10 @@ func (l *Line) HandIn(a *storage.Act, project, commit string) number.N {
 
 func (l *Line) Look(a *storage.Act, n number.N) (Report, bool) {
 	c, ok := changes.Get(a, n)
-	r := Report{State: c.State, Main: c.Main, Files: c.Files}
+	r := Report{State: c.State, Files: c.Files}
+	if c.State.Is == number.Good { // Until then c.Main is only what it was joined with.
+		r.Main = c.Main
+	}
 	if c.State.Is == number.Bad && c.Run != 0 {
 		run, _ := l.machines.Look(a, c.Run)
 		r.Output = run.Output

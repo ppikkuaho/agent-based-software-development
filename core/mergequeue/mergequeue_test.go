@@ -180,7 +180,7 @@ func TestChangesGetInOneAfterTheOther(t *testing.T) {
 	if !slices.Equal(f.pool.checked, []string{one.Main, two.Main}) {
 		t.Errorf("checked were %v, not what is on main and nothing for the conflict", f.pool.checked)
 	}
-	if three.Is != number.Bad || !slices.Equal(three.Files, []string{"a"}) || three.Why != "Conflicts: a" {
+	if three.Is != number.Bad || !slices.Equal(three.Files, []string{"a"}) || three.Why != "Conflicts: a" || three.Main != "" {
 		t.Errorf("the change in conflict: %+v", three)
 	}
 }
@@ -196,14 +196,14 @@ func TestRedCountsAgainstWhoeverCausedIt(t *testing.T) {
 		return green
 	}
 	n := f.handIn(f.commit(first, "fault", "fault"))[0]
-	if r := f.next(n); r.Is != number.Bad || r.Output != "red at "+f.pool.checked[0] || r.Why != r.Output {
+	if r := f.next(n); r.Is != number.Bad || r.Output != "red at "+f.pool.checked[0] || r.Why != r.Output || r.Main != "" {
 		t.Errorf("red, and main alone green: %+v", r)
 	}
 
 	main := f.commit(first, "needs repair", "somebody else")
 	f.git("update-ref", "refs/heads/main", main)
 	waits := f.handIn(f.commit(first, "a", "innocent"))[0]
-	if r := f.next(waits); r.Is != number.Open || r.Why != "red at "+main {
+	if r := f.next(waits); r.Is != number.Open || r.Why != "red at "+main || r.Main != "" {
 		t.Errorf("red, and main alone red: %+v", r)
 	}
 	f.good(f.handIn(f.commit(first, "repair", "repair"))[0])
