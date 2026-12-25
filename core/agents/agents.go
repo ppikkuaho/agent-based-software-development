@@ -26,6 +26,11 @@ type Door interface {
 	// Look says how an agent stands. False: there is no such agent.
 	Look(a *storage.Act, agent string) (Report, bool)
 
+	// Talk lets the person talk with the agent of that role, which is made if there
+	// is none. attach is the command line that takes over the person's terminal; it
+	// waits until the conversation is there. False: there is no such role.
+	Talk(a *storage.Act, project, role string) (attach []string, ok bool)
+
 	// Changed is called by main.go when something that has a number has news. A
 	// number that is no turn of an agent is ignored.
 	Changed(a *storage.Act, n number.N)

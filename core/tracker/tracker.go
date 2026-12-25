@@ -8,6 +8,7 @@ import (
 	"core/documents"
 	"core/number"
 	"core/storage"
+	"core/tracker/internal/automations"
 	"core/tracker/internal/items"
 	"core/tracker/internal/reminders"
 	"core/tracker/internal/waiting"
@@ -18,6 +19,15 @@ type After = items.After
 
 // Item is something that somebody owes.
 type Item = items.Item
+
+// Automation opens an item by itself, each time its When is met.
+type Automation = automations.Automation
+
+// When is what an automation looks out for: main is red, or so many changes.
+type When = automations.When
+
+// Change is what the Tracker has to know of a change in the merge queue.
+type Change = automations.Change
 
 // Door is all that the other parts know of the Tracker. by is who calls.
 type Door interface {
@@ -43,6 +53,11 @@ type Door interface {
 	// bad, also if that is so already: text, and below it the bad number with its
 	// reason. A number that does not exist is bad. Nothing is owed.
 	Wake(a *storage.Act, who, text string, after After)
+
+	// Whenever sets up an automation, in place of the one that has the same name
+	// in the project. Without To, that one is gone. While its last item is open,
+	// it opens no other.
+	Whenever(a *storage.Act, w Automation)
 
 	// Look gives one item. False: item is no item.
 	Look(a *storage.Act, item number.N) (Item, bool)
@@ -75,8 +90,13 @@ type door struct {
 
 // New makes the part. look gives the state of anything that has a number: an
 // item, a run or a change. False: nothing has that number.
+// orders gives how many orders may be under way at once in a project; a new
+// answer counts from the next question. change gives a change, false if n is
+// none. Nothing asks orders or change yet.
 func New(s *storage.Store, x agents.Door, d documents.Door,
-	look func(a *storage.Act, n number.N) (number.State, bool)) Door {
+	look func(a *storage.Act, n number.N) (number.State, bool),
+	orders func(project string) int,
+	change func(a *storage.Act, n number.N) (Change, bool)) Door {
 	t := &door{}
 	t.waiting = waiting.New(look, t.met)
 	t.items = items.New(x, d, t.waiting, look)
@@ -110,6 +130,8 @@ func (t *door) Wake(a *storage.Act, who, text string, after After) {
 	needNoTime(after)
 	t.waiting.Until(a, t.reminders.Wake(a, who, text), after.Numbers)
 }
+
+func (t *door) Whenever(a *storage.Act, w Automation) { panic("not built yet: tracker.Whenever") }
 
 func (t *door) Look(a *storage.Act, item number.N) (Item, bool) { return t.items.Look(a, item) }
 

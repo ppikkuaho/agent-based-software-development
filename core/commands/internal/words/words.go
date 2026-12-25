@@ -25,6 +25,10 @@ type Parts struct {
 	Queue        mergequeue.Door
 	Tracker      tracker.Door
 	Housekeeping housekeeping.Door
+
+	// Project gives the project whose folder of the person is folder or lies above
+	// it. folder is absolute. "": there is none.
+	Project func(folder string) string
 }
 
 // table has every command. The short ones are one act each; the others see to

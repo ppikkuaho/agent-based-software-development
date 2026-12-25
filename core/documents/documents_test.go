@@ -20,7 +20,7 @@ func TestNoWordsAreLost(t *testing.T) {
 			t.Fatal(err)
 		}
 		defer s.Close()
-		s.Act(func(a *storage.Act) error { do(a, documents.New(s)); return nil })
+		s.Act(func(a *storage.Act) error { do(a, documents.New(s, nil)); return nil })
 	}
 
 	inAct(func(a *storage.Act, d documents.Door) {

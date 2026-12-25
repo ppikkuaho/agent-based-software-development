@@ -3,6 +3,8 @@
 package documents
 
 import (
+	"time"
+
 	"core/documents/internal/texts"
 	"core/storage"
 )
@@ -13,6 +15,10 @@ type Text = texts.Text
 // Newer is the error of a Write whose writer has not seen the newest version. It
 // carries that version.
 type Newer = texts.Newer
+
+// Found is one line that Find has found: the name of the text, the number of the
+// line and the line itself.
+type Found = texts.Found
 
 // Door is all that the other parts know of Documents.
 type Door interface {
@@ -27,7 +33,19 @@ type Door interface {
 	// comes with the program, as version 0: "role builder" and "role coordinator".
 	// False: there is none.
 	Read(a *storage.Act, project, name string, version int) (Text, bool)
+
+	// Look says which version is the newest, since when and by whom, without its
+	// text. by is "" if somebody has changed the file in the project's folder. False:
+	// there is no text of that name.
+	Look(a *storage.Act, project, name string) (version int, at time.Time, by string, ok bool)
+
+	// Find gives the lines that have all the words, in any order, in large or small
+	// letters. It looks in the newest version of every text of the project and in the
+	// roles' texts that come with the program.
+	Find(a *storage.Act, project, words string) []Found
 }
 
-// New makes the part.
-func New(s *storage.Store) Door { return texts.Texts{} }
+// New makes the part. folder gives the person's own folder of a project, where the
+// charter and the current work lie as files; "": there is none, and only the
+// records count. Nothing asks it yet.
+func New(s *storage.Store, folder func(project string) string) Door { return texts.Texts{} }

@@ -71,7 +71,7 @@ func TestWakeBringsOneMessage(t *testing.T) {
 					if s, err = storage.Open(folder); err != nil {
 						t.Fatal(err)
 					}
-					d = tracker.New(s, x, nil, look)
+					d = tracker.New(s, x, nil, look, nil, nil)
 					step(d.Start)
 				}
 				open()

@@ -95,7 +95,7 @@ func red(output string) machines.Report {
 
 func (f *fixture) start(paused func() bool) {
 	f.queue = mergequeue.New(f.store, f.pool, house{paused: paused},
-		func(_ *storage.Act, n number.N) { f.news <- n })
+		func(_ *storage.Act, n number.N) { f.news <- n }, nil)
 	f.act(f.queue.Start)
 }
 

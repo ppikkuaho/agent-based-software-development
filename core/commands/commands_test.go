@@ -2,6 +2,7 @@ package commands_test
 
 import (
 	"bytes"
+	"context"
 	"io"
 	"os"
 	"os/exec"
@@ -43,7 +44,7 @@ func newProgram(t *testing.T, parts func(home string) commands.Parts) *program {
 		}
 		p := parts(home)
 		p.Store = store
-		t.Fatal(commands.Serve(filepath.Join(home, "core.sock"), p))
+		t.Fatal(commands.Serve(context.Background(), filepath.Join(home, "core.sock"), p))
 	}
 	home, err := os.MkdirTemp("", "core") // t.TempDir is too long for a socket on macOS
 	if err != nil {
