@@ -1,7 +1,7 @@
 #!/bin/sh
-# build.sh FOLDER: the programs core and core-freehand in a new folder, to be started through PATH. FREEHAND names the
+# build.sh FOLDER: the programs core, core-freehand and core-window in a new folder, to be started through PATH. FREEHAND names the
 # archive of stock Freehand 5415e45, PYTHON the absolute path of an interpreter that has what Freehand needs. Where the
-# code of core is not there, as in the check core-turn, only core-freehand is made.
+# code of core is not there, as in the check core-turn, core itself is not made.
 set -eu
 echo "1deaab8ab0200e5acf88327961375b0e7d84f972fd8e952bdc064ce41dde0be0  $FREEHAND" | shasum -a 256 -c - >/dev/null
 mkdir "$1"; out=$(cd "$1" && pwd)
@@ -11,9 +11,11 @@ cd "$(dirname "$0")"
 for file in agents/internal/turn/freehand/*.py; do
 	case $file in */test_*|*/fake_claude.py) ;; *) cp "$file" "$out/freehand/" ;; esac
 done
-cat > "$out/core-freehand" <<END
+for program in core-freehand:turn core-window:talk; do
+	cat > "$out/${program%:*}" <<END
 #!/bin/sh
-exec "$PYTHON" -I "\$(dirname "\$0")/freehand/turn.py" "\$@"
+exec "$PYTHON" -I "\$(dirname "\$0")/freehand/${program#*:}.py" "\$@"
 END
-chmod +x "$out/core-freehand"
+	chmod +x "$out/${program%:*}"
+done
 test ! -e main.go || go build -o "$out/core" .
