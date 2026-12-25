@@ -28,7 +28,7 @@ import (
 const job = `! grep -q "^NumJobStarts = [1-9]" "$_CONDOR_JOB_AD" || exit 0
 echo "` + placed + `$BASE"
 exec 9>"$BASE/$1.lock" && flock -w 2 9 || exit 0
-exec python3 holder.py "$BASE" "$1" "$2" 1800`
+exec python3 holder.py "$BASE" "$1" "$2" ` + idle
 
 const placed = "core has a place in "
 

@@ -31,7 +31,14 @@ type fixture struct {
 }
 
 func setUp(t *testing.T) *fixture {
-	f := &fixture{T: t, home: t.TempDir(), news: make(chan number.N, 100)}
+	home, err := os.MkdirTemp("", "m") // A short name, because that of a socket has to be.
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(home) })
+	f := &fixture{T: t, home: home, news: make(chan number.N, 100)}
+	f.free(100) // No test depends on the disk of the machine that it runs on.
+	t.Setenv("PATH", home+":"+os.Getenv("PATH"))
 	// The holders outlast the program. What they started has the folder in its command.
 	t.Cleanup(func() { exec.Command("pkill", "-KILL", "-f", f.home).Run() })
 	f.project = filepath.Join(f.home, "project.git")
@@ -44,6 +51,12 @@ func setUp(t *testing.T) *fixture {
 		t.Fatalf("%v: %s", err, out)
 	}
 	return f
+}
+
+// free has df say that so many GB are free.
+func (f *fixture) free(gb int) {
+	f.Helper()
+	f.must(os.WriteFile(filepath.Join(f.home, "df"), fmt.Appendf(nil, "#!/bin/sh\necho /dev/x 1 1 %d 1%% /\n", gb<<20), 0700))
 }
 
 func (f *fixture) must(err error) {
