@@ -145,6 +145,10 @@ func TestHandInTiesTheItemToTheCommit(t *testing.T) {
 	second := commit("two")
 	expect(answer{"1: done after 4\n", 0}, "second report\n", "hand-in")
 
+	t.Setenv("CORE_AGENT", "builder-2") // with no item of his own
+	expect(answer{"5\n", 0}, "an order for somebody else", "open", "tester", "after", "4")
+	expect(answer{"Nothing was handed in: builder-2 has no open item.\n", 1}, "report", "hand-in")
+
 	p.end()
 	store, err := storage.Open(p.home)
 	if err != nil {

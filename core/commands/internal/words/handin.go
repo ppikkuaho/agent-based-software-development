@@ -63,14 +63,17 @@ func git(folder string, words ...string) (string, error) {
 	return string(out), nil
 }
 
-// openItem is the one item that the caller can mean: it is with him, or it waits
-// and he passed it on last, as after an earlier hand-in.
+// openItem is the one item that the caller can mean: it is with him, or it waits,
+// has him as From, and goes to done or back to him, as after an earlier hand-in.
 func openItem(a *storage.Act, p Parts, by caller) (number.N, error) {
 	var his []tracker.Item
 	var lines string
 	for _, i := range p.Tracker.List(a, by.project) {
 		holder := i.With
 		if len(i.After.Numbers) > 0 || !i.After.Time.IsZero() {
+			if i.With != "done" && i.With != i.From {
+				continue // it waits for somebody else
+			}
 			holder = i.From // With is only who gets it afterwards
 		}
 		if holder == by.name {
