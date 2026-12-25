@@ -29,6 +29,9 @@ func open(a *storage.Act, p Parts, by caller, words []string, text string) (stri
 	if err := exists(a, p, by.project, words[0]); err != nil {
 		return "", err
 	}
+	if err := needNoneBad(a, p, after); err != nil {
+		return "", fmt.Errorf("Nothing was opened: %w", err)
+	}
 	return fmt.Sprint(p.Tracker.Open(a, by.project, by.name, words[0], text, after)), nil
 }
 
@@ -43,10 +46,16 @@ func pass(a *storage.Act, p Parts, by caller, words []string, text string) (stri
 	if item == 0 || err != nil {
 		return "", errForm
 	}
-	if to != "done" && to != "dropped" {
-		if err := exists(a, p, by.project, to); err != nil {
-			return "", err
-		}
+	if to == "dropped" { // whoever opened it has to hear why
+		err = needText(text)
+	} else if to != "done" {
+		err = exists(a, p, by.project, to)
+	}
+	if err != nil {
+		return "", err
+	}
+	if err := needNoneBad(a, p, after); err != nil {
+		return "", fmt.Errorf("Nothing was passed: %w", err)
 	}
 	if err := p.Tracker.Pass(a, item, by.name, to, text, after); err != nil {
 		return "", err
@@ -75,7 +84,7 @@ func change(a *storage.Act, p Parts, by caller, words []string, text string) (st
 	return said, nil
 }
 
-var _ = command("tell", "core tell WHO                                  the message on stdin", inOneAct(tell))
+var _ = command("tell", "core tell AGENT|ROLE                           the message on stdin", inOneAct(tell))
 
 func tell(a *storage.Act, p Parts, by caller, words []string, text string) (string, error) {
 	if len(words) != 1 {
@@ -135,13 +144,13 @@ func readNumber(a *storage.Act, p Parts, _ caller, words []string, _ string) (st
 	}
 	if r, ok := p.Machines.Look(a, n); ok {
 		said := fmt.Sprintf("%d %s%s", n, is(r.State), because(r.State))
-		if r.Where != "" {
+		if r.Where != "" { // it has begun
 			said += ", on " + r.Where
-		}
-		if r.Is == number.Open {
-			said += ", since " + when(r.Since)
-		} else {
-			said += fmt.Sprintf(", exit %d, %s", r.Exit, r.Used.Took.Round(time.Second))
+			if r.Is == number.Open {
+				said += ", since " + when(r.Since)
+			} else {
+				said += fmt.Sprintf(", exit %d, %s", r.Exit, r.Used.Took.Round(time.Second))
+			}
 		}
 		return said + below(r.Output), nil
 	}
@@ -168,6 +177,27 @@ func nobody(who string) error { return fmt.Errorf("Nobody is called %s here. Not
 func needText(text string) error {
 	if strings.TrimSpace(text) == "" {
 		return errors.New("The text on stdin is empty. Nothing was done.")
+	}
+	return nil
+}
+
+// needNoneBad refuses to wait for what can never be good: the item would come
+// straight back to the caller, who would take it for passed on.
+func needNoneBad(a *storage.Act, p Parts, after tracker.After) error {
+	for _, n := range after.Numbers {
+		var state number.State
+		if i, ok := p.Tracker.Look(a, n); ok {
+			state = i.State
+		} else if c, ok := p.Queue.Look(a, n); ok {
+			state = c.State
+		} else if r, ok := p.Machines.Look(a, n); ok {
+			state = r.State
+		} else {
+			return fmt.Errorf("there is no %d", n)
+		}
+		if state.Is == number.Bad {
+			return fmt.Errorf("%d is bad%s", n, because(state))
+		}
 	}
 	return nil
 }
