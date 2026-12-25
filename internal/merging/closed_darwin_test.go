@@ -103,7 +103,8 @@ func (f fixture) goes(m merging.Merger, name string) {
 // on this Mac gets at the person's files or the network, and nothing that an agent
 // can start writes where the checks take compiled code from. A gap changes no
 // result, so nobody would notice it; trials/sandbox.py tries the rules, not who
-// uses them. Go has to work there with the archive alone, and "use" is told once,
+// uses them. Go has to work there with the archive alone, a dev run has to read the
+// inputs also if the temporary files are behind a link, and "use" is told once,
 // with a command that keeps working. When the list gives up the model, what is due
 // gets a build that is there, also without a merge.
 func TestEverythingHereRunsInTheSandbox(t *testing.T) {
@@ -140,7 +141,7 @@ test -e '%s/open' && { echo true >"$1"; chmod +x "$1"; exit 0; }
 test -e b || { chmod -R u+w "$GOMODCACHE"; rm -rf "$GOMODCACHE"/* "$GOCACHE"/*; }
 go build -o "$1" .; test "$("$1" 2>&1)" = "from the archive"; test -z "$(ls -A "$HOME" | grep -v Library)"
 `, f.root)), 0600))
-	f.must(os.WriteFile(filepath.Join(f.workspace, "pipeline.json"), []byte(`{"fast": {"go": {"run": "sh refused.sh closed && sh go.sh ./app"}},
+	f.must(os.WriteFile(filepath.Join(f.workspace, "pipeline.json"), []byte(`{"fast": {"go": {"run": "sh refused.sh closed && sh go.sh ./app", "inputs": ["modules.tar.gz"]}},
  "build": "sh refused.sh closed && mkdir \"$GUI2_BUILD\" && sh go.sh \"$GUI2_BUILD/app\" && git rev-parse HEAD >\"$GUI2_BUILD/commit\"",
  "long": {"story": {"run": "sh refused.sh closed && \"$GUI2_BUILD/app\" && sh go.sh ./app", "every": "merge", "use": true},
   "timed": {"run": "cat \"$GUI2_BUILD/commit\"", "every": "1ms"}},
@@ -155,7 +156,8 @@ go build -o "$1" .; test "$("$1" 2>&1)" = "from the archive"; test -z "$(ls -A "
 		}
 		return out.String()
 	}
-	run("sh refused.sh closed-checks && sh go.sh ./app")
+	t.Setenv("TMPDIR", "") // So they are in /tmp, a link.
+	run(`head -c 1 "$GUI2_INPUTS/modules.tar.gz" >/dev/null && sh refused.sh closed-checks && sh go.sh ./app`)
 	// What has detached itself ends with the command, and its home goes.
 	left := strings.Fields(run(`echo "$HOME"; python3 -c 'import os; os.fork() and os._exit(0); os.setsid(); print(os.getpid(), flush=True); os.closerange(0, 10); os.execv("/bin/sleep", ["sleep", "300"])'`))
 	if _, err := os.Stat(filepath.Dir(left[0])); !errors.Is(err, os.ErrNotExist) {

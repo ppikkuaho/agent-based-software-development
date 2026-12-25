@@ -523,6 +523,9 @@ func (m Merger) RunCommand(root, command string, out io.Writer) (bool, error) {
 		return false, err
 	}
 	defer os.RemoveAll(place)
+	if place, err = filepath.EvalSymlinks(place); err != nil { // The sandbox opens only real paths.
+		return false, err
+	}
 	index, tree := filepath.Join(place, "worktree"), ""
 	if _, err = m.files(root, index, "", "add", "-A"); err == nil {
 		tree, err = m.files(root, index, "", "write-tree")
