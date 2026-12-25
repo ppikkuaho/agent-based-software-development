@@ -12,7 +12,8 @@ import (
 
 // Report is how a change stands. Good: it is on main, and Main is that commit.
 // Files are then those that it touched. Bad: Files are in conflict, or a check
-// failed with Output. Project is the one it was handed in for, however it stands.
+// failed and Why is its output. Project is the one it was handed in for, however
+// it stands.
 type Report = line.Report
 
 // Door is all that the other parts know of the merge queue.

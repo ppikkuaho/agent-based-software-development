@@ -133,18 +133,14 @@ func readNumber(a *storage.Act, p Parts, _ caller, words []string, _ string) (st
 		return fmt.Sprintf("%d %s, %s, from %s\n\n%s", n, is(i.State), stands(i), i.From, i.Text), nil
 	}
 	if c, ok := p.Queue.Look(a, n); ok {
-		said := fmt.Sprintf("%d %s%s", n, is(c.State), because(c.State))
+		said := fmt.Sprintf("%d %s", n, is(c.State))
 		if c.Main != "" {
 			said += ", on main as " + c.Main
 		}
-		if len(c.Files) > 0 {
-			lead := "In conflict"
-			if c.Is == number.Good {
-				lead = "Touched"
-			}
-			said += "\n\n" + lead + ":\n" + strings.Join(c.Files, "\n")
+		if c.Is == number.Good && len(c.Files) > 0 { // Those in conflict are in Why.
+			said += "\n\nTouched:\n" + strings.Join(c.Files, "\n")
 		}
-		return said + below(c.Output), nil
+		return said + below(c.Why), nil
 	}
 	if r, ok := p.Machines.Look(a, n); ok {
 		said := fmt.Sprintf("%d %s%s", n, is(r.State), because(r.State))

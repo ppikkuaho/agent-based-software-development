@@ -21,7 +21,6 @@ type Repository struct{ path string }
 type Check struct {
 	Run    string
 	Checks string // those in Run as project.json has them, to be read
-	Limit  int    // seconds, for all together
 }
 
 // NoCheck is the error of Check for a commit that names no checks. If it has no
@@ -94,7 +93,6 @@ func (r Repository) Check(commit, joined string) (Check, error) {
 		return Check{}, err
 	}
 	var says struct {
-		Limit  int
 		Checks []struct {
 			Run  string
 			Uses []string
@@ -121,7 +119,7 @@ func (r Repository) Check(commit, joined string) (Check, error) {
 	}
 	// Not with && or ||, which would switch off a set -e inside the check.
 	run := strings.Join(needed, "red=$?; [ $red = 0 ] || exit $red\n")
-	return Check{run, strings.Join(named, "; "), says.Limit}, nil
+	return Check{run, strings.Join(named, "; ")}, nil
 }
 
 // below says whether file is the one at place, or in the folder there.

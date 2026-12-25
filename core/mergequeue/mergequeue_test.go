@@ -68,10 +68,6 @@ func (p *pool) Look(_ *storage.Act, n number.N) (machines.Report, bool) {
 	return r, ok
 }
 
-func (p *pool) Stop(_ *storage.Act, n number.N) {
-	p.runs[n] = machines.Report{State: number.State{Is: number.Bad}, Output: "stopped"}
-}
-
 // house stands in for Housekeeping, and says what it is told to.
 type house struct {
 	housekeeping.Door
@@ -80,13 +76,13 @@ type house struct {
 
 func (h house) Paused(*storage.Act) bool { return h.paused() }
 
-// setUp makes a main whose check may take a second.
+// setUp makes a main that has one check.
 func setUp(t *testing.T, paused func() bool) *fixture {
 	f := &fixture{T: t, work: t.TempDir(), news: make(chan news, 100)}
 	f.pool = &pool{folders: map[machines.Folder]string{}, runs: map[number.N]machines.Report{}}
 	f.pool.check = func(string) machines.Report { return green }
 	f.git("init", "-q", "-b", "main")
-	f.write("project.json", `{"checks": [{"run": "test"}], "limit": 1}`)
+	f.write("project.json", `{"checks": [{"run": "test"}]}`)
 	f.git("add", "-A")
 	f.git("commit", "-qm", "first")
 	f.git("checkout", "-q", "--detach")
@@ -221,13 +217,13 @@ func TestChangeGetsTheChecksItsFilesNeed(t *testing.T) {
 	f := setUp(t, never)
 	checks := []string{"test core", "test build", "test always"}
 	for _, c := range []struct{ file, text, needs string }{
-		{"project.json", `{"checks": [{"run": "test core", "uses": ["core"]}, {"run": "test build", "uses": ["build.sh"]}], "limit": 1}`,
+		{"project.json", `{"checks": [{"run": "test core", "uses": ["core"]}, {"run": "test build", "uses": ["build.sh"]}]}`,
 			"test core, test build"},
 		{"core/a", "code", "test core"},
 		{"core/build.sh", "in the folder", "test core"},
 		{"build.sh", "the file", "test build"},
 		{"core2/a", "a document", ""},
-		{"project.json", `{"checks": [{"run": "test core", "uses": ["core"]}, {"run": "test always"}], "limit": 1}`,
+		{"project.json", `{"checks": [{"run": "test core", "uses": ["core"]}, {"run": "test always"}]}`,
 			"test core, test always"},
 		{"core2/a", "another", "test always"},
 	} {
@@ -260,7 +256,7 @@ func TestRedCountsAgainstWhoeverCausedIt(t *testing.T) {
 		return green
 	}
 	n := f.handIn(f.commit(first, "fault", "fault"))[0]
-	if r := f.next(n); r.Is != number.Bad || r.Output != "red at "+f.pool.checked[0] || r.Why != r.Output || r.Main != "" {
+	if r := f.next(n); r.Is != number.Bad || r.Why != "red at "+f.pool.checked[0] || r.Main != "" {
 		t.Errorf("red, and main alone green: %+v", r)
 	}
 	n = f.handIn(f.commit(first, "silent", "silent"))[0]
@@ -320,23 +316,6 @@ func TestMainMovedByAnotherDuringTheCheck(t *testing.T) {
 	if len(f.pool.checked) != 2 || f.pool.checked[1] != r.Main {
 		t.Errorf("checked were %v, and main is at %s", f.pool.checked, r.Main)
 	}
-}
-
-// A check that does not end does not block the way to main.
-func TestCheckIsStoppedAtItsLimit(t *testing.T) {
-	f := setUp(t, never)
-	first := f.git("rev-parse", "main")
-	f.pool.check = func(commit string) machines.Report {
-		if f.has(commit, "hangs") {
-			return machines.Report{Where: "srv1", Since: time.Now()}
-		}
-		return green
-	}
-	all := f.handIn(f.commit(first, "hangs", "hangs"), f.commit(first, "a", "next"))
-	if r := f.next(all[0]); r.Is != number.Bad || r.Why != "The check did not end within 1 seconds." || r.Output != "stopped" {
-		t.Errorf("the check that hangs: %+v", r)
-	}
-	f.good(all[1])
 }
 
 // The person's folder follows main, and what the person has changed there stays
