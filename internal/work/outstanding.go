@@ -23,7 +23,6 @@ type Inventory struct {
 	DesignRevisions    []DesignRevision    `json:",omitempty"`
 	ReleasedPlanning   []PlanningHandoff   `json:",omitempty"`
 	HeldPlanning       []PlanningHandoff   `json:",omitempty"`
-	Proposals          []ProposalPair      `json:",omitempty"`
 	Architecture       *ArchitectureView   `json:",omitempty"`
 	Entry              *Entry              `json:",omitempty"`
 	AssignmentChanges  []AssignmentChange  `json:",omitempty"`
@@ -71,10 +70,6 @@ func (s *Store) Inspect() (Inventory, error) {
 			return inv, err
 		}
 		inv.DesignRevisions, err = designRevisions(tx)
-		if err != nil {
-			return inv, err
-		}
-		inv.Proposals, err = proposalPairs(tx)
 		if err != nil {
 			return inv, err
 		}

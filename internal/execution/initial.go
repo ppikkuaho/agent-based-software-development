@@ -82,20 +82,6 @@ func (r Runner) firstTurn(f work.FirstStart) (sessions.Outcome, error) {
 	return sessions.Outcome{}, fmt.Errorf("no role for %s", f.Kind)
 }
 
-// Each proposal has exactly the common material and its own output location.
-// A transport result alone says nothing about whether the proposal is usable.
-func (r Runner) startProposal(actor project.Session, parent, key, ref string, role sessions.Role) (sessions.Outcome, error) {
-	var c work.ProposalCall
-	return r.runRole(ref, role, func(s *work.Store, evidence string) (any, string, error) {
-		var err error
-		c, err = s.Proposal(actor, parent, key, ref)
-		return struct {
-			work.ProposalInputs
-			Destination string
-		}{c.Inputs(), filepath.Join(evidence, "proposal.md")}, r.Project.Workspace, err
-	}, func(s *work.Store, evidence string) (work.Reservation, error) { return s.ReserveProposal(c, evidence) })
-}
-
 // A review is an independent call, not a continuation of the worker or
 // coordinator. Merging supplies the exact accepted mainline object.
 func (r Runner) startReview(job work.ReviewJob, role sessions.Role) (sessions.Outcome, error) {
@@ -149,11 +135,6 @@ func (r Runner) Job(job string) error {
 	}
 	Continue(r.Project)
 	return err
-}
-
-type roleResult struct {
-	Issue   string
-	Outcome sessions.Outcome
 }
 
 // runRole gives a new agent what prepare returns, as JSON, in that directory.
@@ -232,11 +213,14 @@ func (r Runner) runRole(job string, role sessions.Role, prepare func(*work.Store
 		return errors.Join(s.AttachInitial(reservation, ref), remember(dir, initialLock(dir, job), role.Name, false, h, ref))
 	})
 	var failed *sessions.StartFailure
-	// The process has ended. The architect sees to a proposal that began.
-	if errors.As(err, &failed) || out.ProcessStarted && out.Session.ID == "" && role.Name != "delegate" {
+	// The process has ended.
+	if errors.As(err, &failed) || out.ProcessStarted && out.Session.ID == "" {
 		err = errors.Join(err, s.NotStarted(reservation, err.Error()))
 	}
-	result := roleResult{Outcome: out}
+	result := struct {
+		Issue   string
+		Outcome sessions.Outcome
+	}{Outcome: out}
 	if err != nil {
 		result.Issue = err.Error()
 	}

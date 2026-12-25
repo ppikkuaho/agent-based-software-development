@@ -226,7 +226,7 @@ func checkOpenContact(t *testing.T, s *work.Store, people map[string]project.Ses
 			if err != nil || m.Recipient() != to || m.From != from+" "+sender.ID {
 				t.Fatal(from, role, m, err)
 			}
-			for _, other := range append([]project.Session{outsider}, people["manager"], people["planner"], people["coordinator"], people["T/1"]) {
+			for _, other := range append([]project.Session{outsider, {Home: t.TempDir(), ID: to.ID}}, people["manager"], people["planner"], people["coordinator"], people["T/1"]) {
 				if _, err = s.Send(other, "", m.ID, "answer"); (err == nil) != (other == to) {
 					t.Fatal("reply from", other.ID, "to a message for", role, err)
 				}

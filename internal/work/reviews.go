@@ -248,7 +248,7 @@ type ReviewInput struct {
 	ChangesSinceDesigned   []AssignmentChange `json:",omitempty"`
 }
 
-// Like a proposal call, the runner receives the verified input and the
+// The runner receives the verified input and the
 // reservation uses the same job, not a reconstruction of its materials.
 type ReviewCall struct{ input ReviewInput }
 
