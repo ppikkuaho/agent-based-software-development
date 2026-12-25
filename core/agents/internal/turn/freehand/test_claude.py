@@ -519,8 +519,10 @@ class ClaudeProgram(unittest.TestCase):
                     time.sleep(0.05)
                 victim.kill()                               # only the turn itself, so an answer nobody waits for has to end too
                 victim.wait()
+                pid = began.exists() and int(began.read_text())
+                began.unlink(missing_ok=True)
                 if where == "tool":
-                    os.kill(int(began.read_text()), signal.SIGKILL)
+                    os.kill(pid, signal.SIGKILL)
                 self.gone(self.runs()[-1]["pid"])
                 self.tell(agent, "resume")
                 again = subprocess.run(line, env=env, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=60)
@@ -549,11 +551,13 @@ class ClaudeProgram(unittest.TestCase):
         self.assertEqual(again.cfg["context_window"], 400000)
         next(self.config.rglob("*.jsonl")).unlink()
         self.answers = [say("the summary"), say("done")]
-        self.assertEqual(self.turn(again, "next")[1], "done")
+        again.items.append(again.provider.user([{"type": "input_text", "text": "next"}]))   # heard, but not yet answered
+        again.save_transcript()
+        self.assertEqual(self.turn(again)[1], "done")
         self.assertEqual(self.flags(-2), ["--no-session-persistence"])
         self.assertEqual((self.asked[-2]["tools"], self.flags()), ([], ["--session-id"]))
         self.assertNotIn("The role.", json.dumps(self.asked[-2]))
-        self.assertIn("the summary", self.heard(self.asked[-1]))
+        self.assertEqual([self.heard(self.asked[-1]).count(t) for t in ("the summary", "answer answer", "next")], [1, 0, 1])
         self.assertEqual(len(list(self.config.rglob("*.jsonl"))), 1)
 
 
