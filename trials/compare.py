@@ -3,9 +3,10 @@
 LIST is a file like trials/practice.json. It prints one JSON line for each ticket of it, or with --table one table by kind
 and size. The results come from the main of the practice project, and nothing is written there or in our repository. Our
 tests run on each result in the sandbox, because a model wrote it, so nobody has to read those that pass. "Does not fit"
-and "NotCompared" are no verdict. Lines are [added, removed], without documents and data.
+and "NotCompared" are no verdict. If the project was made with --copies, each folder is compared for itself, and "Opened" says
+where the journal of a ticket's agent shows that it looked into another folder: by a command, or by what one brought. Lines are [added, removed], without documents and data.
 
-It needs macOS, Go and what practice.py --copy has kept. The time grows with LIST; compare_test.py, which tries this program on
+It needs macOS, Go, python3.14, GUI 2's inputs and what practice.py --copy has kept. The time grows with LIST; compare_test.py, which tries this program on
 a few tickets, takes one to three minutes."""
 import argparse
 import json
@@ -31,6 +32,8 @@ UNFIT = "does not fit"
 OURS_UNFIT = "ours does not fit"
 NO_VERDICT = "no verdict on the result: our tests use names or forms that it does not have, so somebody has to read it"
 NOT_ITS_FAULT = "nothing about the result: our change does not fit on the practice main just before it, not even with our own code"
+BESIDE = ("Each order was built {0} times: {0} tickets of one task are not {0} cases. Such a run does not show the planner, designs, and changes that all meet in one "
+          "place. A group with changes in several folders runs more checks at once than a real project would.")
 SIZES = "up to 50 lines", "up to 200 lines", "more than 200 lines"
 # As internal/figures/size.go has them.
 TESTS = re.compile(r"(^|/)((tests?|trials|testdata|__tests__)/|test[_.][^/]*$)|[._](test|spec)\.\w+$")
@@ -44,6 +47,12 @@ def run(*args, **how):
     return done.stdout
 
 
+def copied(rows, copies):
+    """Each ticket once for each folder, and those of one task next to each other."""
+    return [r | {"Ticket": f"{r['Ticket']}-{k}", "Task": r["Ticket"], "Folder": f"c{k}", "Meets": [f"{m}-{k}" for m in r["Meets"]]}
+            for r in rows for k in range(1, copies + 1)] if copies else rows
+
+
 class Comparison:
     def __init__(self, folder, base, authority):
         """The commits of both sides come into one repository in the folder. So git writes nowhere else."""
@@ -51,10 +60,16 @@ class Comparison:
         self.base, self.repository = base, folder / "both.git"
         run("git", "clone", "-q", "--bare", "--shared", REPO, self.repository)
         self.git("fetch", "-q", "--no-tags", Path(authority).resolve(), "+refs/heads/main:refs/practice")
-        self.merged = {}
-        for line in self.git("log", "--first-parent", "--format=%H %s", "refs/practice").splitlines():
-            commit, _, subject = line.partition(" ")
+        self.merged, self.alone = {}, {}
+        main = [line.partition(" ")[::2] for line in self.git("log", "--first-parent", "--format=%H %s", "refs/practice").splitlines()]
+        for commit, subject in main:
             self.merged.setdefault(subject.removeprefix("Merge "), commit)
+        self.copies = len(re.findall(r"^c\d+$", self.git("ls-tree", "-d", "--name-only", "refs/practice"), re.M))
+        for k in range(1, self.copies + 1):                 # the same main as if there were only this folder, and it were the root
+            before = []
+            for commit, subject in reversed(main[:self.since(main)]):
+                before = ["-p", self.git("-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit-tree", f"{commit}:c{k}", *before, "-m", subject).strip()]
+                self.alone[f"c{k}", commit] = before[1]
         run("go", "build", "-o", self.sandbox, "trials/sandbox.go", cwd=REPO)
         self.modules, self.cache = os.path.realpath(run("go", "env", "GOMODCACHE", cwd=REPO).strip()), folder / "cache"
         # Compiled once, from our own state. Each result gets a copy, so none can change what another one is tested with.
@@ -63,6 +78,10 @@ class Comparison:
 
     def git(self, *args, **env):
         return run("git", "-C", self.repository, *args, env=os.environ | env)
+
+    def since(self, main):
+        """How many of the newest commits have the folders."""
+        return next((n for n, (commit, _) in enumerate(main) if not self.git("ls-tree", commit, "--", "c1")), len(main))
 
     def files(self, commit, place, tests=(), tree=None):
         """The files of the commit in a new folder, with these as they are in the tree. Git puts them together in its index:
@@ -96,17 +115,24 @@ class Comparison:
 
     def ticket(self, entry, number, records):
         line = {k: entry.get(k) for k in ("Ticket", "Kind", "Meets")} | {"Merged": self.merged.get(entry["Ticket"])}
+        folder = entry.get("Folder")
+        result = self.alone.get((folder, line["Merged"])) if folder else line["Merged"]
         try:
             if records:
                 line |= recorded(records, entry["Ticket"], line["Merged"])
             elif not line["Merged"]:
                 line["Why"] = "not on the main of the practice project; its records say more"
+            if folder and records:
+                line |= opened(records, entry["Ticket"], folder)
+            if folder and line["Merged"]:
+                changed = self.git("diff", "--name-only", "--no-renames", "-z", f"{line['Merged']}^1", line["Merged"]).split("\0")[:-1]
+                line["Outside"] = [name for name in changed if not name.startswith(f"{folder}/")]
             ours, files, tests = self.change(entry["Merged"])
             line["Lines"] = {"Ours": ours}
             if line["Merged"]:
-                line["Lines"]["Result"], theirs, _ = self.change(line["Merged"])
+                line["Lines"]["Result"], theirs, _ = self.change(result)
                 line |= {"OnlyOurs": sorted(files - theirs), "OnlyResult": sorted(theirs - files)}
-                line["Tests"] = self.tests(entry["Merged"], line["Merged"], tests, self.folder / str(number))
+                line["Tests"] = self.tests(entry["Merged"], result, tests, self.folder / str(number))
         except Exception as why:                            # the others go on
             line["NotCompared"] = f"{type(why).__name__}: {why}"
         return line
@@ -256,17 +282,55 @@ def recorded(records, ticket, merged):
         return line
 
 
-def table(entries, lines):
-    cells = {}
+def opened(records, ticket, folder):
+    """The first command of the ticket's agents that names another folder, or the first line of one in what a command said. A list of
+    names, as git status gives it, does not count."""
+    other = rf"(?<![\w.-])(?!{folder}\b)c(?:\d+|[*?\[{{][^\s/]*)"
+    asks = re.compile(rf"{other}/|(?:^|[;&|(])\s*(?:cd|ls|find|tree|rg|grep|diff|git|wc|cp|du)\b[^;&|\n]*{other}(?![\w.-])", re.M)
+    brings = re.compile(rf"^(?:diff --git a/|(?:[^\s:]*/)?){other}/[^\s:]+(?: b/|:)", re.M)
+    with closing(sqlite3.connect(f"{Path(records).resolve().as_uri()}?mode=ro", uri=True, timeout=20)) as db:
+        agents = db.execute("SELECT home,session FROM targets WHERE ticket=? ORDER BY attempt", (ticket,)).fetchall()
+    for home, session in agents:
+        log = Path(home) / "sessions" / session / "log"
+        try:
+            for e in map(json.loads, (log / "journal.jsonl").read_text().splitlines()):
+                if e["kind"] == "tool_call":
+                    text, look = "\n".join(map(str, json.loads(e["args"]).values())), asks
+                elif e["kind"] == "tool_result" and e.get("output"):
+                    text, look = (log / "outputs" / Path(e["output"]).name).read_text(errors="replace"), brings
+                else:
+                    continue
+                if found := look.search(text):
+                    line = text[text.rfind("\n", 0, found.end() - 1) + 1:].partition("\n")[0]
+                    return {"Opened": f"turn {e['turn']}, {'command' if look is asks else 'output'}: {line[:200]}"}
+        except (OSError, ValueError) as why:
+            return {"JournalMissing": str(why)}
+    return {}
+
+
+def table(entries, lines, copies):
+    cells, tasks = {}, {}
     for entry, line in zip(entries, lines):
         size = SIZES[(entry["Lines"] > 50) + (entry["Lines"] > 200)] if entry.get("Lines") is not None else "not known"
         outcome = "not compared" if "NotCompared" in line else line["Tests"]["Outcome"] if line["Merged"] else "not merged"
-        cells.setdefault(entry.get("Kind") or "not known", {}).setdefault(size, Counter())[outcome] += 1
+        kind = entry.get("Kind") or "not known"
+        cells.setdefault(kind, {}).setdefault(size, Counter())[outcome] += 1
+        tasks.setdefault((kind, size), set()).add(entry.get("Task"))
+
+    def number(kind, size):
+        different = len(tasks[kind, size])
+        return f"{cells[kind][size].total()}" + f" of {different} task{'s' * (different > 1)}" * bool(copies)
     sizes = [s for s in (*SIZES, "not known") if any(s in row for row in cells.values())]
     print("|".join(["", " kind ", *(f" {s} " for s in sizes), ""]), "|---" * (len(sizes) + 1) + "|", sep="\n")
     for kind, row in sorted(cells.items()):
-        print("|".join(["", f" {kind} ", *(f" {row[s].total()}: " + ", ".join(f"{n} {o}" for o, n in row[s].most_common()) + " " if s in row else " 0 " for s in sizes), ""]))
+        print("|".join(["", f" {kind} ", *(f" {number(kind, s)}: " + ", ".join(f"{n} {o}" for o, n in row[s].most_common()) + " " if s in row else " 0 " for s in sizes), ""]))
     print(f'\nThe number of tickets, and what our tests say. "none": our ticket brought no test that runs here. "{UNFIT}": {NO_VERDICT}. "{OURS_UNFIT}": {NOT_ITS_FAULT}.')
+    if copies:
+        print(BESIDE.format(copies))
+        for line in lines:
+            for what, name in (("Opened", "its agent opened another folder"), ("Outside", "it changed files outside its folder"), ("JournalMissing", "its journal cannot be read")):
+                if line.get(what):
+                    print(f"{line['Ticket']}: {name}: {line[what]}")
 
 
 def main():
@@ -279,8 +343,9 @@ def main():
     folder = Path(tempfile.mkdtemp(prefix="gui2-c-", dir="/private/tmp"))       # short: the path of a socket has a limit
     try:
         c = Comparison(folder, chosen["Base"], asked.authority)
+        entries = copied(chosen["Tickets"], c.copies)
         with ThreadPoolExecutor(4) as pool:
-            jobs = [pool.submit(c.ticket, entry, n, asked.records) for n, entry in enumerate(chosen["Tickets"])]
+            jobs = [pool.submit(c.ticket, entry, n, asked.records) for n, entry in enumerate(entries)]
             try:
                 lines = []
                 for job in jobs:
@@ -295,7 +360,7 @@ def main():
                     time.sleep(0.2)
                 raise
         if asked.table:
-            table(chosen["Tickets"], lines)
+            table(entries, lines, c.copies)
     finally:
         shutil.rmtree(folder)
 
