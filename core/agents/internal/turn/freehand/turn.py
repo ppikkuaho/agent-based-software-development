@@ -13,6 +13,7 @@ sys.path[:0] = [str(here), str(here / "src")]
 from freehand import session  # noqa: E402
 from freehand.runtime import agent as freehand, auth, compaction, providers  # noqa: E402
 import claude  # noqa: E402
+import shorten  # noqa: E402
 
 providers.PROVIDERS["claude"] = claude.Claude           # the only one that a conversation here ever names
 GUI2 = Path.home() / ".local/share/gui2"
@@ -76,7 +77,7 @@ class GiveWay(Exception):
     """The person's window goes on with this conversation."""
 
 
-class Worker(freehand.Agent):
+class Worker(shorten.Agent):
     taken, added = (), 0                                # messages that are in self.items, but not yet saved; all new items
     told = answered = False                             # why this step waits; an answer whose commands have not begun
 
@@ -134,7 +135,7 @@ class Worker(freehand.Agent):
         text, files = (self.h / "front").read_text(encoding="utf-8"), self.h / "files"
         names = files.read_text(encoding="utf-8").splitlines() if files.exists() else []
         if names:
-            text += "\n\nThese files are here in full, as they are at the start of your worktree:"
+            text += shorten.FILES
         return text + "".join(map(in_full, names))
 
     def hear(self):
@@ -153,7 +154,8 @@ class Worker(freehand.Agent):
         self.taken, self.added = (), 0
 
     def call_model(self):
-        self.hear()
+        if not self._compacting:                        # compact_context() has done it, and an edit since then counts
+            self.hear()
         self.told = False
         while True:
             wait = until_the_plan_is_back()             # before asking: afterwards that moment can just have passed
@@ -181,9 +183,9 @@ def prepare(model, effort):
     if not (h / "prompt.md").exists():
         (h / "prompt.md").write_text(session.PROMPT.read_text(encoding="utf-8"), encoding="utf-8")
     freehand.write_json(h / "config.json", {
-        "provider": "claude", "api_base": claude.Claude.api_base, "auth": "none", "model": model, "reasoning_effort": effort,
+        "provider": "claude", "api_base": claude.Claude.api_base, "auth": "none",
         "claude": {"program": str(GUI2 / "claude-program"), "config_dir": str(GUI2 / "claude")},
-        "workdir": os.getcwd(), "bash_timeout_s": 660})
+        "workdir": os.getcwd(), "bash_timeout_s": 660, **shorten.setting(h, model, effort)})
     claude.used_up().parent.mkdir(parents=True, exist_ok=True)      # or the time could not be written, and each answer paid
     return h
 

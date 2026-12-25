@@ -35,6 +35,9 @@ func (t Turns) begin(agent string, role Role) string {
 	words := []string{"HOME=" + os.Getenv("HOME"), "USER=local", "LOGNAME=local"}
 	words = append(words, t.env...)
 	words = append(words, "CORE_AGENT="+agent, "FREEHAND_HOME="+t.home, "CLAUDE_CODE_PROMPT_CACHE_TTL="+role.Cache)
+	if role.Limit != 0 {
+		words = append(words, fmt.Sprint("CORE_SHORTEN_AT=", role.Limit))
+	}
 	if role.Window { // in every turn: with other tools the whole conversation would be read anew
 		words = append(words, "CORE_WINDOW=1")
 	}

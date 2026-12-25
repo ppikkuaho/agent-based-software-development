@@ -63,10 +63,10 @@ class Conversation(unittest.TestCase):
         (self.talk / "inbox/new").write_text(text)
         (self.talk / "inbox/new").rename(self.talk / f"inbox/{n}")
 
-    def start(self, program="core-freehand", stdin=None, stdout=subprocess.PIPE, **more):
+    def start(self, program="core-freehand", stdin=None, stdout=subprocess.PIPE, setting=("claude-opus-5-6", "medium"), **more):
         """The line that Agents gives to Machines, which starts it as a process group of its own."""
         turn = subprocess.Popen(
-            [program, "claude-opus-5-6", "medium"], cwd=self.work, start_new_session=True, text=True,
+            [program, *setting], cwd=self.work, start_new_session=True, text=True,
             stdin=stdin, stdout=stdout, stderr=subprocess.STDOUT, env={
                 "HOME": str(self.dir / "home"), "USER": "local", "LOGNAME": "local", "CORE_HOME": str(self.dir / "core"),
                 "PATH": f"{BUILD}:{os.environ['PATH']}", "CORE_AGENT": "builder-43",
