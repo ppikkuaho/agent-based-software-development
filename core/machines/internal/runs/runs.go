@@ -220,28 +220,21 @@ func (r *Runs) path(x run) (string, error) {
 }
 
 // choose gives a copy a place that no other run has, if it is the first of those
-// that wait. One place is kept for checks, unless it is the only one: main
-// would wait for tests of builders, up to the limit of their project.
+// that wait: checks before all others, and among each the lower number.
 func (r *Runs) choose(n number.N) error {
 	ready, why := r.places.Ready()
 	found := false
 	r.act(func(a *storage.Act) {
 		me, _ := all.Get(a, n)
-		taken, others := map[string]bool{}, 0 // others are all but checks
+		taken := map[string]bool{}
 		for _, x := range all.All(a) {
 			switch {
 			case x.State.Is != number.Open || x.How != OnCopy:
 			case x.Place != "":
 				taken[x.Place] = true
-				if !x.Check {
-					others++
-				}
 			case !x.Stopped && (x.Check && !me.Check || x.Check == me.Check && x.N < me.N):
 				return // It goes first, and looks within a second.
 			}
-		}
-		if !me.Check && others >= max(1, len(ready)-1) {
-			return
 		}
 		for _, place := range ready {
 			if !taken[place.ID] {
