@@ -9,8 +9,9 @@ agent. So nothing here can reach a project, whatever a build does.
 It does not see: what only the commands do that are not run here, for example a merge or a start; a value that BUILD puts
 into a new column or table; a row that BUILD alone reads with another meaning; and the conversations, which are Freehand's.
 
-It needs both builds, macOS and a project on this Mac that has records, and five seconds."""
+It needs both builds, macOS and a project on this Mac that has records, and about ten seconds."""
 import collections
+import concurrent.futures
 import contextlib
 import difflib
 import fcntl
@@ -120,9 +121,10 @@ class Copy:
         page = re.sub(r", \d\d:\d\d$", "", self.run(build, "status", w), count=1, flags=re.M)
         with contextlib.closing(self.open()) as db:         # one that was merged or withdrawn is only in its stage
             stages = db.execute("SELECT DISTINCT stage,revision FROM normal_coverage ORDER BY 1,2").fetchall()
-        facts = [self.run(build, "prepared", "inspect", w),
-                 *(self.run(build, "prepared", "stage", w, text=json.dumps({"Stage": s, "Revision": r})) for s, r in stages)]
-        return "\n".join([re.sub(r"\s+", " ", page), *facts]).replace("/new/gui2", "/old/gui2")
+        with concurrent.futures.ThreadPoolExecutor(8) as pool:      # each with a session of its own, so that none waits for another
+            facts = list(pool.map(lambda n: self.run(build, "prepared", "stage", w, agent=f"reader-{n}",
+                                                     text=json.dumps(dict(zip(("Stage", "Revision"), stages[n])))), range(len(stages))))
+        return "\n".join([re.sub(r"\s+", " ", page), self.run(build, "prepared", "inspect", w), *facts]).replace("/new/gui2", "/old/gui2")
 
     def write(self, build, to):
         self.run(build, "message", "send", to, text=f"From {build.name}.")
