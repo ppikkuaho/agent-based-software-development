@@ -140,6 +140,22 @@ func TestAnOrderIsWrittenAsText(t *testing.T) {
 			t.Fatalf("%q was answered with %v", text, err)
 		}
 	}
+	// Only a whole JSON list of texts is one; all else is a text on each line.
+	for value, want := range map[string][]string{
+		`["docs/one.md", "a \"b\""]`: {"docs/one.md", `a "b"`},
+		"[\n \"a\",\n \"b\"\n]\n":    {"a", "b"},
+		"[]":                         {},
+		"[a].md\n b":                 {"[a].md", "b"},
+		`["a", 1]`:                   {`["a", 1]`},
+		`["a", null]`:                {`["a", null]`},
+		"[\"a\"]\nb":                 {`["a"]`, "b"},
+		"null":                       {"null"},
+	} {
+		var d work.TicketDetail
+		if _, err := said(t, "## Files\n"+value, func() error { return input(&d) }); err != nil || !slices.Equal(d.Files, want) {
+			t.Fatalf("%q was read as %q, %v", value, d.Files, err)
+		}
+	}
 	// Fields of a part of the object, and a list of objects.
 	var draft work.ImplementationPlan
 	_, err = said(t, "## Job\nj\n## Tickets\n[{\"Ticket\":\"T\"}]\n", func() error { return input(&draft) })

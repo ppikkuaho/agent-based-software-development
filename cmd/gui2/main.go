@@ -70,7 +70,8 @@ Every command that takes an object on stdin takes it as JSON, beginning with {, 
   docs/two.md
   ## Sensitive
   true
-A text is taken as it is, without empty lines at both ends. A list of texts has one on each line. Everything else is JSON,
+A text is taken as it is, without empty lines at both ends. A list of texts has one on each line,
+or is a JSON list such as ["docs/one.md", "docs/two.md"]. Everything else is JSON,
 such as true, 120 or a list of objects. An unknown name, a name given twice and text before the first name are refused.`
 	if len(args) > 1 && slices.Contains(args, "--help") {
 		args = []string{args[0], "--help"} // Agents ask at the action they need.

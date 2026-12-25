@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -369,5 +370,39 @@ func TestAnOrderFindsItsPlans(t *testing.T) {
 	d.Ticket = "nowhere"
 	if _, err = f.s.Detail(f.planner, d); err == nil || !strings.Contains(err.Error(), "no plan in force has ticket nowhere") {
 		t.Fatal(err)
+	}
+}
+
+// A ticket whose first order had no design can come into a plan. Without
+// Previous its planner must hear that this is missing, not that no plan has it.
+func TestAnOrderSaysThatPreviousIsMissing(t *testing.T) {
+	f := producing(t)
+	d := work.TicketDetail{Ticket: "T", Goal: "g", Boundaries: "b", Sources: "s", Verification: "v"}
+	direct := d
+	direct.Title, direct.Reason, direct.Acceptance = "Repair", "a fault", "it works"
+	first, err := f.s.Detail(f.planner, direct)
+	f.must(err)
+	f.must(f.s.TakeBack(f.planner, work.Ended{Ticket: "T", Reason: "belongs to the design"}))
+	refused := func(d work.TicketDetail, want string) {
+		t.Helper()
+		if _, err := f.s.Detail(f.planner, d); err == nil || err.Error() != want {
+			t.Fatalf("got %v, want %s", err, want)
+		}
+	}
+	none := "no plan in force has ticket %s; without a design it takes Title, Reason and Acceptance"
+	refused(d, fmt.Sprintf(none, "T")) // still true
+	f.plan(f.read, "read", "", "T")
+	refused(d, "ticket T has an order already; give its revision as Previous. gui2 plan orders WORKSPACE shows it.")
+	other := d
+	other.Ticket = "nowhere"
+	refused(other, fmt.Sprintf(none, "nowhere"))
+	if shown := ask(t, f.p, (*work.Store).Orders); len(shown.Orders) != 0 {
+		t.Fatal("a refusal put an order in line", shown.Orders)
+	}
+	d.Previous = first.Revision
+	second, err := f.s.Detail(f.planner, d)
+	f.must(err)
+	if again, err := f.s.Detail(f.planner, d); err != nil || again != second {
+		t.Fatal("a repeat got", again, err)
 	}
 }
