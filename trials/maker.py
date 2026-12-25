@@ -217,7 +217,7 @@ with trial(sys.argv[1], ROLES | {"planner": planner, "implementer": implementer}
     assert ' finished. Its last turn ended with an error: "127.0.0.1 refused the request (HTTP 403): [the key] has no such model.". Nobody else ' in said, said
     print("the request is refused:", said, flush=True)
     state["case"] = None
-    t.manager("gui2", "message", "send", t.project, session, text="go on")
+    t.manager("gui2", "message", "send", session, text="go on")
     t.until("the other one is merged", lambda: t.complete("other"))
     t.git("add", "-f", ".gui2")
     t.git("commit", "-qm", "the papers again")
