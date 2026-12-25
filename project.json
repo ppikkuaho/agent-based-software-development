@@ -1,0 +1,5 @@
+{
+  "check": "cd core && go vet ./... && go test ./...",
+  "limit": 180,
+  "prepare": "sh core/prepare.sh"
+}
