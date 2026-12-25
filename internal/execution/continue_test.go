@@ -14,6 +14,7 @@ import (
 	"testing/synctest"
 	"time"
 
+	"gui2/internal/merging"
 	"gui2/internal/project"
 	"gui2/internal/sessions"
 	"gui2/internal/work"
@@ -118,6 +119,16 @@ func TestFinishedWorkerIsNotIdle(t *testing.T) {
 	}
 	check(false)
 	must(lock.Close())
+	check(true)
+	// It is not reminded while it waits for an answer, which would only cost it a turn.
+	question, err := s.Send(read.Target.Session, p.Manager.ID, 0, "which one?")
+	must(err)
+	_, err = s.Wait(*read.Target)
+	must(err)
+	check(false)
+	answer, err := s.Send(p.Manager, "", question.ID, "this one")
+	must(err)
+	must(s.Accept(read.Target.Session, []int64{answer.ID}))
 	check(true)
 	// Nor is it reminded while its change waits for main.
 	change, err := s.Submit(work.Merge{Attempt: read.Attempt, Who: "worker", Revision: "commit"})
@@ -1059,6 +1070,7 @@ func TestStandstillIsToldWhateverTheWatcherWaitsFor(t *testing.T) {
 	command := filepath.Join(filepath.Dir(self), "gui2")
 	t.Cleanup(func() { os.Remove(command) })
 	const told = "coordinator 1, manager 3, "
+	const later = "coordinator 6, manager 8, " // Nobody looks at the change for five minutes, as during a long merge.
 	for _, c := range []struct {
 		name                  string
 		daily, refused, waits bool
@@ -1067,8 +1079,8 @@ func TestStandstillIsToldWhateverTheWatcherWaitsFor(t *testing.T) {
 		{"nothing besides", false, false, false, told + "ended 3"},
 		{"a daily test that is not due", true, false, false, told + "still there"},
 		{"a start refused each minute", false, true, false, told + "still there"},
-		{"a change that waits in line", false, false, true, told + "still there"},
-		{"all three", true, true, true, told + "still there"},
+		{"a change that waits in line", false, false, true, later + "still there"},
+		{"all three", true, true, true, later + "still there"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			root, err := filepath.EvalSymlinks(t.TempDir())
@@ -1121,6 +1133,9 @@ func TestStandstillIsToldWhateverTheWatcherWaitsFor(t *testing.T) {
 				_, err := w.run(func() (int64, error) { // Meanwhile the change is looked at, and everybody takes what it is told.
 					next, err := s.InLine()
 					must(err)
+					if time.Since(began) < 5*time.Minute {
+						next = nil
+					}
 					for _, m := range next {
 						must(s.EndTry(m, work.MergeAnswer{Outcome: work.StillWaits, Reason: "held", Commit: m.Revision}))
 					}
@@ -1132,7 +1147,7 @@ func TestStandstillIsToldWhateverTheWatcherWaitsFor(t *testing.T) {
 							must(s.Accept(to, []int64{m.ID}))
 						}
 					}
-					if time.Since(began) >= 5*time.Minute { // Two more than the last one that is told.
+					if time.Since(began) >= 10*time.Minute { // Two more than the last one that is told.
 						return 0, enough
 					}
 					return commits()
@@ -1361,6 +1376,78 @@ func TestFolderThatStaysIsLookedAtOnce(t *testing.T) {
 	turn(3)
 	stays = false
 	look(3)
+}
+
+// A reviewer relies on the check it is given: that of another version proves
+// nothing about this one, and a missing one is a fact to report, no reason to
+// stop. The test in Merging asks only for a version, not who asks for which.
+func TestReviewAndRecheckGetTheCheckOfTheirVersion(t *testing.T) {
+	for name, want := range map[string][2]string{
+		"checked": {`"MergeCheck":{"Run":"/merging/output/1","Outcome":"pass"}`, "/merging/output/2 pass"},
+		"missing": {`"MergeCheck":{"Outcome":"missing"}`, " missing"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			must := func(err error) {
+				t.Helper()
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+			root, err := filepath.EvalSymlinks(t.TempDir())
+			must(err)
+			p, s, a := working(t, root)
+			repository(t, p.Workspace)
+			repository(t, p.Workspace)
+			r := Runner{Project: p, Bin: root, Main: merging.Merger{Workspace: p.Workspace, Authority: p.Workspace, Dir: "/merging"}, Settings: Settings{Home: root}} // It has no Freehand, so nothing starts.
+			out, err := exec.Command("git", "-C", p.Workspace, "rev-list", "--reverse", "main").Output()
+			must(err)
+			versions := strings.Fields(string(out)) // the reviewed one and that of the fix
+			land := func(a work.Attempt, version string) {
+				m, err := s.Submit(work.Merge{Attempt: a, Who: "worker", Revision: "commit"})
+				must(err)
+				if name == "checked" {
+					must(s.NoteJoined(*m, version))
+				}
+				must(s.RecordMerge(*m, work.MergeAnswer{Outcome: work.Merged, Commit: "commit", Main: version}, "base", "evidence"))
+			}
+			land(a.Attempt, versions[0])
+			starts, err := s.FirstStarts()
+			must(err)
+			due := func(kind string) work.FirstStart {
+				return starts[slices.IndexFunc(starts, func(f work.FirstStart) bool { return f.Kind == kind })]
+			}
+			job := due(work.CodeReview).Review
+			problem := r.Job(job.Job)
+			order, _ := exec.Command("sh", "-c", `cat "$HOME"/.local/share/gui2/projects/*/execution-*/order.txt`).Output()
+			if !strings.Contains(string(order), want[0]) {
+				t.Fatalf("the review got %q, want %s: %v", order, want[0], problem)
+			}
+			coordinator, reviewer := project.Session{Home: root, ID: "coordinator"}, project.Session{Home: root, ID: "reviewer"}
+			reserved, err := s.ReserveInitial(due(work.Coordinator).Job, root)
+			must(err)
+			must(s.AttachInitial(reserved, coordinator))
+			// The reviewer finds something, and its fix is the next version.
+			call, err := s.PrepareReview(job, versions[:1])
+			must(err)
+			reserved, err = s.TakeReview(call, filepath.Join(root, "review"))
+			must(err)
+			must(s.AttachInitial(reserved, reviewer))
+			report, err := s.RecordReview(reviewer, work.ReviewReport{ReviewJob: job, Findings: []work.Finding{{Condition: "c", Evidence: "e", Consequence: "q"}}})
+			must(err)
+			decided, err := s.DecideFinding(coordinator, work.FindingDecision{FindingRef: work.FindingRef{Report: report.Revision, Number: 1}, Disposition: "correct", Reason: "r", ClosingCondition: "fixed"})
+			must(err)
+			fix, err := s.IssueFix(coordinator, work.FixRequest{Decision: decided.Revision, Ticket: "F", Title: "Fix", Goal: "g", Boundaries: "b", Sources: "s", Verification: "v"})
+			must(err)
+			f, err := s.Take("F", fix.Revision)
+			must(err)
+			land(f.Attempt, versions[1])
+			got, err := r.RecheckInput(s, reviewer, decided.Revision)
+			must(err)
+			if check := got.MergeCheck.Run + " " + got.MergeCheck.Outcome; got.IntegratedVersion != versions[1] || check != want[1] {
+				t.Fatalf("the recheck got %+v, want %s", got, want[1])
+			}
+		})
+	}
 }
 
 // The architect and the designer of the fixture have ended, its planner is at work and the coordinator's start is uncertain.
