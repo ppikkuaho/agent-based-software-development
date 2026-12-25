@@ -1,0 +1,268 @@
+package mergequeue_test
+
+import (
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"core/housekeeping"
+	"core/machines"
+	"core/mergequeue"
+	"core/number"
+	"core/storage"
+)
+
+// fixture is a project whose main has one commit, and a queue that has started.
+type fixture struct {
+	*testing.T
+	work  string // the folder in which the test makes commits
+	store *storage.Store
+	queue mergequeue.Door
+	news  chan number.N
+	pool  *pool
+}
+
+// pool stands in for Machines. A run has ended at once, as check says. It is
+// used only inside acts, so it needs no lock.
+type pool struct {
+	machines.Door
+	folders map[machines.Folder]string
+	checked []string // the commit of each run
+	runs    map[number.N]machines.Report
+	check   func(commit string) machines.Report
+}
+
+func (p *pool) Folder(_ *storage.Act, _, name, commit string) machines.Folder {
+	f := machines.Folder(name)
+	if p.folders[f] == "" { // The same name gives the same folder.
+		p.folders[f] = commit
+	}
+	return f
+}
+
+func (p *pool) Run(a *storage.Act, f machines.Folder, _ string, _ machines.How) number.N {
+	n := a.Number()
+	p.checked = append(p.checked, p.folders[f])
+	p.runs[n] = p.check(p.folders[f])
+	return n
+}
+
+func (p *pool) Look(_ *storage.Act, n number.N) (machines.Report, bool) {
+	r, ok := p.runs[n]
+	return r, ok
+}
+
+func (p *pool) Stop(_ *storage.Act, n number.N) {
+	p.runs[n] = machines.Report{State: number.State{Is: number.Bad}, Output: "stopped"}
+}
+
+// house stands in for Housekeeping, and says what it is told to.
+type house struct {
+	housekeeping.Door
+	paused func() bool
+}
+
+func (h house) Paused(*storage.Act) bool { return h.paused() }
+
+// setUp makes a main whose check may take a second.
+func setUp(t *testing.T, paused func() bool) *fixture {
+	f := &fixture{T: t, work: t.TempDir(), news: make(chan number.N, 100)}
+	f.pool = &pool{folders: map[machines.Folder]string{}, runs: map[number.N]machines.Report{}}
+	f.pool.check = func(string) machines.Report { return green }
+	f.git("init", "-q", "-b", "main")
+	f.write("project.json", `{"check": "test", "limit": 1}`)
+	f.git("add", "-A")
+	f.git("commit", "-qm", "first")
+	f.git("checkout", "-q", "--detach")
+	var err error
+	if f.store, err = storage.Open(t.TempDir()); err != nil {
+		t.Fatal(err)
+	}
+	f.start(paused)
+	return f
+}
+
+var green = machines.Report{State: number.State{Is: number.Good}}
+
+func red(output string) machines.Report {
+	return machines.Report{State: number.State{Is: number.Bad}, Output: output}
+}
+
+func (f *fixture) start(paused func() bool) {
+	f.queue = mergequeue.New(f.store, f.pool, house{paused: paused},
+		func(_ *storage.Act, n number.N) { f.news <- n })
+	f.act(f.queue.Start)
+}
+
+func (f *fixture) act(do func(a *storage.Act)) {
+	f.store.Act(func(a *storage.Act) error { do(a); return nil })
+}
+
+func (f *fixture) git(args ...string) string {
+	f.Helper()
+	cmd := exec.Command("git", append([]string{"-C", f.work, "-c", "user.name=a", "-c", "user.email=a@localhost"}, args...)...)
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		f.Errorf("git %v: %v: %s", args, err, out)
+	}
+	return strings.TrimSpace(string(out))
+}
+
+func (f *fixture) write(name, text string) {
+	if err := os.WriteFile(filepath.Join(f.work, name), []byte(text), 0600); err != nil {
+		f.Fatal(err)
+	}
+}
+
+// has says whether the commit has the file.
+func (f *fixture) has(commit, file string) bool {
+	return f.git("ls-tree", commit, file) != ""
+}
+
+// commit makes one on the first commit, with the file changed to text.
+func (f *fixture) commit(first, file, text string) string {
+	f.git("checkout", "-q", "--detach", first)
+	f.write(file, text)
+	f.git("add", "-A")
+	f.git("commit", "-qm", text)
+	return f.git("rev-parse", "HEAD")
+}
+
+func (f *fixture) handIn(commits ...string) (all []number.N) {
+	f.act(func(a *storage.Act) {
+		for _, c := range commits {
+			all = append(all, f.queue.HandIn(a, filepath.Join(f.work, ".git"), c))
+		}
+	})
+	return all
+}
+
+// next waits for the next news, which has to be of n, and gives its report.
+func (f *fixture) next(n number.N) (r mergequeue.Report) {
+	f.Helper()
+	select {
+	case got := <-f.news:
+		if got != n {
+			f.Fatalf("news of %d, not of %d", got, n)
+		}
+	case <-time.After(20 * time.Second):
+		f.Fatalf("no news of %d", n)
+	}
+	f.act(func(a *storage.Act) { r, _ = f.queue.Look(a, n) })
+	return r
+}
+
+func (f *fixture) good(n number.N) mergequeue.Report {
+	f.Helper()
+	r := f.next(n)
+	if r.Is != number.Good || r.Why != "" || f.git("rev-parse", "main") != r.Main {
+		f.Fatalf("the change is not good and on main: %+v", r)
+	}
+	return r
+}
+
+func never() bool { return false }
+
+// Only what was checked together with the newest main gets in.
+func TestChangesGetInOneAfterTheOther(t *testing.T) {
+	f := setUp(t, never)
+	first := f.git("rev-parse", "main")
+	all := f.handIn(f.commit(first, "a", "one"), f.commit(first, "b", "two"), f.commit(first, "a", "three"))
+	one, two, three := f.good(all[0]), f.good(all[1]), f.next(all[2])
+	if parent := f.git("rev-parse", two.Main+"^1"); parent != one.Main {
+		t.Errorf("the second was joined with %s, not with the first on main, %s", parent, one.Main)
+	}
+	if !slices.Equal(f.pool.checked, []string{one.Main, two.Main}) {
+		t.Errorf("checked were %v, not what is on main and nothing for the conflict", f.pool.checked)
+	}
+	if three.Is != number.Bad || !slices.Equal(three.Files, []string{"a"}) || three.Why != "Conflicts: a" {
+		t.Errorf("the change in conflict: %+v", three)
+	}
+}
+
+// Nobody is refused for another's fault, and the way to main stays open.
+func TestRedCountsAgainstWhoeverCausedIt(t *testing.T) {
+	f := setUp(t, never)
+	first := f.git("rev-parse", "main")
+	f.pool.check = func(commit string) machines.Report {
+		if f.has(commit, "fault") || f.has(commit, "needs repair") && !f.has(commit, "repair") {
+			return red("red at " + commit)
+		}
+		return green
+	}
+	n := f.handIn(f.commit(first, "fault", "fault"))[0]
+	if r := f.next(n); r.Is != number.Bad || r.Output != "red at "+f.pool.checked[0] || r.Why != r.Output {
+		t.Errorf("red, and main alone green: %+v", r)
+	}
+
+	main := f.commit(first, "needs repair", "somebody else")
+	f.git("update-ref", "refs/heads/main", main)
+	waits := f.handIn(f.commit(first, "a", "innocent"))[0]
+	if r := f.next(waits); r.Is != number.Open || r.Why != "red at "+main {
+		t.Errorf("red, and main alone red: %+v", r)
+	}
+	f.good(f.handIn(f.commit(first, "repair", "repair"))[0])
+	f.good(waits)
+}
+
+// Work gets in once, also if the program ends after main has moved and before
+// that is recorded.
+func TestEndAfterTheMoveGetsInOnce(t *testing.T) {
+	ended := make(chan struct{})
+	var f *fixture
+	f = setUp(t, func() bool { // It is asked just before the move.
+		f.git("update-ref", "refs/heads/main", f.pool.checked[0])
+		close(ended)
+		runtime.Goexit() // ends the loop, and the act without a record
+		return true
+	})
+	n := f.handIn(f.commit("main", "a", "one"))[0]
+	<-ended
+	f.start(never)
+	r := f.good(n)
+	if !slices.Equal(f.pool.checked, []string{r.Main}) || f.git("rev-list", "--count", "main") != "3" {
+		t.Errorf("checked were %v, and main has\n%s", f.pool.checked, f.git("log", "--oneline", "main"))
+	}
+}
+
+// The commit that somebody else puts on main during a check stays there.
+func TestMainMovedByAnotherDuringTheCheck(t *testing.T) {
+	f := setUp(t, never)
+	first := f.git("rev-parse", "main")
+	mine, other := f.commit(first, "a", "mine"), f.commit(first, "b", "other")
+	f.pool.check = func(string) machines.Report {
+		if len(f.pool.checked) == 1 {
+			f.git("update-ref", "refs/heads/main", other)
+		}
+		return green
+	}
+	r := f.good(f.handIn(mine)[0])
+	if parent := f.git("rev-parse", r.Main+"^1"); parent != other {
+		t.Errorf("main was moved from %s, not from the other's commit", parent)
+	}
+	if len(f.pool.checked) != 2 || f.pool.checked[1] != r.Main {
+		t.Errorf("checked were %v, and main is at %s", f.pool.checked, r.Main)
+	}
+}
+
+// A check that does not end does not block the way to main.
+func TestCheckIsStoppedAtItsLimit(t *testing.T) {
+	f := setUp(t, never)
+	first := f.git("rev-parse", "main")
+	f.pool.check = func(commit string) machines.Report {
+		if f.has(commit, "hangs") {
+			return machines.Report{Where: "srv1", Since: time.Now()}
+		}
+		return green
+	}
+	all := f.handIn(f.commit(first, "hangs", "hangs"), f.commit(first, "a", "next"))
+	if r := f.next(all[0]); r.Is != number.Bad || r.Why != "The check did not end within 1 seconds." || r.Output != "stopped" {
+		t.Errorf("the check that hangs: %+v", r)
+	}
+	f.good(all[1])
+}
