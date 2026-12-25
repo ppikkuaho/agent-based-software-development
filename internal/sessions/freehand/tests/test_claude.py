@@ -16,6 +16,7 @@ import tempfile
 import threading
 import time
 import unittest
+import uuid
 from pathlib import Path
 from typing import Any, Callable
 from unittest.mock import patch
@@ -34,8 +35,8 @@ def say(text: str, **more: Any) -> dict[str, Any]:
 
 
 def call(*commands: str, **more: Any) -> dict[str, Any]:
-    return {"content": [{"type": "tool_use", "id": f"toolu_{time.time_ns()}_{i}", "name": "mcp__freehand__bash",
-                         "input": {"command": c}} for i, c in enumerate(commands)], "stop_reason": "tool_use", **more}
+    return {"content": [{"type": "tool_use", "id": f"toolu_{uuid.uuid4().hex}", "name": "mcp__freehand__bash",
+                         "input": {"command": c}} for c in commands], "stop_reason": "tool_use", **more}
 
 
 class ClaudeProgram(unittest.TestCase):
@@ -99,7 +100,7 @@ class ClaudeProgram(unittest.TestCase):
 
     def flags(self, n: int = -1) -> list[str]:
         argv = self.runs()[n]["argv"]
-        return [f for f in ("--session-id", "--resume", "--resume-session-at", "--no-session-persistence") if f in argv]
+        return [f for f in ("--session-id", "--resume", "--resume-session-at", "--fork-session", "--no-session-persistence") if f in argv]
 
     @staticmethod
     def heard(body: dict[str, Any]) -> str:
@@ -271,10 +272,101 @@ class ClaudeProgram(unittest.TestCase):
                 if change is edited:
                     self.assertIn("an edited beginning", self.heard(self.asked[-1]))
 
+    def test_order_stays_in_front(self) -> None:
+        # Protects the words that an agent was told to work by, and that Claude reads them from the cache: only if they go out
+        # as in the first session, with one text behind them. If not, the agent works by a summary of its order, or each
+        # new session is paid for in full. Nothing fails then. What the cache does, only a run of the real one shows.
+        order, message = "Today's words.\n\nThe order.  " + "Its text. " * 300 + "\n", "news " * 3000
+        role = {"GUI2_FIRST_STAYS": "1", "GUI2_INSTRUCTION": "Today's words."}
+        with patch.dict(os.environ, role):
+            agent = self.agent(compaction={"keep_recent_tokens": 1000})
+            agent.submit(order)
+            before = json.dumps(agent.items[0])
+
+            def turn(text: str, *answers: Any, compact: bool = False) -> list[dict[str, Any]]:
+                """One turn. Returns what its last new session began with, behind the order."""
+                self.asked, self.answers = [], [*answers, say("done")]
+                with patch.dict(os.environ, {"GUI2_COMPACT_AT": "1"} if compact else {}):
+                    self.assertEqual(self.restart(agent).submit(text)[1], "done")
+                agent.items = json.loads((agent.h / "transcript.json").read_text())["items"]
+                self.assertEqual(json.dumps(agent.items[0]), before)
+                began, *behind = next(m for m in self.asked[-1]["messages"] if m["role"] == "user")["content"]
+                self.assertEqual(began, {"type": "text", "text": order.rstrip()})
+                return behind
+
+            def summaries() -> list[str]:
+                return [t for i in agent.items if compaction.PREFIX in (t := compaction.text(i["content"]))]
+            for n, summed in enumerate(("the first summary", "the second summary")):
+                turn("work " * 1000)
+                turn("work " * 1000)
+                for f in self.config.rglob("*.jsonl"):      # so a separate call has to read it all
+                    f.unlink()
+                [text] = turn("above", say(summed), compact=True)
+                self.assertTrue(text["text"].startswith("\n\n" + claude.EARLIER + "[User]: " + compaction.PREFIX + summed))
+                self.assertEqual(summaries(), [compaction.text(agent.items[1]["content"])])
+                self.assertEqual(summaries(), [compaction.PREFIX + summed + compaction.SUFFIX])
+                asked = self.asked[0]["messages"][0]["content"][0]["text"]
+                self.assertTrue(asked.startswith("<first-message>\n[User]: " + order))
+                self.assertIn("</first-message>\nThe first message stays before your summary, word for word. Do not repeat it.\n\n<conv", asked)
+                self.assertEqual(asked.count("The order."), 1)
+                self.assertEqual("<previous-summary>\nthe first summary\n</previous-summary>" in asked, n == 1)
+            # Only messages are left behind the summary, so there is no conversation to be told of.
+            behind = turn("last " * 2000, say("## Goal\nthe third summary"), compact=True)
+            self.assertEqual([b["text"][:20] for b in behind], ["\n\n" + compaction.PREFIX[:18], "\n\nlast last last las"])
+            # A new session without a compaction.
+            with patch.object(Agent, "tool_bash", lambda a, *_: a.items.append(a.provider.user(
+                    [{"type": "input_text", "text": message}])) or "ran"):
+                [text] = turn("go on", call("true"))
+            self.assertTrue(text["text"].startswith("\n\n" + claude.EARLIER))
+            self.assertTrue(text["text"].endswith(f"[User]: {message}\n\n[Tool result]: ran\n\n"))
+            # Without a message to the agent at the beginning there is no order.
+            (self.dir / "anew").write_text("edited")
+            agent.items = [{"role": "assistant", "content": [{"type": "text", "text": "I begin."}]}, *agent.items[1:]]
+            agent.save_transcript()
+            self.assertEqual(self.restart(agent).submit("next")[1], "ok")
+            self.assertEqual(self.asked[-1]["messages"][0]["content"][0]["text"], claude.EARLIER)
+
+    def test_order_that_does_not_stay_is_summed_up(self) -> None:
+        # Protects an agent with an order larger than what a compaction keeps: with it in front nearly no room would be left,
+        # and each turn would compact again. After that, and after a compaction by an earlier build, the conversation begins
+        # with a summary, which must not be taken for an order: each compaction would leave one more.
+        with patch.dict(os.environ, GUI2_FIRST_STAYS="1", GUI2_INSTRUCTION="Today's words."):
+            agent = self.agent(compaction={"keep_recent_tokens": 1000})
+            agent.submit("The order. " * 1000)
+            for summed in ("## Goal\nthe first summary", "## Goal\nthe second summary"):
+                self.restart(agent).submit("work " * 1000)
+                self.asked, self.answers = [], [say(summed)]
+                with patch.dict(os.environ, GUI2_COMPACT_AT="1"):
+                    agent = self.restart(agent)
+                    self.assertEqual(agent.submit("above")[1], "ok")
+                self.assertNotIn(compaction.STAYS, self.heard(self.asked[0]))
+                self.assertEqual([t for i in agent.items if compaction.PREFIX in (t := compaction.text(i["content"]))],
+                                 [compaction.text(agent.items[0]["content"])])
+                self.assertEqual(compaction.text(agent.items[0]["content"]),
+                                 "Today's words.\n\n" + compaction.PREFIX + summed + compaction.SUFFIX)
+
+    def test_scripted_claude_refuses_a_conversation_sent_anew(self) -> None:
+        # Protects what the other tests and all trials rely on to notice that a conversation is paid for twice. If it no
+        # longer recognises one, nothing fails.
+        for stays in ({}, {"GUI2_FIRST_STAYS": "1"}):
+            with self.subTest(stays), patch.dict(os.environ, stays):
+                agent = self.agent(request_max_retries=0, stream_max_retries=0)
+                agent.submit("the beginning")
+                agent.meta["claude"] = None
+                self.assertNotEqual(agent.submit("next")[0], "replied")
+                self.assertIn("sent anew as text", (self.dir / "refused").read_text())
+                (self.dir / "refused").unlink()
+
     def test_image_reaches_a_new_session(self) -> None:
         # Protects how agents look at pictures: they add them to the transcript, which always starts a new session.
         (self.dir / "anew").write_text("an image")
         agent = self.agent()
+        self.look_at_an_image(agent)
+        with patch.dict(os.environ, GUI2_FIRST_STAYS="1"):      # the texts behind an order are joined, but not over an image
+            self.look_at_an_image(self.agent())
+            self.assertEqual([b["type"] for b in self.asked[-1]["messages"][0]["content"]], ["text", "text", "image", "text"])
+
+    def look_at_an_image(self, agent: Agent) -> None:
         agent.submit("hello")
         png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="
         agent.items.insert(1, {"role": "user", "content": [
@@ -536,12 +628,15 @@ class ClaudeProgram(unittest.TestCase):
         # real run the program asked Claude about it by itself, before it read that the worker had been stopped.
         script = ("import sys, os\nsys.path[:0] = %r\nfrom freehand.runtime.agent import Agent\nfrom pathlib import Path\n"
                   "a = Agent(Path(sys.argv[1])); a.start(); a.submit('begin', interactive=False)\n" % [p for p in sys.path if p])
-        for where in ("tool", "answer"):
+        # The same while it writes its summary, with a result that the session does not have yet.
+        for where in ("tool", "answer", "summary"):
             with self.subTest(where):
-                self.asked, agent, reached = [], self.agent(), threading.Event()
+                self.asked, agent, reached = [], self.agent(compaction={"keep_recent_tokens": 0}), threading.Event()
                 hang = lambda body: (reached.set(), time.sleep(20), say("late"))[-1]    # noqa: E731
                 self.answers = [call("echo one"), call(f"touch {self.dir}/tool; sleep 60", "echo two") if where == "tool" else hang]
-                victim = subprocess.Popen([sys.executable, "-c", script, str(agent.h)], stderr=subprocess.DEVNULL)
+                role = {"GUI2_COMPACT_AT": "1"} if where == "summary" else {}
+                victim = subprocess.Popen([sys.executable, "-c", script, str(agent.h)], stderr=subprocess.DEVNULL,
+                                          env={**os.environ, **role})
                 end = time.monotonic() + 60
                 while not (reached.is_set() or (self.dir / "tool").exists()):
                     self.assertLess(time.monotonic(), end)
@@ -562,15 +657,16 @@ class ClaudeProgram(unittest.TestCase):
                 self.assertEqual([self.heard(self.asked[-1]).count(t) for t in ("begin", "resume", '"one', "late")],
                                  [1, 1, 1, 0])
                 self.assertEqual(len(self.asked), 3)
+                self.assertNotIn(compaction.OWN[:50], self.heard(self.asked[-1]))
                 stopped = [self.heard(self.asked[-1]).count(t) for t in
                            (f"touch {self.dir}/tool", "this tool call has no result", "2 tool call(s) had no result", "were run")]
                 self.assertEqual(stopped, [1, 1, 1, 0] if where == "tool" else [0, 0, 0, 0])
-                self.assertEqual(self.flags(), ["--resume"] if where == "tool" else ["--resume", "--resume-session-at"])
+                self.assertEqual(self.flags(), ["--resume", "--resume-session-at"] if where == "answer" else ["--resume"])
 
     def test_compaction_leaves_no_session(self) -> None:
-        # Protects the summary, which must not see tools or the project's prompt, and the window it is decided by. Its
-        # context is not written for an hour, which costs more and which nobody uses. The journal has to say what was written
-        # for how long, or the cost of a call is lost.
+        # Protects the separate call for a summary, without a session that fits. It must not see tools or the project's
+        # prompt. And it protects the window that a compaction is decided by. Its context is not written for an hour, which
+        # costs more and which nobody uses. The journal has to say what was written for how long, or the cost of a call is lost.
         role = patch.dict(os.environ, CLAUDE_CODE_PROMPT_CACHE_TTL="1h")
         role.start()
         self.addCleanup(role.stop)
@@ -581,6 +677,7 @@ class ClaudeProgram(unittest.TestCase):
         self.assertEqual((agent.cfg["context_window"], agent.meta["last_context_tokens"]), (400000, 305))
         self.assertEqual(self.restart(agent).cfg["context_window"], 400000)
         agent.cfg["compaction"]["threshold_tokens"] = 1
+        next(self.config.rglob("*.jsonl")).unlink()
         def wrote(minutes: int, hour: int) -> dict[str, Any]:
             return {"cache_creation_input_tokens": minutes + hour, "cache_creation": {
                 "ephemeral_5m_input_tokens": minutes, "ephemeral_1h_input_tokens": hour}}
@@ -594,7 +691,26 @@ class ClaudeProgram(unittest.TestCase):
         self.assertEqual([r["env"].get("CLAUDE_CODE_PROMPT_CACHE_TTL") for r in (summary, after)], ["5m", "1h"])
         self.assertEqual((self.asked[-2]["tools"], self.flags()), ([], ["--session-id"]))
         self.assertIn("the summary", self.heard(self.asked[-1]))
-        self.assertEqual(len(list(self.config.rglob("*.jsonl"))), 2)
+        self.assertEqual(len(list(self.config.rglob("*.jsonl"))), 1)
+
+    def test_answer_that_is_no_summary_leaves_the_conversation(self) -> None:
+        # Protects the work of an agent that goes on with it when it is asked for a summary: its answer would
+        # replace the conversation, or its command would run in secret. The scripted Claude refuses a conversation that is
+        # sent anew after it.
+        tool = call("echo never")
+        tool["content"].insert(0, say("## Goal")["content"][0])
+        for name, bad in (("tool call", tool), ("no heading", say("I go on."))):
+            with self.subTest(name):
+                self.asked, ran = [], []
+                agent = self.agent(compaction={"enabled": True, "threshold_tokens": 1, "keep_recent_tokens": 0})
+                self.answers = [call("echo 1"), bad, call("echo 2"), say("## Goal\nIts own words."), say("done")]
+                with patch.object(Agent, "tool_bash", lambda a, args, k: ran.append(args["command"]) or args["command"].upper()):
+                    self.assertEqual(agent.submit("question " * 400)[1], "done")
+                self.assertEqual(ran, ["echo 1", "echo 2"])
+                branch = ["--resume", "--fork-session", "--no-session-persistence"]
+                self.assertEqual([self.flags(n) for n in range(-5, 0)], [["--session-id"], branch, ["--resume"], branch, ["--session-id"]])
+                self.assertEqual([self.heard(self.asked[3]).count(t) for t in ('"ECHO 1', '"ECHO 2', compaction.OWN[:50])], [1, 1, 1])
+                self.assertIn("Its own words.", self.heard(self.asked[4]))
 
     def test_role_says_when_it_is_compacted(self) -> None:
         # Protects the size that a role's context is kept at, and what the role was told to do, which is otherwise gone
@@ -623,14 +739,14 @@ class ClaudeProgram(unittest.TestCase):
         self.assertTrue(first().startswith("Old words."))
         self.assertNotIn("Never seen.", self.heard(self.asked[-1]))
         role = {"GUI2_COMPACT_AT": "100000", "GUI2_INSTRUCTION": "Today's words.\nAll of them."}
-        turn(agent, "above", "the assignment, summed up", "goes on", **role)
+        turn(agent, "above", "## Goal\nThe assignment, summed up", "goes on", **role)
         start = role["GUI2_INSTRUCTION"] + "\n\n" + compaction.PREFIX
-        self.assertTrue(first().startswith(start + "the assignment, summed up" + compaction.SUFFIX))
+        self.assertTrue(first().startswith(start + "## Goal\nThe assignment, summed up" + compaction.SUFFIX))
         self.assertIn("above", self.heard(self.asked[-1]))
         turn(agent, "once is enough", "done", **role)
-        turn(agent, "more " * 50000, "summed up again", "goes on", **role)
-        self.assertIn("<previous-summary>\nthe assignment, summed up\n</previous-summary>", self.asked[0]["messages"][0]["content"][0]["text"])
-        self.assertTrue(first().startswith(start + "summed up again" + compaction.SUFFIX))
+        turn(agent, "more " * 50000, "## Goal\nsummed up again", "goes on", **role)
+        self.assertEqual(self.heard(self.asked[0]).count("The assignment, summed up"), 1)
+        self.assertTrue(first().startswith(start + "## Goal\nsummed up again" + compaction.SUFFIX))
         self.assertEqual(self.heard(self.asked[-1]).count("Today's words."), 1)
         self.assertEqual((agent.h / "config.json").read_bytes(), config)
 

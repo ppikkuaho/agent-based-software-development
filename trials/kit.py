@@ -386,7 +386,12 @@ class Trial:
             d.mkdir(parents=True)
         # The home is GUI 2's own. It is named for switch.py: an earlier build looks for it elsewhere.
         self.env = {"HOME": str(self.home), "FREEHAND_HOME": str(self.freehand), "TMPDIR": str(folder / "tmp"), "TZ": "Europe/Helsinki",
-                    "TERM": "xterm-256color", "LANG": "en_US.UTF-8", "PATH": f"{self.bin}:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin", "GUI2_PROJECT": str(self.project)}
+                    "TERM": "xterm-256color", "LANG": "en_US.UTF-8", "PATH": f"{self.bin}:{folder}/disk:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin", "GUI2_PROJECT": str(self.project)}
+        # Nobody new starts on a short disk. No trial depends on that of this Mac: here 100 GB are always free.
+        # So the real disk is watched by whoever runs a trial, and not by the trial.
+        (folder / "disk").mkdir()
+        (folder / "disk/df").write_text("#!/bin/sh\necho Filesystem 1024-blocks Used Available Capacity Mounted\necho /dev/x 1 1 104857600 1% /\n")
+        (folder / "disk/df").chmod(0o700)
         (self.home / ".gitconfig").write_text("[user]\n name = trial\n email = trial@example.invalid\n[gc]\n auto = 0\n[maintenance]\n auto = false\n")
         self.claude()
         if maker:
@@ -563,12 +568,16 @@ exec {shlex.quote(str(place / "scripted"))} "$@"
             c = m["content"]
             return c if isinstance(c, str) else "\n".join(b.get("text") or text(b) for b in c if "text" in b or "content" in b)
         # Freehand sends the whole conversation as text if it cannot go on in the session (claude.py, whole()). It is taken apart again.
-        if anew := text(messages[0]).startswith("This is our conversation so far"):
-            parts = itertools.groupby(messages[0]["content"][1:], lambda b: b.get("text", "").startswith("[Assistant"))
-            messages = [{"role": "assistant" if said else "user", "content": [
-                b | {"text": re.sub(r"^\[(User|Tool result)\]: ", "", b["text"]).removesuffix("\n\n")} for b in some if "text" in b]}
-                for said, some in parts] + messages[1:]
-        first = text(messages[0])                           # it has the job or the ticket, so no two agents share it
+        # An order that stays in front is a text of its own before it. An earlier build has none, and a block for each part.
+        blocks = messages[0]["content"] if isinstance(messages[0]["content"], list) else []
+        anew = next((i for i, b in enumerate(blocks[:2]) if b.get("text", "").lstrip().startswith("This is our conversation so far")), None)
+        if anew is not None:
+            said = "".join(b.get("text", "") for b in blocks[anew:]).partition("Continue it from its end.\n\n")[2]
+            parts = itertools.groupby(re.split(r"\n\n(?=\[(?:User|Assistant|Tool result)[^]\n]*\]:)", said.removesuffix("\n\n")),
+                                      lambda p: p.startswith("[Assistant"))
+            messages = [{"role": "user", "content": blocks[:1]}] * anew + [{"role": "assistant" if said else "user", "content": [
+                {"type": "text", "text": re.sub(r"^\[(User|Tool result)\]: ", "", p)} for p in some]} for said, some in parts] + messages[1:]
+        first = text(messages[0]).rstrip()                  # it has the job or the ticket, so no two agents share it
         if first.startswith("The person wrote:"):           # Freehand wants a title for a conversation with a window
             return None
         last = max((i for i, m in enumerate(messages) if m["role"] == "assistant"), default=-1)
@@ -578,7 +587,7 @@ exec {shlex.quote(str(place / "scripted"))} "$@"
             role, script, before = self.agents[first]
             if before:
                 self.ran.append((role, before, told))
-        elif anew:
+        elif anew is not None:
             raise ValueError(f"the kit does not know the agent whose conversation came anew as text: {first[:500]}")
         else:
             # A manager that began with gui2 start has no order. It is given what a person has typed.

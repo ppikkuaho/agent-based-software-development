@@ -222,18 +222,80 @@
          except BaseException as exc:
              self._outcome(False, latency_s=round(now() - t1, 3), error_type=type(exc).__name__,
                            status=getattr(exc, "status", None), code=getattr(exc, "code", None),
-@@ -1557,7 +1570,9 @@
+@@ -1505,38 +1518,42 @@
+             tasks = [(prepared["history"], prepared["previous"], False)]
+             if prepared["prefix"]:
+                 tasks.append((prepared["prefix"], "", True))
++            if not force and request.ask(prepared["first"]):       # force: there is no room left for the question
++                tasks = [([], "", False)]
+             for messages, previous, split in tasks:
+-                if not messages and not previous:
++                if not messages and not previous and not request.branch:
+                     continue
+                 # A split summary can have spent the budget on its first part.
+                 if stop := self._budget_stop():
+                     raise ValueError(stop)
+-                content = _compaction.prompt(messages, self.provider, previous, split)
+-                request.items = [self.provider.user([{"type": "input_text", "text": content}])]
+-                cap = int(original_cfg.get("max_output_tokens") or 16384)
+-                window = original_cfg.get("context_window")
+-                if window:
+-                    cap = min(cap, int(window) - _compaction.estimate(request.items)
+-                              - _compaction.estimate(request.prompt) - 1024)
+-                if cap < 256:
+-                    raise ValueError("not enough context space to generate a summary")
+-                extra = dict(original_cfg.get("request_extra") or {})
+-                for key in ("tools", "tool_choice", "parallel_tool_calls", "messages", "input", "system",
+-                            "instructions", "max_tokens", "max_completion_tokens", "max_output_tokens",
+-                            "response_format", "text"):
+-                    extra.pop(key, None)
+-                request.cfg = {**original_cfg, "max_output_tokens": cap, "mid_turn_steering": "off",
+-                               "parallel_tool_calls": True, "request_extra": extra}
++                if not request.branch:
++                    content = _compaction.prompt(messages, self.provider, previous, split, first=prepared["first"])
++                    request.items = [self.provider.user([{"type": "input_text", "text": content}])]
++                    cap = int(original_cfg.get("max_output_tokens") or 16384)
++                    window = original_cfg.get("context_window")
++                    if window:
++                        cap = min(cap, int(window) - _compaction.estimate(request.items)
++                                  - _compaction.estimate(request.prompt) - 1024)
++                    if cap < 256:
++                        raise ValueError("not enough context space to generate a summary")
++                    extra = dict(original_cfg.get("request_extra") or {})
++                    for key in ("tools", "tool_choice", "parallel_tool_calls", "messages", "input", "system",
++                                "instructions", "max_tokens", "max_completion_tokens", "max_output_tokens",
++                                "response_format", "text"):
++                        extra.pop(key, None)
++                    request.cfg = {**original_cfg, "max_output_tokens": cap, "mid_turn_steering": "off",
++                                   "parallel_tool_calls": True, "request_extra": extra}
+                 resp = self.call_model()
+                 self.account(resp)
+                 self.meta["last_context_tokens"], self.context_est = last_context, context_est
+                 _, calls, reply = self.provider.digest(resp, False)
+                 if (resp.get("status") != "completed" or calls or not reply.strip()
++                        or request.branch and "## Goal" not in reply    # it went on with the work instead
+                         or resp.get("refusal") or resp.get("stop_reason") == "refusal"
+                         or any(p.get("type") == "refusal" for item in resp.get("output") or []
+                                if isinstance(item, dict) for p in item.get("content") or []
+                                if isinstance(p, dict))):
+-                    raise ValueError("the summary was empty, incomplete, refused, or contained tool calls")
++                    raise ValueError("the summary was empty, incomplete, refused, without its headings, or contained tool calls")
+                 parts.append(("## Current Task (Early Messages)\n" if split else "") + reply.strip())
+             summary = "\n\n".join(parts)
+         except Cancelled:
+@@ -1557,7 +1574,10 @@
              # Thinking is bound to the old prefix. Strip it only on copies: the archive and rollback need the original.
              kept = [item.copy() for item in kept]
              self.provider.strip_reasoning(kept)
 -        replacement = [self.provider.user([{"type": "input_text", "text":
-+        # The first message had the role's instruction. The manager's stands in its prompt and is not in the environment.
-+        lead = f"{words}\n\n" if (words := os.environ.get("GUI2_INSTRUCTION")) else ""
-+        replacement = [self.provider.user([{"type": "input_text", "text": lead +
++        # The first message has the role's instruction. The manager's stands in its prompt and is not in the environment.
++        first, words = prepared["first"], os.environ.get("GUI2_INSTRUCTION")
++        lead = f"{words}\n\n" if words and not first else ""
++        replacement = [*first, self.provider.user([{"type": "input_text", "text": lead +
                                             _compaction.PREFIX + summary + _compaction.SUFFIX}]), *kept]
          if not summary or _compaction.estimate(replacement) >= _compaction.estimate(original):
              self.compaction_event("compaction_failed", error="the summary would not reduce the context")
-@@ -1571,6 +1586,8 @@
+@@ -1571,6 +1591,8 @@
          write_json(archive, {"items": original})
          self.trace.edit(self.meta["turn"], "compaction", original, replacement)
          self.items = replacement
@@ -242,7 +304,7 @@
          self.request_ends = []
          self.meta.pop("compaction_usage", None)
          self.context_est = _compaction.context_tokens(self)
-@@ -1586,10 +1603,13 @@
+@@ -1586,10 +1608,13 @@
      def out_path(self, k: int) -> Path:
          return self.out_dir / f"t{self.meta['turn']:03d}_c{k}.txt"
 
@@ -257,7 +319,7 @@
          cmd = str(args.get("command") or "")
          raw_timeout = args.get("timeout_s") if args.get("timeout_s") is not None else (
              self.cfg.get("bash_timeout_s") or 120)
-@@ -1614,6 +1634,10 @@
+@@ -1614,6 +1639,10 @@
              f.write(f"$ {cmd}\n".encode())
              f.flush()
              argv = [shell, "-lc", cmd]
@@ -268,7 +330,7 @@
              p = subprocess.Popen(argv, cwd=cwd, stdout=f, stderr=subprocess.STDOUT,
                                   stdin=subprocess.DEVNULL, start_new_session=True, env=env)
              with self._cancel_lock:
-@@ -1780,6 +1804,8 @@
+@@ -1780,6 +1809,8 @@
      def start(self) -> bool:
          """Load state, config and prompt. Returns whether an earlier run of this session was resumed."""
          resumed = self.load_state()
@@ -277,7 +339,7 @@
          self.state_loaded = True
          self.load_config()
          previous = getattr(self, "provider", None)
-@@ -1835,8 +1861,10 @@
+@@ -1835,8 +1866,10 @@
                  self._check_cancel()
                  self.load_transcript_if_edited(when="between turns")    # e.g. edited by the person with /context
                  self.flush_notes()
@@ -290,7 +352,7 @@
                  self.meta["status"] = "running"
                  self.save_transcript()
                  status, summary = self.run_turn(interactive=interactive)
-@@ -1846,6 +1874,8 @@
+@@ -1846,6 +1879,8 @@
                  # Saved while the lock is still held: once it is free another process may start a turn, and a save
                  # from here after that would put this process's older transcript over that turn's.
                  (on_cancel or self.interrupted)()
@@ -299,7 +361,7 @@
                  raise
              self.meta["status"] = "idle" if status in ("replied", "done") else status
              self.meta["finish_summary"] = None if status in ("replied", "done") else summary
-@@ -1877,6 +1907,7 @@
+@@ -1877,6 +1912,7 @@
          empty_replies = 0
          progress = _progress.Reminder() if self.cfg.get("progress_updates") is True else None
          rollback: tuple[list[dict[str, Any]], bool] | None = None
@@ -307,7 +369,7 @@
          while True:
              m = self.meta
              if m["turn"] - start_turn >= int(self.cfg.get("max_turns") or 10**9):
-@@ -1891,6 +1922,8 @@
+@@ -1891,6 +1927,8 @@
                  self.items = frozen
                  self.save_transcript()
              self.flush_notes()
@@ -316,7 +378,7 @@
              for text, images in self.take_pending():
                  message = self.provider.user([{"type": "input_text", "text": text}, *images])
                  self.items.append(message)
-@@ -1912,10 +1945,13 @@
+@@ -1912,10 +1950,13 @@
                      self.append_note(note)
                      self.journal("progress_reminder", count=progress.sent)
                      self.save_transcript()
@@ -332,7 +394,7 @@
              except ModelError as exc:
                  # An effort validation error cannot be repaired by rewriting the conversation or dropping thinking.
                  if exc.status == 400 and re.search(r"\beffort\b|\breasoning_effort\b", exc.body, re.I):
-@@ -2045,6 +2081,9 @@
+@@ -2045,6 +2086,9 @@
                      try:
                          if name == "bash":
                              result = self.tool_bash(args, k)
@@ -344,11 +406,111 @@
                      except Cancelled:
 --- a/src/freehand/runtime/compaction.py
 +++ b/src/freehand/runtime/compaction.py
-@@ -174,6 +174,7 @@
+@@ -8,6 +8,7 @@
 
+ import hashlib
+ import json
++import os
+ from typing import Any
+
+ DEFAULTS = {"enabled": False, "threshold_tokens": None, "reserve_tokens": 16384, "keep_recent_tokens": 20000}
+@@ -29,6 +30,24 @@
+ If a previous summary is supplied, update it with the new conversation; preserve still-relevant facts.
+ Include read-files and modified-files lists when supported by the conversation. Do not invent file operations.
+ Only summarize information present in the input. Omit obsolete or redundant details."""
++OWN = """[Message from GUI 2, not from an agent or the user]
++This conversation has become long and is being shortened now. Do not go on with the work, and call no tool. Write the \
++summary with which you go on yourself. After that you have only this summary and the last messages."""
++STAYS = "The first message stays before your summary, word for word. Do not repeat it."
++OWN_FORMAT = """Use these headings:
++## Goal
++## Constraints & Preferences
++## Progress
++### Done
++### In Progress
++### Blocked
++## Key Decisions
++## Next Steps
++## Critical Context
++
++Preserve exact file paths, function names, error messages, user requirements and unresolved requests. If the \
++conversation begins with an earlier summary, update it and keep what still matters. List the files you have read and \
++changed. Write only what is in this conversation. Omit what is obsolete or said twice."""
+ SPLIT_FORMAT = ("Summarize the beginning of this user task so the retained later messages can be understood. "
+                 "Use headings: Original Request, Early Progress, Context Needed to Continue. "
+                 "Preserve exact paths, decisions, constraints and pending work. Do not infer later messages.")
+@@ -44,6 +63,21 @@
+         object.__setattr__(self, "prompt", SYSTEM)
+         object.__setattr__(self, "tools", [])
+         object.__setattr__(self, "request_ends", [])
++        object.__setattr__(self, "branch", False)
++
++    def ask(self, first: list[dict[str, Any]]) -> bool:
++        """Put the question to the agent itself, at the end of its own conversation, so that all before it comes from the
++        cache. False, and nothing changed, if there is no session of Claude's that this would continue."""
++        agent, own = self.agent, SummaryRequest(self.agent)
++        if not hasattr(agent.provider, "branches"):
++            return False
++        words = "\n\n".join([OWN, *([STAYS] if first else []), OWN_FORMAT])
++        own.items = [*agent.items, agent.provider.user([{"type": "input_text", "text": words}])]
++        own.prompt = agent.gui2.running(agent) if agent.gui2 is not None else agent.prompt
++        own.tools, own.branch = agent.tools, agent.provider.branches(own)
++        if own.branch:
++            self.__dict__.update(own.__dict__)
++        return own.branch
+
+     def __getattr__(self, name: str) -> Any:
+         return getattr(self.agent, name)
+@@ -172,10 +206,26 @@
+             and not text(item.get("content")).startswith(("[harness]", PREFIX)))
+
+
++def summary(items: list[dict[str, Any]]) -> str:
++    """The summary that these items begin with, or nothing."""
++    said = text(items[0].get("content")) if items else ""
++    said = said[max(said.find(PREFIX), 0):]                 # GUI 2 puts the role's instruction before the summary
++    return said[len(PREFIX):-len(SUFFIX)] if said.startswith(PREFIX) and said.endswith(SUFFIX) else ""
++
++
++def order(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
++    """The first message, if GUI 2 says that it stays word for word for this role. A conversation that an earlier
++    build has compacted begins with a summary and has none."""
++    stays = "GUI2_FIRST_STAYS" in os.environ and items and user_start(items[0]) and not summary(items)
++    return items[:1] if stays else []
++
++
  def prepare(items: list[dict[str, Any]], keep_tokens: int) -> dict[str, Any] | None:
-     previous = text(items[0].get("content")) if items else ""
-+    previous = previous[max(previous.find(PREFIX), 0):]     # GUI 2 puts the role's instruction before the summary
-     start = int(previous.startswith(PREFIX) and previous.endswith(SUFFIX))
-     previous = previous[len(PREFIX):-len(SUFFIX)] if start else ""
+-    previous = text(items[0].get("content")) if items else ""
+-    start = int(previous.startswith(PREFIX) and previous.endswith(SUFFIX))
+-    previous = previous[len(PREFIX):-len(SUFFIX)] if start else ""
++    first = order(items)
++    if estimate(first) > keep_tokens:                       # it would leave too little room below the threshold
++        first = []
++    previous = summary(items[len(first):])
++    start = len(first) + bool(previous)
      pending: set[str] = set()
+     valid = []
+     for i, item in enumerate(items):
+@@ -203,7 +253,7 @@
+     cut = candidates[-1]
+     turn_start = max((i for i in range(start, cut + 1) if user_start(items[i])), default=start)
+     split = not user_start(items[cut]) and turn_start < cut
+-    return {"cut": cut, "previous": previous, "history": items[start:turn_start if split else cut],
++    return {"cut": cut, "first": first, "previous": previous, "history": items[start:turn_start if split else cut],
+             "prefix": items[turn_start:cut] if split else [], "kept": items[cut:]}
+
+
+@@ -241,8 +291,12 @@
+     return "\n\n".join(lines)
+
+
+-def prompt(items: list[dict[str, Any]], provider: Any, previous: str = "", split: bool = False) -> str:
++def prompt(items: list[dict[str, Any]], provider: Any, previous: str = "", split: bool = False, *,
++           first: list[dict[str, Any]]) -> str:
+     result = "<conversation>\n" + serialize(items, provider) + "\n</conversation>\n\n"
++    if first:
++        result = ("<first-message>\n" + serialize(first, provider) + "\n</first-message>\n"
++                  + STAYS + "\n\n") + result
+     if previous:
+         result += "<previous-summary>\n" + previous + "\n</previous-summary>\n\n"
+     return result + (SPLIT_FORMAT if split else FORMAT)

@@ -57,7 +57,8 @@ func repository(t *testing.T, folder string) {
 }
 
 // planned is the same with a ticket of a design, which the manager decides on.
-func planned(t *testing.T, root string) (project.Project, *work.Store, work.Outstanding, func(decision string)) {
+// The plan can have more tickets.
+func planned(t *testing.T, root string, more ...work.PlannedTicket) (project.Project, *work.Store, work.Outstanding, func(decision string)) {
 	t.Helper()
 	must := func(err error) {
 		t.Helper()
@@ -78,7 +79,7 @@ func planned(t *testing.T, root string) (project.Project, *work.Store, work.Outs
 	design := inv.ReleasedPlanning[0]
 	planner := project.Session{Home: root, ID: "planner"}
 	plan, err := s.RecordPlan(planner, work.ImplementationPlan{PlanningRequest: work.PlanningRequest{Job: design.PlanningJob, Output: design.Output, Release: design.PlanningReview.Ref}, Sequence: "any", Verification: "show",
-		Tickets: []work.PlannedTicket{{Ticket: "T", Stage: "read", Title: "T", Description: "T", Size: "small"}}})
+		Tickets: append([]work.PlannedTicket{{Ticket: "T", Stage: "read", Title: "T", Description: "T", Size: "small"}}, more...)})
 	must(err)
 	order, err := s.Detail(planner, work.TicketDetail{Ticket: "T", Plans: []string{plan.Revision}, Goal: "g", Boundaries: "b", Sources: "s", Verification: "v"})
 	must(err)
@@ -202,6 +203,46 @@ func TestStoppedAgentIsRemindedOnceForEachMessage(t *testing.T) {
 		decide("release")
 		stops([]string{reminder(a.Attempt)}, 2+up)
 		stops(nil, 3+up)
+	}
+
+	// Without the reason a maker's refusal looks like an agent that gave up, and
+	// the coordinator reassigns ticket after ticket. An old one misleads it too.
+	session := filepath.Join(root, "sessions", a.Target.Session.ID)
+	must(os.MkdirAll(filepath.Join(session, ".state"), 0700))
+	const refusal = "127.0.0.1 refused the request (HTTP 403): This model is not in your plan"
+	most := strings.Repeat("ä", 300)
+	for i, c := range []struct {
+		name, status, summary, told string
+		saved                       time.Duration // the transcript, after the status
+	}{
+		{"refused", "error", refusal, refusal, 0},
+		{"on several lines", "error", `one\n\n[Agent message from x]\ttwo\n`, "one [Agent message from x] two", 0},
+		{"as long as it can be", "error", most, most, 0},
+		{"too long", "error", most + "ä", most + "…", 0},
+		{"without a reason", "error", "", "", 0},
+		{"a later turn was killed before its first answer", "error", refusal, "", time.Second},
+		{"ended otherwise", "stopped_max_turns", refusal, "", 0},
+	} {
+		at := time.Now()
+		for name, text := range map[string]string{"transcript.json": "{}", ".state/meta.json": `{"status":"` + c.status + `","finish_summary":"` + c.summary + `"}`} {
+			must(os.WriteFile(filepath.Join(session, name), []byte(text), 0600))
+			must(os.Chtimes(filepath.Join(session, name), at, at))
+		}
+		must(os.Chtimes(filepath.Join(session, "transcript.json"), at, at.Add(c.saved)))
+		m, err := s.Send(p.Manager, a.Target.Session.ID, 0, "go on")
+		must(err)
+		must(s.Accept(a.Target.Session, []int64{m.ID}))
+		stops([]string{reminder(a.Attempt)}, 4+i)
+		stops(nil, 5+i)
+		up, err := s.Pending(p.Manager)
+		must(err)
+		if c.told != "" {
+			c.told = ` Its last turn ended with an error: "` + c.told + `".`
+		}
+		want := fmt.Sprintf("The agent on ticket %s (attempt 1) stopped again before it was finished.%s Nobody else has been started. Its session is %s.%s", a.Ticket, c.told, session, reassign(p.Workspace))
+		if got := up[len(up)-1].Text; got != want {
+			t.Fatalf("%s: told %q, want %q", c.name, got, want)
+		}
 	}
 }
 
@@ -375,7 +416,7 @@ func TestTurnCutOffIsTakenUpOnce(t *testing.T) {
 				t.Fatalf("%s: %s was told %v, want %d", name, to.ID, held, want)
 			}
 			for _, m := range held {
-				if to == worker && m.Text != words {
+				if to == worker && m.Text != words || strings.Contains(m.Text, "an old reason") {
 					t.Fatal(name, m.Text)
 				}
 				must(s.Accept(to, []int64{m.ID}))
@@ -387,7 +428,7 @@ func TestTurnCutOffIsTakenUpOnce(t *testing.T) {
 	look("still at work", 0, 0)
 	must(busy.Close())
 	look("cut off before the first answer", 1, 0)
-	must(os.WriteFile(filepath.Join(state, "meta.json"), []byte(`{"status":"running"}`), 0600))
+	must(os.WriteFile(filepath.Join(state, "meta.json"), []byte(`{"status":"running","finish_summary":"an old reason"}`), 0600))
 	look("cut off again", 0, 1)
 	look("nobody has decided", 0, 0)
 	m, err := s.Send(p.Manager, worker.ID, 0, "go on")

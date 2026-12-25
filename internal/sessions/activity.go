@@ -83,6 +83,25 @@ func Noted(ref project.Session) (at time.Time) {
 	return at
 }
 
+// LastError is why the last turn of the session ended with an error, in
+// Freehand's words. It is empty if it did not, or if that cannot be told.
+// Freehand notes a turn only at its first answer, but saves the transcript
+// before that. So after a newer transcript the reason is an old one: a later
+// turn was killed.
+func LastError(ref project.Session) string {
+	dir := filepath.Join(ref.Home, "sessions", ref.ID)
+	var meta struct {
+		Status  string
+		Summary string `json:"finish_summary"`
+	}
+	err := readJSON(filepath.Join(dir, ".state", "meta.json"), &meta)
+	info, missing := os.Stat(filepath.Join(dir, "transcript.json"))
+	if err != nil || missing != nil || meta.Status != "error" || info.ModTime().After(Noted(ref)) {
+		return ""
+	}
+	return meta.Summary
+}
+
 // lastStatus is empty until Freehand has written one.
 func lastStatus(state string) (string, error) {
 	var meta struct{ Status string }

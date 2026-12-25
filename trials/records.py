@@ -45,6 +45,9 @@ class Copy:
         self.records, self.freehand = self.home / ".local/share/gui2/projects" / name, self.home / ".local/share/gui2/freehand"
         manager, theirs = self.project["Manager"], self.project["Manager"]["Home"]
         self.records.mkdir(parents=True)
+        # The page names the free disk if that is short, and the real figure changes between two looks.
+        (folder / "df").write_text("#!/bin/sh\necho Filesystem 1024-blocks Used Available Capacity Mounted\necho /dev/x 1 1 104857600 1% /\n")
+        (folder / "df").chmod(0o700)
         # The database first: what it names is there by then. The copy is one state, also while others write.
         with contextlib.closing(sqlite3.connect(f"file:{self.lived}/work.sqlite?mode=rw", uri=True, timeout=60)) as db:
             db.execute("VACUUM INTO ?", (str(self.records / "work.sqlite"),))
@@ -99,7 +102,7 @@ class Copy:
         (session / ".state").mkdir(parents=True, exist_ok=True)
         (session / "session.json").write_text(json.dumps({"id": session.name, "cwd": str(self.home), "interactive": agent is None}))
         env = {"HOME": str(self.home), "FREEHAND_HOME": str(self.freehand), "FREEHAND_SESSION": str(session), "TMPDIR": str(self.folder),
-               "TZ": "Europe/Helsinki", "LANG": "en_US.UTF-8", "PATH": "/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin"}
+               "TZ": "Europe/Helsinki", "LANG": "en_US.UTF-8", "PATH": f"{self.folder}:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin"}
         rule = f"""(version 1) (allow default) (deny network*) (deny file-write*)
 (allow file-write* (subpath "{self.folder}") (literal "/dev/null"))
 (deny process-exec (regex #"/(gui2|dev|gui2-freehand|claude|osascript|open|ssh|offload)$"))

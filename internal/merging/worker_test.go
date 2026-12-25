@@ -386,13 +386,14 @@ func TestDevRunsLeaveAPlaceToChecks(t *testing.T) {
 		}
 	}
 	m := Merger{Dir: dir, Pool: dir, Path: os.Getenv("PATH"), Workers: []string{"any", "any"}}
-	// A worker does one command at a time. Dev runs last until the file "end" is there.
+	// A worker does one command at a time. Dev runs last until the file "end" is there. The shell itself makes the
+	// file "busy": mkdir of uutils, which the workers' machines have, can succeed for several who call it at once.
 	must(os.WriteFile(filepath.Join(dir, "ssh"), []byte(`#!/bin/sh
 while [ "$1" = -o ]; do shift 2; done
-cd '`+dir+`' && mkdir "busy-$1" 2>/dev/null || exit 1
+cd '`+dir+`' && (set -C; : >"busy-$1") 2>/dev/null || exit 1
 echo; cat >/dev/null
 while [ "$4" = run ] && [ -e ssh ] && [ ! -e end ]; do sleep 0.05; done
-rmdir "busy-$1"; exit 41
+rm "busy-$1"; exit 41
 `), 0700))
 	t.Setenv("PATH", dir+":"+os.Getenv("PATH"))
 	for i, name := range []string{"one", "two"} {

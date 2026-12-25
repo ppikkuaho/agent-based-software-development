@@ -45,11 +45,6 @@ func plannerOf(ticket string) string {
 	return `coalesce((SELECT planner FROM ticket_planners WHERE ticket=` + ticket + `),'` + Planner + `')`
 }
 
-func ticketPlanner(q queryer, ticket string) (job string, err error) {
-	err = q.QueryRow(`SELECT `+plannerOf("?1"), ticket).Scan(&job)
-	return job, err
-}
-
 // designPlanner is the job of whoever plans the design of this planning
 // release, or was given an earlier version of it. It is empty if nobody was.
 func designPlanner(q queryer, release string) (job string, err error) {

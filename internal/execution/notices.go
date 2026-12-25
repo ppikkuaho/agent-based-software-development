@@ -134,8 +134,17 @@ func cutOff(files []string) string {
 	return text
 }
 
-func stoppedAgain(what string, session project.Session) string {
-	return fmt.Sprintf("The agent on %s stopped again before it was finished. Nobody else has been started. %s", what, transcript(session))
+// stoppedAgain has the owner's words for the error (2026-12-25). reason is empty
+// if the last turn ended otherwise. A service can have written it, at any length.
+func stoppedAgain(what, reason string, session project.Session) string {
+	reason = strings.Join(strings.Fields(reason), " ")
+	if r := []rune(reason); len(r) > 300 {
+		reason = string(r[:300]) + "…"
+	}
+	if reason != "" {
+		reason = fmt.Sprintf(" Its last turn ended with an error: \"%s\".", reason)
+	}
+	return fmt.Sprintf("The agent on %s stopped again before it was finished.%s Nobody else has been started. %s", what, reason, transcript(session))
 }
 
 func unreachable(what, reason string) string {

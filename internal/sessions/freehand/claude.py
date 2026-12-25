@@ -67,6 +67,7 @@ if __name__ == "__main__":
 
 # ---- in Freehand ------------------------------------------------------------------------------------------------- #
 import contextlib  # noqa: E402
+import itertools  # noqa: E402
 import pwd  # noqa: E402
 import re  # noqa: E402
 import shlex  # noqa: E402
@@ -118,7 +119,7 @@ def environment(cfg: dict[str, Any], once: bool) -> dict[str, str]:
     # The Keychain entry of the login belongs to the account's name. GUI 2 gives its workers a neutral one.
     env["USER"] = env["LOGNAME"] = pwd.getpwuid(os.getuid()).pw_name
     env["CLAUDE_CONFIG_DIR"] = str(cfg["claude"]["config_dir"])
-    # Nobody reads Freehand's own summary from the cache again, and it writes the whole context.
+    # Nobody reads Freehand's separate call for a summary from the cache again, and it writes the whole context.
     if life := "5m" if once else os.environ.get("CLAUDE_CODE_PROMPT_CACHE_TTL"):
         env["CLAUDE_CODE_PROMPT_CACHE_TTL"] = life
     if limit := cfg.get("max_output_tokens"):
@@ -154,9 +155,9 @@ class Claude(providers.Anthropic):
         return items, calls, "".join(b["text"] for b in said if b["type"] == "text")
 
     # ---- what a run is given ------------------------------------------------------------------------------------- #
-    def wire(self, agent: Any, start: int) -> list[dict[str, Any]]:
-        """The transcript from item *start* on, as content blocks that also carry the role."""
-        items = self.sendable(imagefiles.outgoing(agent, self.name)[start:])
+    def wire(self, agent: Any, start: int, end: int | None = None) -> list[dict[str, Any]]:
+        """The transcript from item *start* on, or up to *end*, as content blocks that also carry the role."""
+        items = self.sendable(imagefiles.outgoing(agent, self.name)[start:end])
         items = self.materialize_images(items, agent.cfg.get("workdir") or "/")
         return [{"role": i["role"], **b} for i in items for b in (
             [{"type": "text", "text": i["content"]}] if isinstance(i["content"], str) else i["content"])]
@@ -180,11 +181,19 @@ class Claude(providers.Anthropic):
             return None
         return {"call": held["call"], "result": joined(given), "context": context}
 
+    def branches(self, agent: Any) -> bool:
+        """Whether a session fits this request, so that the agent itself can be asked at its end."""
+        return self.unsent(agent, agent.meta.get("claude")) is not None
+
     def whole(self, agent: Any) -> list[dict[str, Any]]:
-        """The prompt of a new session. Images stay images."""
-        blocks = self.wire(agent, 0)
+        """The prompt of a new session. Images stay images. An order that stays goes out as in the first session, so that
+        it comes from the cache."""
+        n = len(compaction.order(agent.items))
+        first, blocks = self.wire(agent, 0, n), self.wire(agent, n)
+        if first and first[-1]["type"] == "text":       # the provider drops white space at the end of a message
+            first[-1]["text"] = first[-1]["text"].rstrip()
         if all(b["role"] != "assistant" for b in blocks):
-            return parted(blocks)
+            return parted(first + blocks)
         out: list[dict[str, Any]] = [{"type": "text", "text": EARLIER}]
         for b in blocks:
             who = b["role"].title()
@@ -200,7 +209,12 @@ class Claude(providers.Anthropic):
             else:                                       # thinking counts only in the session it was written in
                 continue
             out.append({"type": "text", "text": text + "\n\n"})
-        return out
+        if not first:
+            return out
+        # The provider looks for the end of the order only 20 blocks back, so the texts after it are one.
+        rest = [b for kind, some in itertools.groupby(out, lambda b: b["type"]) for b in (
+            [{"type": "text", "text": "".join(b["text"] for b in some)}] if kind == "text" else some)]
+        return parted(first + rest)
 
     # ---- one model call ------------------------------------------------------------------------------------------- #
     def send(self, agent: Any, token: str | None, kind: str) -> dict[str, Any]:
@@ -211,8 +225,8 @@ class Claude(providers.Anthropic):
             if time.time() < (until := float(used_up().read_text())):
                 raise limit(f"The plan is used up until {time.strftime('%H:%M on %B %d', time.localtime(until))}. "
                             "Until then an answer would use paid credits, so Claude is not asked.")
-        once = agent._compacting                        # Freehand's own summary: no tools, and no session is left
-        held = None if once else agent.meta.get("claude")
+        once = agent._compacting                        # for a summary: no session is left
+        held = agent.meta.get("claude") if not once or agent.branch else None
         new = self.unsent(agent, held)
         if new is None:
             held, new = None, {"prompt": self.whole(agent)}
@@ -223,7 +237,7 @@ class Claude(providers.Anthropic):
         with tempfile.TemporaryDirectory(prefix="claude-", dir=agent.state_dir) as name:
             folder = Path(name)
             argv = self.command(agent, folder, new, session, held, once)
-            if new.get("call"):
+            if new.get("call") and not once:
                 # Should Freehand die in this run, nobody knows whether the session took the result.
                 agent.meta["claude"] = None
                 agent.save_meta()
@@ -278,9 +292,10 @@ class Claude(providers.Anthropic):
         argv += ["--settings", put("settings.json", settings)]
         if once:
             argv.append("--no-session-persistence")
-        elif held:
-            argv += ["--resume", session, *([] if held["call"] else ["--resume-session-at", held["at"]])]
-        else:
+        if held:
+            argv += ["--resume", session, *([] if held["call"] else ["--resume-session-at", held["at"]]),
+                     *(["--fork-session"] if once else [])]
+        elif not once:
             argv += ["--session-id", session]
         blocks = [{k: v for k, v in b.items() if k != "role"} for b in new.get("prompt", [])]
         # client_composed: an application wrote this, so no /command is run and no @file read
@@ -291,9 +306,10 @@ class Claude(providers.Anthropic):
 
 
 def parted(blocks: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """An empty line between texts that begin a turn together. Claude would read them as one."""
-    return [{**b, "text": b["text"] + "\n\n"} if b["type"] == then["type"] == "text" else b
-            for b, then in zip(blocks, blocks[1:])] + blocks[-1:]
+    """An empty line between texts that begin a turn together. Claude would read them as one. It stands before the
+    later one, so that the first stays as it is."""
+    return blocks[:1] + [{**b, "text": "\n\n" + b["text"]} if b["type"] == before["type"] == "text" else b
+                         for before, b in zip(blocks, blocks[1:])]
 
 
 def joined(results: list[str]) -> str:
@@ -331,7 +347,8 @@ class Run:
         alive = os.open(folder / "alive", os.O_RDWR)    # see watch()
         with (folder / "prompt.jsonl").open("rb") as given, errors.open("wb") as err:
             try:
-                proc = subprocess.Popen(argv, cwd=agent.cfg.get("workdir"), env=environment(agent.cfg, agent._compacting),
+                env = environment(agent.cfg, agent._compacting and not agent.branch)
+                proc = subprocess.Popen(argv, cwd=agent.cfg.get("workdir"), env=env,
                                         stdin=given, stdout=subprocess.PIPE, stderr=err, start_new_session=True)
             except OSError as exc:
                 os.close(alive)
@@ -438,9 +455,10 @@ class Run:
             if not self.given or self.told != bool(self.new["context"]):
                 raise Unknown("it asks Claude without our tool result or without the messages that belong to it")
             agent = self.agent
-            agent.meta["claude"] = {"id": self.session, "items": len(agent.items), "call": None, "at": self.at,
-                                    "print": compaction.fingerprint(agent.items)}
-            agent.save_meta()
+            if not agent._compacting:                   # a branch leaves the session as it is
+                agent.meta["claude"] = {"id": self.session, "items": len(agent.items), "call": None, "at": self.at,
+                                        "print": compaction.fingerprint(agent.items)}
+                agent.save_meta()
         self.ready = True
 
     def assistant(self, e: dict[str, Any]) -> None:
