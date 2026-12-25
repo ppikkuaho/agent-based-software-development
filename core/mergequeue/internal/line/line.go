@@ -38,7 +38,7 @@ type change struct {
 	Main, Joined    string       // joined with this main, to this commit; once good, Main is the one that has it
 	Touched         []string     // by Joined
 	Ready           bool         // Joined needs no check
-	Command         string       // of the check that runs
+	Command         string       // of the check that runs, to be read
 	Limit           int          // seconds, of the same
 	Run, OnMain     number.N     // the check of Joined; the same on Main alone
 	Again           time.Time    // not before
@@ -281,7 +281,7 @@ func (l *Line) begin(c change) error {
 		return err
 	}
 	c.Joined, c.Touched, c.Ready = joined, touched, check.Run == ""
-	c.Command, c.Limit = check.Run, check.Limit
+	c.Command, c.Limit = check.Checks, check.Limit
 	l.record(func(a *storage.Act) {
 		if !c.Ready {
 			c.Run = l.run(a, c.Project, joined, check)
@@ -304,7 +304,7 @@ func (l *Line) tryMain(c change, why string) {
 		l.wait(c, err.Error())
 		return
 	}
-	c.State.Why, c.Command, c.Limit = why, check.Run, check.Limit
+	c.State.Why, c.Command, c.Limit = why, check.Checks, check.Limit
 	l.record(func(a *storage.Act) {
 		l.stop(a, c)
 		c.OnMain = l.run(a, c.Project, c.Main, check)
