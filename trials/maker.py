@@ -1,9 +1,10 @@
 """maker.py BUILD: a ticket built by a model of another maker, which is a scripted service of this trial, so no call leaves this
 Mac. Its entry has a Maker and no Sandbox. While .gui2 is on main the service gets nothing; after that the ticket is built, in the
-sandbox, waits while the service answers nobody for three reasons, and is merged after a conflict. A second model has an effort
-that the service does not have. At the end everything that the service got is searched for names and for what was before. The
-key is only in a keychain of the trial's home; the sandbox does not get at it, and no file or output has it. It needs BUILD and
-macOS, and three to six minutes, most of it waiting for the look once a minute."""
+sandbox, waits while the service answers nobody for three reasons, and is merged after a conflict. Before that .gui2 comes onto main
+once more, and it gets that main only when .gui2 is gone. A second model has an effort that the service does not have. At the end
+everything that the service got is searched for names and for what was before. The key is only in a keychain of the trial's home;
+the sandbox does not get at it, and no file or output has it. It needs BUILD and macOS, and three to six minutes, most of it
+waiting for the look once a minute."""
 import contextlib
 import http.server
 import json
@@ -19,7 +20,9 @@ SANDBOX = True
 from kit import HERE, answer, command, planning, trial  # noqa: E402
 
 MODEL, WITHOUT, MAKER, KEY = "muse-ember-1.1", "muse-simple", "scripted-key", "sk-of-this-trial"
+PAPERS = f"The project's own papers (.gui2) are committed on main and would go to {MAKER}"
 AUTHOR, ADDRESS = "Väinö Mäki", "vmaki@example.org"
+PAPER = "only for the project itself"                    # a line in .gui2
 BEFORE = ["an earlier text", "an earlier message"]      # of a file and of a commit
 got, refusals, seen = [], [], {}
 state = {"case": None}
@@ -103,8 +106,13 @@ def implementer(order):
     while "theirs" not in seen:
         yield "sleep 0.5"
     told = answer((yield command("dev submit", Changes="c", Verification="v")))
-    assert told["Conflicts"] == ["notes.txt"], told
-    yield f"git merge -q {told['Main']}; git log --format='%an %ae %s'; cat notes.txt; cat > notes.txt <<'END'\n{line}\nnow both\nEND\ngit commit -qam 'made says both'"
+    assert told["Conflicts"] == ["notes.txt"] and "Main" not in told and told["Reason"].startswith(PAPERS), told
+    seen["withheld"] = True
+    while "gone" not in seen:
+        yield "sleep 0.5"
+    told = answer((yield command("dev submit", Changes="c", Verification="v")))
+    assert told["Conflicts"] == ["notes.txt"] and "Reason" not in told, told
+    yield f"git merge -q {told['Main']}; head .gui2/*; git log --all --format=%H -- .gui2; git log --format='%an %ae %s'; cat notes.txt; cat > notes.txt <<'END'\n{line}\nnow both\nEND\ngit commit -qam 'made says both'"
     assert (yield from t.way.hand_in())
 
 
@@ -153,6 +161,7 @@ with trial(sys.argv[1], ROLES | {"planner": planner, "implementer": implementer}
         (t.project / "notes.txt").write_text(f"by {AUTHOR}, {ADDRESS}\n{text}\n")
         t.git("add", "notes.txt")
         t.git("commit", "-qm", message)
+    (t.project / ".gui2/trial.md").write_text(PAPER + "\n")
     t.git("add", "-f", ".gui2")
     t.git("commit", "-qm", "the papers")
     t.begin(implementers=3)
@@ -163,17 +172,19 @@ with trial(sys.argv[1], ROLES | {"planner": planner, "implementer": implementer}
 
     def told(start):
         return t.until(f"the coordinator hears “{start}…”", lambda: t.sql("SELECT body FROM messages WHERE substr(body,1,?)=?", len(start), start))[0][0]
-    said = told("Ticket made could not be started: The project's own papers (.gui2) are committed on main and would go to " + MAKER)
+    said = told("Ticket made could not be started: " + PAPERS)
     assert said.count("..") == 0, said
     told("Ticket effort could not be started: The project's own papers")
     assert not got, got
     print("with .gui2 on main the service got nothing:", said, flush=True)
-    # As the message says it.
-    shutil.copytree(t.project / ".gui2", t.home / "papers")
-    t.git("rm", "-rq", "--cached", ".gui2")
-    t.git("commit", "-qm", "the papers go")
-    t.run("gui2", "submit", t.project, t.git("rev-parse", "HEAD"))
-    shutil.copytree(t.home / "papers", t.project / ".gui2", dirs_exist_ok=True)
+
+    def papers_go():                                    # as the message says it
+        shutil.copytree(t.project / ".gui2", t.home / "papers", dirs_exist_ok=True)
+        t.git("rm", "-rq", "--cached", ".gui2")
+        t.git("commit", "-qm", "the papers go")
+        t.run("gui2", "submit", t.project, t.git("rev-parse", "HEAD"))
+        shutil.copytree(t.home / "papers", t.project / ".gui2", dirs_exist_ok=True)
+    papers_go()
 
     for case in CASES:
         t.until(f"it asks before: {case}", lambda: seen.get("next") == case and seen.get("asked") and t.sql(
@@ -193,7 +204,14 @@ with trial(sys.argv[1], ROLES | {"planner": planner, "implementer": implementer}
         state["case"] = None
         t.until(f"it goes on by itself after: {case}", lambda: seen.get(case))
     t.until("the other one is merged", lambda: t.complete("other"))
+    t.git("add", "-f", ".gui2")
+    t.git("commit", "-qm", "the papers again")
+    t.run("gui2", "submit", t.project, t.git("rev-parse", "HEAD"))
     seen["theirs"] = True
+    t.until("the newer main is withheld", lambda: seen.get("withheld"))
+    print("with .gui2 on a newer main:", told(PAPERS), flush=True)
+    papers_go()
+    seen["gone"] = True
     t.until("it is merged after the conflict", lambda: t.complete("made"))
     said = told(f"Ticket effort could not be started: {WITHOUT} takes the reasoning effort low, high. Nothing is running")
     print("an effort that the service does not have:", said, flush=True)
@@ -206,7 +224,7 @@ with trial(sys.argv[1], ROLES | {"planner": planner, "implementer": implementer}
     sent = unicodedata.normalize("NFC", "\n".join(texts([{"path": g["path"], "body": g["body"]} | {"headers": g["headers"]} for g in got]))).lower()
     names = [AUTHOR, *AUTHOR.split(), ADDRESS, "vmaki", says("id", "-un"), says("scutil", "--get", "ComputerName"), says("scutil", "--get", "LocalHostName")]
     ours = ["trial@example.invalid"]                    # the kit's own, who commits what GUI 2 makes of a submission
-    for what in [n for n in names if n] + BEFORE + ours:
+    for what in [n for n in names if n] + BEFORE + ours + [PAPER]:
         at = sent.find(what.lower())
         assert at < 0, f"{what!r} went out: …{sent[max(0, at - 200):at + 100]}…"
     assert "the files of main at" in sent and "now theirs" in sent and "owner" in sent    # it did see its history, main and the words

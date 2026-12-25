@@ -171,6 +171,18 @@ func (r Runner) headless(role sessions.Role, root, lock string) sessions.Headles
 	}
 }
 
+// papers is why another maker does not get this version of main, or empty.
+func papers(p project.Project, maker, version string) (string, error) {
+	if maker == "" {
+		return "", nil
+	}
+	there, err := development.Workspace{Root: p.Workspace, Base: version}.Has(".gui2")
+	if !there {
+		return "", err
+	}
+	return papersOnMain(maker), nil
+}
+
 func (r Runner) launch(s *work.Store, run *Run) (err error) {
 	a, w := run.Assignment, run.Workspace
 	role := r.Implementer()
@@ -196,10 +208,10 @@ func (r Runner) launch(s *work.Store, run *Run) (err error) {
 	role.Effort = cmp.Or(a.Order.Effort, entry.Effort, role.Effort)
 	if entry.Maker != "" {
 		listed = true
-		if papers, err := (development.Workspace{Root: r.Project.Workspace, Base: w.Base}).Has(".gui2"); err != nil {
+		if why, err := papers(r.Project, entry.Maker, w.Base); err != nil {
 			return err
-		} else if papers {
-			return sessions.Refusal(papersOnMain(entry.Maker))
+		} else if why != "" {
+			return sessions.Refusal(why)
 		}
 	}
 	log, err := os.Create(filepath.Join(run.Evidence, "stderr.log"))
