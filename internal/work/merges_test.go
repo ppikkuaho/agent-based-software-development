@@ -31,11 +31,8 @@ func TestBeginningIsOnlyThatOfTheLastTry(t *testing.T) {
 		f.must(f.s.EndTry(*m, work.MergeAnswer{Outcome: work.StillWaits, Commit: "commit", Reason: "held", Began: c.began}))
 		row, err := f.s.Merge(m.ID)
 		f.must(err)
-		h, err := f.s.History()
-		f.must(err)
-		past := h.Merges[len(h.Merges)-1]
-		if !row.Answer.Began.Equal(c.began) || !past.Began.Equal(c.began) || row.Answer.Reason != "held" || past.Reason != "held" {
-			t.Errorf("%s: %+v, and in the history %+v", c.name, row.Answer, past)
+		if !row.Answer.Began.Equal(c.began) || row.Answer.Reason != "held" {
+			t.Errorf("%s: %+v", c.name, row.Answer)
 		}
 		var text string
 		f.must(db.QueryRow(`SELECT result FROM merges WHERE id=?`, m.ID).Scan(&text))
@@ -45,7 +42,7 @@ func TestBeginningIsOnlyThatOfTheLastTry(t *testing.T) {
 	}
 }
 
-// Protects: the time in line, in the figures and in the notice of slow merges.
+// Protects: the time in line, in the records and in the notice of slow merges.
 // It counts from the first time that a commit was handed in, also if the call
 // was cut off and repeated, and not from that of a commit it replaced.
 func TestSubmissionKeepsItsTime(t *testing.T) {

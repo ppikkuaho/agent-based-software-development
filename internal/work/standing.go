@@ -146,26 +146,6 @@ func (s *Store) Progress() ([]AssignmentProgress, error) {
 	return result, nil
 }
 
-// StageProgress says how one stage stands, also one of a replaced design. This
-// is the one rule for a closed stage: it is accepted, every review of it has
-// reported, every finding has a decision that ends it, and no ticket is open.
-func (s *Store) StageProgress(ref StageRef) (StageProgress, error) {
-	tx, err := s.db.Begin()
-	if err != nil {
-		return StageProgress{}, err
-	}
-	defer tx.Rollback()
-	reviews, findings, err := s.reviewed(tx)
-	if err != nil {
-		return StageProgress{}, err
-	}
-	p, err := s.stageProgress(tx, ref, reviews, findings)
-	if err == nil && p.Tickets == 0 {
-		err = ErrStale
-	}
-	return p, err
-}
-
 // Done is work of a closed stage, or of a finished ticket without a design,
 // that had a worktree of its own: the Root of an implementer, also of one whose
 // ticket was taken, a start of the review Job with its Evidence, or Job's
@@ -235,6 +215,9 @@ func (s *Store) Done() ([]Done, error) {
 const superseded = `(SELECT f.ticket FROM finding_fixes f JOIN finding_decisions d ON d.previous=f.decision
  WHERE f.ticket NOT IN (SELECT ticket FROM attempts))`
 
+// stageProgress says how one stage stands, also one of a replaced design. This
+// is the one rule for a closed stage: it is accepted, every review of it has
+// reported, every finding has a decision that ends it, and no ticket is open.
 func (s *Store) stageProgress(tx *sql.Tx, ref StageRef, reviews []ReviewStatus, findings []FindingProgress) (StageProgress, error) {
 	p := StageProgress{StageRef: ref}
 	a, err := acceptance(tx, StageRef{stageKey(ref), ref.Revision})
@@ -536,22 +519,13 @@ func designName(q queryer, output string) (name string, err error) {
 }
 
 // title is what the ticket is called where it was last ordered or planned.
-func (s *Store) title(q queryer, ticket string) (string, error) {
-	t, err := s.described(q, ticket)
-	return t.Title, err
-}
-
-// described has the title, the kind and the mark of a ticket, from its order
-// or else from its plan.
-func (s *Store) described(q queryer, ticket string) (d PlannedTicket, err error) {
+func (s *Store) title(q queryer, ticket string) (title string, err error) {
 	var order, plan string
 	err = q.QueryRow(`SELECT coalesce((SELECT json_extract(details,'$.Title') FROM tickets WHERE ticket=?1),''),
- coalesce((SELECT json_extract(details,'$.Kind') FROM tickets WHERE ticket=?1),''),
- (SELECT json_extract(details,'$.Sensitive') FROM tickets WHERE ticket=?1),
  coalesce((SELECT revision FROM ticket_details WHERE ticket=?1 ORDER BY rowid DESC LIMIT 1),''),
- coalesce((SELECT p.revision FROM plan_tickets t JOIN plans p USING(revision) WHERE t.ticket=?1 ORDER BY p.rowid DESC LIMIT 1),'')`, ticket).Scan(&d.Title, &d.Kind, &d.Sensitive, &order, &plan)
-	if err != nil || d.Title != "" {
-		return d, err
+ coalesce((SELECT p.revision FROM plan_tickets t JOIN plans p USING(revision) WHERE t.ticket=?1 ORDER BY p.rowid DESC LIMIT 1),'')`, ticket).Scan(&title, &order, &plan)
+	if err != nil || title != "" {
+		return title, err
 	}
 	if order != "" {
 		var o Order
@@ -559,7 +533,7 @@ func (s *Store) described(q queryer, ticket string) (d PlannedTicket, err error)
 		if err == nil {
 			err = json.Unmarshal([]byte(raw), &o)
 		}
-		return PlannedTicket{Title: o.Title, Kind: o.Kind, Sensitive: o.Sensitive}, err
+		return o.Title, err
 	}
 	var p ImplementationPlan
 	raw, err := s.project.Revision(plan)
@@ -568,10 +542,10 @@ func (s *Store) described(q queryer, ticket string) (d PlannedTicket, err error)
 	}
 	for _, t := range p.Tickets {
 		if t.Ticket == ticket {
-			d = t
+			title = t.Title
 		}
 	}
-	return d, err
+	return title, err
 }
 
 func list[T any](tx *sql.Tx, scan func(*sql.Rows, *T) error, query string, args ...any) ([]T, error) {
@@ -599,8 +573,6 @@ type Party struct{ Role, About string }
 const (
 	Manager     = "manager"
 	Architect   = "architect"
-	Designer    = "designer"
-	Proposer    = "interface designer"
 	Implementer = "implementer"
 )
 

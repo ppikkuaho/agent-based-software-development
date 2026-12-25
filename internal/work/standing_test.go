@@ -439,9 +439,6 @@ func TestStageIsClosedOnlyWhenNothingOfItIsOpen(t *testing.T) {
 	if told := judged(t, f.s, work.Assessable); len(told) != 0 {
 		t.Fatal(told)
 	}
-	if h := ask(t, f.p, (*work.Store).History); h.Stages[0].Merged.IsZero() {
-		t.Fatal("a hold hides when the stage was merged")
-	}
 	release = f.review(f.read, held, "release")
 	stands(work.Ripe, "acceptance")
 	ripe(true)
@@ -540,45 +537,6 @@ func TestStageIsClosedOnlyWhenNothingOfItIsOpen(t *testing.T) {
 	f.report(job, "later")
 	stands(work.Closed)
 
-	// The summary takes its figures from the history, whose queries run only when
-	// somebody asks. Nothing else notices that one is broken or wrong.
-	h := ask(t, f.p, (*work.Store).History)
-	var got []string
-	for _, k := range h.Tickets {
-		text := fmt.Sprintf("%s correction=%t kind=%s merged=%t withdrawn=%t", k.Title, k.Correction, k.Kind, k.Merged && !k.Completed.IsZero(), !k.Withdrawn.IsZero())
-		for _, a := range k.Attempts {
-			text += fmt.Sprintf(" %d", a.Number)
-		}
-		for _, q := range k.Questions {
-			text += fmt.Sprintf(" answered=%t", q.Answered.After(q.Asked))
-		}
-		got = append(got, text)
-	}
-	for _, k := range h.Rechecks {
-		got = append(got, k.Correction+" "+k.Result)
-	}
-	for _, k := range h.Findings {
-		got = append(got, strings.TrimSpace(k.Condition+" "+k.Disposition+" "+k.State))
-	}
-	for _, k := range h.Decisions[4:] { // after the releases of the fixture
-		got = append(got, k.Kind+" "+k.Name+" "+k.Decision)
-	}
-	if want := []string{
-		"Title T correction=false kind= merged=true withdrawn=false 1 answered=true",
-		"Title F correction=true kind=repair merged=true withdrawn=false 1",
-		"Title G correction=true kind=repair merged=true withdrawn=false 1",
-		"Title K correction=true kind=repair merged=false withdrawn=true 1",
-		"Title F unresolved", "Title G met", "last line dismiss",
-		"design reader hold", "design reader release", "design reader hold", "design reader release", "design reader release", "design reader hold", "design reader release",
-	}; !slices.Equal(got, want) {
-		t.Fatalf("history\n got %q\nwant %q", got, want)
-	}
-	if m := h.Merges; len(m) != 4 || m[0].Outcome != work.NotMerged || m[0].Ended.IsZero() || m[1].Ticket != "T" || m[1].Who != "worker" || m[1].Main != "main-T" {
-		t.Fatalf("tries to get to main: %+v", m)
-	}
-	if k := h.Stages[0]; k.First.IsZero() || !k.Merged.After(k.First) || !k.Judged.After(k.Merged) || !k.Ended.After(k.Judged) {
-		t.Fatalf("times of the stage: %+v", k)
-	}
 }
 
 // An outcome that one place does not know must not count there as ended.

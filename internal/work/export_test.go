@@ -45,3 +45,21 @@ func (s *Store) Returned() (decisions []string, err error) {
 	}
 	return decisions, err
 }
+
+// StageProgress asks for one stage. Everybody else asks for all.
+func (s *Store) StageProgress(ref StageRef) (StageProgress, error) {
+	tx, err := s.db.Begin()
+	if err != nil {
+		return StageProgress{}, err
+	}
+	defer tx.Rollback()
+	reviews, findings, err := s.reviewed(tx)
+	if err != nil {
+		return StageProgress{}, err
+	}
+	p, err := s.stageProgress(tx, ref, reviews, findings)
+	if err == nil && p.Tickets == 0 {
+		err = ErrStale
+	}
+	return p, err
+}

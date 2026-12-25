@@ -145,7 +145,7 @@ func behindDoor(path, directory, task string) error {
 		return fmt.Errorf("a refused message is recorded: %q", r)
 	}
 	const words = "gui2: Here only dev and gui2 message work. For anything else ask the planner or the coordinator with gui2 message.\n"
-	for _, args := range [][]string{{}, {"--help"}, {"status", home}, {"summary", "--all"}, {"design", "read", home, "x"}, {"submit", home, "message"}, {"session-input"}} {
+	for _, args := range [][]string{{}, {"--help"}, {"status", home}, {"design", "read", home, "x"}, {"submit", home, "message"}, {"session-input"}} {
 		if r := in("[]", append([]string{"gui2"}, args...)...); r != (result{"", words, "exit status 1"}) {
 			return fmt.Errorf("gui2 %v: %q", args, r)
 		}

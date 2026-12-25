@@ -70,9 +70,7 @@ type Order struct {
 	FromTicket                                                       string      `json:",omitempty"` // the ticket that one without a design corrects
 }
 
-const repair = "repair"
-
-var kinds = []string{"part", repair, "removal", "tests", "documents"}
+var kinds = []string{"part", "repair", "removal", "tests", "documents"}
 
 func checkKind(kind string) error {
 	if kind != "" && !slices.Contains(kinds, kind) {

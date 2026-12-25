@@ -80,7 +80,7 @@ func TestTicketWithoutADesign(t *testing.T) {
 	if len(starting(t, f.s, work.CodeReview)) != 0 || len(judged(t, f.s, work.Assessable)) != 0 || len(ask(t, f.p, (*work.Store).OpenFindings)) != 0 {
 		t.Fatal("something was left")
 	}
-	for _, a := range ask(t, f.p, (*work.Store).History).Assignments {
+	for _, a := range ask(t, f.p, (*work.Store).Progress) {
 		for _, s := range a.Stages {
 			if s.Stage == "Repair" {
 				t.Fatal("counted as a stage")

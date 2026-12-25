@@ -76,15 +76,6 @@ func TestAnOrderIsTakenBackBeforeItStarts(t *testing.T) {
 	f.land(started.Attempt)
 	back(f.p.Manager, "is merged")
 	f.start("U", f.order(plan, "U"))
-	// The key figures count the time since the first version, and give a reason
-	// for a wait only while an order was in line.
-	h := ask(t, f.p, (*work.Store).History)
-	if o := h.Tickets[0].Orders; len(o) != 4 || !o[0].Ended.After(o[0].Recorded) || o[0].Ended.After(o[1].Recorded) || !o[3].Ended.IsZero() || o[3].Recorded != h.Tickets[0].Ordered {
-		t.Fatalf("versions of the order: %+v", o)
-	}
-	if o := h.Tickets[1].Orders; len(o) != 1 || !slices.Equal(o[0].Requires, []string{"T"}) {
-		t.Fatalf("what the order waits for: %+v", o)
-	}
 	f.must(f.s.End(f.p.Manager, work.Ended{Ticket: "U", Reason: "wrong"}, false))
 	if err = f.s.TakeBack(f.p.Manager, work.Ended{Ticket: "U", Reason: "wrong"}); err == nil || !strings.Contains(err.Error(), "was withdrawn") {
 		t.Fatal(err)

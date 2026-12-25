@@ -7,9 +7,10 @@ macOS refuses every process of this trial to write outside its folder, to reach 
 agent. So nothing here can reach a project, whatever a build does.
 
 It does not see: what only the commands do that are not run here, for example a merge or a start; a value that BUILD puts
-into a new column or table; a row that BUILD alone reads with another meaning; and the conversations, which are Freehand's.
+into a new column or table; a row that BUILD alone reads with another meaning; what a command says of a stage beyond
+the forty that it asks for; and the conversations, which are Freehand's.
 
-It needs both builds, macOS and a project on this Mac that has records, and five seconds."""
+It needs both builds, macOS and a project on this Mac that has records, and about ten seconds."""
 import collections
 import contextlib
 import difflib
@@ -118,9 +119,13 @@ class Copy:
         """What a person and an agent get to see, without the time of day and which build could not deliver a message."""
         w = self.project["Workspace"]
         page = re.sub(r", \d\d:\d\d$", "", self.run(build, "status", w), count=1, flags=re.M)
-        # The facts and not the figures, which count hours until now. A build before --records gives nothing else.
-        facts = ["--records"] * ("--records" in self.run(build, "--help"))
-        return re.sub(r"\s+", " ", page).replace("/new/gui2", "/old/gui2") + self.run(build, "summary", w, *facts)
+        with contextlib.closing(self.open()) as db:         # what was merged or withdrawn is only in its stage
+            stages = db.execute("SELECT stage,revision FROM normal_coverage GROUP BY 1,2 ORDER BY min(rowid)").fetchall()
+        n = min(len(stages), 40)                            # evenly from the oldest to the newest: any can have an old form
+        some = [stages[i * (len(stages) - 1) // max(n - 1, 1)] for i in range(n)]
+        facts = [self.run(build, "prepared", "inspect", w),
+                 *(self.run(build, "prepared", "stage", w, text=json.dumps({"Stage": s, "Revision": r})) for s, r in some)]
+        return "\n".join([re.sub(r"\s+", " ", page), *facts]).replace("/new/gui2", "/old/gui2")
 
     def write(self, build, to):
         self.run(build, "message", "send", to, text=f"From {build.name}.")

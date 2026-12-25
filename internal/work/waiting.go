@@ -272,6 +272,19 @@ func (s *Store) Decisions() ([]Decision, error) {
 	return open, nil
 }
 
+// moment reads a recorded time. Their text cannot be compared.
+type moment struct{ *time.Time }
+
+func (m moment) Scan(v any) error {
+	text, _ := v.(string)
+	if text == "" {
+		return nil
+	}
+	t, err := time.Parse(time.RFC3339Nano, text)
+	*m.Time = t
+	return err
+}
+
 func recordedAt(text string) (t time.Time) {
 	moment{&t}.Scan(text)
 	return t

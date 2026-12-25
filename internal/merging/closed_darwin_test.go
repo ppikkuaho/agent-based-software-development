@@ -88,12 +88,15 @@ func (f fixture) goes(m merging.Merger, name string) {
 		f.Logf("%s: seconds of the checks %v", name, a.Seconds)
 	}
 	f.must(m.Long(f.s))
-	all, err := f.s.Trials()
-	f.must(err)
-	for _, trial := range all {
+	for _, test := range []string{"build", "story", "use"} {
+		trial, err := f.s.LastTrial(test)
+		f.must(err)
+		if trial == nil {
+			continue
+		}
 		f.Log(trial.Test, trial.Version[:7], trial.Began[11:23], trial.Ended[11:23])
 		if trial.Outcome != work.Pass {
-			said, _ := os.ReadFile(merging.Output(trial))
+			said, _ := os.ReadFile(merging.Output(*trial))
 			f.Fatalf("%s: %s", trial.Test, said)
 		}
 	}

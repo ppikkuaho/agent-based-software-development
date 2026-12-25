@@ -124,8 +124,7 @@ func TestDetailPreservesReviewedWork(t *testing.T) {
 	}
 }
 
-// The expected size, the kind and the mark reach the order, and the last two the history, from
-// the plan or, without a design, from the planner's order. Texts without them
+// The expected size, the kind and the mark reach the order, from the plan or, without a design, from the planner's order. Texts without them
 // stay as they were.
 func TestWhatIsSaidOfATicket(t *testing.T) {
 	f := producing(t)
@@ -196,14 +195,6 @@ func TestWhatIsSaidOfATicket(t *testing.T) {
 		if ticket == "D" {
 			f.start(ticket, r.Revision)
 		}
-	}
-	kinds["T"], marks["T"] = "part", &no
-	got, marked := map[string]string{}, map[string]*bool{}
-	for _, k := range ask(t, f.p, (*work.Store).History).Tickets {
-		got[k.Ticket], marked[k.Ticket] = k.Kind, k.Sensitive
-	}
-	if !reflect.DeepEqual(got, kinds) || !reflect.DeepEqual(marked, marks) {
-		t.Fatal(got, marked)
 	}
 	for _, v := range []any{&work.PlannedTicket{}, &work.TicketDetail{}} {
 		if json.Unmarshal([]byte(`{"ExpectedLines":-1}`), v) == nil {

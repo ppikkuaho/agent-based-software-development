@@ -441,10 +441,6 @@ func TestBothDecideAboutAnyFinding(t *testing.T) {
 	if open := ask(t, f.p, (*work.Store).OpenFindings); len(open) != 0 {
 		t.Fatal("dismissed and still open", open)
 	}
-	// For the key figures: the first was corrected by F, whatever was decided later. G never started.
-	if h := ask(t, f.p, (*work.Store).History); !h.Findings[0].Corrected || h.Findings[1].Corrected {
-		t.Fatal("which findings led to a correction", h.Findings)
-	}
 }
 
 func starting(t *testing.T, s *work.Store, kinds ...string) (found []work.FirstStart) {
@@ -546,46 +542,11 @@ func TestFaultNamesItsTicket(t *testing.T) {
 			}
 		}
 	}
-	h := ask(t, f.p, (*work.Store).History)
-	i := slices.IndexFunc(h.Tickets, func(k work.TicketHistory) bool { return k.Ticket == "D" })
-	if h.Findings[0].FromTicket != "" || h.Findings[1].FromTicket != "U" || h.Tickets[i].FromTicket != "T" {
-		t.Fatal("the history has other tickets", h.Findings, h.Tickets[i])
-	}
-	for _, k := range h.Tickets {
-		if mark, fix := marks[k.Ticket]; fix && !reflect.DeepEqual(k.Sensitive, mark) {
-			t.Fatal("the history has another mark", k)
-		}
-	}
-}
-
-// Protects: the key figures count a refusal of the earlier merge queue against
-// its ticket, but not one where the machinery had failed. No code writes these
-// rows any more, so nothing else would notice.
-func TestRefusalsOfTheEarlierQueue(t *testing.T) {
-	f := producing(t)
-	f.must(f.s.SetAllowance(f.p.Manager, "fixture", 1))
-	f.land(f.start("T", f.order(f.plan(f.read, "read", "", "T"), "T")).Attempt)
-	dir, err := f.p.Operations()
-	f.must(err)
-	db, err := sql.Open("sqlite3", filepath.Join(dir, "work.sqlite"))
-	f.must(err)
-	defer db.Close()
-	for observation, want := range map[string]bool{
-		`{"Failure":"merge-conflict","Evidence":"merge conflict: a.go"}`:           true,
-		`{"Failure":"refused","Evidence":"infrastructure: gui2-go gate exited 2"}`: false,
-		`{"Failure":"","Evidence":"run-1"}`:                                        false,
-	} {
-		_, err = db.Exec(`UPDATE landings SET observation=?`, observation)
-		f.must(err)
-		if a := ask(t, f.p, (*work.Store).History).Tickets[0].Attempts[0]; a.Refused != want {
-			t.Error(observation, a.Refused)
-		}
-	}
 }
 
 // Protects: no finding is lost when one order corrects several. Those in Also
-// are closed with it, the first alone waits for the recheck or comes back, a
-// refusal changes nothing, and the key figures count each of them.
+// are closed with it, the first alone waits for the recheck or comes back, and a
+// refusal changes nothing.
 func TestOneOrderCorrectsSeveralFindings(t *testing.T) {
 	f := producing(t)
 	f.must(f.s.SetAllowance(f.p.Manager, "fixture", 3))
@@ -637,26 +598,6 @@ func TestOneOrderCorrectsSeveralFindings(t *testing.T) {
 				t.Fatalf("%s: open %q, want %q", how, got, want)
 			}
 		}
-		corrected := func(want bool) {
-			t.Helper()
-			n := 0
-			for _, x := range ask(t, f.p, (*work.Store).History).Findings {
-				if x.Report != report {
-					continue
-				}
-				n++
-				if x.Corrected != want {
-					t.Fatal(how, "corrected", x.Number, x.Corrected)
-				}
-				if reason := fmt.Sprintf("Corrected together with finding 1 in ticket %s.", how); x.Number > 1 && (x.Disposition != "close" || x.Reason != reason) {
-					t.Fatal(x.Disposition, x.Reason)
-				}
-			}
-			if n != 3 {
-				t.Fatal(n)
-			}
-		}
-
 		req := request(1, how, 2, 4)
 		refused(req, "finding 4 in Also")
 		req.Also = []int{2, 2}
@@ -683,7 +624,13 @@ func TestOneOrderCorrectsSeveralFindings(t *testing.T) {
 			t.Fatal("the same request again", err)
 		}
 		open("1 " + work.CorrectionOrdered)
-		corrected(true)
+		for _, n := range req.Also {
+			raw, err := f.p.Revision(latest(n))
+			f.must(err)
+			if !strings.Contains(raw, fmt.Sprintf("Corrected together with finding 1 in ticket %s.", how)) {
+				t.Fatal(raw)
+			}
+		}
 
 		switch how {
 		case "met", "unresolved":
@@ -698,7 +645,6 @@ func TestOneOrderCorrectsSeveralFindings(t *testing.T) {
 			} else {
 				open("1 " + work.CorrectionUnresolved)
 			}
-			corrected(true)
 			// After its recheck a correction is not under way any more.
 			_, err = f.s.IssueFix(f.coordinator, request(3, how+" again", 1, 2))
 			f.must(err)
@@ -706,7 +652,6 @@ func TestOneOrderCorrectsSeveralFindings(t *testing.T) {
 			f.start(how, order.Revision)
 			f.must(f.s.End(f.coordinator, work.Ended{Ticket: how, Reason: "the wrong way"}, false))
 			open("1 " + work.CorrectionWithdrawn)
-			corrected(false)
 			// One under way as the first of its order, and one in the Also of another.
 			_, err = f.s.IssueFix(f.coordinator, request(3, "W3", 2))
 			f.must(err)
@@ -715,7 +660,6 @@ func TestOneOrderCorrectsSeveralFindings(t *testing.T) {
 		case "replaced":
 			req = request(1, "again", 2, 3)
 			open("1 " + work.CorrectionUnordered)
-			corrected(false)
 			_, err = f.s.IssueFix(f.coordinator, req)
 			f.must(err)
 			open("1 " + work.CorrectionOrdered)
