@@ -90,12 +90,9 @@ func serve(home, socket string) error {
 		if !ok {
 			return tracker.Change{}, false
 		}
-		c := tracker.Change{Project: report.Project, OnMain: report.Is == number.Good}
+		c := tracker.Change{Project: report.Project, OnMain: report.Is == number.Good, Main: p.Queue.Main(a, report.Project)}
 		if c.OnMain { // Until then report.Files are those in conflict.
 			c.Files = report.Files
-		}
-		if main := p.Queue.Main(a, report.Project); main.Is == number.Bad {
-			c.Red = main.Why
 		}
 		return c, true
 	}

@@ -30,6 +30,8 @@ type world struct {
 	texts    map[string]documents.Text
 	states   map[number.N]number.State
 	orders   int // how many may be under way at once
+	news     tracker.Change
+	isChange bool // whether what has news is a change
 }
 
 // itsDocuments stands in for Documents, which has a Look of its own.
@@ -78,7 +80,8 @@ func (w *world) open() {
 	if w.store, err = storage.Open(w.folder); err != nil {
 		w.Fatal(err)
 	}
-	w.tracker = tracker.New(w.store, w, itsDocuments{w: w}, w.state, func(string) int { return w.orders }, nil)
+	w.tracker = tracker.New(w.store, w, itsDocuments{w: w}, w.state, func(string) int { return w.orders },
+		func(*storage.Act, number.N) (tracker.Change, bool) { return w.news, w.isChange })
 }
 
 // step does one act and compares all that agents hear in it.
@@ -258,4 +261,58 @@ func TestTheOldestOrderBeginsWhenAPlaceIsFree(t *testing.T) {
 		w.pass(first, "builder-1", "done", "", []number.N{right})
 		w.end(right, number.Good, "", fmt.Sprintf("builder-3 hears: %d from planner-1\n\nnew four", fourth))
 	})
+}
+
+// Main does not stay red without somebody who has to mend it, and he has that once.
+func TestTheTestEngineerHasAnItemWhenMainIsRed(t *testing.T) {
+	const words = "Main does not pass its check. Nothing is merged until a change makes it pass. The output:"
+	bothWays(t, func(w *world) {
+		// news tells of a change in the project while main is red, and gives the item
+		// that is expected with this text; "": none is.
+		news := func(project, output, text string) (item number.N) {
+			t.Helper()
+			w.news = tracker.Change{Project: project, Main: number.State{Is: number.Bad, Why: output}}
+			n := w.change()
+			w.step(func(a *storage.Act) {
+				w.tracker.Changed(a, n)
+				for _, open := range w.tracker.List(a, project) {
+					item = open.N
+				}
+				if text != "" && len(w.told) == 1 {
+					w.told[0] = strings.Replace(w.told[0], fmt.Sprint(item), "#", 1)
+				}
+			}, hears(text)...)
+			return item
+		}
+		news(project, "red: TestX", "")
+		w.isChange = true
+		first := news(project, "red: TestX", words+"\n\nred: TestX")
+		news(project, "red: TestX", "")
+		news("/projects/b.git", "red: TestY", words+"\n\nred: TestY")
+
+		w.pass(first, "test-engineer", "builder-7", "", nil,
+			fmt.Sprintf("builder-7 hears: %d from test-engineer\n\n%s\n\nred: TestX", first, words))
+		news(project, "red: TestX", "")
+		repair := w.change()
+		w.pass(first, "builder-7", "done", "", []number.N{repair})
+		news(project, "red: TestX", "")
+		w.news.Main = number.State{Is: number.Good}
+		w.end(repair, number.Good, "")
+		if is := w.item(first).State.Is; is != number.Good {
+			t.Errorf("the repair is on main, and the item is %v", is)
+		}
+
+		if second := news(project, "", words); second == first {
+			t.Error("main is red again, and there is no new item")
+		}
+		news(project, "", "")
+	})
+}
+
+// hears is what test-engineer is to hear of an item with this text; "": nothing.
+func hears(text string) []string {
+	if text == "" {
+		return nil
+	}
+	return []string{"test-engineer hears: # from main is red\n\n" + text}
 }
