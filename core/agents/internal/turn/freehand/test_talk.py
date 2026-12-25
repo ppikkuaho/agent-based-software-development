@@ -1,8 +1,10 @@
 """core-window beside core-freehand, in a pseudo-terminal and with a scripted Claude: test_talk.py BUILD."""
+import contextlib
 import fcntl
 import os
 import pty
 import struct
+import subprocess
 import sys
 import termios
 import threading
@@ -41,8 +43,14 @@ class Talk(Conversation):
             time.sleep(0.02)
 
     def close(self, window):
-        os.write(self.keys, b"\x04")
-        self.assertEqual(window.wait(30), 0)
+        """Again and again: while the window still works, Freehand only asks at the first key."""
+        end = time.time() + 30
+        while window.poll() is None:
+            self.assertLess(time.time(), end, self.shown[-1000:])
+            with contextlib.suppress(OSError, subprocess.TimeoutExpired):       # it has just ended, or not yet
+                os.write(self.keys, b"\x04")
+                window.wait(0.5)
+        self.assertEqual(window.returncode, 0)
 
     def test_a_turn_gives_way_and_takes_over_again(self):
         # Protects the conversation, which two processes change: a result, a message or a typed word is lost or there
