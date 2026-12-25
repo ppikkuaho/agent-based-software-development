@@ -7,7 +7,9 @@ macOS refuses every process of this trial to write outside its folder, to reach 
 agent. So nothing here can reach a project, whatever a build does.
 
 It does not see: what only the commands do that are not run here, for example a merge or a start; a value that BUILD puts
-into a new column or table; a row that BUILD alone reads with another meaning; and the conversations, which are Freehand's."""
+into a new column or table; a row that BUILD alone reads with another meaning; and the conversations, which are Freehand's.
+
+It needs both builds, macOS and a project on this Mac that has records, and five seconds."""
 import collections
 import contextlib
 import difflib

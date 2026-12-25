@@ -1,6 +1,6 @@
 """The border of a sessions.Sandbox, tried from inside: python3 trials/sandbox.py. Needs macOS, cc, Go, Git and Python; seconds.
 Nobody would notice a gap: whoever finds one adds a line to REFUSED. With --without the lines run without the rules, and
-each has to work: only then is it the rules that refuse it."""
+each has to work: only then is it the rules (internal/sessions/sandbox.sb) that refuse it."""
 import ctypes
 import json
 import os

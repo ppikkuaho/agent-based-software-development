@@ -1,7 +1,7 @@
 //go:build ignore
 
-// The program of sandbox.py. It reads a sessions.Sandbox and prints what
-// Command says, or with "end" as its argument calls End.
+// The program of sandbox.py and compare.py, which build and start it: nobody else does. It reads a sessions.Sandbox and
+// prints what Command says, or with "end" as its argument calls End. It needs macOS and Go, and no time worth naming.
 package main
 
 import (

@@ -1,6 +1,7 @@
 """start.py BUILD: the installed Claude, with GUI 2's own login, is the architect of a trial. It has to run one gui2 command
 through this build and end its turn. No scripted Claude shows that: whether the program installed today still does what
-claude.py expects, and whether the build finds the login. Everybody else is scripted. It costs two small answers."""
+claude.py expects, and whether the build finds the login. Everybody else is scripted. It needs BUILD,
+that login and ten seconds, and costs two small answers."""
 import json
 import sys
 from pathlib import Path

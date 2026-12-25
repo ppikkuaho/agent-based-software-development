@@ -1,7 +1,7 @@
 """switch.py NEW [OLD]: another build comes into use while agents work. OLD, the build in use, and NEW lie in one folder;
 without OLD both are copies of NEW. The link `current` beside them is turned during a turn and during a merge. What is
 under way stays on its build, what is started afterwards is of the other, the watcher and the merge hand over by
-themselves, and nothing is done twice."""
+themselves, and nothing is done twice. It needs only the builds, and half a minute."""
 import json
 import os
 import re

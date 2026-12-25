@@ -2,7 +2,7 @@
 the login is gone, and because there is no connection. One implementer has committed, another has just asked the planner
 something. After 90 seconds, or two minutes without a connection, it is over, and nobody helps: every ticket has to get
 to main and every stage to its reviews. It prints how often Claude was asked meanwhile, and word for word what each was
-told. Nobody may hear that an agent is out of reach."""
+told. Nobody may hear that an agent is out of reach. It needs only BUILD, and five minutes, nearly all of it waiting."""
 import re
 import sys
 import time
