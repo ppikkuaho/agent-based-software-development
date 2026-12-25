@@ -738,7 +738,7 @@ def interrupted(number, _):
 
 
 @contextlib.contextmanager
-def trial(build, roles, place="/tmp", real=(), copy=None, maker=None):
+def trial(build, roles, real=(), copy=None, maker=None):
     build, copy, t = Path(build).resolve(), copy and Path(copy).resolve(), None
     if copy and copy.exists():
         raise SystemExit(f"{copy} is there already")
@@ -747,7 +747,7 @@ def trial(build, roles, place="/tmp", real=(), copy=None, maker=None):
     for number in (signal.SIGTERM, signal.SIGHUP):
         signal.signal(number, interrupted)
     began, load = time.monotonic(), os.getloadavg()[0]
-    folder = Path(tempfile.mkdtemp(prefix="gui2-trial-", dir=place)).resolve()       # short: the path of a socket has a limit
+    folder = Path(tempfile.mkdtemp(prefix="gui2-trial-", dir="/tmp")).resolve()       # short: the path of a socket has a limit
     print(f"build {(build / 'commit').read_text()[:12]} in {folder}", flush=True)
     try:
         t = Trial(build, roles, folder, real, maker)
