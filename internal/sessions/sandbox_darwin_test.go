@@ -53,7 +53,9 @@ func TestLimitsHoldInTheSandbox(t *testing.T) {
 	}
 	const ask = `for more in "-f 2097153" "-f unlimited" "-u 6001"; do ulimit $more 2>/dev/null && echo "raised: $more"; done
 echo $(ulimit -Sf) $(ulimit -Hf) $(ulimit -Su) $(ulimit -Hu)`
-	out, err := exec.Command(words[0], append(words[1:], "/bin/bash", "-c", ask)...).CombinedOutput()
+	cmd := exec.Command(words[0], append(words[1:], "/bin/bash", "-c", ask)...)
+	cmd.Dir = folder
+	out, err := cmd.CombinedOutput()
 	if got := strings.TrimSpace(string(out)); err != nil || got != "2097152 2097152 6000 6000" {
 		t.Fatal(got, err)
 	}
