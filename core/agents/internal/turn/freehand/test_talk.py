@@ -15,8 +15,8 @@ from test_turn import Conversation, call, say  # noqa: E402
 
 
 class Talk(Conversation):
-    def open(self, shows):
-        """The person's window, once it shows these words."""
+    def open(self):
+        """The person's window, once a word can be typed into it."""
         self.keys, screen = pty.openpty()
         fcntl.ioctl(screen, termios.TIOCSWINSZ, struct.pack("HHHH", 40, 120, 0, 0))
         window = self.start("core-window", screen, screen, TERM="xterm-256color", CORE_WINDOW="1")
@@ -31,7 +31,7 @@ class Talk(Conversation):
                 except OSError:                                     # the window has closed
                     return
         threading.Thread(target=read, daemon=True).start()
-        self.until(lambda: shows in self.shown)
+        self.until(lambda: b"Ask anything" in self.shown)
         return window
 
     def until(self, there):
@@ -54,7 +54,7 @@ class Talk(Conversation):
         (self.work / "result").write_text(words[1])
         turn = self.start(CORE_WINDOW="1")
         self.comes(self.work / "began")
-        window = self.open(b"Write to the model")
+        window = self.open()
         self.tell(2, words[2])
         os.write(self.keys, b"typed word.\r")
         history = self.dir / "core/agents/history"                  # has it as soon as Enter is taken
@@ -74,7 +74,7 @@ class Talk(Conversation):
         words = ["the text of the role.", "typed word.", "message number 1."]
         (self.talk / "front").write_text(words[0])
         self.answers = [say("Hello."), say("All is done.")]
-        window = self.open(b"Ask anything")
+        window = self.open()
         os.write(self.keys, b"typed word.\r")
         self.until(lambda: b"Worked for" in self.shown)
         self.tell(1, words[2])
