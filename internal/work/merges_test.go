@@ -44,3 +44,38 @@ func TestBeginningIsOnlyThatOfTheLastTry(t *testing.T) {
 		}
 	}
 }
+
+// Protects: the time in line, in the figures and in the notice of slow merges.
+// It counts from the first time that a commit was handed in, also if the call
+// was cut off and repeated, and not from that of a commit it replaced.
+func TestSubmissionKeepsItsTime(t *testing.T) {
+	f := producing(t)
+	f.must(f.s.SetAllowance(f.p.Manager, "fixture", 1))
+	a := f.start("T", f.order(f.plan(f.read, "read", "", "T"), "T")).Attempt
+	submit := func(revision string) *work.Merge {
+		t.Helper()
+		time.Sleep(2 * time.Millisecond) // So that a new time is another one.
+		m, err := f.s.Submit(work.Merge{Attempt: a, Who: "worker", Revision: revision})
+		f.must(err)
+		if m.Revision != revision || m.Answer != nil {
+			t.Fatalf("not looked at again: %+v", m)
+		}
+		return m
+	}
+	first := submit("one")
+	if again := submit("one"); again.ID != first.ID || again.Submitted != first.Submitted {
+		t.Errorf("handed in again: %+v, first %+v", again, first)
+	}
+	f.must(f.s.EndTry(*first, work.MergeAnswer{Outcome: work.StillWaits, Commit: "one", Reason: "held"}))
+	if again := submit("one"); again.ID != first.ID || again.Submitted != first.Submitted {
+		t.Errorf("handed in again after a try: %+v, first %+v", again, first)
+	}
+	other := submit("two")
+	if other.ID != first.ID || other.Submitted == first.Submitted {
+		t.Errorf("another commit: %+v, first %+v", other, first)
+	}
+	f.must(f.s.EndTry(*other, work.MergeAnswer{Outcome: work.NotMerged, Commit: "two"}))
+	if again := submit("two"); again.ID == other.ID || again.Submitted == other.Submitted {
+		t.Errorf("after a refusal: %+v, before %+v", again, other)
+	}
+}

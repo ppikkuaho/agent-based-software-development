@@ -97,7 +97,11 @@ func (s *Store) Submit(m Merge) (*Merge, error) {
 			return err
 		}
 		if row != nil && (row.Answer == nil || row.Answer.Outcome == StillWaits) {
-			_, err = tx.Exec(`UPDATE merges SET who=?,revision=?,report=?,files=?,submitted=?,result=NULL WHERE id=?`, m.Who, m.Revision, string(report), m.Files, now(), row.ID)
+			since := row.Submitted // The same commit has been in line since then.
+			if row.Revision != m.Revision {
+				since = now()
+			}
+			_, err = tx.Exec(`UPDATE merges SET who=?,revision=?,report=?,files=?,submitted=?,result=NULL WHERE id=?`, m.Who, m.Revision, string(report), m.Files, since, row.ID)
 		} else {
 			if m.Ticket != "" {
 				if prior, err := receipt(tx, m.Attempt); err != nil {

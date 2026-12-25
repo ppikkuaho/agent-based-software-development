@@ -13,7 +13,8 @@ import (
 // The records do not say who took a ticket from its implementer or withdrew it.
 // The manager and the coordinator may, so it counts for both. An order without a
 // design counts for `planner` and the architect likewise. Of a commit that
-// was submitted again while it waited they have the last time only.
+// was submitted again while it waited they have the first time only, and of one
+// that another replaced in line none.
 func (s *Store) Recorded() (map[string][]time.Time, error) {
 	tx, err := s.db.Begin()
 	if err != nil {
