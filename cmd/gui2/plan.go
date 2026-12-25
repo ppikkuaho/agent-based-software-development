@@ -30,28 +30,27 @@ const planUsage = `gui2 plan ACTION WORKSPACE [REVISION]
            ExpectedLines (optional number in a ticket, or in detail without a design): lines added plus removed, without tests.
            Kind (optional, in the same places): part (something new, or something that can do more), repair, removal, tests or documents.
            Sensitive (optional, in the same places): true or false, whether a fault in it would do much harm. Left out: not known.
-           Shared (optional array of Stage, Ticket, Plan: link a local stage to a ticket in another current plan).
            A plan is not an executable order or approval. It has at least one ticket and can leave out whole
            stages. Nobody is reminded of a stage left out, and an order that needs it waits until a later plan
            has it. Plan a stage completely: once all its planned tickets are on main, it counts as ready to be
            judged. A started ticket keeps its order if a later plan words it differently or leaves it out, and
            counts for its stage. Its name cannot be used for another stage. An accepted stage gets no new ticket.
-  detail   from the attached planner of the ticket: of the plan that has it, not of one that borrows it. Without a
+  detail   from the attached planner of the ticket: of the plan that has it. Without a
            design (below) from planner or the attached architect:
            Ticket, Goal, Boundaries, Sources, Verification.
            With Previous (the order revision that this one replaces) give only what changes: A FIELD LEFT OUT STAYS
            as in that version, and one that is given empty becomes empty. The same holds for JSON, also for Model,
            Files, Effort and Sensitive, which JSON used to clear when they were left out.
-           Leave Plans out: the plans in force that have the ticket or borrow it are taken, also anew with Previous.
-           If given, they are all of these revisions. Optional: Effort
+           Leave Plans out: the plan in force that has the ticket is taken, also anew with Previous.
+           If given, it is an array with this one revision. Optional: Effort
            (low, medium, high, xhigh or max, if not the implementer's usual), ` + modelHelp + `, Files (array of paths
-           from the root of the repository: the implementer has these files in full from its first call, as they are when it starts) and RequiresStages
-           (Stage, Revision pairs for external functional prerequisites only; Revision is the design output).
+           from the root of the repository: the implementer has these files in full from its first call, as they are when it starts).
+           An order waits by itself for the stages of its own design that its stage needs. For work of another design name its tickets:
            RequiresTickets (optional, with and without a design: array of ticket names): the order starts by itself once all
            of them are on main, also those that its plan names. Each has an order, has started or is merged; any other
            name, and a withdrawn ticket, is refused.
            Only if the manager asked for a ticket without a design, from planner (not the planner of one design) or the architect:
-           Title, Reason (why it is done) and Acceptance (what must hold afterwards) instead of Plans and RequiresStages. Its Ticket is a new
+           Title, Reason (why it is done) and Acceptance (what must hold afterwards) instead of Plans. Its Ticket is a new
            name. It cannot wait for a stage, only for tickets, and no plan can require it. It is done when it is merged, and
            then gets a code review. The architect can record one only after its first architecture, and
            cannot replace an order that has Plans.
@@ -165,12 +164,8 @@ func plan(args []string) error {
 				return err
 			}
 			if d.Previous != "" {
-				given := d
 				if d, err = s.Ordered(d.Previous); err != nil {
 					return err
-				}
-				if given.RequiresStages != nil {
-					d.RequiresStages = nil // JSON would fill in what an entry leaves out from the old one.
 				}
 				if err = read(text, &d); err != nil {
 					return err

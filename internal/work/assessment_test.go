@@ -37,11 +37,11 @@ func checkAssessment(t *testing.T, earlyReview bool) {
 	owner, err := s.RecordPlan(planner, reader)
 	must(err)
 	must(s.AssignPlanning(work.Planner, edit))
-	editor := work.ImplementationPlan{PlanningRequest: edit, Sequence: "after display", Parallel: "none", Verification: "verify edit", Alignment: "checked editor", Tickets: []work.PlannedTicket{{Ticket: "E", Stage: "edit", Title: "Edit", Description: "retain conflict", Size: "medium", Requires: []string{"T"}}}}
+	editor := work.ImplementationPlan{PlanningRequest: edit, Sequence: "after display", Parallel: "none", Verification: "verify edit", Alignment: "checked editor", Tickets: []work.PlannedTicket{{Ticket: "E", Stage: "edit", Title: "Edit", Description: "retain conflict", Size: "medium", Requires: []string{"T", "I"}}}}
 	other, err := s.RecordPlan(planner, editor)
 	must(err)
 	ref := work.StageRef{Stage: "read", Revision: read.Output}
-	d := work.TicketDetail{Ticket: "E", Plans: []string{other.Revision}, Goal: "preserve user edits", Boundaries: "editor only", Sources: "reader", Verification: "check conflict", RequiresStages: []work.StageRef{ref}}
+	d := work.TicketDetail{Ticket: "E", Plans: []string{other.Revision}, Goal: "preserve user edits", Boundaries: "editor only", Sources: "reader", Verification: "check conflict"}
 	dependent, err := s.Detail(planner, d)
 	must(err)
 	// Trying the claims must keep nothing: the same orders stay ready, in the
@@ -240,11 +240,6 @@ func checkAssessment(t *testing.T, earlyReview bool) {
 	t.Run("independent review duties", func(t *testing.T) { checkIndependentReviews(t, p, s, receipt) })
 	deliver("E", dependent)
 	editAssessment := work.StageAssessment{StageRef: work.StageRef{Stage: "edit", Revision: edit.Output}, IntegratedVersion: "next", Evidence: "checked editing"}
-	view, err := work.Stage(p, "edit", edit.Output)
-	must(err)
-	if len(view.Prerequisites) != 1 || view.Prerequisites[0].IntegratedVersion != "tip" {
-		t.Fatal(view.Prerequisites)
-	}
 	_, err = s.Assess(actor, editAssessment, []string{"next", "published-E"})
 	must(err)
 	reader.Previous = owner.Revision
@@ -253,28 +248,4 @@ func checkAssessment(t *testing.T, earlyReview bool) {
 		t.Fatal("accepted stage gained new planned work")
 	}
 	checkWithdrawnFix(t, p, s, read)
-}
-
-func TestSharedTicketCannotHideAcceptanceCycle(t *testing.T) {
-	p, s, read, edit := planningPair(t, "edit") // edit already requires read
-	must := func(err error) {
-		t.Helper()
-		if err != nil {
-			t.Fatal(err)
-		}
-	}
-	planner := project.Session{Home: p.Manager.Home, ID: "planner"}
-	first, err := s.TakeFirstPlanning(work.Planner, read, t.TempDir())
-	must(err)
-	must(s.AttachInitial(first, planner))
-	plan := work.ImplementationPlan{PlanningRequest: read, Sequence: "read", Parallel: "none", Verification: "show text", Alignment: "checked", Tickets: []work.PlannedTicket{{Ticket: "T", Stage: "read", Title: "Load", Description: "Read text", Size: "small"}}}
-	owner, err := s.RecordPlan(planner, plan)
-	must(err)
-	must(s.AssignPlanning(work.Planner, edit))
-	plan.PlanningRequest = edit
-	plan.Tickets = nil
-	plan.Shared = []work.SharedCoverage{{Stage: "edit", Ticket: "T", Plan: owner.Revision}}
-	if _, err = s.RecordPlan(planner, plan); err == nil {
-		t.Fatal("planned stages that need each other")
-	}
 }

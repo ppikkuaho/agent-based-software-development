@@ -10,7 +10,7 @@ import (
 )
 
 func TestPlannedOrderAdmission(t *testing.T) {
-	p, s, read, edit := planningPair(t)
+	p, s, read, _ := planningPair(t)
 	must := func(err error) {
 		t.Helper()
 		if err != nil {
@@ -24,11 +24,7 @@ func TestPlannedOrderAdmission(t *testing.T) {
 	reader := work.ImplementationPlan{PlanningRequest: read, Sequence: "read", Parallel: "none", Verification: "show text", Alignment: "checked", Tickets: []work.PlannedTicket{{Ticket: "T", Stage: "read", Title: "Load", Description: "Read text", Size: "small"}, {Ticket: "I", Stage: "read", Title: "Index", Description: "Index text", Size: "small"}}}
 	owner, err := s.RecordPlan(planner, reader)
 	must(err)
-	must(s.AssignPlanning(work.Planner, edit))
-	editor := work.ImplementationPlan{PlanningRequest: edit, Sequence: "same delivery", Parallel: "none", Verification: "verify edit", Alignment: "checked editor", Shared: []work.SharedCoverage{{Stage: "edit", Ticket: "T", Plan: owner.Revision}}}
-	shared, err := s.RecordPlan(planner, editor)
-	must(err)
-	d := work.TicketDetail{Ticket: "T", Plans: []string{owner.Revision, shared.Revision}, Goal: "preserve user edits", Boundaries: "notes only", Sources: "current reader interface", Verification: "simulate conflict"}
+	d := work.TicketDetail{Ticket: "T", Plans: []string{owner.Revision}, Goal: "preserve user edits", Boundaries: "notes only", Sources: "current reader interface", Verification: "simulate conflict"}
 	previous, err := s.Detail(planner, d)
 	must(err)
 	d.Previous = previous.Revision
@@ -38,12 +34,9 @@ func TestPlannedOrderAdmission(t *testing.T) {
 	independent := work.TicketDetail{Ticket: "I", Plans: []string{owner.Revision}, Goal: "index", Boundaries: "index only", Sources: "reader", Verification: "check index"}
 	i, err := s.Detail(planner, independent)
 	must(err)
-	// Prose-only amendments to either plan don't require another order.
+	// Prose-only amendments to the plan don't require another order.
 	reader.Previous, reader.Parallel = owner.Revision, "None."
 	owner, err = s.RecordPlan(planner, reader)
-	must(err)
-	editor.Previous, editor.Alignment = shared.Revision, "Checked editor."
-	shared, err = s.RecordPlan(planner, editor)
 	must(err)
 	inspect := func() work.Inventory { v, err := work.Inspect(p); must(err); return v }
 	if _, err = s.Take("T", r.Revision); !errors.Is(err, work.ErrAuthority) {
@@ -110,7 +103,7 @@ func TestPlannedOrderAdmission(t *testing.T) {
 		win, lose = lose, win
 	}
 	must(win.err)
-	if !errors.Is(lose.err, work.ErrOwned) || win.a.Order.Goal != d.Goal || win.a.Order.Title != "Load" || len(win.a.Order.Planned.Coverage) != 2 {
+	if !errors.Is(lose.err, work.ErrOwned) || win.a.Order.Goal != d.Goal || win.a.Order.Title != "Load" || len(win.a.Order.Planned.Coverage) != 1 {
 		t.Fatal(win, lose)
 	}
 	// A failed checkout must return a planned ticket to its prior state,
@@ -129,12 +122,8 @@ func TestPlannedOrderAdmission(t *testing.T) {
 	if _, err = s.Take("I", i.Revision); !errors.Is(err, work.ErrCapacity) {
 		t.Fatal(err)
 	}
-	for _, ref := range []work.StageRef{{Stage: "read", Revision: read.Output}, {Stage: "edit", Revision: edit.Output}} {
-		v, err := work.Stage(p, ref.Stage, ref.Revision)
-		must(err)
-		if !v.Current || len(v.Tickets) != 1 || v.Tickets[0].Order.Ticket != "T" || len(v.Tickets[0].Attempts) != 1 || v.Acceptance != nil {
-			t.Fatal(v)
-		}
+	if v, err := work.Stage(p, "read", read.Output); err != nil || !v.Current || len(v.Tickets) != 1 || v.Tickets[0].Order.Ticket != "T" || len(v.Tickets[0].Attempts) != 1 || v.Acceptance != nil {
+		t.Fatal(v, err)
 	}
 	reader.Previous = owner.Revision
 	// An order stands or falls with its own ticket. If any edit of the plan
@@ -158,24 +147,24 @@ func TestPlannedOrderAdmission(t *testing.T) {
 	independent.Plans = []string{updated.Revision}
 	_, err = s.Detail(planner, independent)
 	must(err)
-	d.Plans = []string{updated.Revision, shared.Revision}
+	d.Plans = []string{updated.Revision}
 	d.Previous = r.Revision
 	d.Goal = "change started work"
 	if _, err = s.Detail(planner, d); !errors.Is(err, work.ErrOwned) {
 		t.Fatal(err)
 	}
-	held, err := s.ReviewPlanning(p.Manager, work.Comparison{Revision: edit.Output, Assignment: edit.Job, Previous: edit.Release, Decision: "hold", Reason: "new example", Evidence: "clarify"})
+	held, err := s.ReviewPlanning(p.Manager, work.Comparison{Revision: read.Output, Assignment: read.Job, Previous: read.Release, Decision: "hold", Reason: "new example", Evidence: "clarify"})
 	must(err)
 	if err = s.MayRun(win.a.Attempt); !errors.Is(err, work.ErrStale) {
 		t.Fatal("held assignment runnable", err)
 	}
-	if view, err := work.Stage(p, "edit", edit.Output); err != nil || view.Current || len(inspect().Attempts) != 1 {
+	if view, err := work.Stage(p, "read", read.Output); err != nil || view.Current || len(inspect().Attempts) != 1 {
 		t.Fatal("held design still current, or lost claim", view, err)
 	}
-	_, err = s.ReviewPlanning(p.Manager, work.Comparison{Revision: edit.Output, Assignment: edit.Job, Previous: held.Ref, Decision: "release", Reason: "resolved", Evidence: "checked"})
+	_, err = s.ReviewPlanning(p.Manager, work.Comparison{Revision: read.Output, Assignment: read.Job, Previous: held.Ref, Decision: "release", Reason: "resolved", Evidence: "checked"})
 	must(err)
 	must(s.MayRun(win.a.Attempt))
-	view, err := work.Stage(p, "edit", edit.Output)
+	view, err := work.Stage(p, "read", read.Output)
 	must(err)
 	if !view.Current || view.Tickets[0].Attempts[0].Started != win.a.Started || len(inspect().Attempts) != 1 {
 		t.Fatal("lost claim or decision", view)

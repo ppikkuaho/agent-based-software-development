@@ -69,12 +69,12 @@ func (f *sharing) plan(r work.PlanningRequest, stage, previous string, tickets .
 	return f.production.plan(r, stage, previous, tickets...)
 }
 
-func (f *sharing) order(plan, ticket string, stages ...work.StageRef) string {
+func (f *sharing) order(plan, ticket string) string {
 	f.t.Helper()
 	job, err := f.s.TicketPlanner(ticket)
 	f.must(err)
 	f.planner = f.session(job)
-	return f.production.order(plan, ticket, stages...)
+	return f.production.order(plan, ticket)
 }
 
 // look tells every request as Execution does and returns the planners who had
@@ -117,10 +117,9 @@ func (f *sharing) divides(when string, want ...string) {
 	}
 }
 
-// orderA names the design of the stage that the tickets of A need.
 func (f *sharing) orderA(ticket string) string {
 	f.t.Helper()
-	return f.order(f.planA, ticket, work.StageRef{Stage: "c", Revision: f.c.Output})
+	return f.order(f.planA, ticket)
 }
 
 func (f *sharing) noMore(planner int, names ...string) {
@@ -231,19 +230,6 @@ func TestEachPlannerIsAskedForItsShare(t *testing.T) {
 			f.recordFor(f.c, "c", "C1")
 			f.noMore(0)
 			f.tells("A", "after its word")
-		})
-		// Another plan that links a ticket makes its order stale. Only A can
-		// order it again.
-		run("an order that another plan made stale", func(f *sharing) {
-			f.orderA("A1")
-			f.look()
-			f.noMore(0)
-			f.tells("", "after its word")
-			_, err := f.s.RecordPlan(f.session(b), work.ImplementationPlan{PlanningRequest: f.b, Previous: f.planB, Sequence: "any", Verification: "show",
-				Shared:  []work.SharedCoverage{{Stage: "b", Ticket: "A1", Plan: f.planA}},
-				Tickets: []work.PlannedTicket{{Ticket: "B1", Stage: "b", Title: "B1", Description: "B1", Size: "small"}}})
-			f.must(err)
-			f.tells("AB", "after the link")
 		})
 	}
 }

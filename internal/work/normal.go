@@ -214,9 +214,6 @@ func preserveClaims(tx *sql.Tx, p ImplementationPlan) error {
 	for _, t := range p.Tickets {
 		names[t.Ticket] = true
 	}
-	for _, link := range p.Shared {
-		names[link.Ticket] = true
-	}
 	for ticket := range names {
 		if gone, err := isWithdrawn(tx, ticket); err != nil {
 			return err

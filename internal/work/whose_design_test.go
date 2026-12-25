@@ -10,7 +10,7 @@ import (
 )
 
 // Protects: with several planners each design and each ticket has exactly one,
-// also when a plan links, replaces or leaves out a ticket. A wrong answer
+// also when a plan replaces or leaves out a ticket. A wrong answer
 // refuses the right planner, or sends a question to one who never saw the design.
 func TestWhoseDesign(t *testing.T) {
 	p, s, read, edit := planningPair(t)
@@ -84,15 +84,12 @@ func TestWhoseDesign(t *testing.T) {
 	g.planner = agent("reader's")
 	f.must(s.SetAllowance(p.Manager, "fixture", 9))
 	old := g.plan(read, "read", "", "T", "left", "open")
-	shared, err := s.RecordPlan(f.planner, work.ImplementationPlan{PlanningRequest: edit, Sequence: "any", Verification: "show",
-		Shared:  []work.SharedCoverage{{Stage: "edit", Ticket: "T", Plan: old}},
+	editor, err := s.RecordPlan(f.planner, work.ImplementationPlan{PlanningRequest: edit, Sequence: "any", Verification: "show",
 		Tickets: []work.PlannedTicket{{Ticket: "E", Stage: "edit", Title: "E", Description: "E", Size: "small"}}})
 	f.must(err)
 	plans(map[string]string{"T": readers, "E": work.Planner, "unknown": work.Planner})
-	both, err := s.Detail(g.planner, work.TicketDetail{Ticket: "T", Plans: []string{old, shared.Revision}, Goal: "g", Boundaries: "b", Sources: "s", Verification: "v"})
-	f.must(err)
 	left := g.order(old, "left")
-	f.land(f.start("T", both.Revision).Attempt)
+	f.land(f.start("T", g.order(old, "T")).Attempt)
 	f.start("left", left)
 	direct, err := s.Detail(f.planner, work.TicketDetail{Ticket: "D", Title: "Repair", Reason: "r", Acceptance: "a", Goal: "g", Boundaries: "b", Sources: "s", Verification: "v"})
 	f.must(err)
@@ -121,7 +118,7 @@ func TestWhoseDesign(t *testing.T) {
 	given(map[string]string{edit.Job: work.Planner, read.Job: readers})
 	f.must(s.AssignPlanning(readers, next))
 	given(map[string]string{edit.Job: work.Planner, read.Job: readers, next.Job: readers})
-	f.plan(edit, "edit", shared.Revision, "E") // the link would still need T in a plan
+	f.plan(edit, "edit", editor.Revision, "E")
 	g.plan(next, "read", "", "anew")
 	plans(map[string]string{"T": readers, "left": readers, "K": readers, "anew": readers, "E": work.Planner})
 

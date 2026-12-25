@@ -51,8 +51,8 @@ func TestEachPlannerOrdersForItsOwnDesign(t *testing.T) {
 	}
 	detail := func(ticket string) work.TicketDetail {
 		d := work.TicketDetail{Ticket: ticket, Goal: "g", Boundaries: "b", Sources: "s", Verification: "v"}
-		if ticket == "B" || ticket == "C" {
-			d.RequiresStages = []work.StageRef{{Stage: "read", Revision: read.Output}}
+		if ticket == "B" {
+			d.RequiresTickets = []string{"A"} // of the other's design
 		}
 		return d
 	}
@@ -75,9 +75,8 @@ func TestEachPlannerOrdersForItsOwnDesign(t *testing.T) {
 	}
 
 	// Each its own plan, orders and orders taken back, and none of the other.
-	first := a.plan(read, "read", "", "A", "S")
-	plan := work.ImplementationPlan{PlanningRequest: edit, Sequence: "any", Verification: "show",
-		Shared: []work.SharedCoverage{{Stage: "edit", Ticket: "S", Plan: first}}}
+	a.plan(read, "read", "", "A", "S")
+	plan := work.ImplementationPlan{PlanningRequest: edit, Sequence: "any", Verification: "show"}
 	for _, ticket := range []string{"B", "C"} {
 		plan.Tickets = append(plan.Tickets, work.PlannedTicket{Ticket: ticket, Stage: "edit", Title: "Title " + ticket, Description: ticket, Size: "small"})
 	}
@@ -98,14 +97,9 @@ func TestEachPlannerOrdersForItsOwnDesign(t *testing.T) {
 		refused(back(c.other, c.ticket))
 	}
 
-	// The one that has a shared ticket orders it, for both plans.
-	both := detail("S")
-	both.Plans = []string{first, second.Revision}
-	refused(orders(b.planner, both))
-	refused(orders(b.planner, detail("S")))
-	a.land(a.start("S", record(a.planner, both)).Attempt)
+	a.land(a.start("S", record(a.planner, detail("S"))).Attempt)
 	a.land(a.start("A", latest["A"]).Attempt)
-	a.start("B", latest["B"]) // It needs the stage of A and S.
+	a.start("B", latest["B"])
 
 	// An order that its own plan has left out is still its planner's to take back.
 	record(b.planner, detail("C"))

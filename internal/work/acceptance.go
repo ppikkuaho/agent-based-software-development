@@ -50,8 +50,7 @@ type StageVersion struct {
 	IntegratedVersion string
 }
 
-// The stage view and the check of an acceptance select the same tickets,
-// including coverage shared across designs.
+// The stage view and the check of an acceptance select the same tickets.
 // A withdrawn, never started early fix is not a delivery obligation.
 const stageTickets = `EXISTS(SELECT 1 FROM normal_coverage c WHERE (c.ticket=t.ticket OR (c.release_key=t.stage AND c.revision=t.revision)) AND c.stage=? AND c.revision=?)
  AND t.ticket NOT IN (SELECT ticket FROM withdrawn) AND NOT (json_type(t.details,'$.BeforeAcceptance') IS NOT NULL AND t.ticket IN ` + superseded + `)`

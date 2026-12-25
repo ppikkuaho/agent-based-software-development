@@ -36,15 +36,6 @@ func TestDetailPreservesReviewedWork(t *testing.T) {
 
 	initial, err := s.RecordPlan(planner, editor)
 	must(err)
-	// A ticket-only graph would accept T -> E, yet E already needs
-	// acceptance of read, which cannot happen without T.
-	cycle := reader
-	cycle.Previous = owner.Revision
-	cycle.Tickets = append([]work.PlannedTicket(nil), reader.Tickets...)
-	cycle.Tickets[0].Requires = []string{"E"}
-	if _, err = s.RecordPlan(planner, cycle); err == nil {
-		t.Fatal("mixed ticket and capability cycle")
-	}
 	editor.Previous = initial.Revision
 	editor.Tickets[0].Requires = []string{"T"}
 	initial, err = s.RecordPlan(planner, editor)
@@ -53,14 +44,6 @@ func TestDetailPreservesReviewedWork(t *testing.T) {
 	if _, err = s.Detail(p.Manager, d); !errors.Is(err, work.ErrAuthority) {
 		t.Fatal(err)
 	}
-	if _, err = s.Detail(planner, d); !errors.Is(err, work.ErrDependency) {
-		t.Fatal("no external stage", err)
-	}
-	d.RequiresStages = []work.StageRef{{Stage: "read", Revision: edit.Output}}
-	if _, err = s.Detail(planner, d); !errors.Is(err, work.ErrDependency) {
-		t.Fatal("wrong stage version", err)
-	}
-	d.RequiresStages[0].Revision = read.Output
 	receipt, err := s.Detail(planner, d)
 	must(err)
 	order := func(ref string) work.Order {
@@ -71,12 +54,12 @@ func TestDetailPreservesReviewedWork(t *testing.T) {
 		return o
 	}
 	o := order(receipt.Revision)
-	if o.Ticket != "E" || o.Title != "Edit" || o.Size != "medium" || o.Planned.Description != "retain conflict" || !slices.Equal(o.Requires, []string{"T"}) || !slices.Equal(o.RequiresStages, d.RequiresStages) || len(o.Planned.Coverage) != 1 || o.Planned.Coverage[0].Criteria != "retain conflict" {
+	if o.Ticket != "E" || o.Title != "Edit" || o.Size != "medium" || o.Planned.Description != "retain conflict" || !slices.Equal(o.Requires, []string{"T"}) || len(o.RequiresStages) != 0 || len(o.Planned.Coverage) != 1 || o.Planned.Coverage[0].Criteria != "retain conflict" {
 		t.Fatal(o)
 	}
 	editor.Previous = initial.Revision
-	editor.Shared = []work.SharedCoverage{{Stage: "edit", Ticket: "T", Plan: owner.Revision}}
-	shared, err := s.RecordPlan(planner, editor)
+	editor.Tickets[0].Description = "retain both versions"
+	changed, err := s.RecordPlan(planner, editor)
 	must(err)
 	again, err := s.Detail(planner, d)
 	must(err)
@@ -88,18 +71,14 @@ func TestDetailPreservesReviewedWork(t *testing.T) {
 	if _, err = s.Detail(planner, d); !errors.Is(err, work.ErrStale) {
 		t.Fatal("superseded plan", err)
 	}
-	combined := work.TicketDetail{Ticket: "T", Plans: []string{owner.Revision}, Goal: "read and edit", Boundaries: "read and edit only", Sources: "current code", Verification: "check both"}
-	if _, err = s.Detail(planner, combined); !errors.Is(err, work.ErrStale) {
-		t.Fatal("omitted coverage", err)
+	d.Plans = []string{owner.Revision, changed.Revision}
+	if _, err = s.Detail(planner, d); !errors.Is(err, work.ErrStale) {
+		t.Fatal("two plans", err)
 	}
-	combined.Plans = append(combined.Plans, shared.Revision)
-	joint, err := s.Detail(planner, combined)
+	d.Plans = d.Plans[1:]
+	next, err := s.Detail(planner, d)
 	must(err)
-	together := order(joint.Revision)
-	if len(together.RequiresStages) != 0 || len(together.Planned.Coverage) != 2 || together.Ticket != "T" || together.Title != "Load" {
-		t.Fatal(together)
-	}
-	if _, err = s.Take("T", joint.Revision); !errors.Is(err, work.ErrAuthority) {
+	if _, err = s.Take("E", next.Revision); !errors.Is(err, work.ErrAuthority) {
 		t.Fatal("unapproved execution", err)
 	}
 	_, err = s.ReviewPlanning(p.Manager, work.Comparison{Revision: edit.Output, Assignment: edit.Job, Previous: edit.Release, Decision: "hold", Reason: "new example", Evidence: "clarify"})
@@ -107,19 +86,19 @@ func TestDetailPreservesReviewedWork(t *testing.T) {
 	retry, err := work.Open(p)
 	must(err)
 	defer retry.Close()
-	again, err = retry.Detail(planner, combined)
+	again, err = retry.Detail(planner, d)
 	must(err)
-	if again != joint {
+	if again != next {
 		t.Fatal(again)
 	}
-	combined.Previous = joint.Revision
-	combined.Verification = "amend"
-	if _, err = retry.Detail(planner, combined); !errors.Is(err, work.ErrStale) {
+	d.Previous = next.Revision
+	d.Verification = "amend"
+	if _, err = retry.Detail(planner, d); !errors.Is(err, work.ErrStale) {
 		t.Fatal("held source", err)
 	}
 	inv, err := work.Inspect(p)
 	must(err)
-	if len(inv.Details) != 2 || len(inv.Attempts) != 0 || inv.Slots != nil {
+	if len(inv.Details) != 1 || len(inv.Attempts) != 0 || inv.Slots != nil {
 		t.Fatal(inv)
 	}
 }
@@ -319,36 +298,26 @@ func TestAnOrderStartsAsItWasStored(t *testing.T) {
 	}
 }
 
-// Left out, the plans are those that an order has to name, also one that only
-// borrows the ticket. A repeat after a later plan still gets its receipt, and a
-// new version gets the later plan.
-func TestAnOrderFindsItsPlans(t *testing.T) {
+// Left out, the plan is the one that an order has to name. A repeat after a
+// later plan still gets its receipt, and a new version gets the later plan.
+func TestAnOrderFindsItsPlan(t *testing.T) {
 	f := producing(t)
 	owner := f.plan(f.read, "read", "", "T")
 	d := work.TicketDetail{Ticket: "T", Goal: "g", Boundaries: "b", Sources: "s", Verification: "v"}
-	covers := func(revision string, want ...string) {
+	covers := func(revision, want string) {
 		t.Helper()
 		raw, err := f.p.Revision(revision)
 		f.must(err)
 		var o work.Order
 		f.must(json.Unmarshal([]byte(raw), &o))
-		var got []string
-		for _, stage := range o.Planned.Coverage {
-			got = append(got, stage.Plan)
-		}
-		slices.Sort(got)
-		slices.Sort(want)
-		if !slices.Equal(got, want) {
-			t.Fatal("the order has the plans", got, "not", want)
+		if c := o.Planned.Coverage; len(c) != 1 || c[0].Plan != want {
+			t.Fatal("the order has", c, "not the plan", want)
 		}
 	}
 	first, err := f.s.Detail(f.planner, d)
 	f.must(err)
 	covers(first.Revision, owner)
-	f.must(f.s.AssignPlanning(work.Planner, f.edit))
-	borrows, err := f.s.RecordPlan(f.planner, work.ImplementationPlan{PlanningRequest: f.edit, Sequence: "any", Verification: "show",
-		Shared: []work.SharedCoverage{{Stage: "edit", Ticket: "T", Plan: owner}}})
-	f.must(err)
+	later := f.plan(f.read, "read", owner, "T", "U")
 	if again, err := f.s.Detail(f.planner, d); err != nil || again != first {
 		t.Fatal("a repeat after a later plan got", again, err)
 	}
@@ -357,7 +326,7 @@ func TestAnOrderFindsItsPlans(t *testing.T) {
 	next.Previous = first.Revision
 	second, err := f.s.Detail(f.planner, next)
 	f.must(err)
-	covers(second.Revision, owner, borrows.Revision)
+	covers(second.Revision, later)
 	d.Ticket = "nowhere"
 	if _, err = f.s.Detail(f.planner, d); err == nil || !strings.Contains(err.Error(), "no plan in force has ticket nowhere") {
 		t.Fatal(err)

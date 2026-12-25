@@ -11,9 +11,9 @@ import (
 	"gui2/internal/work/worktest"
 )
 
-func offeredDesign(t *testing.T, requires ...string) (project.Project, *work.Store, project.Session, project.Session, work.ArchitectureDraft, work.ArchitectureOffer, work.FunctionalDesign, work.DesignReceipt) {
+func offeredDesign(t *testing.T) (project.Project, *work.Store, project.Session, project.Session, work.ArchitectureDraft, work.ArchitectureOffer, work.FunctionalDesign, work.DesignReceipt) {
 	t.Helper()
-	return offeredStages(t, work.FunctionalStage{Stage: "read", Criteria: "preserve lines", Requires: requires})
+	return offeredStages(t, work.FunctionalStage{Stage: "read", Criteria: "preserve lines"})
 }
 
 func offeredStages(t *testing.T, stages ...work.FunctionalStage) (project.Project, *work.Store, project.Session, project.Session, work.ArchitectureDraft, work.ArchitectureOffer, work.FunctionalDesign, work.DesignReceipt) {

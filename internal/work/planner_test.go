@@ -10,9 +10,9 @@ import (
 	"gui2/internal/work"
 )
 
-func planningPair(t *testing.T, readerRequires ...string) (project.Project, *work.Store, work.PlanningRequest, work.PlanningRequest) {
+func planningPair(t *testing.T) (project.Project, *work.Store, work.PlanningRequest, work.PlanningRequest) {
 	t.Helper()
-	p, s, architect, _, draft, first, _, reader := offeredDesign(t, readerRequires...)
+	p, s, architect, _, draft, first, _, reader := offeredDesign(t)
 	must := func(err error) {
 		t.Helper()
 		if err != nil {

@@ -5,6 +5,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"reflect"
+	"slices"
+	"strings"
 
 	"gui2/internal/project"
 )
@@ -24,7 +27,6 @@ type PlannedTicket struct {
 }
 
 type ImplementationPlan struct {
-	Shared []SharedCoverage `json:",omitempty"`
 	PlanningRequest
 	Previous                                    string `json:",omitempty"`
 	Sequence, Parallel, Verification, Alignment string
@@ -54,14 +56,24 @@ CREATE TEMP VIEW IF NOT EXISTS effective_plans AS
  JOIN planning_reviews r ON a.release=r.ref
  WHERE NOT EXISTS (SELECT 1 FROM planner_assignments n JOIN planning_reviews nr ON nr.ref=n.release
  JOIN current_plans np ON np.job=n.job WHERE nr.source=r.source AND n.rowid>a.rowid);
+CREATE TABLE IF NOT EXISTS ticket_continuity (
+ revision TEXT NOT NULL, ticket TEXT NOT NULL, basis TEXT NOT NULL,
+ PRIMARY KEY(revision,ticket), FOREIGN KEY(revision,ticket) REFERENCES plan_tickets(revision,ticket),
+ FOREIGN KEY(basis,ticket) REFERENCES plan_tickets(revision,ticket)
+);
+CREATE TEMP VIEW IF NOT EXISTS ticket_versions AS SELECT t.revision,t.ticket,coalesce(c.basis,t.revision) AS basis
+ FROM plan_tickets t LEFT JOIN ticket_continuity c USING(revision,ticket);
+CREATE TABLE IF NOT EXISTS plan_waits (
+ plan TEXT NOT NULL REFERENCES plans(revision), ticket TEXT NOT NULL,
+ stage TEXT NOT NULL, output TEXT NOT NULL, prerequisites TEXT NOT NULL,
+ PRIMARY KEY(plan,ticket,stage)
+);
 -- What an order pinned about its own ticket can still hold in the current
 -- plan of the same job, whatever else that plan has changed. The ticket keeps
--- its basis, and a plan that borrows it keeps exactly the same links.
+-- its basis.
 CREATE TEMP VIEW IF NOT EXISTS order_plans AS
  SELECT old.revision AS pinned,v.ticket,cur.revision AS current FROM ticket_versions v JOIN plans old USING(revision)
- JOIN effective_plans cur USING(job) JOIN ticket_versions n ON n.revision=cur.revision AND n.ticket=v.ticket AND n.basis=v.basis
- UNION SELECT old.revision,l.ticket,cur.revision FROM ticket_links l JOIN plans old USING(revision)
- JOIN effective_plans cur USING(job) JOIN ticket_links n ON n.revision=cur.revision AND n.ticket=l.ticket AND n.links=l.links;`
+ JOIN effective_plans cur USING(job) JOIN ticket_versions n ON n.revision=cur.revision AND n.ticket=v.ticket AND n.basis=v.basis;`
 
 func plannerFor(q queryer, actor project.Session, request PlanningRequest) error {
 	var ok bool
@@ -76,7 +88,7 @@ func plannerFor(q queryer, actor project.Session, request PlanningRequest) error
 }
 
 func (p ImplementationPlan) validate(design FunctionalDesign) error {
-	if len(p.Tickets)+len(p.Shared) == 0 {
+	if len(p.Tickets) == 0 {
 		return errors.New("a plan needs at least one ticket")
 	}
 	known := make(map[string]bool)
@@ -104,14 +116,6 @@ func (p ImplementationPlan) validate(design FunctionalDesign) error {
 				return fmt.Errorf("invalid ticket prerequisite for %s", t.Ticket)
 			}
 		}
-	}
-	shared := map[[2]string]bool{}
-	for _, link := range p.Shared {
-		key := [2]string{link.Stage, link.Ticket}
-		if !known[link.Stage] || !completeRefs(link.Ticket, link.Plan) || seen[link.Ticket] || shared[key] {
-			return errors.New("shared coverage must name a distinct existing ticket, its plan and a local stage")
-		}
-		shared[key] = true
 	}
 	return nil
 }
@@ -161,10 +165,6 @@ func (s *Store) RecordPlan(actor project.Session, p ImplementationPlan) (PlanRec
 		return PlanReceipt{}, err
 	}
 	unchanged, err := s.unchangedTickets(p)
-	if err != nil {
-		return PlanReceipt{}, err
-	}
-	sources, err := s.sharedSources(p)
 	if err != nil {
 		return PlanReceipt{}, err
 	}
@@ -233,16 +233,13 @@ func (s *Store) RecordPlan(actor project.Session, p ImplementationPlan) (PlanRec
 				return err
 			}
 		}
-		if err = recordSharing(tx, ref, p.Shared, sources); err != nil {
-			return err
-		}
 		if err = indexPlanWaits(tx, ref, p, d); err != nil {
 			return err
 		}
 		if err = preserveClaims(tx, p); err != nil {
 			return err
 		}
-		return planDependencies(tx)
+		return requiredArePlanned(tx)
 	})
 	if err != nil {
 		return PlanReceipt{}, err
@@ -250,66 +247,67 @@ func (s *Store) RecordPlan(actor project.Session, p ImplementationPlan) (PlanRec
 	return receipt, nil
 }
 
-// A plan must resolve its prerequisites and cannot close a cycle.
-func planDependencies(tx *sql.Tx) error {
-	rows, err := tx.Query(`SELECT ticket,requires FROM plan_tickets JOIN effective_plans USING(revision)`)
+// requiredArePlanned refuses a plan that names a ticket that no current plan
+// has, or that leaves out one which another plan needs.
+func requiredArePlanned(tx *sql.Tx) error {
+	missing, err := strs(tx, `WITH planned AS (SELECT ticket,requires FROM plan_tickets JOIN effective_plans USING(revision))
+ SELECT DISTINCT value FROM planned JOIN json_each(requires) WHERE value NOT IN (SELECT ticket FROM planned)`)
+	if err == nil && len(missing) != 0 {
+		err = fmt.Errorf("unknown planned prerequisite: %s", strings.Join(missing, ", "))
+	}
+	return err
+}
+
+// A change elsewhere in a plan must not invalidate an unchanged ticket.
+// Compare adjacent snapshots, so removing and later restoring a ticket
+// does not revive earlier links. Read the prior document outside the tx.
+func (s *Store) unchangedTickets(p ImplementationPlan) ([]string, error) {
+	if p.Previous == "" {
+		return nil, nil
+	}
+	raw, err := s.project.Revision(p.Previous)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	defer rows.Close()
-	graph := map[waitNode][]waitNode{}
-	for rows.Next() {
-		var id, raw string
-		if err = rows.Scan(&id, &raw); err != nil {
+	var old ImplementationPlan
+	if err = json.Unmarshal([]byte(raw), &old); err != nil {
+		return nil, err
+	}
+	if old.Job != p.Job {
+		return nil, ErrStale
+	}
+	prior := map[string]PlannedTicket{}
+	for _, item := range old.Tickets {
+		prior[item.Ticket] = item
+	}
+	var ids []string
+	for _, item := range p.Tickets {
+		prev := prior[item.Ticket]
+		if prev.Stage == item.Stage && prev.Title == item.Title && prev.Description == item.Description && prev.Size == item.Size && prev.Kind == item.Kind && reflect.DeepEqual(prev.ExpectedLines, item.ExpectedLines) && reflect.DeepEqual(prev.Sensitive, item.Sensitive) && slices.Equal(prev.Also, item.Also) && slices.Equal(prev.Requires, item.Requires) {
+			ids = append(ids, item.Ticket)
+		}
+	}
+	return ids, nil
+}
+
+// indexPlanWaits records which stages each ticket covers, and what those need of
+// other designs. What they need of their own the order says.
+func indexPlanWaits(tx *sql.Tx, ref string, p ImplementationPlan, d FunctionalDesign) error {
+	needs := map[string]string{}
+	for _, stage := range d.Stages {
+		data, err := json.Marshal(slices.DeleteFunc(slices.Clone(stage.Requires), func(name string) bool {
+			return slices.ContainsFunc(d.Stages, func(s FunctionalStage) bool { return s.Stage == name })
+		}))
+		if err != nil {
 			return err
 		}
-		var deps []string
-		if err = json.Unmarshal([]byte(raw), &deps); err != nil {
-			return err
-		}
-		node := waitNode{ticket: id}
-		graph[node] = nil
-		for _, dep := range deps {
-			graph[node] = append(graph[node], waitNode{ticket: dep})
-		}
+		needs[stage.Stage] = string(data)
 	}
-	if err = rows.Err(); err != nil {
-		return err
-	}
-	if err = addStageWaits(tx, graph); err != nil {
-		return err
-	}
-	visiting, done := map[waitNode]bool{}, map[waitNode]bool{}
-	var check func(waitNode) error
-	check = func(id waitNode) error {
-		if done[id] {
-			return nil
-		}
-		deps, ok := graph[id]
-		if !ok {
-			if id.stage.Stage != "" {
-				return nil
-			}
-			return fmt.Errorf("unknown planned prerequisite: %s", id.ticket)
-		}
-		if visiting[id] {
-			if id.stage.Stage != "" {
-				return fmt.Errorf("stage acceptance dependency cycle at %s", id.stage.Stage)
-			}
-			return fmt.Errorf("implementation dependency cycle at %s", id.ticket)
-		}
-		visiting[id] = true
-		for _, dep := range deps {
-			if err := check(dep); err != nil {
+	for _, ticket := range p.Tickets {
+		for _, stage := range append([]string{ticket.Stage}, ticket.Also...) {
+			if _, err := tx.Exec(`INSERT INTO plan_waits(plan,ticket,stage,output,prerequisites) VALUES(?,?,?,?,?)`, ref, ticket.Ticket, stage, p.Output, needs[stage]); err != nil {
 				return err
 			}
-		}
-		done[id] = true
-		return nil
-	}
-	for id := range graph {
-		if err := check(id); err != nil {
-			return err
 		}
 	}
 	return nil
