@@ -39,7 +39,7 @@ type itsDocuments struct {
 
 func (w *world) Tell(_ *storage.Act, _, who, text string) string {
 	if !strings.Contains(who, "-") { // a role
-		if who != "coordinator" || w.begun[who] == 0 {
+		if who != "coordinator" && who != "manager" || w.begun[who] == 0 {
 			w.begun[who]++
 		}
 		who = fmt.Sprintf("%s-%d", who, w.begun[who])
@@ -194,8 +194,8 @@ func TestAStageOutlivesADroppedOrder(t *testing.T) {
 		w.pass(review, "coordinator-1", "reviewer", "", []number.N{kept, instead})
 		w.pass(kept, "builder-1", "done", "", nil)
 		w.pass(instead, "builder-3", "done", "", nil,
-			fmt.Sprintf("tester-1 hears: %d from coordinator-1\n\ntest", test),
-			fmt.Sprintf("reviewer-1 hears: %d from coordinator-1\n\nreview", review))
+			fmt.Sprintf("tester-1 hears: %d from coordinator-1\n\ntest\n\n%d: new design", test, dropped),
+			fmt.Sprintf("reviewer-1 hears: %d from coordinator-1\n\nreview\n\n%d: new design", review, dropped))
 		w.pass(test, "tester-1", "done", "", nil)
 		w.pass(review, "reviewer-1", "done", "", nil,
 			fmt.Sprintf("coordinator-1 hears: %d from coordinator-1\n\naccept", acceptance))
@@ -211,21 +211,56 @@ func TestAnAgentThatStopsIsRemindedOnce(t *testing.T) {
 			w.tracker.Wake(a, "builder-1", "the run has ended", tracker.After{Numbers: []number.N{run}})
 		})
 		w.rested("builder-1")
+		red := w.change()
+		w.pass(item, "builder-1", "done", "", []number.N{red})
+		text := fmt.Sprintf("build it\n\n%d: red: TestX", red)
+		w.end(red, number.Bad, "red: TestX", fmt.Sprintf("builder-1 hears: %d from builder-1\n\n%s", item, text))
 		w.end(run, number.Good, "", "builder-1 hears: the run has ended")
 
 		reminder := fmt.Sprintf(" hears: You stopped, and your assignment is still open: %d. If you need an answer first, "+
 			"ask with core tell. If you cannot go on, tell the coordinator why.", item)
 		w.rested("builder-1", "builder-1"+reminder)
 		w.ended = "I give up."
-		w.rested("builder-1", fmt.Sprintf("coordinator-1 hears: %d from builder-1\n\nbuild it\n\nbuilder-1: "+
-			"The agent on %d stopped again before it was finished. Nobody else has been started.\n\nI give up.", item, item))
+		again := fmt.Sprintf(" hears: The agent on %d stopped again before it was finished. Nobody else has been started.", item)
+		text += "\n\nbuilder-1: I give up."
+		w.rested("builder-1", "coordinator-1"+again,
+			fmt.Sprintf("coordinator-1 hears: %d from builder-1\n\n%s", item, text))
 		w.rested("builder-1")
 
 		w.rested("coordinator-1", "coordinator-1"+reminder)
+		w.ended = "I do not know."
+		text += "\n\ncoordinator-1: I do not know."
+		w.rested("coordinator-1", "manager-1"+again,
+			fmt.Sprintf("manager-1 hears: %d from coordinator-1\n\n%s", item, text))
 		w.rested("coordinator-1")
-		w.rested("coordinator-1")
-		if with := w.item(item).With; with != "coordinator-1" {
+		w.rested("manager-1", "manager-1"+reminder)
+		w.rested("manager-1")
+		w.rested("manager-1")
+		w.step(func(a *storage.Act) {
+			if list := w.tracker.List(a, project); len(list) != 1 || list[0].With != "manager-1" {
+				t.Errorf("List does not show the item with the manager: %+v", list)
+			}
+		})
+
+		w.pass(item, "coordinator-1", "builder", "", nil,
+			fmt.Sprintf("builder-2 hears: %d from coordinator-1\n\n%s", item, text),
+			fmt.Sprintf("manager-1 hears: Ticket %d was taken from you: “”. Nothing more is needed on it.", item))
+	})
+}
+
+// A stage that needs a yes of the person does not stand still unnoticed: the
+// manager hears of it, and with his answer it goes on.
+func TestTheManagerAnswersForThePerson(t *testing.T) {
+	bothWays(t, func(w *world) {
+		change := w.change()
+		yes := w.order("coordinator-1", "person", "may it?", []number.N{change})
+		test := w.order("coordinator-1", "tester", "test", []number.N{yes})
+		w.end(change, number.Good, "", fmt.Sprintf("manager-1 hears: %d from coordinator-1 for person\n\nmay it?", yes))
+		if with := w.item(yes).With; with != "person" {
 			t.Errorf("the item is with %s", with)
 		}
+		w.rested("manager-1")
+		w.pass(yes, "manager-1", "done", "yes", nil,
+			fmt.Sprintf("tester-1 hears: %d from coordinator-1\n\ntest", test))
 	})
 }

@@ -39,7 +39,10 @@ type Door interface {
 	// Pass hands an item on, or ends it: done or dropped. If a number in after
 	// is bad, also if it already was, the item goes to by, who passed it, with the
 	// reason. Whoever has the item may pass it, whoever opened it, the coordinator,
-	// and while it waits whoever passed it on; whoever gets it later may not yet.
+	// the manager, and while it waits whoever passed it on; whoever gets it later may
+	// not yet. An item for the person stays with the person, and the manager is told.
+	// He ends it with the answer: done, and what waited for it goes on; dropped, and
+	// that comes back with the reason.
 	// It returns an error if by is nobody of these, if there is no such item, or if
 	// it has ended. That the item is already handed in is no error: the new after
 	// takes the place of the old one.
@@ -73,7 +76,8 @@ type Door interface {
 	// Rested is called by main.go when an agent's turn has ended. If an item is
 	// still with the agent, it is reminded once; then the coordinator has the item.
 	// An agent that waits to be woken is left alone. The coordinator is reminded
-	// once too, and then keeps the item.
+	// once too, then the manager has it. He is reminded once and keeps the item.
+	// Nobody is reminded of what the person has.
 	Rested(a *storage.Act, agent string)
 
 	// Start does nothing. News and what follows from it are recorded in one act,

@@ -42,7 +42,14 @@ const (
 	dropped = "dropped"
 )
 
-const coordinator = "coordinator"
+// The person hears through the manager: whatever would be told to him goes there.
+const person = "person"
+
+// These roles may move every item.
+const (
+	coordinator = "coordinator"
+	manager     = "manager"
+)
 
 // Waiting is what this part needs of internal/waiting. Until and Changed may call
 // Met before they return, and ask for the state of any item.
@@ -104,8 +111,8 @@ func (t Items) Pass(a *storage.Act, item number.N, by, to, text string, after Af
 	// Only now is it certain who has the item: to may be a role, and after may be
 	// good or bad already.
 	r, _ = records.Get(a, item)
-	if !waited && had != by && (r.With != had || t.waits(a, item)) {
-		t.agents.Tell(a, r.Project, had, taken(item, text))
+	if !waited && !t.knows(a, by, had) && (t.reader(a, r.With) != t.reader(a, had) || t.waits(a, item)) {
+		t.tell(a, r.Project, had, taken(item, text))
 	}
 	return nil
 }
@@ -116,8 +123,8 @@ func (t Items) Change(a *storage.Act, item number.N, by, text string) error {
 		return err
 	}
 	t.write(a, r, by, text)
-	if r.With != by && !t.waits(a, item) {
-		t.agents.Tell(a, r.Project, r.With, message(item, by, text, ""))
+	if !t.knows(a, by, r.With) && !t.waits(a, item) {
+		t.tell(a, r.Project, r.With, message(item, by, r.With, text))
 	}
 	return nil
 }
@@ -164,8 +171,8 @@ func (t Items) Held(a *storage.Act, agent string) []Item {
 }
 
 // Met is called when the item id waits for nothing any more: all is good if bad is
-// empty, otherwise bad is the reason, and the item goes back to whoever passed it
-// on. False: id is no item.
+// empty, otherwise bad is the reason, which the text keeps, and the item goes back
+// to whoever passed it on. False: id is no item.
 func (t Items) Met(a *storage.Act, id number.N, bad string) bool {
 	r, ok := records.Get(a, id)
 	if !ok {
@@ -173,6 +180,7 @@ func (t Items) Met(a *storage.Act, id number.N, bad string) bool {
 	}
 	if bad != "" {
 		r.With = r.From
+		t.write(a, r, r.From, t.text(a, r)+"\n\n"+bad)
 	}
 	r.Since = time.Now()
 	switch r.With {
@@ -181,7 +189,7 @@ func (t Items) Met(a *storage.Act, id number.N, bad string) bool {
 	case dropped:
 		r.State = number.State{Is: number.Bad, Why: r.Reason}
 	default:
-		if agent := t.agents.Tell(a, r.Project, r.With, message(id, r.From, t.text(a, r), bad)); agent != "" {
+		if agent := t.tell(a, r.Project, r.With, message(id, r.From, r.With, t.text(a, r))); agent != "" {
 			r.With = agent
 		}
 	}
@@ -221,10 +229,41 @@ func (t Items) movable(a *storage.Act, item number.N, by string) (record, error)
 	if by == has || by == r.Opener {
 		return r, nil
 	}
-	if agent, ok := t.agents.Look(a, by); ok && agent.Role == coordinator {
+	if role := t.role(a, by); role == coordinator || role == manager {
 		return r, nil
 	}
 	return r, errors.New(about(item, has))
+}
+
+// tell gives the agent that has the message. What is for the person the manager
+// gets, but it gives "" then: the item stays with the person.
+func (t Items) tell(a *storage.Act, project, who, text string) string {
+	if who == person {
+		t.agents.Tell(a, project, manager, text)
+		return ""
+	}
+	return t.agents.Tell(a, project, who, text)
+}
+
+// knows says that who need not be told what by does: it is himself, or by is the
+// manager, who would be told in place of the person.
+func (t Items) knows(a *storage.Act, by, who string) bool {
+	return by == who || who == person && t.role(a, by) == manager
+}
+
+// reader gives who reads what is told to who. An item that goes from the person to
+// the manager, or back, keeps its reader, so it is not taken from him.
+func (t Items) reader(a *storage.Act, who string) string {
+	if who == person || t.role(a, who) == manager {
+		return manager
+	}
+	return who
+}
+
+// role gives the role of an agent, "" if who is none.
+func (t Items) role(a *storage.Act, who string) string {
+	agent, _ := t.agents.Look(a, who)
+	return agent.Role
 }
 
 func (t Items) waits(a *storage.Act, item number.N) bool { return len(t.waiting.Left(a, item)) > 0 }
