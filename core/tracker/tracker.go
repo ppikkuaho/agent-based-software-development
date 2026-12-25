@@ -26,6 +26,10 @@ type Item struct {
 	After                     After
 	State                     number.State
 	Since                     time.Time
+
+	// Wake is what the agent that has the item waits to be woken for. Only List
+	// fills it in; in Look it is empty.
+	Wake []number.N
 }
 
 // Door is all that the other parts know of the Tracker. by is who calls.
