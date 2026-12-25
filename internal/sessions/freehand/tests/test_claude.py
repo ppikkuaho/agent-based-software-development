@@ -271,10 +271,99 @@ class ClaudeProgram(unittest.TestCase):
                 if change is edited:
                     self.assertIn("an edited beginning", self.heard(self.asked[-1]))
 
+    def test_order_stays_in_front(self) -> None:
+        # Protects the words that an agent was told to work by, and that Claude reads them from the cache: only if they go out
+        # as in the first session, with one text behind them. If not, the agent works by a summary of its order, or each
+        # new session is paid for in full. Nothing fails then. What the cache does, only a run of the real one shows.
+        order, message = "Today's words.\n\nThe order.  " + "Its text. " * 300 + "\n", "news " * 3000
+        role = {"GUI2_FIRST_STAYS": "1", "GUI2_INSTRUCTION": "Today's words."}
+        with patch.dict(os.environ, role):
+            agent = self.agent(compaction={"keep_recent_tokens": 1000})
+            agent.submit(order)
+            before = json.dumps(agent.items[0])
+
+            def turn(text: str, *answers: Any, compact: bool = False) -> list[dict[str, Any]]:
+                """One turn. Returns what its last new session began with, behind the order."""
+                self.asked, self.answers = [], [*answers, say("done")]
+                with patch.dict(os.environ, {"GUI2_COMPACT_AT": "1"} if compact else {}):
+                    self.assertEqual(self.restart(agent).submit(text)[1], "done")
+                agent.items = json.loads((agent.h / "transcript.json").read_text())["items"]
+                self.assertEqual(json.dumps(agent.items[0]), before)
+                began, *behind = next(m for m in self.asked[-1]["messages"] if m["role"] == "user")["content"]
+                self.assertEqual(began, {"type": "text", "text": order.rstrip()})
+                return behind
+
+            def summaries() -> list[str]:
+                return [t for i in agent.items if compaction.PREFIX in (t := compaction.text(i["content"]))]
+            for n, summed in enumerate(("the first summary", "the second summary")):
+                turn("work " * 1000)
+                turn("work " * 1000)
+                [text] = turn("above", say(summed), compact=True)
+                self.assertTrue(text["text"].startswith("\n\n" + claude.EARLIER + "[User]: " + compaction.PREFIX + summed))
+                self.assertEqual(summaries(), [compaction.text(agent.items[1]["content"])])
+                self.assertEqual(summaries(), [compaction.PREFIX + summed + compaction.SUFFIX])
+                asked = self.asked[0]["messages"][0]["content"][0]["text"]
+                self.assertTrue(asked.startswith("<first-message>\n[User]: " + order))
+                self.assertIn("</first-message>\nThe first message stays before your summary, word for word. Do not repeat it.\n\n<conv", asked)
+                self.assertEqual(asked.count("The order."), 1)
+                self.assertEqual("<previous-summary>\nthe first summary\n</previous-summary>" in asked, n == 1)
+            # Only messages are left behind the summary, so there is no conversation to be told of.
+            behind = turn("last " * 2000, say("the third summary"), compact=True)
+            self.assertEqual([b["text"][:20] for b in behind], ["\n\n" + compaction.PREFIX[:18], "\n\nlast last last las"])
+            # A new session without a compaction.
+            with patch.object(Agent, "tool_bash", lambda a, *_: a.items.append(a.provider.user(
+                    [{"type": "input_text", "text": message}])) or "ran"):
+                [text] = turn("go on", call("true"))
+            self.assertTrue(text["text"].startswith("\n\n" + claude.EARLIER))
+            self.assertTrue(text["text"].endswith(f"[User]: {message}\n\n[Tool result]: ran\n\n"))
+            # Without a message to the agent at the beginning there is no order.
+            (self.dir / "anew").write_text("edited")
+            agent.items = [{"role": "assistant", "content": [{"type": "text", "text": "I begin."}]}, *agent.items[1:]]
+            agent.save_transcript()
+            self.assertEqual(self.restart(agent).submit("next")[1], "ok")
+            self.assertEqual(self.asked[-1]["messages"][0]["content"][0]["text"], claude.EARLIER)
+
+    def test_order_that_does_not_stay_is_summed_up(self) -> None:
+        # Protects an agent with an order larger than what a compaction keeps: with it in front nearly no room would be left,
+        # and each turn would compact again. After that, and after a compaction by an earlier build, the conversation begins
+        # with a summary, which must not be taken for an order: each compaction would leave one more.
+        with patch.dict(os.environ, GUI2_FIRST_STAYS="1", GUI2_INSTRUCTION="Today's words."):
+            agent = self.agent(compaction={"keep_recent_tokens": 1000})
+            agent.submit("The order. " * 1000)
+            for summed in ("the first summary", "the second summary"):
+                self.restart(agent).submit("work " * 1000)
+                self.asked, self.answers = [], [say(summed)]
+                with patch.dict(os.environ, GUI2_COMPACT_AT="1"):
+                    agent = self.restart(agent)
+                    self.assertEqual(agent.submit("above")[1], "ok")
+                self.assertNotIn("<first-message>", self.heard(self.asked[0]))
+                self.assertEqual([t for i in agent.items if compaction.PREFIX in (t := compaction.text(i["content"]))],
+                                 [compaction.text(agent.items[0]["content"])])
+                self.assertEqual(compaction.text(agent.items[0]["content"]),
+                                 "Today's words.\n\n" + compaction.PREFIX + summed + compaction.SUFFIX)
+
+    def test_scripted_claude_refuses_a_conversation_sent_anew(self) -> None:
+        # Protects what the other tests and all trials rely on to notice that a conversation is paid for twice. If it no
+        # longer recognises one, nothing fails.
+        for stays in ({}, {"GUI2_FIRST_STAYS": "1"}):
+            with self.subTest(stays), patch.dict(os.environ, stays):
+                agent = self.agent(request_max_retries=0, stream_max_retries=0)
+                agent.submit("the beginning")
+                agent.meta["claude"] = None
+                self.assertNotEqual(agent.submit("next")[0], "replied")
+                self.assertIn("sent anew as text", (self.dir / "refused").read_text())
+                (self.dir / "refused").unlink()
+
     def test_image_reaches_a_new_session(self) -> None:
         # Protects how agents look at pictures: they add them to the transcript, which always starts a new session.
         (self.dir / "anew").write_text("an image")
         agent = self.agent()
+        self.look_at_an_image(agent)
+        with patch.dict(os.environ, GUI2_FIRST_STAYS="1"):      # the texts behind an order are joined, but not over an image
+            self.look_at_an_image(self.agent())
+            self.assertEqual([b["type"] for b in self.asked[-1]["messages"][0]["content"]], ["text", "text", "image", "text"])
+
+    def look_at_an_image(self, agent: Agent) -> None:
         agent.submit("hello")
         png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="
         agent.items.insert(1, {"role": "user", "content": [

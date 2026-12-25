@@ -62,7 +62,8 @@ func conversation(t *testing.T, dir, root, id, role, lock string) {
 // instruction again. If it does not, nothing fails: every turn just costs more,
 // and after a compaction the agent no longer knows what it was told to do. With
 // a TZ it would read and write the wrong time wherever that is not the zone.
-// Without the last one Python leaves a cache, and the worktree is never removed.
+// Without PYTHONDONTWRITEBYTECODE Python leaves a cache, and the worktree is never
+// removed. Without the last one a compaction replaces the order by a summary.
 func TestLaterTurnHasWhatItsRoleHasNow(t *testing.T) {
 	must := func(err error) {
 		t.Helper()
@@ -76,10 +77,11 @@ func TestLaterTurnHasWhatItsRoleHasNow(t *testing.T) {
 	dir, err := p.Operations()
 	must(err)
 	must(Settings{Home: root}.Record(p))
-	freehand(t, `echo "$CLAUDE_CODE_PROMPT_CACHE_TTL|$GUI2_COMPACT_AT|$GUI2_INSTRUCTION|${TZ-the zone of the Mac}|$PYTHONDONTWRITEBYTECODE" > "$d/given"
+	freehand(t, `echo "$CLAUDE_CODE_PROMPT_CACHE_TTL|$GUI2_COMPACT_AT|$GUI2_INSTRUCTION|${TZ-the zone of the Mac}|$PYTHONDONTWRITEBYTECODE|$GUI2_FIRST_STAYS" > "$d/given"
 echo '{"type":"result","session":"'"$d"'","model":"m","status":"done"}'
 `)
 	must(os.Mkdir(filepath.Join(root, ".git"), 0700)) // The worktree is there.
+	stays := ""                                       // 1 for a role whose first message stays as it is
 	turn := func(id, life, compactAt, instruction string) {
 		t.Helper()
 		to := project.Session{Home: root, ID: id}
@@ -92,7 +94,7 @@ echo '{"type":"result","session":"'"$d"'","model":"m","status":"done"}'
 		must(s.Accept(to, []int64{m.ID}))
 		given, err := os.ReadFile(filepath.Join(root, "sessions", id, "given"))
 		must(err)
-		if got, want := strings.TrimSpace(string(given)), life+"|"+compactAt+"|"+instruction+"|the zone of the Mac|1"; got != want {
+		if got, want := strings.TrimSpace(string(given)), life+"|"+compactAt+"|"+instruction+"|the zone of the Mac|1|"+stays; got != want {
 			t.Fatalf("%s has %q, want %q", id, got, want)
 		}
 	}
@@ -104,6 +106,7 @@ echo '{"type":"result","session":"'"$d"'","model":"m","status":"done"}'
 	designer := guidance["designer"] + " " + messaging
 	turn("planner", "1h", "", guidance["planner"]+" "+messaging) // from before roles were noted, and known by name
 	turn("worker", "", "", messaging)                            // the same, and not known by name
+	stays = "1"
 	turn("designer", "5m", "", designer)
 	worker := project.Session{Home: root, ID: "worker"}
 	must(remember(dir, filepath.Join(dir, "worker.lock"), "implementer", false, sessions.Headless{Home: root, Directory: root, Model: "m", Effort: "e"}, worker))
@@ -134,6 +137,13 @@ echo '{"type":"result","session":"'"$d"'","model":"m","status":"done"}'
 	reviewers("Run the code with dev run where that is enough. What such a model wrote then runs in a sandbox and not with the rights of the user. ")
 	as("designer")
 	turn("designer", "1h", "400000", designer)
+	as("delegate")
+	turn("designer", "1h", "400000", messaging)
+	stays = "" // These have a charter or an assignment from days ago in front, and need today's instruction.
+	for _, role := range []string{"architect", "coordinator", "planner", "test-engineer"} {
+		as(role)
+		turn("designer", "1h", "", guidance[role]+" "+messaging)
+	}
 }
 
 // The files of conversations from earlier builds have the program and the
