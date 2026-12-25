@@ -88,10 +88,10 @@ work)
 			if [ -n "$ended" ] || [ "$(cat request)" != "$r" ]; then break; fi
 		done
 		kill -9 -- -$pid 2>/dev/null # also what it left running
+		# Without room this job ends. Then the pool ends whatever it started and removes its folder.
+		[ "$ended" != 1 ] || exit 0
 		wait $pid && status=41 || status=42
 		[ ! -e "$r/no-border" ] || status=1
-		# Nobody reads what it wrote, and the next request, which would remove it, comes only when there is room.
-		[ "$ended" != 1 ] || { chmod -R u+rwx "$r/files" "$r/home"; rm -rf "$r/files" "$r/home"; : >"$r/output"; }
 		# If it failed because this job is being ended, there is no job a second later.
 		[ $status = 41 ] || sleep 1
 		echo ${ended:-$status} >"$r/code" && mv "$r/code" "$r/status" || exit
