@@ -5,6 +5,7 @@ package texts
 import (
 	"embed"
 	"fmt"
+	"log"
 	"strings"
 	"time"
 
@@ -23,7 +24,11 @@ type Text struct {
 type Newer struct{ Text Text }
 
 func (n Newer) Error() string {
-	return fmt.Sprintf("nothing was written: the newest version is %d, by %s; read it first", n.Text.Version, n.Text.By)
+	by := n.Text.By
+	if by == "" {
+		by = "somebody in the file"
+	}
+	return fmt.Sprintf("nothing was written: the newest version is %d, by %s; read it first", n.Text.Version, by)
 }
 
 // Found is one line that Find has found, in the text Name.
@@ -36,8 +41,15 @@ type Found struct {
 // A version is never replaced, only the number of the newest one is.
 var (
 	versions = storage.Of[Text]("documents", "version")
-	newest   = storage.Of[int]("documents", "newest")
+	newest   = storage.Of[latest]("documents", "newest")
 )
+
+// latest is the number of the newest version of a text, with the names that its
+// key was made of.
+type latest struct {
+	Project, Name string
+	Version       int
+}
 
 // roles has the texts that come with the program: "role builder" is roles/builder.md.
 //
@@ -45,33 +57,79 @@ var (
 var roles embed.FS
 
 // Texts is the door of Documents; what it does is described there.
-type Texts struct{}
+type Texts struct {
+	folder func(project string) string
+	logged map[string]bool // the files whose failure the log has; used only inside an act
+}
+
+func New(folder func(project string) string) Texts { return Texts{folder, map[string]bool{}} }
 
 func (t Texts) Write(a *storage.Act, project, name, text, by string, seen int) (int, error) {
-	last, _ := newest.Get(a, key(project, name))
-	if seen != last {
-		now, _ := t.Read(a, project, name, 0)
+	file := t.file(project, name)
+	now, _, err := takeUp(a, project, name, file)
+	if err != nil {
+		return 0, fmt.Errorf("nothing was written: %w", err)
+	}
+	if seen != now.Version {
 		return 0, Newer{now}
 	}
-	next := last + 1
-	versions.Put(a, versionKey(project, name, next), Text{Text: text, By: by, Version: next, At: time.Now()})
-	newest.Put(a, key(project, name), next)
-	return next, nil
-}
-
-func (Texts) Read(a *storage.Act, project, name string, version int) (Text, bool) {
-	if version == 0 {
-		last, written := newest.Get(a, key(project, name))
-		if !written {
-			return shipped(name)
+	// The file comes first. If the program ends before the record, the next look
+	// takes the new text up; the other way round the old one would come back as an edit.
+	if file != "" {
+		if err := writeFile(file, text); err != nil {
+			return 0, fmt.Errorf("nothing was written: %w", err)
 		}
-		version = last
 	}
-	return versions.Get(a, versionKey(project, name, version))
+	return record(a, project, name, Text{Text: text, By: by, Version: seen + 1, At: time.Now()}).Version, nil
 }
 
-func (Texts) Look(a *storage.Act, project, name string) (version int, at time.Time, by string, ok bool) {
-	panic("not built yet: documents.Look")
+func (t Texts) Read(a *storage.Act, project, name string, version int) (Text, bool) {
+	if version != 0 {
+		return versions.Get(a, versionKey(project, name, version))
+	}
+	file := t.file(project, name)
+	now, ok, err := takeUp(a, project, name, file)
+	if err != nil && !t.logged[file] {
+		t.logged[file] = true
+		log.Printf("the newest recorded version of %q counts, not the file: %v", name, err)
+	}
+	return now, ok
+}
+
+func (t Texts) Look(a *storage.Act, project, name string) (version int, at time.Time, by string, ok bool) {
+	now, ok := t.Read(a, project, name, 0)
+	return now.Version, now.At, now.By, ok
+}
+
+// takeUp gives the newest version. If the file has another text, that is recorded
+// first as the next one. With an error, the file could not be read, and the
+// version is the newest recorded one.
+func takeUp(a *storage.Act, project, name, file string) (Text, bool, error) {
+	now, ok := recorded(a, project, name)
+	if file == "" {
+		return now, ok, nil
+	}
+	text, at, there, err := readFile(file)
+	if !there || ok && text == now.Text {
+		return now, ok, err
+	}
+	return record(a, project, name, Text{Text: text, Version: now.Version + 1, At: at}), true, nil
+}
+
+// recorded gives the newest version in the records, or else the text that comes
+// with the program.
+func recorded(a *storage.Act, project, name string) (Text, bool) {
+	last, written := newest.Get(a, key(project, name))
+	if !written {
+		return shipped(name)
+	}
+	return versions.Get(a, versionKey(project, name, last.Version))
+}
+
+func record(a *storage.Act, project, name string, text Text) Text {
+	versions.Put(a, versionKey(project, name, text.Version), text)
+	newest.Put(a, key(project, name), latest{project, name, text.Version})
+	return text
 }
 
 func (Texts) Find(a *storage.Act, project, words string) []Found {
