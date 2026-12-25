@@ -70,11 +70,13 @@ class Talk(Conversation):
 
     def test_an_open_window_answers(self):
         # Protects against a manager without its role, because the person was faster than the first message, and against
-        # a message that nobody answers, or two do, while the window is open.
+        # a message that nobody answers, or two do, while the window is open. And the owner against a key that costs
+        # money, which Freehand's own first line asks for.
         words = ["the text of the role.", "typed word.", "message number 1."]
         (self.talk / "front").write_text(words[0])
         self.answers = [say("Hello."), say("All is done.")]
         window = self.open()
+        self.assertIn(b"the Claude plan through the claude program", self.shown)
         os.write(self.keys, b"typed word.\r")
         self.until(lambda: b"Worked for" in self.shown)
         self.tell(1, words[2])
@@ -83,6 +85,7 @@ class Talk(Conversation):
         self.assertEqual([heard.count(w) for w in words], [1] * 3)
         self.assertEqual(sorted(words, key=heard.index), words)
         self.assertEqual(len(self.asked), 2)
+        self.assertNotIn(b"Not signed in", self.shown)
         self.close(window)
 
 
