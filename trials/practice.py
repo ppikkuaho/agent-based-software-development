@@ -239,7 +239,7 @@ def in_folder(order, row):
     note = NOTE.replace("check freehand", f"check freehand-{folder}").replace("from pipeline.json", "from the pipeline.json in the root of the repository")
     order["Verification"] = order["Verification"].replace(NOTE, note)
     root = f" Only {SOURCES}/, to which this order points, lies in the root of the repository." * any(f"{SOURCES}/" in str(v) for v in order.values())
-    return order | {"Ticket": row["Ticket"], "Goal": f"{ONLY.format(folder)}{root}\n\n{order['Goal']}",
+    return order | {"Ticket": row["Ticket"], "Title": f"{order['Title']} ({folder})", "Goal": f"{ONLY.format(folder)}{root}\n\n{order['Goal']}",
                     "Files": [f"{folder}/{name}" for name in order.get("Files") or []]}
 
 
