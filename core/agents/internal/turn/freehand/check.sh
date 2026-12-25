@@ -1,7 +1,7 @@
 #!/bin/sh
-# check.sh: the check "core-turn" of pipeline.json. Makes core-freehand with core/build.sh and runs every test of the
-# files test_*.py here against it, each in a process of its own and four at once. It relies on python3.14 and shasum; the
-# rest are its inputs. Only what failed is shown.
+# check.sh: the check "core-turn" of pipeline.json. Makes core-freehand and core-window with core/build.sh and runs every
+# test of the files test_*.py here against them, each in a process of its own and four at once. It relies on python3.14 and
+# shasum; the rest are its inputs. Only what failed is shown.
 set -eu
 : "${GUI2_INPUTS:?}" # before the trap, see internal/sessions/freehand/tests/check.sh
 cd "$(dirname "$0")"
