@@ -124,6 +124,26 @@ func behindDoor(path, directory, task string) error {
 			return fmt.Errorf("%v\nwithout a door: %q\nwith it: %q", c.args, a, b)
 		}
 	}
+	// What small models call wrongly, from where they call it. The error is all that
+	// they see, and nothing is recorded, so also no wait: that needs a message.
+	const unsent = "gui2: NOTHING WAS SENT: the text has to come on stdin, not behind the recipient. This form works:\ngui2 message send planner <<'EOF'\nyour text\nEOF\nSend it again before you wait for an answer.\n"
+	const undone = "dev: NOTHING WAS DONE: that is no call of dev. The calls are: dev submit, with the report on stdin; dev run -- COMMAND...; dev wait, with nothing behind it. dev --help explains them.\n"
+	for _, c := range []struct {
+		input, want string
+		args        []string
+	}{
+		{"", unsent, []string{"gui2", "message", "send", "planner", "text"}},
+		{"another", unsent, []string{"gui2", "message", "send", "planner", "text"}},
+		{" \n\n", unsent, []string{"gui2", "message", "send", "planner"}},
+		{"", undone, []string{"dev", "wait", "22"}},
+	} {
+		if r := in(c.input, c.args...); r != (result{"", c.want, "exit status 1"}) {
+			return fmt.Errorf("%v: %q", c.args, r)
+		}
+	}
+	if r := in("", "gui2", "message", "sent"); r.out != "[]\n" {
+		return fmt.Errorf("a refused message is recorded: %q", r)
+	}
 	const words = "gui2: Here only dev and gui2 message work. For anything else ask the planner or the coordinator with gui2 message.\n"
 	for _, args := range [][]string{{}, {"--help"}, {"status", home}, {"summary", "--all"}, {"design", "read", home, "x"}, {"submit", home, "message"}, {"session-input"}} {
 		if r := in("[]", append([]string{"gui2"}, args...)...); r != (result{"", words, "exit status 1"}) {
@@ -133,6 +153,9 @@ func behindDoor(path, directory, task string) error {
 
 	if r := in("What does it say?", "gui2", "message", "send", "planner"); r.status != "exit status 0" {
 		return fmt.Errorf("asking: %v", r)
+	}
+	if r := in("", "dev", "wait", "22"); r != (result{"", undone, "exit status 1"}) {
+		return fmt.Errorf("waiting for a number: %q", r)
 	}
 	if r := in("", "dev", "wait"); r.out != "{\"Waiting\":true}\n" {
 		return fmt.Errorf("waiting: %v", r)

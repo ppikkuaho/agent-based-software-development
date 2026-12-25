@@ -1,12 +1,14 @@
 package main
 
 import (
+	"context"
 	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"gui2/internal/development"
 	"gui2/internal/execution"
@@ -102,6 +104,24 @@ func TestReviewerRunsItsCheckout(t *testing.T) {
 		if _, err := dev(command); err == nil || err.Error() != "not the active assignment" {
 			t.Errorf("dev %s: %v", command, err)
 		}
+	}
+
+	// A wrong call does nothing, and does not wait for a stdin that nobody closes.
+	open, never, err := os.Pipe()
+	must(err)
+	defer never.Close()
+	for _, args := range [][]string{{"wait", "22"}, {"submit", "REPORT"}, {"run", "touch", "started"}, {"run", "--"}, {"nonsense"}} {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		cmd := exec.CommandContext(ctx, built, args...)
+		cmd.Stdin = open
+		out, _ := cmd.CombinedOutput()
+		cancel()
+		if status := cmd.ProcessState.ExitCode(); status != 1 || string(out) != "dev: "+noCall+"\n" {
+			t.Errorf("dev %q: status %d, %s", args, status, out)
+		}
+	}
+	if _, err := os.Stat("started"); !os.IsNotExist(err) {
+		t.Error("dev run without -- started the command", err)
 	}
 
 	must(os.WriteFile(filepath.Join(review.Root, "pipeline.json"), []byte(`{"budget": -1, "fast": {"any": {"run": "true"}}}`), 0600))

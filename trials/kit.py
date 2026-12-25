@@ -229,11 +229,10 @@ class Way:
 
 
 class Pool:
-    """Workers of this trial's own, one for each machine named, before t.begin(): the product starts them itself, from the list in
-    the trial's home, and this is the offload that it finds. The folder on the machines has its name from that of the trial, so
-    nobody else has it. What a kill -9 leaves ends by itself: no job starts once this process is gone, and one that runs ends after
-    30 minutes without a check. The pool clears its folder away 72 hours after the last use. Everybody else goes first: while a job of
-    others waits that may run on a machine, none starts there, and one that is there is stopped. That is one question a minute."""
+    """Workers of this trial's own, one for each machine named, made before t.begin(): the product starts them, from the list in the
+    trial's home, with the offload that is made here. Nobody else has their folder on the machines. After a kill -9 none starts any more,
+    and one that runs ends after 30 minutes without a check; the pool clears its folder away 72 hours after the last use. Everybody else
+    goes first: while a job of others waits that may run on a machine, none starts there, and one there is stopped. One question a minute."""
     def __init__(self, trial, machines):
         if not machines or set(machines) - {"laptop", "srv1"}:
             raise SystemExit("workers of a trial can be only on laptop and srv1")
@@ -321,6 +320,8 @@ why=$(grep "^$1 " {shlex.quote(str(self.taken))}) || free=$({shlex.quote(real)} 
         end = time.monotonic() + LIMIT
         t.until("the workers have begun", lambda: self.had() >= set(self.list) or time.monotonic() > end, 2 * LIMIT)
         for _ in range(3 if self.had() else 0):             # one that did not end in time is made again, with what it has compiled
+            with open(t.records() / "first.lock", "a") as lock:     # a merge just before may be at them, and then the next would do nothing
+                fcntl.flock(lock, fcntl.LOCK_EX)
             subprocess.run([t.bin / "gui2", "merge", t.project], env=t.env, cwd=t.project, stdin=subprocess.DEVNULL, check=True, timeout=1800)
             if not any("did not end within" in f.read_text() for f in t.records().glob("merging/first/*/output")):
                 break
