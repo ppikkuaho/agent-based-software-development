@@ -53,9 +53,34 @@ scp 'srv1:backups/gui2/nightly/DATE/projects/PROJECT*/authority.bundle' .
 git clone -b main authority.bundle gui2 && sh gui2/copy.sh restore DATE
 ```
 
-It refuses if one of the projects is there already. Every project then has its code, records, conversations and documents as in that night. What a copy does not have:
+It refuses if one of the projects is there already. Every project then has its code, records, conversations and documents as in that night. The rest is made in this order. Do not run `gui2 resume` yet, although the last line of `restore` names it.
 
-- Claude's login: sign in anew. Freehand's `config.json`: make it again. What a build needs from outside: `sh gui2/inputs.sh ~/.local/share/gui2/inputs` fetches it; its head says which programs that takes. Then make a build with `build.sh`, and `use.sh`, `keeper.sh install` and `copy.sh install`.
+1. A build. The head of `inputs.sh` says which programs it needs; `build.sh` also needs a "Developer ID Application" certificate. `use.sh` needs an earlier build to be in use, so the first one is linked by hand:
+
+   ```
+   cd gui2; G=~/.local/share/gui2; C=$(git rev-parse HEAD | cut -c1-12)
+   sh inputs.sh $G/inputs && mkdir -p $G/app
+   FREEHAND=$G/inputs/FreeHand-5415e45.zip PYTHON=$G/inputs/python/bin/python ./build.sh $G/app/$C
+   ln -s $C $G/app/current && sh use.sh $G/app/$C
+   ```
+2. The pause, before `keeper.sh install` and `gui2 resume`: each of them lets production go on, with all agents that were at work in that night. For each project, in a plain terminal, with MANAGER (`Manager.ID`) and WORKSPACE (`Workspace`) from its file `~/.local/share/gui2/projects/.*.json`:
+
+   ```
+   FREEHAND_SESSION=$HOME/.local/share/gui2/freehand/sessions/MANAGER ~/.local/share/gui2/app/current/gui2 prepared pause WORKSPACE
+   ```
+3. `sh keeper.sh install` and `sh copy.sh install`.
+4. The pinned Claude, without which no agent starts. Install Claude Code 2.1.357, then copy it to where every conversation looks for it. Another version should do as well; nobody has tried it.
+
+   ```
+   cd ~/.local/share/gui2 && mkdir -p program/2.1.357
+   cp -R ~/.local/share/claude/versions/bundles/2.1.357@*/claude.app program/2.1.357/
+   ln -s program/2.1.357/claude.app/Contents/MacOS/claude claude-program
+   ```
+5. Freehand's `~/.local/share/gui2/freehand/config.json`, with full paths: `{"provider": "claude", "claude": {"program": "/Users/NAME/.local/share/gui2/claude-program", "config_dir": "/Users/NAME/.local/share/gui2/claude"}}`. Add saved connections to other makers again, and their keys to the keychain. Sign in with `CLAUDE_CONFIG_DIR=$HOME/.local/share/gui2/claude ~/.local/share/gui2/claude-program auth login`.
+6. `~/.local/share/gui2/app/current/gui2 resume WORKSPACE`, and look. To let production go on, tell the manager, or give the command of step 2 with `resume` in place of `pause`.
+
+What a copy does not have, besides what these steps make again:
+
 - What was not committed. The worktrees are made again from the last commit in each, and each agent goes on there, one in the sandbox from the last commit that it handed in; if one cannot, its ticket is given out again with `gui2 plan reassign`. Of a project's own folder only main and `.gui2` come back, not other branches or changed files.
 - The output of earlier runs and checks (`execution-*`, `runs/`, `merging/`).
 
