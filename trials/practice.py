@@ -445,8 +445,9 @@ def main():
         if not a.real:
             t.roles["implementer"] = our_change(t, tickets)
         with practice(t, a.list, a.which, a.places, a.model, a.effort, a.maker, a.copies, a.workers):
-            if a.real:                                  # GUI 2 itself tells the manager when nobody goes on
-                t.until("all is reviewed or stands still", lambda: reviewed() or t.sql("SELECT 1 FROM messages WHERE recipient=? AND about LIKE 'open %'", MANAGER), 6 * 3600)
+            if a.real:                                  # GUI 2 itself tells the manager when nobody goes on, also before there were places
+                before = t.sql("SELECT coalesce(max(id), 0) FROM messages")[0][0]
+                t.until("all is reviewed or stands still", lambda: reviewed() or t.sql("SELECT 1 FROM messages WHERE recipient=? AND about LIKE 'open %' AND id>?", MANAGER, before), 6 * 3600)
                 if a.maker and not t.sql("SELECT 1 FROM targets"):
                     cannot_judge(f"no ticket has begun: {t.silent}")
                 for row in tickets:
