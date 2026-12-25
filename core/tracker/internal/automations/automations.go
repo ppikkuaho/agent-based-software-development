@@ -3,6 +3,8 @@
 package automations
 
 import (
+	"fmt"
+	"slices"
 	"time"
 
 	"core/number"
@@ -47,6 +49,9 @@ const mainIsRed = "main is red"
 
 const testEngineer = "test-engineer"
 
+// long is how long an item may wait while main stays red.
+const long = 30 * time.Minute
+
 // Automations opens items and does nothing else. Change gives a change, false if
 // n is none.
 type Automations struct {
@@ -54,7 +59,9 @@ type Automations struct {
 	Change func(a *storage.Act, n number.N) (Change, bool)
 }
 
-// Changed says that n has news. A number that is no change is ignored.
+// Changed says that n has news. A number that is no change is ignored. While main
+// is red, its item does not wait in silence: it goes back to whoever passed it on
+// if n was to mend main, or if it has waited long, whatever for.
 func (x Automations) Changed(a *storage.Act, n number.N) {
 	change, ok := x.Change(a, n)
 	if !ok || change.Main.Is != number.Bad {
@@ -63,8 +70,15 @@ func (x Automations) Changed(a *storage.Act, n number.N) {
 	key := change.Project + "\n" + mainIsRed
 	c, _ := counts.Get(a, key)
 	if last, ok := x.Items.Look(a, c.Last); ok && last.State.Is == number.Open {
+		waits := len(last.After.Numbers) > 0 || !last.After.Time.IsZero() || last.With == "builder" // for a place
+		if slices.Contains(last.After.Numbers, n) || waits && time.Since(last.Since) >= long {
+			why := fmt.Sprintf("%d: %s", n, change.Main.Why)
+			if err := x.Items.Pass(a, last.N, mainIsRed, last.From, why, items.After{}); err != nil {
+				panic(err) // it is open, and mainIsRed has opened it
+			}
+		}
 		return
 	}
-	c.Last = x.Items.Open(a, change.Project, mainIsRed, testEngineer, red(change.Main.Why), items.After{})
+	c.Last = x.Items.Open(a, change.Project, mainIsRed, testEngineer, red(change.Main.Why), items.After{}, true)
 	counts.Put(a, key, c)
 }

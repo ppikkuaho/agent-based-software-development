@@ -103,7 +103,8 @@ type record struct {
 
 	// An order is an item for the role builder. Place: it is one of those that are
 	// under way, from its start until its change is on main, whoever has it
-	// meanwhile. Queued: it waits only for a place, or for fill to begin it.
+	// meanwhile; the item of a red main is one from the time it is opened. Queued:
+	// it waits only for a place, or for fill to begin it.
 	Place, Queued bool
 	Named         bool // the last pass named numbers to wait for
 
@@ -112,8 +113,10 @@ type record struct {
 
 var records = storage.Of[record]("tracker", "item")
 
-func (t Items) Open(a *storage.Act, project, by, to, text string, after After) number.N {
-	r := record{N: a.Number(), Project: project, Opener: by}
+// Open makes an item. With place it has one from the start, so for a builder it
+// begins at once, also if all places are taken.
+func (t Items) Open(a *storage.Act, project, by, to, text string, after After, place bool) number.N {
+	r := record{N: a.Number(), Project: project, Opener: by, Place: place}
 	t.write(a, r, by, text)
 	t.move(a, r, by, to, text, after)
 	return r.N

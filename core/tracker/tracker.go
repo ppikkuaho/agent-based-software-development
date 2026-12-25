@@ -74,7 +74,9 @@ type Door interface {
 	// Changed is called by main.go when something that has a number has news. A
 	// number that nothing waits for is ignored. If it is a change and main is red,
 	// test-engineer gets an item with main's output, unless the last one is still
-	// open. Nobody has to set that up.
+	// open. That one goes back to whoever passed it on, with the output, if it waits
+	// for n or has waited for half an hour. It needs no place. Nobody has to set
+	// that up.
 	Changed(a *storage.Act, n number.N)
 
 	// Rested is called by main.go when an agent's turn has ended. If an item is
@@ -124,7 +126,7 @@ func (t *door) met(a *storage.Act, id number.N, bad string) {
 }
 
 func (t *door) Open(a *storage.Act, project, by, to, text string, after After) number.N {
-	return t.items.Open(a, project, by, to, text, after)
+	return t.items.Open(a, project, by, to, text, after, false)
 }
 
 func (t *door) Pass(a *storage.Act, item number.N, by, to, text string, after After) error {
