@@ -60,6 +60,12 @@ func (s *Store) Open() ([]Matter, error) {
 	if err := errors.Join(p1, p2, p3, p4, p5, p6, p7); err != nil {
 		return nil, err
 	}
+	return Matters(progress, tickets, orders, decisions, findings, duties, roles), nil
+}
+
+// Matters is Open for whoever has asked these questions already.
+func Matters(progress []AssignmentProgress, tickets []TicketProgress, orders Orders, decisions []Decision, findings []FindingProgress, duties []Duty, roles []Party) []Matter {
+	roles = slices.Clone(roles)
 	var open []Matter
 	add := func(what, name string, ref ...any) {
 		m := Matter{Name: what}
@@ -115,7 +121,7 @@ func (s *Store) Open() ([]Matter, error) {
 			add("the design", r.About) // It is not in the architecture any more.
 		}
 	}
-	return open, nil
+	return open
 }
 
 // Advanced grows only with progress: the attempts begun and the tickets ended.
