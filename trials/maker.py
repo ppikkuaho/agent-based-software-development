@@ -254,5 +254,5 @@ with trial(sys.argv[1], ROLES | {"planner": planner, "implementer": implementer}
     files = [f for f in t.folder.rglob("*") if f.is_file() and not f.is_symlink()]
     having = {word: [f for f in files if f.exists() and word in f.read_bytes()] for word in (KEY.encode(), b"[the key]")}
     assert not having[KEY.encode()], having
-    assert "journal.jsonl" in {f.name for f in having[b"[the key]"]} and "work.sqlite" in {f.name for f in files}, having
+    assert "harness.log" in {f.name for f in having[b"[the key]"]} and "work.sqlite" in {f.name for f in files}, having
     print(f"the key is in none of {len(files)} files; its place in the refusal is in {len(having[b'[the key]'])}")
