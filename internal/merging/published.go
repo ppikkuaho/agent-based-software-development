@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 
+	"gui2/internal/development"
 	"gui2/internal/work"
 )
 
@@ -48,9 +49,7 @@ func (m Merger) Files(file func(name string, content []byte)) error {
 }
 
 func (m Merger) fetch(commit string) error {
-	cmd := m.command("fetch", "-q", "--no-tags", "--no-write-fetch-head", m.Authority, commit)
-	cmd.Dir = m.Workspace
-	_, err := run(cmd)
+	_, err := development.GitAgain(m.Workspace, "fetch", "-q", "--no-tags", "--no-write-fetch-head", m.Authority, commit)
 	return err
 }
 
