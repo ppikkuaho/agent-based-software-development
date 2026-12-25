@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"unicode"
 
 	"gui2/internal/execution"
 	"gui2/internal/project"
@@ -32,6 +33,21 @@ The recipient reads it like typed input, marked as coming from you. It asks for
 no answer and grants nothing. The command returns once the message is saved.
 A worker that cannot go on without the answer can then use dev wait.`
 
+const noMessageCall = `NOTHING WAS DONE: that is no call of gui2 message. The calls are: send RECIPIENT and reply MESSAGE, with the text on stdin; read MESSAGE; sent [all]; peers [all]. gui2 message --help explains them.`
+
+// notSent is for a wrong send or reply. Small models took the whole help for
+// success and waited for an answer.
+func notSent(action, to string) error {
+	if to == "" || strings.ContainsFunc(to, unicode.IsSpace) {
+		to = map[string]string{"send": "RECIPIENT", "reply": "MESSAGE"}[action]
+	}
+	return fmt.Errorf(`NOTHING WAS SENT: the text has to come on stdin, not behind the recipient. This form works:
+gui2 message %s %s <<'EOF'
+your text
+EOF
+Send it again before you wait for an answer.`, action, to)
+}
+
 // conversation is this Freehand session, by its locked turn, and its project.
 // An interactive session has none until the user establishes one.
 func conversation() (project.Session, *project.Project, error) {
@@ -52,6 +68,27 @@ func message(args []string) error {
 		fmt.Println(messageUsage)
 		return nil
 	}
+	// Before anything is opened or read: stdin may never end.
+	var to string
+	var reply int64
+	switch all := len(args) == 1 || len(args) == 2 && args[1] == "all"; {
+	case args[0] == "send" || args[0] == "reply":
+		if len(args) > 1 {
+			to = args[1]
+		}
+		if args[0] == "reply" {
+			var err error
+			if reply, err = strconv.ParseInt(to, 10, 64); err != nil {
+				to = ""
+			}
+		}
+		if len(args) != 2 || to == "" {
+			return notSent(args[0], to)
+		}
+	case args[0] == "read" && len(args) == 2, (args[0] == "sent" || args[0] == "peers") && all:
+	default:
+		return errors.New(noMessageCall)
+	}
 	actor, p, err := conversation()
 	if err != nil {
 		return err
@@ -65,16 +102,14 @@ func message(args []string) error {
 	}
 	defer s.Close()
 	out := json.NewEncoder(os.Stdout)
-	var to string
-	var reply int64
-	switch {
-	case args[0] == "peers" && (len(args) == 1 || len(args) == 2 && args[1] == "all"):
+	switch args[0] {
+	case "peers":
 		peers, err := s.Peers(actor, len(args) == 2)
 		return errors.Join(err, out.Encode(peers))
-	case args[0] == "sent" && (len(args) == 1 || len(args) == 2 && args[1] == "all"):
+	case "sent":
 		sent, err := s.Sent(actor)
 		return errors.Join(err, out.Encode(firstLines(sent, len(args) == 2)))
-	case len(args) == 2 && args[0] == "read":
+	case "read":
 		id, err := strconv.ParseInt(args[1], 10, 64)
 		if err != nil {
 			return err
@@ -84,18 +119,16 @@ func message(args []string) error {
 			return err
 		}
 		return out.Encode(m)
-	case len(args) == 2 && args[0] == "send":
-		to = args[1]
-	case len(args) == 2 && args[0] == "reply":
-		if reply, err = strconv.ParseInt(args[1], 10, 64); err != nil {
-			return err
-		}
-	default:
-		return errors.New(messageUsage)
 	}
 	text, err := io.ReadAll(os.Stdin)
 	if err != nil {
 		return err
+	}
+	if strings.TrimSpace(string(text)) == "" {
+		return notSent(args[0], to)
+	}
+	if args[0] == "reply" {
+		to = "" // the number names the recipient
 	}
 	m, err := s.Send(actor, to, reply, string(text))
 	if err != nil {

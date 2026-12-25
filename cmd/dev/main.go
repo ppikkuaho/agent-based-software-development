@@ -35,10 +35,12 @@ dev run -- COMMAND...
 dev wait           after asking with gui2 message: you are not reminded of the ticket until you have taken a message
                    from another agent. Then end the turn; the message gives you a new one. You can submit all the same
 The project names its checks in pipeline.json. gui2 architecture --help lists what it can contain.
-Ask with gui2 message send planner|coordinator|manager (order, routine operations, user intent).
+Ask with gui2 message send planner|coordinator|manager, with the text on stdin (order, routine operations, user intent).
 Submit reads a JSON report on stdin. Each value is a text or a list of texts, never an object:
 {"Changes": "...", "Verification": "...", "Tests": ["TestX in x_test.go, new: protects ..., which no other check shows"],
  "Refactoring": "...", "Limits": "...", "OpenIssues": "..."}`
+
+const noCall = `NOTHING WAS DONE: that is no call of dev. The calls are: dev submit, with the report on stdin; dev run -- COMMAND...; dev wait, with nothing behind it. dev --help explains them.`
 
 func main() {
 	err := sessions.ThroughDoor("dev", os.Args[1:])
@@ -59,6 +61,10 @@ func run(args []string) error {
 	if len(args) == 0 || slices.Contains(own, "--help") {
 		fmt.Println(usage)
 		return nil
+	}
+	alone := len(args) == 1 && (args[0] == "wait" || args[0] == "submit")
+	if !alone && !(len(args) > 2 && args[0] == "run" && args[1] == "--") {
+		return errors.New(noCall)
 	}
 	session, err := sessions.Worker()
 	if err != nil {
@@ -92,14 +98,14 @@ func run(args []string) error {
 	a := t.Attempt
 	w := development.Workspace{Root: t.Root, Base: t.Base}
 	out := json.NewEncoder(os.Stdout)
-	switch {
-	case args[0] == "wait" && len(args) == 1:
+	switch args[0] {
+	case "wait":
 		open, err := store.Wait(t)
 		if err != nil {
 			return err
 		}
 		return out.Encode(struct{ Waiting bool }{open})
-	case args[0] == "run" && len(args) > 2 && args[1] == "--":
+	case "run":
 		set, err := execution.ReadSettings(p)
 		if err != nil {
 			return err
@@ -129,7 +135,7 @@ func run(args []string) error {
 			err = errors.New("run: failed")
 		}
 		return err
-	case args[0] == "submit" && len(args) == 1:
+	default: // submit
 		data, err := io.ReadAll(os.Stdin)
 		if err != nil {
 			return err
@@ -154,8 +160,6 @@ func run(args []string) error {
 			return err
 		}
 		return execution.Submit(p, store, m, nil, os.Stdout)
-	default:
-		return errors.New(usage)
 	}
 }
 
