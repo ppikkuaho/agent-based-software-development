@@ -17,11 +17,11 @@ import (
 // Parts are the doors that a command can call. Of Store only the act is used.
 type Parts = words.Parts
 
-// Serve is `core serve`: it answers the calls that come through socket, until it
-// is ended. When ctx is done, it is to take no new call, finish those in hand and
-// return nil. It does not look at ctx yet.
+// Serve is `core serve`: it answers the calls that come through socket, until
+// ctx is done. Then it takes no new call, answers those in hand, and returns nil.
+// Who calls later waits for the next program.
 func Serve(ctx context.Context, socket string, p Parts) error {
-	return way.Serve(socket, func(r way.Request) way.Answer { return words.Do(p, r) })
+	return way.Serve(ctx, socket, func(r way.Request) way.Answer { return words.Do(p, r) })
 }
 
 // Call is every other `core ...`: it hands words and in to the program behind
