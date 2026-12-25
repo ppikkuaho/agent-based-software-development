@@ -5,55 +5,199 @@
 // recording return no errors.
 package storage
 
-import "core/number"
+import (
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/url"
+	"os"
+	"path/filepath"
+	"sync"
+	"syscall"
+
+	_ "github.com/mattn/go-sqlite3"
+
+	"core/number"
+)
 
 // Store is the records and files of the whole program.
-type Store struct{}
+type Store struct {
+	folder string
+	lock   *os.File // held from Open to Close, against a second program
+	db     *sql.DB
+	acting sync.Mutex // one act at a time
+}
 
 // Act is recorded whole or not at all, and there is one at a time. Every
 // operation of a part belongs to one. Nothing slow happens inside it: Git, other
 // machines and programs come in After.
-type Act struct{}
+type Act struct {
+	tx     *sql.Tx
+	afters []func()
+}
 
 // Records is one drawer of one part, with values of one type.
-type Records[T any] struct{}
+type Records[T any] struct{ part, kind string }
+
+// numbers is Storage's own drawer, with the last number that was given.
+var numbers = Of[number.N]("storage", "number")
 
 // Open opens the records in folder. It waits until the program that had them
 // before has ended, so two programs never share them.
-func Open(folder string) (*Store, error) { panic("not built yet: storage.Open") }
+func Open(folder string) (*Store, error) {
+	if err := os.MkdirAll(folder, 0700); err != nil {
+		return nil, fmt.Errorf("storage: make the folder: %w", err)
+	}
+	lock, err := os.OpenFile(filepath.Join(folder, "lock"), os.O_CREATE|os.O_RDWR, 0600)
+	if err != nil {
+		return nil, fmt.Errorf("storage: open the lock: %w", err)
+	}
+	if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX); err != nil {
+		return nil, errors.Join(fmt.Errorf("storage: wait for the lock: %w", err), lock.Close())
+	}
+	db, err := openDatabase(filepath.Join(folder, "records.db"))
+	if err != nil {
+		return nil, errors.Join(fmt.Errorf("storage: open the records: %w", err), lock.Close())
+	}
+	return &Store{folder: folder, lock: lock, db: db}, nil
+}
+
+// openDatabase asks for wal, so that somebody can look into the records while the
+// program runs, and for FULL, because go-sqlite3 otherwise takes NORMAL with wal:
+// an act whose After has run could then be gone after a crash of the system.
+func openDatabase(path string) (*sql.DB, error) {
+	name := url.URL{Scheme: "file", Path: path, RawQuery: "_journal_mode=wal&_synchronous=FULL"}
+	db, err := sql.Open("sqlite3", name.String())
+	if err != nil {
+		return nil, err
+	}
+	db.SetMaxOpenConns(1)
+	// A record keeps its id when its value changes, so the ids are the order of age.
+	_, err = db.Exec(`create table if not exists record (
+		id integer primary key, part text, kind text, key text, value text,
+		unique (part, kind, key))`)
+	if err != nil {
+		return nil, errors.Join(err, db.Close())
+	}
+	return db, nil
+}
 
 // Act runs do as one act. If do returns an error, nothing is recorded, no After
 // runs, and the caller gets the error. Inside an act nobody begins another one:
 // it would wait for itself for ever.
-func (s *Store) Act(do func(a *Act) error) error { panic("not built yet: storage.Act") }
+func (s *Store) Act(do func(a *Act) error) error {
+	a := &Act{}
+	if err := s.record(a, do); err != nil {
+		return err
+	}
+	for _, after := range a.afters {
+		go after()
+	}
+	return nil
+}
 
-// Folder is the part's own place for files. No other part uses it.
-func (s *Store) Folder(part string) string { panic("not built yet: storage.Folder") }
+// record gives the lock back also when do panics. Otherwise a Close on the way
+// out would wait for it, and the program would hang instead of ending.
+func (s *Store) record(a *Act, do func(a *Act) error) error {
+	s.acting.Lock()
+	defer s.acting.Unlock()
+	tx, err := s.db.Begin()
+	must(err, "begin an act")
+	defer tx.Rollback() // does nothing once the act is recorded
+	a.tx = tx
+	if err := do(a); err != nil {
+		return err
+	}
+	must(tx.Commit(), "record an act")
+	return nil
+}
+
+// Folder is the part's own place for files, made if it is missing. No other part
+// uses it.
+func (s *Store) Folder(part string) string {
+	folder := filepath.Join(s.folder, part)
+	must(os.MkdirAll(folder, 0700), "make the folder of "+part)
+	return folder
+}
 
 // Copy writes a copy of the records to a new place, while work goes on.
 func (s *Store) Copy(to string) error { panic("not built yet: storage.Copy") }
 
-// Close is the end of the program. The next one may open the records.
-func (s *Store) Close() { panic("not built yet: storage.Close") }
+// Close is the end of the program. It waits for the act that is going on; then the
+// next program may open the records.
+func (s *Store) Close() {
+	s.acting.Lock()
+	defer s.acting.Unlock()
+	must(s.db.Close(), "close the records")
+	must(s.lock.Close(), "give back the lock")
+}
 
 // Number gives the next number. None is given twice, also after a restart.
-func (a *Act) Number() number.N { panic("not built yet: storage.Number") }
+func (a *Act) Number() number.N {
+	last, _ := numbers.Get(a, "last")
+	numbers.Put(a, "last", last+1)
+	return last + 1
+}
 
 // After has do run once the act is recorded, and not at all if it is not. do
 // may be slow, and may begin an act of its own. The order of several is not
-// promised.
-func (a *Act) After(do func()) { panic("not built yet: storage.After") }
+// promised. If the program ends before it, do never runs, although the act is
+// recorded; the part makes up for that in its Start.
+func (a *Act) After(do func()) { a.afters = append(a.afters, do) }
 
 // Of is the drawer of a part for one kind of record. A value is kept as JSON, so
 // a new field needs no conversion: it is empty in an old record.
-func Of[T any](part, kind string) Records[T] { panic("not built yet: storage.Of") }
+func Of[T any](part, kind string) Records[T] { return Records[T]{part, kind} }
 
 // Get is the value recorded under key, and whether there is one.
-func (r Records[T]) Get(a *Act, key any) (T, bool) { panic("not built yet: storage.Get") }
+func (r Records[T]) Get(a *Act, key any) (T, bool) {
+	var value T
+	var text string
+	err := a.tx.QueryRow("select value from record where part = ? and kind = ? and key = ?",
+		r.part, r.kind, fmt.Sprint(key)).Scan(&text)
+	if errors.Is(err, sql.ErrNoRows) {
+		return value, false
+	}
+	must(err, "read "+r.name())
+	must(json.Unmarshal([]byte(text), &value), "understand "+r.name())
+	return value, true
+}
 
 // Put records value under key, in place of the one that was there.
-func (r Records[T]) Put(a *Act, key any, value T) { panic("not built yet: storage.Put") }
+func (r Records[T]) Put(a *Act, key any, value T) {
+	text, err := json.Marshal(value)
+	must(err, "write as JSON "+r.name())
+	_, err = a.tx.Exec(`insert into record (part, kind, key, value) values (?, ?, ?, ?)
+		on conflict (part, kind, key) do update set value = excluded.value`,
+		r.part, r.kind, fmt.Sprint(key), string(text))
+	must(err, "write "+r.name())
+}
 
 // All is every value of the drawer, the oldest first. Changing a value does not
 // change its place.
-func (r Records[T]) All(a *Act) []T { panic("not built yet: storage.All") }
+func (r Records[T]) All(a *Act) []T {
+	rows, err := a.tx.Query("select value from record where part = ? and kind = ? order by id", r.part, r.kind)
+	must(err, "read "+r.name())
+	defer rows.Close()
+	var all []T
+	for rows.Next() {
+		var text string
+		must(rows.Scan(&text), "read "+r.name())
+		var value T
+		must(json.Unmarshal([]byte(text), &value), "understand "+r.name())
+		all = append(all, value)
+	}
+	must(rows.Err(), "read "+r.name())
+	return all
+}
+
+func (r Records[T]) name() string { return "the records " + r.part + "/" + r.kind }
+
+// must ends the program if err is one, and says what failed: without its records
+// nobody could go on.
+func must(err error, what string) {
+	if err != nil {
+		panic(fmt.Sprintf("storage: cannot %s: %v", what, err))
+	}
+}
