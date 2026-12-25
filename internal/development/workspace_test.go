@@ -1,6 +1,7 @@
 package development
 
 import (
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -116,39 +117,32 @@ func TestAddWaitsForAHalfWrittenEntry(t *testing.T) {
 	if _, err := checkoutAt(repository, root, w.Base); err == nil || !strings.Contains(err.Error(), "commondir") {
 		t.Fatal("an entry that stays half written", err)
 	}
-	// The later tries fail for another reason, which must not hide the first.
+	time.AfterFunc(100*time.Millisecond, func() { os.WriteFile(commondir, []byte("../..\n"), 0600) })
+	if _, err := checkoutAt(repository, root, w.Base); err != nil {
+		t.Fatal(err)
+	}
 	kept := filepath.Join(w.Root+"-full", "kept")
-	wrote := make(chan error, 1)
-	go func() {
-		time.Sleep(100 * time.Millisecond)
-		err := os.MkdirAll(filepath.Dir(kept), 0700)
-		if err == nil {
-			err = os.WriteFile(kept, []byte("work"), 0600)
-		}
-		if err == nil {
-			err = os.WriteFile(commondir, []byte("../..\n"), 0600)
-		}
-		wrote <- err
-	}()
-	_, err := checkoutAt(repository, filepath.Dir(kept), w.Base)
-	if e := <-wrote; e != nil {
-		t.Fatal(e)
+	if err := errors.Join(os.Mkdir(filepath.Dir(kept), 0700), os.WriteFile(kept, []byte("work"), 0600)); err != nil {
+		t.Fatal(err)
 	}
-	if err == nil || !strings.Contains(err.Error(), "commondir") {
-		t.Fatal("not the first error", err)
-	}
-	if _, err = checkoutAt(repository, filepath.Dir(kept), w.Base); err == nil || !strings.Contains(err.Error(), "already exists") {
+	if _, err := checkoutAt(repository, filepath.Dir(kept), w.Base); err == nil || !strings.Contains(err.Error(), "already exists") {
 		t.Fatal("a folder with something in it was taken", err)
 	}
 	if text, err := os.ReadFile(kept); err != nil || string(text) != "work" {
 		t.Fatal("the folder was changed", err)
 	}
-	if err = os.Truncate(commondir, 0); err != nil {
-		t.Fatal(err)
+}
+
+// A later try can fail for another reason, which must not hide the first.
+func TestGitAgainGivesTheFirstOfThreeErrors(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	_, err := GitAgain(dir, "-c", "alias.try=!echo x >> tries; echo try $(grep -c x tries) >&2; exit 1", "try")
+	if err == nil || !strings.Contains(err.Error(), "try 1") {
+		t.Fatal("not the first error", err)
 	}
-	time.AfterFunc(100*time.Millisecond, func() { os.WriteFile(commondir, []byte("../..\n"), 0600) })
-	if _, err = checkoutAt(repository, root, w.Base); err != nil {
-		t.Fatal(err)
+	if tries, err := os.ReadFile(filepath.Join(dir, "tries")); err != nil || string(tries) != "x\nx\nx\n" {
+		t.Fatalf("not three tries: %q %v", tries, err)
 	}
 }
 
