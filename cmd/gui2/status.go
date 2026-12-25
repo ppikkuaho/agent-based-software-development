@@ -4,11 +4,14 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"math"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
 
+	"gui2/internal/execution"
 	"gui2/internal/project"
 	"gui2/internal/sessions"
 	"gui2/internal/standing"
@@ -324,6 +327,13 @@ func (v view) ticket(w *writer, t work.TicketProgress) string {
 func (v view) ordered(w *writer) {
 	w.section("ORDERS THAT WAIT")
 	w.failed("The orders", v.Unread["orders"])
+	short := "" // what the disk says to those that nothing else holds up
+	if slices.ContainsFunc(v.Orders.Orders, func(o work.OrderProgress) bool { return o.Needs == "" }) {
+		// If it cannot be told, orders start, and the watcher logs why.
+		if free, err := execution.FreeDisk(v.Project); err == nil && free < execution.LeastFree {
+			short = fmt.Sprintf("It waits for free disk: this Mac has %.1f GB, and nobody new starts below %d GB. Work under way goes on.", math.Floor(free*10)/10, execution.LeastFree)
+		}
+	}
 	for _, o := range v.Orders.Orders {
 		var text string
 		switch o.Needs {
@@ -331,6 +341,9 @@ func (v view) ordered(w *writer) {
 			text = "Nothing is in its way. It is about to start."
 			if !v.Continued {
 				text = "Nothing is in its way. It starts when production continues."
+			}
+			if short != "" {
+				text = short
 			}
 		case work.NeedsTicket:
 			text = fmt.Sprintf("Until the ticket %q is merged.", o.Name)

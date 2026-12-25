@@ -386,7 +386,11 @@ class Trial:
             d.mkdir(parents=True)
         # The home is GUI 2's own. It is named for switch.py: an earlier build looks for it elsewhere.
         self.env = {"HOME": str(self.home), "FREEHAND_HOME": str(self.freehand), "TMPDIR": str(folder / "tmp"), "TZ": "Europe/Helsinki",
-                    "TERM": "xterm-256color", "LANG": "en_US.UTF-8", "PATH": f"{self.bin}:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin", "GUI2_PROJECT": str(self.project)}
+                    "TERM": "xterm-256color", "LANG": "en_US.UTF-8", "PATH": f"{self.bin}:{folder}/disk:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin", "GUI2_PROJECT": str(self.project)}
+        # Nobody new starts on a short disk. No trial depends on that of this Mac: here 100 GB are always free.
+        (folder / "disk").mkdir()
+        (folder / "disk/df").write_text("#!/bin/sh\necho Filesystem 1024-blocks Used Available Capacity Mounted\necho /dev/x 1 1 104857600 1% /\n")
+        (folder / "disk/df").chmod(0o700)
         (self.home / ".gitconfig").write_text("[user]\n name = trial\n email = trial@example.invalid\n[gc]\n auto = 0\n[maintenance]\n auto = false\n")
         self.claude()
         if maker:
