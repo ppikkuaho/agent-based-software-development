@@ -29,6 +29,7 @@ type world struct {
 	ended    string // what every agent said last
 	texts    map[string]documents.Text
 	states   map[number.N]number.State
+	orders   int // how many may be under way at once
 }
 
 // itsDocuments stands in for Documents, which has a Look of its own.
@@ -77,7 +78,7 @@ func (w *world) open() {
 	if w.store, err = storage.Open(w.folder); err != nil {
 		w.Fatal(err)
 	}
-	w.tracker = tracker.New(w.store, w, itsDocuments{w: w}, w.state, nil, nil)
+	w.tracker = tracker.New(w.store, w, itsDocuments{w: w}, w.state, func(string) int { return w.orders }, nil)
 }
 
 // step does one act and compares all that agents hear in it.
@@ -145,7 +146,7 @@ func bothWays(t *testing.T, do func(w *world)) {
 	for name, restarts := range map[string]bool{"straight": false, "with restarts": true} {
 		t.Run(name, func(t *testing.T) {
 			w := &world{T: t, restarts: restarts, folder: t.TempDir(), begun: map[string]int{},
-				texts: map[string]documents.Text{}, states: map[number.N]number.State{}}
+				texts: map[string]documents.Text{}, states: map[number.N]number.State{}, orders: 8}
 			w.open()
 			defer func() { w.store.Close() }()
 			do(w)
@@ -227,5 +228,34 @@ func TestAnAgentThatStopsIsRemindedOnce(t *testing.T) {
 		if with := w.item(item).With; with != "coordinator-1" {
 			t.Errorf("the item is with %s", with)
 		}
+	})
+}
+
+// Every order begins once, when there is a place for it, and no builder is
+// started for one that still waits.
+func TestTheOldestOrderBeginsWhenAPlaceIsFree(t *testing.T) {
+	bothWays(t, func(w *world) {
+		w.orders = 2
+		first := w.order("planner-1", "builder", "one", nil, "builder-1 hears: # from planner-1\n\none")
+		w.order("planner-1", "builder", "two", nil, "builder-2 hears: # from planner-1\n\ntwo")
+		third := w.order("planner-1", "builder", "three", nil)
+		fourth := w.order("planner-1", "builder", "four", nil)
+		fifth := w.order("planner-1", "builder", "five", nil)
+
+		w.step(func(a *storage.Act) {
+			if err := w.tracker.Change(a, fourth, "planner-1", "new four"); err != nil {
+				t.Error(err)
+			}
+		})
+		w.pass(third, "planner-1", "dropped", "not needed", nil)
+		w.pass(fifth, "planner-1", "architect", "", nil,
+			fmt.Sprintf("architect-1 hears: %d from planner-1\n\nfive", fifth))
+
+		conflicting, right := w.change(), w.change()
+		w.pass(first, "builder-1", "done", "", []number.N{conflicting})
+		w.end(conflicting, number.Bad, "conflict in a.go",
+			fmt.Sprintf("builder-1 hears: %d from builder-1\n\none\n\n%d: conflict in a.go", first, conflicting))
+		w.pass(first, "builder-1", "done", "", []number.N{right})
+		w.end(right, number.Good, "", fmt.Sprintf("builder-3 hears: %d from planner-1\n\nnew four", fourth))
 	})
 }
