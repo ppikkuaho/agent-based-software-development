@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"core/commands/internal/way"
 	"core/number"
 	"core/storage"
 	"core/tracker"
@@ -108,24 +109,17 @@ func list(a *storage.Act, p Parts, by caller, words []string, _ string) (string,
 	return strings.Join(lines, "\n"), nil
 }
 
-var _ = command("read", "core read N|NAME", inOneAct(read))
+var _ = command("read", "core read N|NAME [version N]", read)
 
-func read(a *storage.Act, p Parts, by caller, words []string, _ string) (string, error) {
-	if len(words) == 0 {
-		return "", errForm
+func read(p Parts, r way.Request) way.Answer {
+	if len(r.Words) == 2 && parseNumber(r.Words[1]) != 0 {
+		return inOneAct(readNumber)(p, r)
 	}
-	name := strings.Join(words, " ") // most names have two words, such as role builder
-	n := parseNumber(name)
-	if n == 0 {
-		text, ok := p.Documents.Read(a, by.project, name, 0)
-		if !ok {
-			return "", fmt.Errorf("There is no text called %s here.", name)
-		}
-		if text.Version == 0 {
-			return fmt.Sprintf("%s, as it comes with core\n\n%s", name, text.Text), nil
-		}
-		return fmt.Sprintf("%s, version %d by %s, %s\n\n%s", name, text.Version, text.By, when(text.At), text.Text), nil
-	}
+	return withNote(readText)(p, r)
+}
+
+func readNumber(a *storage.Act, p Parts, _ caller, words []string, _ string) (string, error) {
+	n := parseNumber(words[0])
 	if i, ok := p.Tracker.Look(a, n); ok {
 		return fmt.Sprintf("%d %s, %s, from %s\n\n%s", n, is(i.State), stands(i), i.From, i.Text), nil
 	}
