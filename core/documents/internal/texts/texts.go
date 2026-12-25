@@ -6,6 +6,8 @@ import (
 	"embed"
 	"fmt"
 	"log"
+	"maps"
+	"slices"
 	"strings"
 	"time"
 
@@ -132,8 +134,41 @@ func record(a *storage.Act, project, name string, text Text) Text {
 	return text
 }
 
-func (Texts) Find(a *storage.Act, project, words string) []Found {
-	panic("not built yet: documents.Find")
+func (t Texts) Find(a *storage.Act, project, words string) []Found {
+	wanted := strings.Fields(strings.ToLower(words))
+	var found []Found
+	for _, name := range names(a, project) {
+		text, _ := t.Read(a, project, name, 0)
+		for i, line := range strings.Split(text.Text, "\n") {
+			low := strings.ToLower(line)
+			lacks := func(word string) bool { return !strings.Contains(low, word) }
+			if !slices.ContainsFunc(wanted, lacks) {
+				found = append(found, Found{Name: name, Line: i + 1, Text: line})
+			}
+		}
+	}
+	return found
+}
+
+// names gives the name of every text that the project can have, each once: the
+// recorded ones, the files, which may have no record yet, and those that come with
+// the program.
+func names(a *storage.Act, project string) []string {
+	all := slices.Collect(maps.Keys(steering))
+	for _, last := range newest.All(a) {
+		if last.Project == project {
+			all = append(all, last.Name)
+		}
+	}
+	files, err := roles.ReadDir("roles")
+	if err != nil {
+		panic(err) // the folder is part of the program
+	}
+	for _, file := range files {
+		all = append(all, "role "+strings.TrimSuffix(file.Name(), ".md"))
+	}
+	slices.Sort(all)
+	return slices.Compact(all)
 }
 
 // shipped gives the text of that name that comes with the program, as version 0.
