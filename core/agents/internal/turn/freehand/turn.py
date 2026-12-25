@@ -64,8 +64,10 @@ def window(h):
     return False
 
 
-def messages(h):
-    return sorted((f for f in (h / "inbox").glob("*") if f.name.isdigit()), key=lambda f: int(f.name))
+def messages(h, *quiet):
+    """What waits, the lowest number first. With ".quiet" also what is heard at the next step, but begins no turn."""
+    return sorted((f for f in (h / "inbox").glob("*") if f.stem.isdigit() and f.suffix in ("", *quiet)),
+                  key=lambda f: int(f.stem))
 
 
 def ended(h):
@@ -120,7 +122,7 @@ class Worker(shorten.Agent):
 
     def take_pending(self, limit=None):
         self.give_way()
-        self.taken = messages(self.h)
+        self.taken = messages(self.h, ".quiet")
         texts = [f.read_text(encoding="utf-8") for f in self.taken]
         if not self.items:
             if (self.h / "front").exists():             # not for an agent that a version without it has begun

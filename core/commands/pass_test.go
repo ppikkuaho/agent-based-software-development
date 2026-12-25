@@ -66,4 +66,14 @@ func TestPassAfterABadNumberDoesNothing(t *testing.T) {
 			t.Errorf("the pass to %s changed %+v to %+v", to, before, after)
 		}
 	}
+	if a := receive(t, p.call("look at it", "wake", "after", "41")); a != (answer{"Nothing was done: 41 is bad (exit 1)\n", 1}) {
+		t.Errorf("the wake gave %+v", a)
+	}
+	t.Setenv("CORE_AGENT", "builder-2")
+	if a := receive(t, p.call("report", "pass", "1", "done")); a != (answer{"Nothing was passed: 1 is with builder-1\n", 1}) {
+		t.Errorf("the pass by somebody else gave %+v", a)
+	}
+	if a := receive(t, p.call("new text", "change", "1")); a != (answer{"Nothing was changed: 1 is with builder-1\n", 1}) {
+		t.Errorf("the change by somebody else gave %+v", a)
+	}
 }
