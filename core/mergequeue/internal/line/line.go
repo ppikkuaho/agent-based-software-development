@@ -124,8 +124,10 @@ type turn struct {
 	paused bool
 }
 
-// turns gives for each project the change that has a run, otherwise the oldest
-// that need not wait. Open: there are changes in line, also if all of them wait.
+// turns gives for each project the change that has a run, otherwise, of those
+// whose Again has passed, the one with the earliest, and the oldest if that is
+// equal. So one that has not waited yet, as a repair of main, goes before those
+// that have. Open: there are changes in line, also if all of them wait.
 func (l *Line) turns() (turns []turn, open bool) {
 	l.record(func(a *storage.Act) {
 		next := map[string]change{}
@@ -135,8 +137,8 @@ func (l *Line) turns() (turns []turn, open bool) {
 				continue
 			}
 			open = true
-			_, taken := next[c.Project]
-			if c.Run == 0 && (taken || time.Now().Before(c.Again)) {
+			first, taken := next[c.Project]
+			if c.Run == 0 && (taken && (first.Run != 0 || !c.Again.Before(first.Again)) || time.Now().Before(c.Again)) {
 				continue
 			}
 			if !taken {
