@@ -23,11 +23,11 @@ func git(dir string, args ...string) (string, error) {
 	return output(args[0], cmd)
 }
 
-// gitAgain tries up to three times. Git reads what is registered for every
+// GitAgain tries up to three times. Git reads what is registered for every
 // worktree of the project, and fails on a file that another start has just made
 // and not yet written. It gives the first error: a later one can come from what
 // the first try left, and hide the reason.
-func gitAgain(dir string, args ...string) (string, error) {
+func GitAgain(dir string, args ...string) (string, error) {
 	out, first := git(dir, args...)
 	for try, err := 1, first; err != nil && try < 3; try++ {
 		time.Sleep(time.Duration(try) * 100 * time.Millisecond)
@@ -111,7 +111,7 @@ func checkoutAt(repository, root, base string) (Workspace, error) {
 	}
 	// Forced, Git also takes a path that it still lists although the folder is
 	// gone. It never takes a folder with something in it.
-	if _, err = gitAgain(repository, "worktree", "add", "-f", "--detach", root, full); err != nil {
+	if _, err = GitAgain(repository, "worktree", "add", "-f", "--detach", root, full); err != nil {
 		return Workspace{}, err
 	}
 	return Workspace{root, full}, nil
@@ -203,7 +203,7 @@ func (w Workspace) DiscardUnused() error {
 	if head != w.Base {
 		return errors.New("unused checkout changed")
 	}
-	_, err = gitAgain(w.Root, "worktree", "remove", w.Root)
+	_, err = GitAgain(w.Root, "worktree", "remove", w.Root)
 	return err
 }
 
@@ -243,7 +243,7 @@ func Remove(p project.Project, root, authority string) (stays bool, err error) {
 		return false, nil
 	}
 	if _, err = git(p.Workspace, "update-ref", removedRef(root), head); err == nil {
-		_, err = gitAgain(p.Workspace, "worktree", "remove", root)
+		_, err = GitAgain(p.Workspace, "worktree", "remove", root)
 	}
 	return false, err
 }
