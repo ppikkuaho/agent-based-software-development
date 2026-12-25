@@ -51,7 +51,7 @@ class Connection(unittest.TestCase):
                 test.asked.append((self.path, self.headers["Authorization"], body))
                 answer = test.answers.pop(0)
                 if "role" not in answer:        # an error, as it is
-                    self.send_response(401 if "error" in answer else 200)
+                    self.send_response(answer.get("status", 401 if "error" in answer else 200))
                     self.send_header("Content-Type", "application/json")
                     self.end_headers()
                     self.wfile.write(json.dumps(answer).encode())
@@ -164,13 +164,34 @@ class Connection(unittest.TestCase):
         self.assertNotIn("second", json.dumps(self.asked[4][2]["messages"]))
         self.assertIn("FREEHAND_HOME=", json.dumps(self.asked[1][2]["messages"]))       # the look did see something
         self.assertEqual(json.loads((self.home / "sessions" / sid / "config.json").read_text())["connection"], "maker-key")
-        for what in ("the summary", "the turn", "the turn again"):
+        for what in ("the summary", "the turn", *(["the turn again"] if places else [])):    # see the test of a refused key
             self.assertIn(f"Incorrect API key provided: [the key], for {what}", refused.stdout)
         files = [f for f in self.dir.rglob("*") if f.is_file()]
         self.assertTrue({"journal.jsonl", "transcript.json", "config.json"} <= {f.name for f in files})
         self.assertTrue(any("trace" in f.parts for f in files))
         self.assertEqual([f.name for f in files if KEY.encode() in f.read_bytes()], places)
         self.assertNotIn(KEY, "".join(o.stdout + o.stderr for o in [*said, refused]) + json.dumps([body for _, _, body in self.asked]))
+
+    def test_a_refused_key_of_the_keychain_is_not_to_be_saved_in_a_file(self) -> None:
+        # Protects where the owner keeps the key: saved with freehand login, it would stand in a file that counts first.
+        store = auth.Store(self.home)
+        store.set_api_key("THE_KEY", None)
+        self.keychain(f"echo {KEY}")
+        detail = "Incorrect API key provided: [the key]."
+        today = f"127.0.0.1 did not accept the API key (HTTP 401): {detail} Check the key in $THE_KEY, or save a new one with `freehand login`."
+        for where, status, text in (
+                ("keychain", 401, "127.0.0.1 refused the key THE_KEY from the keychain. Put the right one there; do not save it with freehand login."),
+                ("keychain", 402, f"127.0.0.1 says the account has no credit or quota left (HTTP 402): {detail}"),
+                ("environment", 401, today), ("file", 401, today)):
+            with self.subTest(where, status=status):
+                store.set_api_key("THE_KEY", KEY if where == "file" else None)
+                self.answers = [{"status": status, "error": {"message": f"Incorrect API key provided: {KEY}."}}]
+                said = self.freehand("begin", "--connection", "maker-key", **({"THE_KEY": KEY} if where == "environment" else {}))
+                last = json.loads(said.stdout.splitlines()[-1])
+                self.assertEqual((said.returncode, last["status"], last["summary"]), (1, "stopped_unanswered", text))
+                self.assertNotIn(KEY, said.stdout + said.stderr)
+                self.assertEqual(len(self.started()), 1 if where == "keychain" else 0)
+        self.assertEqual([key for _, key, _ in self.asked], [f"Bearer {KEY}"] * 4)
 
     def test_unclear_login_is_refused_before_anything_is_sent(self) -> None:
         # Protects the choice of who pays: Freehand itself would go to the active login, or take a plan or a key as it finds them.
