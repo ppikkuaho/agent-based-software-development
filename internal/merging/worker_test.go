@@ -7,6 +7,7 @@ import (
 	"runtime"
 	"strconv"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -192,6 +193,7 @@ done`
 		must(os.MkdirAll(filepath.Join(at, "work"), 0700))
 		must(os.WriteFile(filepath.Join(at, "work", "worker.sh"), []byte(script), 0600))
 		cmd := exec.Command("bash", filepath.Join(at, "work", "worker.sh"), "work")
+		cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true} // Ended alone, what it has just called still writes in the folder.
 		cmd.Env = append(os.Environ(), "OFFLOAD_JOB_DIR="+at, "OFFLOAD_MACHINE=machine", "BASE="+kept, "_CONDOR_JOB_AD="+filepath.Join(at, ".job.ad"))
 		if starts != "" {
 			must(os.WriteFile(filepath.Join(at, ".job.ad"), []byte("NumInputTransferStarts = 1\nNumJobStarts = "+starts+"\nNumShadowStarts = 1\n"), 0600))
@@ -209,7 +211,7 @@ done`
 			}
 		}
 		must(os.WriteFile(m.worker(0), []byte("worker: machine "+at+" "+kept+"\n"), 0600))
-		return func() { _ = cmd.Process.Kill(); _ = cmd.Wait() }
+		return func() { _ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL); _ = cmd.Wait() }
 	}
 	input := func(text string) {
 		j.Inputs = []string{"input"}
