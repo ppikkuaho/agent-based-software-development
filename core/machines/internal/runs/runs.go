@@ -261,7 +261,7 @@ func (r *Runs) choose(me run) error {
 			if why = r.places.Full(place, percent, taken); why != "" {
 				continue
 			}
-			me.Place, found, elsewhere = place.ID, true, place.Last()
+			me.Place, found, last = place.ID, true, place.Last()
 			taken[place.ID] = true
 			all.Put(a, me.N, me)
 			return
