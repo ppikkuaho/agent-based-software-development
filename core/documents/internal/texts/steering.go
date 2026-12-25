@@ -46,26 +46,13 @@ func readFile(path string) (text string, at time.Time, there bool, err error) {
 	return "", time.Time{}, false, err
 }
 
-// writeFile replaces the file in one step, so nobody ever reads half of it. A
-// rename would also replace a file that may not be written, so that is asked first.
+// writeFile replaces the file in one step, so nobody ever reads half of it.
 func writeFile(path, text string) error {
-	mode := fs.FileMode(0644)
-	old, err := os.OpenFile(path, os.O_WRONLY, 0)
-	if err == nil {
-		info, err := old.Stat()
-		old.Close()
-		if err != nil {
-			return err
-		}
-		mode = info.Mode().Perm()
-	} else if !errors.Is(err, fs.ErrNotExist) {
-		return err
-	}
 	// Only .gui2 is made: a project's folder that is gone does not come back empty.
 	if err := os.Mkdir(filepath.Dir(path), 0755); err != nil && !errors.Is(err, fs.ErrExist) {
 		return err
 	}
-	if err := os.WriteFile(path+".new", []byte(text), mode); err != nil {
+	if err := os.WriteFile(path+".new", []byte(text), 0644); err != nil {
 		return err
 	}
 	return os.Rename(path+".new", path)
