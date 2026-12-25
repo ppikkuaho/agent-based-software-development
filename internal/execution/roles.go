@@ -94,7 +94,7 @@ func (set Settings) Manager() sessions.Role {
 
 // Implementer supplies the owner's words for the work itself, then when to wait (owner, 2026-12-24).
 func (set Settings) Implementer() sessions.Role {
-	r := set.role("implementer", "Try the part you work on with its own tests. dev submit tests your change together with the current main and merges it, or tells you what failed. Work only on the assigned ticket in the supplied worktree. Check your change against its goal. Before adding a permanent test, say what it protects and what existing checks miss. Commit locally and run `dev submit` with your report as JSON on stdin: Changes, Verification, Tests (with what each protects), Refactoring, Limits, OpenIssues. End with the submission receipt or the specific blocker.")
+	r := set.role("implementer", "Try the part you work on with its own tests. If a build or a test took longer than about 20 seconds, run it with dev run from then on: it goes to another machine if one is free. What it changes in files there does not come back. dev submit tests your change together with the current main and merges it, or tells you what failed. Work only on the assigned ticket in the supplied worktree. Check your change against its goal. Before adding a permanent test, say what it protects and what existing checks miss. Commit locally and run `dev submit` with your report as JSON on stdin: Changes, Verification, Tests (with what each protects), Refactoring, Limits, OpenIssues. End with the submission receipt or the specific blocker.")
 	r.Instruction += " If you cannot continue without the answer, run dev wait, then end your turn."
 	return r
 }
