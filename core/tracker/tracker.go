@@ -31,15 +31,19 @@ type Item struct {
 // Door is all that the other parts know of the Tracker. by is who calls.
 type Door interface {
 	// Open makes an item: to owes this now, or once after is good. to is an agent,
-	// a role or the person.
+	// a role or the person. If a number in after is bad, also if it already was,
+	// the item goes to by, who opened it, with the reason.
 	Open(a *storage.Act, project, by, to, text string, after After) number.N
 
-	// Pass hands an item on, or ends it: done or dropped. If something in after
-	// goes badly, the item comes back to whoever passed it, with the reason.
+	// Pass hands an item on, or ends it: done or dropped. If a number in after
+	// is bad, also if it already was, the item goes to by, who passed it, with the
+	// reason. It returns an error if there is no such item, if it has ended, or if
+	// by neither has it nor opened it and is neither coordinator nor manager. That
+	// the item is already handed in is no error.
 	Pass(a *storage.Act, item number.N, by, to, text string, after After) error
 
 	// Change gives an item a new text, also after the start. Whoever has it is
-	// told.
+	// told. It returns an error in the same cases as Pass.
 	Change(a *storage.Act, item number.N, by, text string) error
 
 	// Wake brings who one message, when all in after are good or one is bad.
