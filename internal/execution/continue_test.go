@@ -57,7 +57,8 @@ func repository(t *testing.T, folder string) {
 }
 
 // planned is the same with a ticket of a design, which the manager decides on.
-func planned(t *testing.T, root string) (project.Project, *work.Store, work.Outstanding, func(decision string)) {
+// The plan can have more tickets.
+func planned(t *testing.T, root string, more ...work.PlannedTicket) (project.Project, *work.Store, work.Outstanding, func(decision string)) {
 	t.Helper()
 	must := func(err error) {
 		t.Helper()
@@ -78,7 +79,7 @@ func planned(t *testing.T, root string) (project.Project, *work.Store, work.Outs
 	design := inv.ReleasedPlanning[0]
 	planner := project.Session{Home: root, ID: "planner"}
 	plan, err := s.RecordPlan(planner, work.ImplementationPlan{PlanningRequest: work.PlanningRequest{Job: design.PlanningJob, Output: design.Output, Release: design.PlanningReview.Ref}, Sequence: "any", Verification: "show",
-		Tickets: []work.PlannedTicket{{Ticket: "T", Stage: "read", Title: "T", Description: "T", Size: "small"}}})
+		Tickets: append([]work.PlannedTicket{{Ticket: "T", Stage: "read", Title: "T", Description: "T", Size: "small"}}, more...)})
 	must(err)
 	order, err := s.Detail(planner, work.TicketDetail{Ticket: "T", Plans: []string{plan.Revision}, Goal: "g", Boundaries: "b", Sources: "s", Verification: "v"})
 	must(err)

@@ -353,3 +353,66 @@ func TestFirstLineNamesTheStageThatNoPlanHas(t *testing.T) {
 	must(err)
 	page("nothing is continuing it. To continue: gui2 continue") // It delivers the message.
 }
+
+// A person who frees the disk goes by this figure, and one that reads 13.0 would
+// contradict the limit beside it. An order that waits for another ticket must not
+// blame the disk, nor any order while there is room or df fails.
+func TestOrdersSayThatTheDiskIsShort(t *testing.T) {
+	quick(t)
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	home, err := filepath.EvalSymlinks(t.TempDir())
+	must(err)
+	t.Setenv("HOME", home)
+	bin := t.TempDir()
+	t.Setenv("PATH", bin+":"+os.Getenv("PATH"))
+	planner := project.Session{Home: home, ID: "planner"}
+	p, err := project.Establish(project.Session{Home: home, ID: "manager"}, "", filepath.Join(home, "pace"))
+	must(err)
+	s, err := work.Open(p)
+	must(err)
+	defer s.Close()
+	worktest.Production(t, p, s, 2)
+	inv, err := work.Inspect(p)
+	must(err)
+	design := inv.ReleasedPlanning[0]
+	plan, err := s.RecordPlan(planner, work.ImplementationPlan{PlanningRequest: work.PlanningRequest{Job: design.PlanningJob, Output: design.Output, Release: design.PlanningReview.Ref}, Sequence: "any", Verification: "v", Tickets: []work.PlannedTicket{
+		{Ticket: "T", Stage: "read", Title: "Title T", Description: "d", Size: "small"}, {Ticket: "U", Stage: "read", Title: "Title U", Description: "d", Size: "small", Requires: []string{"T"}}}})
+	must(err)
+	for _, ticket := range []string{"T", "U"} {
+		_, err = s.Detail(planner, work.TicketDetail{Ticket: ticket, Plans: []string{plan.Revision}, Goal: "g", Boundaries: "b", Sources: "s", Verification: "v"})
+		must(err)
+	}
+	dir, err := p.ExistingOperations()
+	must(err)
+	must(os.WriteFile(filepath.Join(dir, "settings.json"), []byte("{}"), 0600))
+	const (
+		gb   = 1 << 20 // blocks
+		free = "Nothing is in its way. It starts when production continues."
+	)
+	short := func(figure string) string {
+		return "It waits for free disk: this Mac has " + figure + " GB, and nobody new starts below 13 GB. Work under way goes on."
+	}
+	page := func(want string) {
+		t.Helper()
+		v, err := standing.Of(p)
+		must(err)
+		text := strings.Join(strings.Fields(view{v}.page(time.Now())), " ")
+		if want = "ORDERS THAT WAIT Title T " + want + ` Title U Until the ticket "Title T" is merged.`; !strings.Contains(text, want) {
+			t.Fatalf("want %q in\n%s", want, text)
+		}
+	}
+	for _, c := range []struct {
+		blocks int
+		want   string
+	}{{124 * gb / 10, short("12.3")}, {124*gb/10 + 1, short("12.4")}, {13*gb - 1, short("12.9")}, {13 * gb, free}} {
+		must(worktest.Disk(bin, c.blocks))
+		page(c.want)
+	}
+	must(os.WriteFile(filepath.Join(bin, "df"), []byte("#!/bin/sh\nexit 3\n"), 0700))
+	page(free)
+}
