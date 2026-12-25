@@ -181,9 +181,14 @@ func cameIntoUse(since string, versions []string, now string) string {
 	return fmt.Sprintf("Since %s these versions came into use: %s. The one in use now is %s. Tell the user.", since[:len(time.DateOnly)], strings.Join(versions, ", "), now)
 }
 
-// overBudget has the owner's words (2026-12-24).
-func overBudget(middle, budget float64) string {
-	return fmt.Sprintf("The last ten merges took %.1f seconds in the middle. The budget is %g seconds.", middle, budget)
+// overBudget has the owner's words (2026-12-24). itself is nil
+// if it is not known.
+func overBudget(middle, budget float64, itself *float64) string {
+	text := fmt.Sprintf("The last ten merges took %.0f seconds in the middle. The budget is %g seconds.", middle, budget)
+	if itself != nil {
+		text += fmt.Sprintf(" The merge itself took %.0f seconds in the middle; before that the changes waited in line.", *itself)
+	}
+	return text
 }
 
 // noCopy has the owner's words (2026-12-24).
