@@ -150,6 +150,16 @@ func TestCopySeesTheFolderAndLeavesItAlone(t *testing.T) {
 	if r := f.look(inIt); r.Output != "new\nold\nchanged\n" {
 		t.Errorf("the folder afterwards: %+v", r)
 	}
+
+	// He works on while his test waits for the only place.
+	before, waits := f.run(f.waiting(), machines.OnCopy), f.run("cat old", machines.OnCopy)
+	f.until(waits, "waiting for a place", func(r machines.Report) bool { return r.Why == "waits for a place" })
+	f.ended(f.run("echo later > old", machines.InIt))
+	f.letGo()
+	f.ended(before, waits)
+	if r := f.look(waits); r.Is != number.Good || r.Output != "changed\n" {
+		t.Errorf("the copy that waited: %+v", r)
+	}
 }
 
 // Protects: a turn or a check that nobody hears of.

@@ -1,0 +1,3 @@
+Read docs/principles.md first, if the project has it. Your work follows it. If you think it leads to a worse result in a case, tell the manager why. Do not depart from it silently. Apply YAGNI to every part, command, table and state: say what would happen without it. Name the principle behind each important choice.
+
+To reach another agent on this project, use core tell. Usually ask the manager what the user wants, the coordinator about daily operations, the planner about an order and the architect about the architecture. Message only when you need to. An answer wakes you: send your message and end your turn, do not wait for it in a loop.

@@ -38,7 +38,8 @@ type change struct {
 	Main, Joined    string       // joined with this main, to this commit; once good, Main is the one that has it
 	Touched         []string     // by Joined
 	Ready           bool         // Joined needs no check
-	Limit           int          // seconds, of the check that runs
+	Command         string       // of the check that runs
+	Limit           int          // seconds, of the same
 	Run, OnMain     number.N     // the check of Joined; the same on Main alone
 	Again           time.Time    // not before
 }
@@ -187,7 +188,7 @@ func (l *Line) turns() (turns []turn, open bool) {
 			t := turn{change: next[project]}
 			if run := max(t.Run, t.OnMain); run != 0 { // OnMain is the later one.
 				report, _ := l.machines.Look(a, run)
-				t.result = result(report, t.Limit)
+				t.result = result(report, t.Command, t.Limit)
 			} else if t.Ready {
 				t.result.Is = number.Good
 			}
@@ -201,9 +202,12 @@ func (l *Line) turns() (turns []turn, open bool) {
 }
 
 // result is how a check came out. One that is over its limit counts as red from
-// then on; it is not waited for until it has really ended.
-func result(r machines.Report, limit int) number.State {
+// then on; it is not waited for until it has really ended. One that printed nothing
+// is told by its command and how it ended, so that a reason is never empty.
+func result(r machines.Report, command string, limit int) number.State {
 	switch {
+	case r.Is == number.Bad && strings.TrimSpace(r.Output) == "":
+		return number.State{Is: number.Bad, Why: command + ": " + r.Why}
 	case r.Is == number.Bad:
 		return number.State{Is: number.Bad, Why: r.Output}
 	case r.Is == number.Open && r.Where != "" && time.Since(r.Since) > time.Duration(limit)*time.Second:
@@ -276,7 +280,8 @@ func (l *Line) begin(c change) error {
 	if err != nil {
 		return err
 	}
-	c.Joined, c.Touched, c.Ready, c.Limit = joined, touched, check.Run == "", check.Limit
+	c.Joined, c.Touched, c.Ready = joined, touched, check.Run == ""
+	c.Command, c.Limit = check.Run, check.Limit
 	l.record(func(a *storage.Act) {
 		if !c.Ready {
 			c.Run = l.run(a, c.Project, joined, check)
@@ -299,7 +304,7 @@ func (l *Line) tryMain(c change, why string) {
 		l.wait(c, err.Error())
 		return
 	}
-	c.State.Why, c.Limit = why, check.Limit
+	c.State.Why, c.Command, c.Limit = why, check.Run, check.Limit
 	l.record(func(a *storage.Act) {
 		l.stop(a, c)
 		c.OnMain = l.run(a, c.Project, c.Main, check)

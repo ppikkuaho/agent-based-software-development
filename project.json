@@ -17,6 +17,10 @@
     {
       "run": "sh core/agents/internal/turn/freehand/check.sh",
       "uses": ["core/agents/internal/turn/freehand", "core/build.sh"]
+    },
+    {
+      "run": "sh core/housekeeping/try-keep.sh",
+      "uses": ["core/housekeeping/keep.sh", "core/housekeeping/try-keep.sh"]
     }
   ]
 }

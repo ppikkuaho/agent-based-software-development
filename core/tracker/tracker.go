@@ -63,7 +63,7 @@ type Door interface {
 	Look(a *storage.Act, item number.N) (Item, bool)
 
 	// List gives what is open in the project. For an item that waits, State.Why
-	// has what is known of the numbers it waits for.
+	// has what is known of the numbers it waits for, or how many places are taken.
 	List(a *storage.Act, project string) []Item
 
 	// Changed is called by main.go when something that has a number has news. A
@@ -92,14 +92,14 @@ type door struct {
 // item, a run or a change. False: nothing has that number.
 // orders gives how many orders may be under way at once in a project; a new
 // answer counts from the next question. change gives a change, false if n is
-// none. Nothing asks orders or change yet.
+// none. Nothing asks change yet.
 func New(s *storage.Store, x agents.Door, d documents.Door,
 	look func(a *storage.Act, n number.N) (number.State, bool),
 	orders func(project string) int,
 	change func(a *storage.Act, n number.N) (Change, bool)) Door {
 	t := &door{}
 	t.waiting = waiting.New(look, t.met)
-	t.items = items.New(x, d, t.waiting, look)
+	t.items = items.New(x, d, t.waiting, look, orders)
 	t.reminders = reminders.Reminders{Agents: x, Items: t.items}
 	return t
 }

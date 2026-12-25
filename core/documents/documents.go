@@ -24,7 +24,7 @@ type Found = texts.Found
 //
 // "charter" and "current work" are files in the person's own folder of the project,
 // .gui2/charter.md and .gui2/current-work.md, and the file counts. If it was edited,
-// Look, Read of the newest and Write first record it as the next version, with the
+// Look, Read of the newest, Write and Find first record it as the next version, with the
 // file's time and by "". So whoever passes on a number from here has to let the act
 // be recorded, also after a Newer: otherwise the number belongs to no text, and a
 // Write with it could go over a further edit that nobody has seen. While the file
@@ -40,8 +40,8 @@ type Door interface {
 
 	// Read gives one version of a text, or the newest if version is 0. Every
 	// version stays. If the project has no text of that name, 0 gives the one that
-	// comes with the program, as version 0: "role builder" and "role coordinator".
-	// False: there is none.
+	// comes with the program, as version 0: "role builder" and the other files in
+	// internal/texts/roles. False: there is none.
 	Read(a *storage.Act, project, name string, version int) (Text, bool)
 
 	// Look says which version is the newest, since when and by whom, without its

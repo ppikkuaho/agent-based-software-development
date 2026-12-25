@@ -19,8 +19,9 @@ type Repository struct{ path string }
 // Check is all that has to be run for a change, as one command. Without Run
 // nothing has to.
 type Check struct {
-	Run   string
-	Limit int // seconds, for all together
+	Run    string
+	Checks string // those in Run as project.json has them, to be read
+	Limit  int    // seconds, for all together
 }
 
 // NoCheck is the error of Check for a commit that names no checks. If it has no
@@ -106,7 +107,7 @@ func (r Repository) Check(commit, joined string) (Check, error) {
 	if len(says.Checks) == 0 {
 		return Check{}, none
 	}
-	var needed []string
+	var needed, named []string
 	for _, c := range says.Checks {
 		if strings.TrimSpace(c.Run) == "" { // An empty command would be green.
 			return Check{}, none
@@ -115,10 +116,12 @@ func (r Repository) Check(commit, joined string) (Check, error) {
 			return file == "project.json" || slices.ContainsFunc(c.Uses, func(use string) bool { return below(file, use) })
 		}) {
 			needed = append(needed, "(\n"+c.Run+"\n)\n") // so that each begins in the root of the files
+			named = append(named, c.Run)
 		}
 	}
 	// Not with && or ||, which would switch off a set -e inside the check.
-	return Check{strings.Join(needed, "red=$?; [ $red = 0 ] || exit $red\n"), says.Limit}, nil
+	run := strings.Join(needed, "red=$?; [ $red = 0 ] || exit $red\n")
+	return Check{run, strings.Join(named, "; "), says.Limit}, nil
 }
 
 // below says whether file is the one at place, or in the folder there.
