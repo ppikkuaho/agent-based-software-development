@@ -8,6 +8,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"core/commands"
 	"core/mergequeue"
@@ -63,6 +64,10 @@ func (t trackerOfTest) List(a *storage.Act, project string) []tracker.Item {
 	return testItems.All(a)
 }
 
+func (t trackerOfTest) Look(a *storage.Act, n number.N) (tracker.Item, bool) {
+	return testItems.Get(a, n)
+}
+
 func (t trackerOfTest) Pass(a *storage.Act, n number.N, by, to, text string, after tracker.After) error {
 	called(t.called)
 	i, ok := testItems.Get(a, n)
@@ -76,7 +81,7 @@ func (t trackerOfTest) Pass(a *storage.Act, n number.N, by, to, text string, aft
 
 // No work is lost at a hand-in: what is not committed is named, an item waits for
 // exactly the commit that was handed in last, and no change is in line for which
-// nobody waits.
+// nobody waits. A second commit does not end a finding without its reviewer.
 func TestHandInTiesTheItemToTheCommit(t *testing.T) {
 	const project = "/some/project.git"
 	p := newProgram(t, func(home string) commands.Parts {
@@ -147,7 +152,12 @@ func TestHandInTiesTheItemToTheCommit(t *testing.T) {
 
 	t.Setenv("CORE_AGENT", "builder-2") // with no item of his own
 	expect(answer{"5\n", 0}, "an order for somebody else", "open", "tester", "after", "4")
-	expect(answer{"Nothing was handed in: builder-2 has no open item.\n", 1}, "report", "hand-in")
+	since := time.Time{}.Local().Format("2 Jan 15:04")
+	expect(answer{"Nothing was handed in: builder-2 has no open item. If one that you passed on is meant, say so with core hand-in N:\n" +
+		"5 with tester since " + since + ", after 4: an order for somebody else\n", 1}, "report", "hand-in")
+	expect(answer{"5: reviewer after 6\n", 0}, "correction", "hand-in", "5", "reviewer")
+	third := commit("three")
+	expect(answer{"5: reviewer after 7\n", 0}, "better correction", "hand-in", "5")
 
 	p.end()
 	store, err := storage.Open(p.home)
@@ -157,13 +167,17 @@ func TestHandInTiesTheItemToTheCommit(t *testing.T) {
 	defer store.Close()
 	store.Act(func(a *storage.Act) error {
 		// Not three: the one that the Tracker refused is not there.
-		want := []handedIn{{3, project, first}, {4, project, second}}
+		want := []handedIn{{3, project, first}, {4, project, second}, {6, project, second}, {7, project, third}}
 		if got := testChanges.All(a); !reflect.DeepEqual(got, want) {
 			t.Errorf("handed in: %+v, not %+v", got, want)
 		}
 		i, _ := testItems.Get(a, 1)
 		if i.With != "done" || i.Text != "second report\n" || !reflect.DeepEqual(i.After.Numbers, []number.N{4}) {
 			t.Errorf("the item is %+v", i)
+		}
+		i, _ = testItems.Get(a, 5)
+		if i.With != "reviewer" || !reflect.DeepEqual(i.After.Numbers, []number.N{7}) {
+			t.Errorf("the finding is %+v", i)
 		}
 		return nil
 	})

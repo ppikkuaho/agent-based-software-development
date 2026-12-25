@@ -12,12 +12,13 @@ import (
 	"core/tracker"
 )
 
-var _ = command("hand-in", "core hand-in [N]                               the report on stdin", handIn)
+var _ = command("hand-in", "core hand-in [N] [WHO]                         the report on stdin", handIn)
 
-// handIn is `core hand-in [N]`: the commit of the caller's folder goes in line for
-// main, and the caller's item is done once it is there.
+// handIn is `core hand-in [N] [WHO]`: the commit of the caller's folder goes in line
+// for main, and once it is there, WHO gets the caller's item. Without WHO it is done
+// then, or goes to whom it already waits to go to.
 func handIn(p Parts, r way.Request) way.Answer {
-	if len(r.Words) > 2 || len(r.Words) == 2 && parseNumber(r.Words[1]) == 0 {
+	if len(r.Words) > 3 || len(r.Words) == 3 && parseNumber(r.Words[1]) == 0 {
 		return refused(errForm)
 	}
 	commit, err := committed(r.Dir)
@@ -26,16 +27,28 @@ func handIn(p Parts, r way.Request) way.Answer {
 	}
 	return inOneAct(func(a *storage.Act, p Parts, by caller, words []string, report string) (string, error) {
 		var item number.N
-		if len(words) == 1 {
+		if len(words) > 0 {
 			item = parseNumber(words[0])
+		}
+		if item != 0 {
+			words = words[1:]
 		} else if item, err = openItem(a, p, by); err != nil {
 			return "", err
 		}
+		to := "done"
+		if len(words) > 0 {
+			to = words[0]
+			if err := exists(a, p, by.project, to); err != nil {
+				return "", err
+			}
+		} else if i, _ := p.Tracker.Look(a, item); isWaiting(i) && i.With != by.name && i.With != "dropped" {
+			to = i.With // a second commit does not take it from the reviewer
+		}
 		after := tracker.After{Numbers: []number.N{p.Queue.HandIn(a, by.project, commit)}}
-		if err := p.Tracker.Pass(a, item, by.name, "done", report, after); err != nil {
+		if err := p.Tracker.Pass(a, item, by.name, to, report, after); err != nil {
 			return "", fmt.Errorf("Nothing was handed in: %w", err) // the act takes the change back too
 		}
-		return fmt.Sprintf("%d: done%s", item, waits(" after ", after)), nil
+		return fmt.Sprintf("%d: %s%s", item, to, waits(" after ", after)), nil
 	})(p, r)
 }
 
@@ -69,26 +82,36 @@ func git(folder string, words ...string) (string, error) {
 // has him as From, and goes to done or back to him, as after an earlier hand-in.
 func openItem(a *storage.Act, p Parts, by caller) (number.N, error) {
 	var his []tracker.Item
-	var lines string
+	var lines, passedOn string
 	for _, i := range p.Tracker.List(a, by.project) {
 		holder := i.With
-		if len(i.After.Numbers) > 0 || !i.After.Time.IsZero() {
+		first, _, _ := strings.Cut(strings.TrimSpace(i.Text), "\n")
+		line := fmt.Sprintf("\n%d %s: %s", i.N, stands(i), first)
+		if isWaiting(i) {
 			if i.With != "done" && i.With != i.From {
+				if i.From == by.name {
+					passedOn += line
+				}
 				continue // it waits for somebody else
 			}
 			holder = i.From // With is only who gets it afterwards
 		}
 		if holder == by.name {
 			his = append(his, i)
-			first, _, _ := strings.Cut(strings.TrimSpace(i.Text), "\n")
-			lines += fmt.Sprintf("\n%d %s: %s", i.N, stands(i), first)
+			lines += line
 		}
 	}
 	switch len(his) {
 	case 0:
+		if passedOn != "" {
+			return 0, fmt.Errorf("Nothing was handed in: %s has no open item. If one that you passed on is meant, say so with core hand-in N:%s", by.name, passedOn)
+		}
 		return 0, fmt.Errorf("Nothing was handed in: %s has no open item.", by.name)
 	case 1:
 		return his[0].N, nil
 	}
 	return 0, errors.New("Nothing was handed in. Say which item is meant, with core hand-in N:" + lines)
 }
+
+// isWaiting: nobody has i yet, and With is only who gets it afterwards.
+func isWaiting(i tracker.Item) bool { return len(i.After.Numbers) > 0 || !i.After.Time.IsZero() }
