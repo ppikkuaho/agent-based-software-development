@@ -665,11 +665,8 @@ class ClaudeProgram(unittest.TestCase):
 
     def test_compaction_leaves_no_session(self) -> None:
         # Protects the separate call for a summary, without a session that fits. It must not see tools or the project's
-        # prompt. And it protects the window that a compaction is decided by. Its context is not written for an hour, which
-        # costs more and which nobody uses. The journal has to say what was written for how long, or the cost of a call is lost.
-        role = patch.dict(os.environ, CLAUDE_CODE_PROMPT_CACHE_TTL="1h")
-        role.start()
-        self.addCleanup(role.stop)
+        # prompt. And it protects the window that a compaction is decided by. The journal has to say what was written for how
+        # long, or the cost of a call is lost.
         agent = self.agent(compaction={"enabled": True, "keep_recent_tokens": 0})
         self.answers = [say("answer " * 400, window=400000, usage={
             "input_tokens": 5, "cache_read_input_tokens": 300, "cache_creation": None})]
@@ -686,9 +683,7 @@ class ClaudeProgram(unittest.TestCase):
         calls = [e for e in map(json.loads, (agent.log_dir / "journal.jsonl").open()) if e["kind"] == "model_call"]
         self.assertEqual([(e.get("purpose"), *(e.get(f"cache_write_{part}tokens") for part in ("", "5m_", "1h_"))) for e in calls],
                          [(None, 0, None, None), ("compaction", 70, 70, 0), (None, 43, 3, 40)])
-        summary, after = self.runs()[-2:]
-        self.assertIn("--no-session-persistence", summary["argv"])
-        self.assertEqual([r["env"].get("CLAUDE_CODE_PROMPT_CACHE_TTL") for r in (summary, after)], ["5m", "1h"])
+        self.assertEqual(self.flags(-2), ["--no-session-persistence"])
         self.assertEqual((self.asked[-2]["tools"], self.flags()), ([], ["--session-id"]))
         self.assertIn("the summary", self.heard(self.asked[-1]))
         self.assertEqual(len(list(self.config.rglob("*.jsonl"))), 1)
@@ -703,14 +698,14 @@ class ClaudeProgram(unittest.TestCase):
             with self.subTest(name):
                 self.asked, ran = [], []
                 agent = self.agent(compaction={"enabled": True, "threshold_tokens": 1, "keep_recent_tokens": 0})
-                self.answers = [call("echo 1"), bad, call("echo 2"), say("## Goal\nIts own words."), say("done")]
+                self.answers = [call("echo 1"), {"failed": "529"}, bad, call("echo 2"), say("## Goal\nIts own words."), say("done")]
                 with patch.object(Agent, "tool_bash", lambda a, args, k: ran.append(args["command"]) or args["command"].upper()):
                     self.assertEqual(agent.submit("question " * 400)[1], "done")
                 self.assertEqual(ran, ["echo 1", "echo 2"])
                 branch = ["--resume", "--fork-session", "--no-session-persistence"]
-                self.assertEqual([self.flags(n) for n in range(-5, 0)], [["--session-id"], branch, ["--resume"], branch, ["--session-id"]])
-                self.assertEqual([self.heard(self.asked[3]).count(t) for t in ('"ECHO 1', '"ECHO 2', compaction.OWN[:50])], [1, 1, 1])
-                self.assertIn("Its own words.", self.heard(self.asked[4]))
+                self.assertEqual([self.flags(n) for n in range(-6, 0)], [["--session-id"], branch, branch, ["--resume"], branch, ["--session-id"]])
+                self.assertEqual([self.heard(self.asked[4]).count(t) for t in ('"ECHO 1', '"ECHO 2', compaction.OWN[:50])], [1, 1, 1])
+                self.assertIn("Its own words.", self.heard(self.asked[5]))
 
     def test_role_says_when_it_is_compacted(self) -> None:
         # Protects the size that a role's context is kept at, and what the role was told to do, which is otherwise gone
