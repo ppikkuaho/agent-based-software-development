@@ -722,3 +722,106 @@ func TestOneOrderCorrectsSeveralFindings(t *testing.T) {
 		}
 	}
 }
+
+// Protects: a correction of several findings is not recorded as less sensitive
+// than one of them, wherever that stands in the request, nor as known when it is
+// not; and an order recorded with the mark of the first alone can be repeated.
+func TestCorrectionTakesTheMarkOfAllItsFindings(t *testing.T) {
+	f := producing(t)
+	f.must(f.s.SetAllowance(f.p.Manager, "fixture", 3))
+	plan := f.plan(f.read, "read", "", "T", "U", "V")
+	raw, err := f.p.Revision(plan)
+	f.must(err)
+	var marked work.ImplementationPlan
+	f.must(json.Unmarshal([]byte(raw), &marked))
+	yes, no := true, false
+	marked.Previous, marked.Tickets[0].Sensitive, marked.Tickets[1].Sensitive = plan, &no, &yes
+	again, err := f.s.RecordPlan(f.planner, marked)
+	f.must(err)
+	f.land(f.start("T", f.order(again.Revision, "T")).Attempt)
+	f.start("U", f.order(again.Revision, "U"))
+	f.start("V", f.order(again.Revision, "V"))
+
+	const isNot, is, unmarked, none = "T", "U", "V", ""
+	cases := []struct {
+		from []string // the first is the one it is ordered for
+		want *bool
+		old  string // the mark that only the first would have given, as recorded
+	}{
+		{[]string{is, isNot}, &yes, ""},
+		{[]string{is, none}, &yes, ""},
+		{[]string{isNot, is}, &yes, `"Sensitive":false,`},
+		{[]string{none, is}, &yes, ``},
+		{[]string{unmarked, is}, &yes, ``},
+		{[]string{isNot, none, is}, &yes, `"Sensitive":false,`},
+		{[]string{isNot, isNot}, &no, ""},
+		{[]string{isNot, isNot, isNot}, &no, ""},
+		{[]string{isNot, none}, nil, ""},
+		{[]string{isNot, unmarked}, nil, ""},
+		{[]string{none, isNot}, nil, ""},
+		{[]string{unmarked, isNot}, nil, ""},
+		{[]string{none, unmarked}, nil, ""},
+	}
+	var findings []work.Finding
+	for _, c := range cases {
+		for _, ticket := range c.from {
+			findings = append(findings, work.Finding{Condition: "c", Evidence: "e", Consequence: "q", FromTicket: ticket})
+		}
+	}
+	job, err := f.s.RequestCode(f.p.Manager, work.CodeRequest{StageVersion: work.StageVersion{StageRef: work.StageRef{Stage: "read", Revision: f.read.Output}, IntegratedVersion: "main-T"}, Key: "k", Assignment: "look"}, []string{"main-T"})
+	f.must(err)
+	report := f.report(job, "code", findings...)
+	dir, err := f.p.Operations()
+	f.must(err)
+	db, err := sql.Open("sqlite3", filepath.Join(dir, "work.sqlite"))
+	f.must(err)
+	defer db.Close()
+
+	number := 1
+	for i, c := range cases {
+		d, err := f.s.DecideFinding(f.coordinator, work.FindingDecision{FindingRef: work.FindingRef{Report: report, Number: number}, Disposition: "correct", Reason: "r", ClosingCondition: "fixed"})
+		f.must(err)
+		req := work.FixRequest{Decision: d.Revision, Ticket: fmt.Sprintf("F%d", i), Title: "Fix", Goal: "g", Boundaries: "b", Sources: "s", Verification: "v"}
+		for n := range c.from[1:] {
+			req.Also = append(req.Also, number+1+n)
+		}
+		number += len(c.from)
+		issue := func(want *bool) {
+			t.Helper()
+			o, err := f.s.IssueFix(f.coordinator, req)
+			f.must(err)
+			if !reflect.DeepEqual(o.Sensitive, want) {
+				t.Fatalf("%q: another mark: %+v", c.from, o)
+			}
+		}
+		repeat := func(want *bool) {
+			t.Helper()
+			before := contents(t, f.p)
+			issue(want)
+			changed := req
+			changed.Goal = "another"
+			if _, err := f.s.IssueFix(f.coordinator, changed); !errors.Is(err, work.ErrChanged) {
+				t.Fatal("a different request", err)
+			}
+			if contents(t, f.p) != before {
+				t.Fatalf("%q: a repeat changed the records", c.from)
+			}
+		}
+		issue(c.want)
+		repeat(c.want)
+		if c.from[0] == is || c.want != &yes {
+			continue
+		}
+		// As the build before recorded it.
+		r, err := db.Exec(`UPDATE tickets SET details=replace(details,'"Sensitive":true,',?) WHERE ticket=? AND details LIKE '%"Sensitive":true,%'`, c.old, req.Ticket)
+		f.must(err)
+		if n, err := r.RowsAffected(); err != nil || n != 1 {
+			t.Fatal(n, err)
+		}
+		if c.old == "" {
+			repeat(nil)
+		} else {
+			repeat(&no)
+		}
+	}
+}
