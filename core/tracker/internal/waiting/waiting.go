@@ -52,7 +52,8 @@ type clock struct {
 
 // New needs look, which gives the state of a number, false if there is no such
 // number, and met, which gets the answer: id no longer waits. bad is empty if all
-// its numbers are good and its time has come. Otherwise it is the first bad one, ": " and its Why.
+// its numbers are good and its time has come. Otherwise it is the first bad one,
+// ": " and its Why.
 func New(s *storage.Store, look func(a *storage.Act, n number.N) (number.State, bool),
 	met func(a *storage.Act, id number.N, bad string)) Waiting {
 	return Waiting{s, &clock{}, look, met}
@@ -61,9 +62,9 @@ func New(s *storage.Store, look func(a *storage.Act, n number.N) (number.State, 
 // Until has id wait for these numbers and until at, and no longer for what an
 // earlier call said. An at that is zero or has passed counts as met. The answer
 // comes once: inside this call if all is met or a number is bad already, otherwise
-// inside a later Changed or Due. So the caller records all that met
-// needs before the call, and nothing after it that met may have changed. A number
-// that does not exist is bad, with an empty Why: nobody would ever bring news of it.
+// inside a later Changed or Due. So the caller records all that met needs before
+// the call, and nothing after it that met may have changed. A number that does not
+// exist is bad, with an empty Why: nobody would ever bring news of it.
 func (w Waiting) Until(a *storage.Act, id number.N, numbers []number.N, at time.Time) {
 	var left []number.N
 	for _, n := range numbers {
@@ -101,14 +102,10 @@ func (w Waiting) Due(a *storage.Act) {
 			w.Until(a, list[i].ID, nil, time.Time{})
 			continue
 		}
-		var next time.Time
 		for _, e := range list {
-			if e.Time.After(now) && (next.IsZero() || e.Time.Before(next)) {
-				next = e.Time
+			if e.Time.After(now) {
+				w.wake(a, now, e.Time) // the earliest counts
 			}
-		}
-		if !next.IsZero() {
-			w.wake(a, now, next)
 		}
 		return
 	}
