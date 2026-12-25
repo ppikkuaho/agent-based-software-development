@@ -49,8 +49,8 @@ type Door interface {
 	// told. It returns an error in the same cases as Pass.
 	Change(a *storage.Act, item number.N, by, text string) error
 
-	// Wake brings the agent who one message, when all in after are good or one is
-	// bad, also if that is so already: text, and below it the bad number with its
+	// Wake brings the agent who one message, when all in after is met or a number
+	// is bad, also if that is so already: text, and below it the bad number with its
 	// reason. A number that does not exist is bad. Nothing is owed.
 	Wake(a *storage.Act, who, text string, after After)
 
@@ -64,6 +64,8 @@ type Door interface {
 
 	// List gives what is open in the project. For an item that waits, State.Why
 	// has what is known of the numbers it waits for, or how many places are taken.
+	// For one that an agent has, Wake and WakeAt have what the agent waits to be
+	// woken for.
 	List(a *storage.Act, project string) []Item
 
 	// Changed is called by main.go when something that has a number has news. A
@@ -78,8 +80,9 @@ type Door interface {
 	// once too, and then keeps the item.
 	Rested(a *storage.Act, agent string)
 
-	// Start does nothing. News and what follows from it are recorded in one act,
-	// so nothing can be missed while the program is away. What ended meanwhile is
+	// Start answers whatever waited for a time that came while the program was
+	// away, and sets the clock for the others. News and what follows from it are
+	// recorded in one act, so nothing else can be missed. What ended meanwhile is
 	// found by the other parts, and their news comes through Changed and Rested.
 	Start(a *storage.Act)
 }
@@ -101,7 +104,7 @@ func New(s *storage.Store, x agents.Door, d documents.Door,
 	orders func(project string) int,
 	change func(a *storage.Act, n number.N) (Change, bool)) Door {
 	t := &door{}
-	t.waiting = waiting.New(look, t.met)
+	t.waiting = waiting.New(s, look, t.met)
 	t.items = items.New(x, d, t.waiting, look, orders)
 	t.reminders = reminders.Reminders{Agents: x, Items: t.items}
 	t.automations = automations.Automations{Items: t.items, Change: change}
@@ -117,12 +120,10 @@ func (t *door) met(a *storage.Act, id number.N, bad string) {
 }
 
 func (t *door) Open(a *storage.Act, project, by, to, text string, after After) number.N {
-	needNoTime(after)
 	return t.items.Open(a, project, by, to, text, after)
 }
 
 func (t *door) Pass(a *storage.Act, item number.N, by, to, text string, after After) error {
-	needNoTime(after)
 	return t.items.Pass(a, item, by, to, text, after)
 }
 
@@ -131,8 +132,7 @@ func (t *door) Change(a *storage.Act, item number.N, by, text string) error {
 }
 
 func (t *door) Wake(a *storage.Act, who, text string, after After) {
-	needNoTime(after)
-	t.waiting.Until(a, t.reminders.Wake(a, who, text), after.Numbers)
+	t.waiting.Until(a, t.reminders.Wake(a, who, text), after.Numbers, after.Time)
 }
 
 func (t *door) Whenever(a *storage.Act, w Automation) { panic("not built yet: tracker.Whenever") }
@@ -142,11 +142,15 @@ func (t *door) Look(a *storage.Act, item number.N) (Item, bool) { return t.items
 func (t *door) List(a *storage.Act, project string) []Item {
 	list := t.items.List(a, project)
 	for i, item := range list {
-		if len(item.After.Numbers) > 0 {
+		if len(item.After.Numbers) > 0 || !item.After.Time.IsZero() {
 			continue // nobody has it
 		}
 		for _, wake := range t.reminders.Open(a, item.With) {
-			list[i].Wake = append(list[i].Wake, t.waiting.Left(a, wake)...)
+			numbers, at := t.waiting.Left(a, wake)
+			list[i].Wake = append(list[i].Wake, numbers...)
+			if first := list[i].WakeAt; !at.IsZero() && (first.IsZero() || at.Before(first)) {
+				list[i].WakeAt = at
+			}
 		}
 	}
 	return list
@@ -159,12 +163,4 @@ func (t *door) Changed(a *storage.Act, n number.N) {
 
 func (t *door) Rested(a *storage.Act, agent string) { t.reminders.Rested(a, agent) }
 
-func (t *door) Start(a *storage.Act) {}
-
-// needNoTime ends the program if after has a time. Nothing would wait for it, so
-// an item or a wake for tomorrow would come at once.
-func needNoTime(after After) {
-	if !after.Time.IsZero() {
-		panic("tracker: waiting for a time is for later")
-	}
-}
+func (t *door) Start(a *storage.Act) { t.waiting.Due(a) }

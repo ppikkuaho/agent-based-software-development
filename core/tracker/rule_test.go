@@ -5,12 +5,14 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"core/agents"
 	"core/documents"
 	"core/number"
 	"core/storage"
 	"core/tracker"
+	"core/tracker/internal/waiting"
 )
 
 const project = "/projects/a.git"
@@ -315,4 +317,61 @@ func hears(text string) []string {
 		return nil
 	}
 	return []string{"test-engineer hears: # from main is red\n\n" + text}
+}
+
+// A promise for a time is kept once, not while a number is still open, and also
+// when the time passes while the program is closed. The clock itself never comes
+// due here, because all times are an hour or more away: Start does the same.
+func TestAPromiseForATimeIsKeptOnce(t *testing.T) {
+	defer func() { waiting.Now = time.Now }()
+	bothWays(t, func(w *world) {
+		nine := time.Date(2026, 12, 27, 9, 0, 0, 0, time.UTC)
+		clock := func(now time.Time, want ...string) {
+			t.Helper()
+			waiting.Now = func() time.Time { return now }
+			w.step(func(a *storage.Act) { w.tracker.Start(a) }, want...)
+		}
+		open := func(text string, at time.Time, numbers ...number.N) (n number.N) {
+			t.Helper()
+			w.step(func(a *storage.Act) {
+				n = w.tracker.Open(a, project, "planner-1", "tester-1", text, tracker.After{Numbers: numbers, Time: at})
+			})
+			return n
+		}
+		waits := func(item number.N, at time.Time, numbers ...number.N) {
+			t.Helper()
+			if after := w.item(item).After; !after.Time.Equal(at) || !slices.Equal(after.Numbers, numbers) {
+				t.Errorf("%d waits for %v, not for %v and %v", item, after, numbers, at)
+			}
+		}
+
+		clock(nine.Add(-12 * time.Hour))
+		early, late, bad := w.change(), w.change(), w.change()
+		alone, first := open("only the time", nine), open("the number first", nine, early)
+		last, back := open("the number last", nine, late), open("a bad number", nine, bad)
+		w.step(func(a *storage.Act) {
+			w.tracker.Wake(a, "builder-1", "it is nine", tracker.After{Time: nine})
+		})
+		w.end(early, number.Good, "")
+		w.end(bad, number.Bad, "red",
+			fmt.Sprintf("planner-1 hears: %d from planner-1\n\na bad number\n\n%d: red", back, bad))
+		clock(nine.Add(-time.Hour))
+		w.rested("tester-1") // has nothing yet
+		waits(alone, nine)
+		waits(first, nine)
+		waits(last, nine, late)
+
+		clock(nine,
+			fmt.Sprintf("tester-1 hears: %d from planner-1\n\nonly the time", alone),
+			fmt.Sprintf("tester-1 hears: %d from planner-1\n\nthe number first", first),
+			"builder-1 hears: it is nine")
+		clock(nine.Add(time.Hour))
+		waits(alone, time.Time{})
+		waits(last, time.Time{}, late)
+		w.end(late, number.Good, "", fmt.Sprintf("tester-1 hears: %d from planner-1\n\nthe number last", last))
+		w.step(func(a *storage.Act) {
+			w.tracker.Wake(a, "builder-1", "it was nine", tracker.After{Time: nine})
+		}, "builder-1 hears: it was nine")
+		clock(nine.Add(2 * time.Hour))
+	})
 }
