@@ -396,13 +396,6 @@ func TestLostFirstStartIsMadeAgainOnce(t *testing.T) {
 			return err
 		},
 	}
-	in := work.ProposalInputs{Brief: "brief", Inputs: "inputs"}
-	pair, err := s.PrepareProposals(architect, inv.Entry.ArchitectureJob, "interface", in)
-	must(err)
-	call, err := s.Proposal(architect, inv.Entry.ArchitectureJob, "interface", pair.First)
-	must(err)
-	_, err = s.ReserveProposal(call, t.TempDir())
-	must(err)
 
 	starts := oneLook(t, p, s)
 	var due []string
@@ -423,11 +416,10 @@ func TestLostFirstStartIsMadeAgainOnce(t *testing.T) {
 			}
 		}
 		starts(due...)
-		_ = r.Delegate(architect, pair) // The first is reserved above.
 	}
 	runs, err := os.ReadFile(ran)
 	must(err)
-	if n := strings.Count(string(runs), "run"); n != 5 { // Each role twice and the second proposal once.
+	if n := strings.Count(string(runs), "run"); n != 4 { // Each role twice.
 		t.Fatal("processes", n)
 	}
 	told, err := s.Pending(p.Manager) // There is no coordinator.
@@ -456,9 +448,6 @@ func TestLostFirstStartIsMadeAgainOnce(t *testing.T) {
 	}
 	starts()
 	starts() // However long it takes.
-	if _, err = s.ReserveProposal(call, t.TempDir()); !errors.Is(err, work.ErrReserved) {
-		t.Fatal("a lost proposal was given free", err)
-	}
 }
 
 // oneLook gives a regular look of a new watcher that checks which jobs it starts.

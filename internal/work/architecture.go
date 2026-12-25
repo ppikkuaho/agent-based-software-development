@@ -43,6 +43,12 @@ CREATE TABLE IF NOT EXISTS design_reviews (
  previous TEXT REFERENCES design_reviews(ref), decision TEXT NOT NULL, reason TEXT NOT NULL, reviewed TEXT NOT NULL,
  FOREIGN KEY(revision,assignment) REFERENCES design_assignments(revision,assignment)
 );
+-- Earlier builds started pairs of interface proposals. Nothing adds to this now.
+CREATE TABLE IF NOT EXISTS interface_comparisons (
+ parent TEXT NOT NULL, name TEXT NOT NULL, material TEXT NOT NULL,
+ first_call TEXT NOT NULL UNIQUE, second_call TEXT NOT NULL UNIQUE,
+ recorded TEXT NOT NULL, PRIMARY KEY(parent,name)
+);
 -- designer is the release that the assignment's designer has. While the latest
 -- decision is a release, that is the one with which somebody last began this
 -- same text: a hold and a new release only stop and continue. A start that got

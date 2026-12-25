@@ -13,10 +13,7 @@ import (
 	"gui2/internal/work"
 )
 
-const architectureUsage = `gui2 architecture ACTION WORKSPACE [REVISION | KEY]
-  delegate  attached architect: Job, Key, Brief, Inputs on stdin. Two independent proposals on the
-            same assignment. Returns with both. Follow up with gui2 message.
-  results   append the comparison Key after WORKSPACE for both calls, replies and output paths.
+const architectureUsage = `gui2 architecture ACTION WORKSPACE [REVISION]
   offer   from the attached architect; one JSON object on stdin:
           Job, Previous (prior output revision or empty), Architecture, Trace, Rationale,
           Assignments (array of ID and Basis, the complete assignment including applicable interfaces).
@@ -44,16 +41,8 @@ func architecture(args []string) error {
 		return err
 	}
 	enc := json.NewEncoder(os.Stdout)
-	if args[0] == "delegate" {
-		if len(args) != 2 {
-			return errors.New(architectureUsage)
-		}
-		return delegate(p)
-	}
 	if len(args) == 3 {
 		switch args[0] {
-		case "results":
-			return showProposals(p, args[2])
 		case "read":
 			return printRevision(p, args[2])
 		case "show":
@@ -111,46 +100,4 @@ func architecture(args []string) error {
 	}
 	execution.Continue(p)
 	return enc.Encode(r)
-}
-
-func delegate(p project.Project) error {
-	actor, err := sessions.Worker()
-	if err != nil {
-		return err
-	}
-	var req struct {
-		Job, Key string
-		work.ProposalInputs
-	}
-	if err = input(&req); err != nil {
-		return err
-	}
-	own, err := sessions.OwnFolder()
-	if err != nil {
-		return err
-	}
-	s, err := work.Open(p)
-	if err != nil {
-		return err
-	}
-	defer s.Close()
-	pair, err := s.PrepareProposals(actor, req.Job, req.Key, req.ProposalInputs)
-	if err != nil {
-		return err
-	}
-	set, err := execution.ReadSettings(p)
-	if err != nil {
-		return err
-	}
-	r := execution.Runner{Project: p, Bin: own, Settings: set}
-	err = r.Delegate(actor, pair)
-	return errors.Join(err, showProposals(p, req.Key))
-}
-
-func showProposals(p project.Project, key string) error {
-	calls, err := execution.ProposalResults(p, key)
-	if err != nil {
-		return err
-	}
-	return json.NewEncoder(os.Stdout).Encode(calls)
 }

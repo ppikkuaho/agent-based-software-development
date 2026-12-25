@@ -128,7 +128,7 @@ Keep each role’s behavior separate from dispatch. A change to the planner’s 
 
 ## Delegated sessions
 
-Use a small delegation command to start Freehand sessions and collect results or failures. The initial headless checks used scripted replies, not the full delegation process. Give each session a narrow assignment and instructions for starting, working and signing out. Keep the sign-out check simple. For an implementer, compare the receipt with the recorded submission, not Markdown formatting. A missing sign-out does not erase a submission. Investigate before retrying. An agent that stops early gets one reminder; if it stops again, the coordinator is told.
+An agent that wants helpers starts them with a small script and collects their results or failures itself. GUI 2 has no command for it. The initial headless checks used scripted replies, not the full delegation process. Give each session a narrow assignment and instructions for starting, working and signing out. Keep the sign-out check simple. For an implementer, compare the receipt with the recorded submission, not Markdown formatting. A missing sign-out does not erase a submission. Investigate before retrying. An agent that stops early gets one reminder; if it stops again, the coordinator is told.
 
 Use one message link from any session to any other session. The sender addresses a session and supplies a message. The recipient gets it as if the user opened that same session and typed it. An idle session wakes; a busy one receives the message at the same safe input boundary as typed text. The system’s template identifies the message as coming from an agent, not the user. Delivery does not depend on the recipient’s role, the subject or the existence of another job. The existing session identity, pause and delivery rules still apply.
 
@@ -158,7 +158,7 @@ Make the architecture available to the designer. The project manager checks alig
 
 ## Interface design
 
-The architect delegates two independent interface proposals to two subagents or their equivalent within one architecture job. Both receive the same architecture, module responsibilities and relevant documentation. The same architect evaluates both proposals on the same scenarios, records the choice and continues with the architecture. Use the delegation command. Claude Code and Codex are possible reference patterns. The prompt template remains open.
+The architect delegates two independent interface proposals to two subagents or their equivalent within one architecture job. Both receive the same architecture, module responsibilities and relevant documentation. The same architect evaluates both proposals on the same scenarios, records the choice and continues with the architecture. It starts them with a small script. Claude Code and Codex are possible reference patterns. The prompt template remains open.
 
 1. **Caller-first design:** Identify who uses the module and what they need to do. Compare how each alternative handles those tasks.
 2. **Scenario-based evaluation:** Try a likely change against both designs. Compare what callers must know and which other modules would need edits.
