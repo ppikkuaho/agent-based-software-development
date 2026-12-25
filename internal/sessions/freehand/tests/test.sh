@@ -1,6 +1,6 @@
 #!/bin/sh
-# test.sh BUILD [TEST...]: the tests of our changes to Freehand, against a complete build made by build.sh from this
-# checkout, or those with one of the given texts in their name. check.sh runs it before every merge.
+# test.sh BUILD [TEST...]: the tests of our changes to Freehand, against a build made by build.sh from this checkout,
+# or those with one of the given texts in their name. Without gui2 in the build, the tests that call it are left out.
 here=$(cd "$(dirname "$0")" && pwd); build=$(cd "$1" && pwd) || exit 2; shift
 # Without Git there is no commit to compare: check.sh has just made the build from the same files.
 test ! -e "$here/../../../../.git" || test "$(cat "$build/commit")" = "$(git -C "$here" rev-parse HEAD)" ||

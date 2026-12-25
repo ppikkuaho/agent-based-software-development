@@ -6,7 +6,7 @@
     },
     "freehand": {
       "run": "sh internal/sessions/freehand/tests/check.sh",
-      "uses": ["cmd", "internal", "docs/principles.go", "docs/principles.md", "go.mod", "go.sum", "build.sh"],
+      "uses": ["internal/sessions/freehand", "build.sh"],
       "inputs": ["FreeHand-5415e45.zip", "freehand-python.tar.gz"]
     },
     "use": {

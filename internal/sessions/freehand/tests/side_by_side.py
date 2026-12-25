@@ -26,7 +26,7 @@ def run(name: str) -> tuple[str, int, str]:
     began = time.monotonic()
     done = subprocess.run([sys.executable, "-I", "-B", "-c", RUN, SOURCE, str(HERE), name], text=True, errors="replace",
                           stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
-    print(f"{'FAILED' if done.returncode else 'ok':6} {time.monotonic() - began:5.1f} s  {name}", flush=True)
+    print(f"{'FAILED' if done.returncode else 'left out' if 'skipped=' in done.stdout else 'ok':8} {time.monotonic() - began:5.1f} s  {name}", flush=True)
     return name, done.returncode, done.stdout
 
 
