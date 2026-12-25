@@ -36,11 +36,10 @@ if ! test -e "$HOME/inputs-1"; then
 	mv "$work/inputs" "$HOME/inputs-1"
 	rm -rf "$work"
 fi
-while read -r line; do
-	grep -qxF "$line" "$HOME/.profile" 2>/dev/null || echo "$line" >> "$HOME/.profile"
-done <<'END'
+cat > "$HOME/.profile.new" <<'END'
 export PATH="$HOME/go1.27.3/bin:$PATH"
 export GUI2_INPUTS="$HOME/inputs-1"
 export TZ=Europe/Helsinki
 export GOTOOLCHAIN=local
 END
+mv "$HOME/.profile.new" "$HOME/.profile" # whole each time: nothing of another commit stays, and a run beside it can read it
