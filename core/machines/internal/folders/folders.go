@@ -105,14 +105,18 @@ func (f *Folders) AsItIs(path string) (string, error) {
 	return strings.TrimSpace(commit), err
 }
 
-// Prepare is the command that makes a machine ready for the project, from the
-// project.json of the commit. It is empty if that names none or cannot be read.
-func (f *Folders) Prepare(project, commit string) string {
-	var says struct{ Prepare string }
+// Settings gives what the project.json of the commit says of a run: the command
+// that makes a machine ready for the project, and after how many seconds a run is
+// ended. Each is empty or 0 if the file does not name it or cannot be read.
+func (f *Folders) Settings(project, commit string) (prepare string, limit int) {
+	var says struct {
+		Prepare string
+		Limit   int
+	}
 	if text, err := git(nil, "", "--git-dir", project, "cat-file", "blob", commit+":project.json"); err == nil {
 		json.Unmarshal([]byte(text), &says)
 	}
-	return says.Prepare
+	return says.Prepare, says.Limit
 }
 
 // git runs one command, without hooks, and gives what it printed. A machine has no

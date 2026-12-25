@@ -271,6 +271,18 @@ func TestCheckGetsAPlaceBeforeBuilders(t *testing.T) {
 	begins(test2)
 }
 
+// Protects all builders of a project from one whose test hangs.
+func TestCopyEndsAtItsLimit(t *testing.T) {
+	f := setUp(t)
+	f.start()
+	f.ended(f.run(`echo '{"limit": 1}' > project.json`, machines.InIt))
+	n := f.run("echo begun; sleep 1000", machines.OnCopy)
+	f.ended(n)
+	if r := f.look(n); r.Is != number.Bad || r.Output != "begun\n\nThe check did not end within 1 seconds.\n" {
+		t.Errorf("%+v", r)
+	}
+}
+
 // folder is where the file `old` lies in the folder of the runs.
 func (f *fixture) folder() string {
 	f.Helper()
