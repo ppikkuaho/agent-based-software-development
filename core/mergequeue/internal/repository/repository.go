@@ -82,6 +82,9 @@ func (r Repository) Check(commit string) (Check, error) {
 	if err := json.Unmarshal([]byte(out), &c); err != nil {
 		return Check{}, fmt.Errorf("project.json of %s: %w", commit, err)
 	}
+	if strings.TrimSpace(c.Run) == "" { // An empty command would be green.
+		return Check{}, errors.New("project.json names no checks")
+	}
 	return c, nil
 }
 
