@@ -1,4 +1,5 @@
-"""The border of a sessions.Sandbox, tried from inside: python3 trials/sandbox.py. Needs macOS, cc, Go, Git and Python; seconds.
+"""The border of a sessions.Sandbox, tried from inside: python3 trials/sandbox.py. Needs macOS, cc, Go, Git, Python
+and GUI 2 in use on this Mac: a project in ~/.local/share/gui2 with its records, and the config.json of its Freehand; seconds.
 Nobody would notice a gap: whoever finds one adds a line to REFUSED. With --without the lines run without the rules, and
 each has to work: only then is it the rules (internal/sessions/sandbox.sb) that refuse it."""
 import ctypes
