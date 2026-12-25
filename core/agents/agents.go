@@ -18,9 +18,11 @@ type Report = crew.Report
 // Door is all that the other parts know of Agents.
 type Door interface {
 	// Tell brings a message, between two commands or by waking the agent. who is
-	// an agent or a role: "builder" gets a new agent, "coordinator" the one there
-	// is. It gives the agent that has the message. If who is neither a role nor
-	// an agent, it gives "" and records nothing.
+	// an agent or a role. Of manager, planner, architect, coordinator and
+	// test-engineer a project has one agent, made with the first message; any other
+	// role, such as "builder", gets a new agent each time. It gives the agent that
+	// has the message. If who is neither a role nor an agent, it gives "" and
+	// records nothing.
 	Tell(a *storage.Act, project, who, text string) (agent string)
 
 	// Look says how an agent stands. False: there is no such agent.

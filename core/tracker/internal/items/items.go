@@ -46,7 +46,10 @@ const (
 	dropped = "dropped"
 )
 
-const coordinator = "coordinator"
+const (
+	coordinator = "coordinator"
+	builder     = "builder"
+)
 
 // Waiting is what this part needs of internal/waiting. Until and Changed may call
 // Met before they return, and ask for the state of any item.
@@ -69,12 +72,15 @@ type Items struct {
 	documents documents.Door
 	waiting   Waiting
 	look      func(a *storage.Act, n number.N) (number.State, bool)
+	orders    func(project string) int
 }
 
-// New makes the part. look gives the state of anything that has a number.
+// New makes the part. look gives the state of anything that has a number, orders
+// how many orders may be under way at once in a project.
 func New(x agents.Door, d documents.Door, w Waiting,
-	look func(a *storage.Act, n number.N) (number.State, bool)) Items {
-	return Items{x, d, w, look}
+	look func(a *storage.Act, n number.N) (number.State, bool),
+	orders func(project string) int) Items {
+	return Items{x, d, w, look, orders}
 }
 
 // record is what is kept of an item. Its text lies in Documents, and what it
@@ -85,6 +91,12 @@ type record struct {
 	Reason                      string // the text of the last pass
 	State                       number.State
 	Since                       time.Time
+
+	// An order is an item for the role builder. Place: it is one of those that are
+	// under way, from its start until its change is on main, whoever has it
+	// meanwhile. Queued: it waits only for a place, or for fill to begin it.
+	Place, Queued bool
+	Named         bool // the last pass named numbers to wait for
 }
 
 var records = storage.Of[record]("tracker", "item")
@@ -101,7 +113,7 @@ func (t Items) Pass(a *storage.Act, item number.N, by, to, text string, after Af
 	if err != nil {
 		return err
 	}
-	had, waited := r.With, t.waits(a, item)
+	had, waited := r.With, t.waits(a, r)
 	if text != "" {
 		t.write(a, r, by, added(t.text(a, r), by, text))
 	}
@@ -110,7 +122,7 @@ func (t Items) Pass(a *storage.Act, item number.N, by, to, text string, after Af
 	// Only now is it certain who has the item: to may be a role, and after may be
 	// good or bad already.
 	r, _ = records.Get(a, item)
-	if !waited && had != by && (r.With != had || t.waits(a, item)) {
+	if !waited && had != by && (r.With != had || t.waits(a, r)) {
 		t.agents.Tell(a, r.Project, had, taken(item, text))
 	}
 	return nil
@@ -122,7 +134,7 @@ func (t Items) Change(a *storage.Act, item number.N, by, text string) error {
 		return err
 	}
 	t.write(a, r, by, text)
-	if r.With != by && !t.waits(a, item) {
+	if r.With != by && !t.waits(a, r) {
 		t.agents.Tell(a, r.Project, r.With, message(item, by, text, ""))
 	}
 	return nil
@@ -138,9 +150,10 @@ func (t Items) Look(a *storage.Act, item number.N) (Item, bool) {
 }
 
 // List gives what is open in the project. State.Why of an item that waits says
-// what is known of the numbers it waits for.
+// what is known of the numbers it waits for, or how many places are taken.
 func (t Items) List(a *storage.Act, project string) []Item {
 	var list []Item
+	taken, _, _ := t.places(a, project)
 	for _, r := range records.All(a) {
 		if r.State.Is != number.Open || r.Project != project {
 			continue
@@ -152,6 +165,9 @@ func (t Items) List(a *storage.Act, project string) []Item {
 				whys = append(whys, about(n, state.Why))
 			}
 		}
+		if r.Queued {
+			whys = append(whys, placesTaken(taken, t.orders(project)))
+		}
 		i.State.Why = strings.Join(whys, "\n")
 		list = append(list, i)
 	}
@@ -162,7 +178,7 @@ func (t Items) List(a *storage.Act, project string) []Item {
 func (t Items) Held(a *storage.Act, agent string) []Item {
 	var held []Item
 	for _, r := range records.All(a) {
-		if r.State.Is == number.Open && r.With == agent && !t.waits(a, r.N) {
+		if r.State.Is == number.Open && r.With == agent && !t.waits(a, r) {
 			held = append(held, t.item(a, r))
 		}
 	}
@@ -180,30 +196,84 @@ func (t Items) Met(a *storage.Act, id number.N, bad string) bool {
 	if bad != "" {
 		r.With = r.From
 	}
-	r.Since = time.Now()
 	switch r.With {
 	case done:
 		r.State = number.State{Is: number.Good}
 	case dropped:
 		r.State = number.State{Is: number.Bad, Why: r.Reason}
+	case builder:
+		r.Queued = true
 	default:
-		if agent := t.agents.Tell(a, r.Project, r.With, message(id, r.From, t.text(a, r), bad)); agent != "" {
-			r.With = agent
+		if bad == "" && r.Named && !t.isBuilder(a, r.With) {
+			r.Place = false // its change is on main
 		}
+		t.hand(a, r, bad)
+		t.fill(a, r.Project)
+		return true
 	}
+	r.Since = time.Now()
 	records.Put(a, id, r)
 	if r.State.Is != number.Open {
 		t.waiting.Changed(a, id)
 	}
+	t.fill(a, r.Project)
 	return true
+}
+
+// hand gives the item to r.With and tells him. It is recorded before too, because
+// Tell may lead back here.
+func (t Items) hand(a *storage.Act, r record, bad string) {
+	r.Since = time.Now()
+	records.Put(a, r.N, r)
+	if agent := t.agents.Tell(a, r.Project, r.With, message(r.N, r.From, t.text(a, r), bad)); agent != "" {
+		r.With = agent
+		records.Put(a, r.N, r)
+	}
+}
+
+// fill begins the orders of the project that may begin. Nothing else begins one.
+// It reads all anew for each, because Tell may lead back here.
+func (t Items) fill(a *storage.Act, project string) {
+	for {
+		taken, next, ok := t.places(a, project)
+		if !ok || !next.Place && taken >= t.orders(project) {
+			return
+		}
+		next.Place, next.Queued = true, false
+		t.hand(a, next, "")
+	}
+}
+
+// places gives how many places are taken, and the order that is next: one that
+// has its place already, or else the oldest. False: none is queued.
+func (t Items) places(a *storage.Act, project string) (taken int, next record, ok bool) {
+	for _, r := range records.All(a) {
+		if r.State.Is != number.Open || r.Project != project {
+			continue
+		}
+		if r.Place {
+			taken++
+		}
+		if r.Queued && (!ok || r.Place && !next.Place) {
+			next, ok = r, true
+		}
+	}
+	return taken, next, ok
+}
+
+func (t Items) isBuilder(a *storage.Act, who string) bool {
+	agent, ok := t.agents.Look(a, who)
+	return ok && agent.Role == builder
 }
 
 // move records who gets the item, and from whom. Met does the rest, maybe before
 // Until returns, so nobody may record the r of before after this.
 func (t Items) move(a *storage.Act, r record, by, to, reason string, after After) {
 	r.From, r.With, r.Reason, r.Since = by, to, reason, time.Now()
+	r.Queued, r.Named = false, len(after.Numbers) > 0
 	records.Put(a, r.N, r)
 	t.waiting.Until(a, r.N, after.Numbers, after.Time)
+	t.fill(a, r.Project) // Met may not have come
 }
 
 // movable gives the item if by may pass or change it. The error says how the item
@@ -221,7 +291,7 @@ func (t Items) movable(a *storage.Act, item number.N, by string) (record, error)
 		return r, errors.New(about(item, dropped+": "+r.State.Why))
 	}
 	has := r.With
-	if t.waits(a, item) {
+	if t.waits(a, r) {
 		has = r.From
 	}
 	if by == has || by == r.Opener {
@@ -233,9 +303,11 @@ func (t Items) movable(a *storage.Act, item number.N, by string) (record, error)
 	return r, errors.New(about(item, has))
 }
 
-func (t Items) waits(a *storage.Act, item number.N) bool {
-	numbers, at := t.waiting.Left(a, item)
-	return len(numbers) > 0 || !at.IsZero()
+// waits says whether nobody has the item yet: it waits for numbers, for a time or
+// for a place.
+func (t Items) waits(a *storage.Act, r record) bool {
+	numbers, at := t.waiting.Left(a, r.N)
+	return r.Queued || len(numbers) > 0 || !at.IsZero()
 }
 
 func (t Items) item(a *storage.Act, r record) Item {

@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"core/commands/internal/way"
 	"core/number"
 	"core/storage"
 	"core/tracker"
@@ -28,6 +29,9 @@ func open(a *storage.Act, p Parts, by caller, words []string, text string) (stri
 	if err := exists(a, p, by.project, words[0]); err != nil {
 		return "", err
 	}
+	if err := needNoneBad(a, p, after); err != nil {
+		return "", fmt.Errorf("Nothing was opened: %w", err)
+	}
 	return fmt.Sprint(p.Tracker.Open(a, by.project, by.name, words[0], text, after)), nil
 }
 
@@ -42,10 +46,16 @@ func pass(a *storage.Act, p Parts, by caller, words []string, text string) (stri
 	if item == 0 || err != nil {
 		return "", errForm
 	}
-	if to != "done" && to != "dropped" {
-		if err := exists(a, p, by.project, to); err != nil {
-			return "", err
-		}
+	if to == "dropped" { // whoever opened it has to hear why
+		err = needText(text)
+	} else if to != "done" {
+		err = exists(a, p, by.project, to)
+	}
+	if err != nil {
+		return "", err
+	}
+	if err := needNoneBad(a, p, after); err != nil {
+		return "", fmt.Errorf("Nothing was passed: %w", err)
 	}
 	if err := p.Tracker.Pass(a, item, by.name, to, text, after); err != nil {
 		return "", err
@@ -74,7 +84,7 @@ func change(a *storage.Act, p Parts, by caller, words []string, text string) (st
 	return said, nil
 }
 
-var _ = command("tell", "core tell WHO                                  the message on stdin", inOneAct(tell))
+var _ = command("tell", "core tell AGENT|ROLE                           the message on stdin", inOneAct(tell))
 
 func tell(a *storage.Act, p Parts, by caller, words []string, text string) (string, error) {
 	if len(words) != 1 {
@@ -108,24 +118,17 @@ func list(a *storage.Act, p Parts, by caller, words []string, _ string) (string,
 	return strings.Join(lines, "\n"), nil
 }
 
-var _ = command("read", "core read N|NAME", inOneAct(read))
+var _ = command("read", "core read N|NAME [version N]", read)
 
-func read(a *storage.Act, p Parts, by caller, words []string, _ string) (string, error) {
-	if len(words) == 0 {
-		return "", errForm
+func read(p Parts, r way.Request) way.Answer {
+	if len(r.Words) == 2 && parseNumber(r.Words[1]) != 0 {
+		return inOneAct(readNumber)(p, r)
 	}
-	name := strings.Join(words, " ") // most names have two words, such as role builder
-	n := parseNumber(name)
-	if n == 0 {
-		text, ok := p.Documents.Read(a, by.project, name, 0)
-		if !ok {
-			return "", fmt.Errorf("There is no text called %s here.", name)
-		}
-		if text.Version == 0 {
-			return fmt.Sprintf("%s, as it comes with core\n\n%s", name, text.Text), nil
-		}
-		return fmt.Sprintf("%s, version %d by %s, %s\n\n%s", name, text.Version, text.By, when(text.At), text.Text), nil
-	}
+	return withNote(readText)(p, r)
+}
+
+func readNumber(a *storage.Act, p Parts, _ caller, words []string, _ string) (string, error) {
+	n := parseNumber(words[0])
 	if i, ok := p.Tracker.Look(a, n); ok {
 		return fmt.Sprintf("%d %s, %s, from %s\n\n%s", n, is(i.State), stands(i), i.From, i.Text), nil
 	}
@@ -135,19 +138,23 @@ func read(a *storage.Act, p Parts, by caller, words []string, _ string) (string,
 			said += ", on main as " + c.Main
 		}
 		if len(c.Files) > 0 {
-			said += "\n\nIn conflict:\n" + strings.Join(c.Files, "\n")
+			lead := "In conflict"
+			if c.Is == number.Good {
+				lead = "Touched"
+			}
+			said += "\n\n" + lead + ":\n" + strings.Join(c.Files, "\n")
 		}
 		return said + below(c.Output), nil
 	}
 	if r, ok := p.Machines.Look(a, n); ok {
 		said := fmt.Sprintf("%d %s%s", n, is(r.State), because(r.State))
-		if r.Where != "" {
+		if r.Where != "" { // it has begun
 			said += ", on " + r.Where
-		}
-		if r.Is == number.Open {
-			said += ", since " + when(r.Since)
-		} else {
-			said += fmt.Sprintf(", exit %d, %s", r.Exit, r.Used.Took.Round(time.Second))
+			if r.Is == number.Open {
+				said += ", since " + when(r.Since)
+			} else {
+				said += fmt.Sprintf(", exit %d, %s", r.Exit, r.Used.Took.Round(time.Second))
+			}
 		}
 		return said + below(r.Output), nil
 	}
@@ -174,6 +181,27 @@ func nobody(who string) error { return fmt.Errorf("Nobody is called %s here. Not
 func needText(text string) error {
 	if strings.TrimSpace(text) == "" {
 		return errors.New("The text on stdin is empty. Nothing was done.")
+	}
+	return nil
+}
+
+// needNoneBad refuses to wait for what can never be good: the item would come
+// straight back to the caller, who would take it for passed on.
+func needNoneBad(a *storage.Act, p Parts, after tracker.After) error {
+	for _, n := range after.Numbers {
+		var state number.State
+		if i, ok := p.Tracker.Look(a, n); ok {
+			state = i.State
+		} else if c, ok := p.Queue.Look(a, n); ok {
+			state = c.State
+		} else if r, ok := p.Machines.Look(a, n); ok {
+			state = r.State
+		} else {
+			return fmt.Errorf("there is no %d", n)
+		}
+		if state.Is == number.Bad {
+			return fmt.Errorf("%d is bad%s", n, because(state))
+		}
 	}
 	return nil
 }
