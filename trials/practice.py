@@ -222,11 +222,14 @@ def practice(t, file, which, places=2, model=None, effort=None, maker=None, copi
 
 
 def where(t):
-    """For each check of a merge that ran, also of a refused one: where. One that had passed for the same files did not run again."""
-    for number, ticket, outcome in t.sql("SELECT id,coalesce(ticket,who),coalesce(outcome,'in line') FROM merges ORDER BY id"):
+    """For each round of merges, also a refused one: where its checks ran. Changes that were checked together have the output of the last."""
+    print("Where the checks of each round of merges ran. One that had passed for the same files did not run again. One that fails for several "
+          "changes together leaves no output, so that run is missing here.")
+    for last, numbers, tickets, outcome in t.sql("""SELECT max(id), group_concat(id,', '), group_concat(coalesce(ticket,who),', '),
+            group_concat(DISTINCT coalesce(outcome,'in line')) FROM merges GROUP BY coalesce(joined,id) ORDER BY max(id)"""):
         ran = [f"{f.name.removesuffix('.log')} on {', '.join(re.findall(r'^Ran on (.*)[.]$', f.read_text(errors='replace'), re.M)) or 'no place to its end'}"
-               for f in sorted(t.records().glob(f"merging/output/{number}/*")) if f.is_file()]
-        print(f"merge {number}, {ticket}, {outcome}: {'; '.join(ran) or 'no check of its own ran'}", flush=True)
+               for f in sorted(t.records().glob(f"merging/output/{last}/*")) if f.is_file()]
+        print(f"merge {numbers}: {tickets}: {outcome}: {'; '.join(ran) or 'no output of a check'}", flush=True)
 
 
 def measured(t, copies):
