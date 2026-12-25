@@ -55,11 +55,6 @@ CREATE TABLE IF NOT EXISTS landings (
 CREATE TABLE IF NOT EXISTS completions (
  ticket TEXT PRIMARY KEY NOT NULL, attempt INTEGER NOT NULL, home TEXT NOT NULL, session TEXT NOT NULL,
  recorded TEXT NOT NULL, FOREIGN KEY(ticket,attempt) REFERENCES landings(ticket,attempt)
-);
-CREATE TABLE IF NOT EXISTS investigations (
- ticket TEXT NOT NULL, attempt INTEGER NOT NULL, home TEXT NOT NULL, session TEXT NOT NULL,
- recorded TEXT NOT NULL, PRIMARY KEY(ticket,attempt),
- FOREIGN KEY(ticket,attempt) REFERENCES landings(ticket,attempt)
 );`
 
 func Open(p project.Project) (s *Store, err error) {

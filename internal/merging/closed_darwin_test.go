@@ -92,7 +92,7 @@ func (f fixture) goes(m merging.Merger, name string) {
 	f.must(err)
 	for _, trial := range all {
 		f.Log(trial.Test, trial.Version[:7], trial.Began[11:23], trial.Ended[11:23])
-		if trial.Outcome != work.Pass && trial.Test != "use" {
+		if trial.Outcome != work.Pass {
 			said, _ := os.ReadFile(merging.Output(trial))
 			f.Fatalf("%s: %s", trial.Test, said)
 		}
@@ -104,9 +104,9 @@ func (f fixture) goes(m merging.Merger, name string) {
 // can start writes where the checks take compiled code from. A gap changes no
 // result, so nobody would notice it; trials/sandbox.py tries the rules, not who
 // uses them. Go has to work there with the archive alone, a dev run has to read the
-// inputs also if the temporary files are behind a link, and "use" is told once,
-// with a command that keeps working. When the list gives up the model, what is due
-// gets a build that is there, also without a merge.
+// inputs also if the temporary files are behind a link, and "use" does not run and
+// leaves nothing to do. When the list gives up the model, what is due gets a build
+// that is there, also without a merge.
 func TestEverythingHereRunsInTheSandbox(t *testing.T) {
 	if merging.Apart(t) {
 		return
@@ -185,37 +185,28 @@ go build -o "$1" .; test "$("$1" 2>&1)" = "from the archive"; test -z "$(ls -A "
 	f.goes(m, "a")
 	first := f.git(f.authority, "rev-parse", "main")
 	f.goes(m, "b")
-	failed, err := f.s.UntoldFailures() // The watcher sends one message for each.
-	f.must(err)
-	if len(failed) != 1 || failed[0].Test != "use" || failed[0].Version != first {
-		t.Fatalf("not told once, of the first good version: %+v", failed)
+	if last, err := f.s.LastTrial("use"); last != nil || err != nil {
+		t.Errorf("use has a row: %+v %v", last, err)
+	}
+	if failed, err := f.s.UntoldFailures(); len(failed) != 0 || err != nil { // The watcher sends one message for each.
+		t.Errorf("somebody is told: %+v %v", failed, err)
 	}
 	if due, left, err := m.LongDue(f.s); due || left || err != nil {
 		t.Error("it would go on for ever:", due, left, err)
 	}
-	if _, err = os.Stat(filepath.Join(f.root, "used")); err == nil {
+	used := filepath.Join(records, "long", "used") // beside the checkout
+	if _, err = os.Stat(used); err == nil {
 		t.Error("use was run")
 	}
-	text, err := os.ReadFile(merging.Output(failed[0]))
-	f.must(err)
-	said := string(text)
-	if !strings.HasPrefix(said, "Not run: a model in the sandbox can build here, so no version comes into use by itself. After the reviews, run it yourself if one should: ") ||
-		!strings.HasSuffix(said, ". You are not told again while this is so.\n") || !strings.Contains(said, first) {
-		t.Error(said)
-	}
-	_, command, _ := strings.Cut(said, "if one should: ")
-	command = strings.TrimSuffix(command, ". You are not told again while this is so.\n")
-	if out, err := exec.Command("sh", "-c", command).CombinedOutput(); err != nil {
-		t.Errorf("the told command fails after one more merge: %v: %s", err, out)
-	}
-	if used, _ := os.ReadFile(filepath.Join(f.root, "used")); strings.TrimSpace(string(used)) != first {
-		t.Errorf("the told command put %q into use, not %s", used, first)
+	second := f.git(f.authority, "rev-parse", "main")
+	if left, _ := filepath.Glob(filepath.Join(records, "builds", "*")); len(left) != 1 || filepath.Base(left[0]) != second+".closed" {
+		t.Error("not only the newest build is there:", left)
 	}
 
 	// Without the model the same version is built again and put into use, and a test is due by its time.
 	f.must(os.WriteFile(filepath.Join(records, "settings.json"), []byte(`{"Models":[{"Model":"small"}]}`), 0600))
 	f.must(os.WriteFile(filepath.Join(f.root, "open"), nil, 0600))
-	second, old := f.git(f.authority, "rev-parse", "main"), time.Now().Add(-48*time.Hour).Format(time.RFC3339Nano)
+	old := time.Now().Add(-48 * time.Hour).Format(time.RFC3339Nano)
 	f.must(f.s.RecordTrial(work.Trial{Test: "timed", Version: first, Began: old, Ended: old, Outcome: work.Pass, Folder: t.TempDir()}))
 	f.must(m.Long(f.s))
 	for _, test := range []string{"use", "timed"} {
@@ -224,8 +215,11 @@ go build -o "$1" .; test "$("$1" 2>&1)" = "from the archive"; test -z "$(ls -A "
 		}
 	}
 	left, _ = filepath.Glob(filepath.Join(records, "builds", "*"))
-	if len(left) != 2 || filepath.Base(left[0]) != min(first+".closed", second) || filepath.Base(left[1]) != max(first+".closed", second) {
-		t.Error("not only the new build and the told one are there:", left)
+	if len(left) != 1 || filepath.Base(left[0]) != second {
+		t.Error("not only the new build is there:", left)
+	}
+	if got, _ := os.ReadFile(used); strings.TrimSpace(string(got)) != second {
+		t.Errorf("%q came into use, not %s", got, second)
 	}
 	f.git(f.workspace, "checkout", "-q", "--detach", "start")
 	f.must(os.WriteFile(filepath.Join(f.workspace, "pipeline.json"), []byte(fmt.Sprintf(`{"fast": {"go": {"run": "ls '%s'"}}, "build": "ls '%[1]s'",

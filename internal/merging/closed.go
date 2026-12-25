@@ -8,11 +8,8 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"strings"
-	"time"
 
 	"gui2/internal/sessions"
-	"gui2/internal/work"
 )
 
 // The two folders of a project for Go in the sandbox. What an agent can write to
@@ -146,29 +143,4 @@ func EndRuns(root string) error {
 		return err // What is still there names the sandbox to end the next time.
 	}
 	return removeAll(RunsOf(root))
-}
-
-const useNotRun = "Not run: a model in the sandbox can build here, so no version comes into use by itself."
-
-// notRun records a good version as a failed use, which is how the test engineer
-// hears of it. Later ones record nothing while that is the last row, see usable.
-func (m Merger) notRun(s *work.Store, r round, output string, env []string) error {
-	now := time.Now().Format(time.RFC3339Nano)
-	t := work.Trial{Test: use, Version: r.version, Began: now, Ended: now, Outcome: work.Fail, Folder: output}
-	quote := func(text string) string { return "'" + strings.ReplaceAll(text, "'", `'\''`) + "'" }
-	command := "cd " + quote(m.Workspace) + " &&" // Not the checkout: the tests could write there.
-	for _, v := range env {
-		name, value, _ := strings.Cut(v, "=")
-		command += " " + name + "=" + quote(value)
-	}
-	text := fmt.Sprintf("%s After the reviews, run it yourself if one should: %s sh -c %s. You are not told again while this is so.\n", useNotRun, command, quote(r.Use))
-	if err := os.WriteFile(Output(t), []byte(text), 0600); err != nil {
-		return err
-	}
-	return s.RecordTrial(t)
-}
-
-func wasNotRun(t work.Trial) bool {
-	text, _ := os.ReadFile(Output(t))
-	return strings.HasPrefix(string(text), useNotRun)
 }
