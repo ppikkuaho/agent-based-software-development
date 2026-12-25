@@ -188,8 +188,8 @@ func (l *line) round(waiting []work.Merge) error {
 		if len(group) == 1 {
 			return l.end(group[0], a, err)
 		}
-		group, rest = halves(group)
-		err = nil // One change can be the reason for an error, too.
+		group, rest = halves(group) // One change can be the reason for an error, too.
+		group, err = l.record(group, nil)
 	}
 	return err
 }
