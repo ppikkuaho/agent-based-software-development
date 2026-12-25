@@ -211,7 +211,7 @@ with trial(sys.argv[1], ROLES | {"planner": planner, "implementer": implementer}
     state["case"] = REFUSED
     seen["refuse"] = True
     said = told("The agent on ticket made (attempt 1) stopped again")
-    assert ' finished. Its last turn ended with an error: "127.0.0.1 refused the request (HTTP 403): [the key] has no such model". Nobody else ' in said, said
+    assert ' finished. Its last turn ended with an error: "127.0.0.1 refused the request (HTTP 403): [the key] has no such model.". Nobody else ' in said, said
     print("the request is refused:", said, flush=True)
     state["case"] = None
     t.manager("gui2", "message", "send", t.project, session, text="go on")
