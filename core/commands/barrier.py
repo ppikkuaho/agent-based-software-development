@@ -1,0 +1,63 @@
+#!/usr/bin/env python3
+"""Stops the session that speaks for the owner from starting a builder outside GUI 2.
+
+  barrier.py install NAME        run by that session: puts it into Claude Code's settings, for this session
+                                 in place of an earlier one. NAME: the other session that used to build for it
+  barrier.py remove              takes it out
+  barrier.py hook SESSION NAME   asked by Claude Code before an agent starts or a message goes out
+
+It needs nothing of `core`, so it holds, and lets a repair through, whether or not that runs.
+"""
+import json, os, shlex, sys, time
+from pathlib import Path
+
+HERE = Path(os.environ.get("CORE_HOME") or Path.home() / ".local/share/gui2/core") / "commands"
+SETTINGS = Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude") / "settings.json"
+REASON = """Not started. What belongs into GUI 2 or one of its projects is built by GUI 2: tell its manager what is wanted.
+If this only reads, checks, searches or compares, begin the text with "Read only: build nothing." and send it again.
+If GUI 2 cannot work at all and this gets it going again, begin with "Repair:" and say what is broken. The owner sees it."""
+
+
+def hook(session, name):
+    event = json.load(sys.stdin)
+    given = event.get("tool_input") or {}
+    if event.get("session_id") != session:
+        return
+    if event["tool_name"] == "SendMessage" and not str(given.get("to")).startswith(name):
+        return
+    text = str(given.get("prompt") or given.get("message") or "").lstrip()
+    if text.startswith("Read only:"):
+        return
+    repair = text.startswith("Repair:")
+    # Beside the installed script: Claude Code need not have CORE_HOME.
+    with open(Path(__file__).with_name("barrier.log"), "a") as log:
+        log.write("%s  %s  %s  %s\n" % (time.strftime("%Y-%m-%d %H:%M"), "repair" if repair else "refused",
+                                        event["tool_name"], " ".join((given.get("description") or given.get("summary") or text).split())[:120]))
+    if not repair:
+        print(json.dumps({"hookSpecificOutput": {"hookEventName": "PreToolUse",
+                                                 "permissionDecision": "deny", "permissionDecisionReason": REASON}}))
+
+
+def change(entry):
+    path = SETTINGS.resolve()
+    whole = json.loads(path.read_text())
+    before = whole.setdefault("hooks", {}).get("PreToolUse", [])
+    whole["hooks"]["PreToolUse"] = [e for e in before if "barrier.py" not in json.dumps(e)] + entry
+    new = path.with_name(path.name + ".barrier")
+    new.write_text(json.dumps(whole, indent=2, ensure_ascii=False) + "\n")
+    new.chmod(path.stat().st_mode & 0o777)
+    new.replace(path)
+
+
+def install(name):
+    HERE.mkdir(parents=True, exist_ok=True)
+    mine = HERE / "barrier.py"
+    mine.write_bytes(Path(__file__).read_bytes())
+    # A missing file would make Python end with 2, and that refuses every agent of every conversation.
+    command = "[ ! -f {0} ] || python3 -I {0} hook {1} {2}".format(shlex.quote(str(mine)), os.environ["CLAUDE_CODE_SESSION_ID"], shlex.quote(name))
+    change([{"matcher": "Agent|SendMessage", "hooks": [{"type": "command", "command": command, "timeout": 5}]}])
+
+
+if __name__ == "__main__":
+    what, *rest = sys.argv[1:]
+    {"hook": hook, "install": install, "remove": lambda: change([])}[what](*rest)
