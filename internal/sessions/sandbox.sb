@@ -4,7 +4,8 @@
 (deny default)
 ; "default" leaves out some of these, such as the arguments of any process and shared memory. "iokit*" leaves out
 ; iokit-get-properties: the device registry, with the serial number of this Mac and the programs that have a device open.
-(deny file* file-test-existence network* mach* ipc* iokit* iokit-get-properties nvram* process* process-info* signal sysctl* system* user-preference* job-creation)
+(deny file* network* mach* ipc* iokit* iokit-get-properties nvram* process* process-info* signal sysctl* system* user-preference* job-creation)
+(deny file-test-existence (with no-report))                                     ; each search along PATH asks for every closed program, and macOS would log each
 (deny syscall-unix (syscall-number SYS_gethostuuid))                            ; the hardware UUID, which names this Mac for good
 (allow process-fork)
 (allow signal process-info* (target same-sandbox))
