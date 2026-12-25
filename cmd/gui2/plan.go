@@ -55,12 +55,6 @@ const planUsage = `gui2 plan ACTION WORKSPACE [REVISION]
            then gets a code review. The architect can record one only after its first architecture, and
            cannot replace an order that has Plans.
            If it corrects something, FromTicket: the started ticket that the fault came from, if you can say.
-  exhausted  from an attached planner, for its own tickets: Reason (no more orders can be prepared yet), optional Tickets (names
-           of those you wait for, also of other planners and of tickets still to come). You are asked again when one of them is
-           merged or withdrawn, when your plan or an order of yours with Plans changes, when a held or returned design with
-           tickets to order is released, or when another planner records the first plan of a design with a stage that one of
-           your tickets needs. Without names, all but the first of these count.
-           Refused if one of them is already merged or withdrawn: look again at what can be ordered now.
   reassign | withdraw  from the bound manager or the coordinator, about a started ticket, one JSON object on stdin:
            Ticket, Reason. Both free its place at once, and its agent can no longer check or submit. It is told
            once, with your reason. Its worktree stays as it is, also with work that was not committed.
@@ -134,7 +128,7 @@ func plan(args []string) error {
 		}
 		execution.Continue(p)
 		return nil
-	case "record", "detail", "exhausted":
+	case "record", "detail":
 		actor, err := sessions.Worker()
 		if err != nil {
 			return err
@@ -144,16 +138,6 @@ func plan(args []string) error {
 			return err
 		}
 		defer s.Close()
-		if args[0] == "exhausted" {
-			var report struct {
-				Reason  string
-				Tickets []string
-			}
-			if err = input(&report); err != nil {
-				return err
-			}
-			return s.Exhausted(actor, report.Reason, report.Tickets...)
-		}
 		if args[0] == "detail" {
 			var d work.TicketDetail
 			text, err := io.ReadAll(os.Stdin)

@@ -35,12 +35,10 @@ func Refused(err error) bool {
 }
 
 // Supply is what the recorded orders are good for now. Ready can be claimed
-// together, in the order of the line. More wait only for a free slot. Stale name tickets
-// whose order no longer fits what it was made from.
+// together, in the order of the line. More wait only for a free slot.
 type Supply struct {
 	Ready []DetailReceipt
 	More  int
-	Stale []string
 }
 
 // Key names one start of an order. A reassigned ticket gets another.
@@ -59,8 +57,6 @@ func (s *Store) Ready(skip map[string]bool) (supply Supply, problem error) {
 			supply.Ready = append(supply.Ready, c.DetailReceipt)
 		case errors.Is(c.refusal, ErrCapacity): // the last thing a claim checks
 			supply.More++
-		case errors.Is(c.refusal, ErrStale):
-			supply.Stale = append(supply.Stale, c.Ticket)
 		case !Refused(c.refusal):
 			problem = errors.Join(problem, c.refusal)
 		}

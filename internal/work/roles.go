@@ -352,29 +352,23 @@ func judgments(tx *sql.Tx, query string) ([]Judgment, error) {
 	return result, rows.Err()
 }
 
-// Demand is one planner's share of the orders that are missing.
+// Demand asks one planner for orders.
 type Demand struct {
 	Slots, Ready, More int
-	Unordered          []string // its planned tickets without a current order
+	Unordered          []string // its tickets that could be ordered now
 	Planner            project.Session
-	Fact               string // changes with each answer of this planner
+	Fact               string // made from Unordered alone, so each list is told once
 }
 
 // leastReady is how many orders should be ready however few implementers may
 // work (owner, 2026-12-23: start with 4 and adjust). It is no grant of slots.
 const leastReady = 4
 
-// supply is what a planner's word that it can prepare no more depends on: what
-// has ended of the tickets it waits for, whoever planned them, its orders and its plans.
-func supply(planner, awaited string) string {
-	return `(SELECT count(*) FROM json_each(` + awaited + `) WHERE value IN (SELECT ticket FROM tickets WHERE completed IS NOT NULL UNION SELECT ticket FROM withdrawn))
- ||' '||(SELECT count(*) FROM order_planners WHERE planner=` + planner + `)||' '||(SELECT count(*) FROM orders_taken_back JOIN order_planners USING(revision) WHERE planner=` + planner + `)
- ||' '||coalesce((SELECT group_concat(revision,' ') FROM (SELECT revision FROM effective_plans JOIN planner_assignments a USING(job) WHERE a.planner=` + planner + ` ORDER BY revision)),'')`
-}
-
-// Demands divides what is missing equally among the planners who can order. A
-// planner has no part in it if it has nothing to order, owes a plan first or has
-// said that it can prepare no more yet. One at work has: whoever asks leaves it out.
+// Demands lists, if fewer orders are ready than wanted, the planners with
+// tickets that could be ordered now: planned, without a current order, not taken
+// back, of a design in force, and with everything they require on main or
+// accepted. A planner that owes a plan is left out. Whether one is at work is
+// for the caller to see.
 func (s *Store) Demands(have Supply) ([]Demand, error) {
 	tx, err := s.asking()
 	if err != nil {
@@ -390,107 +384,53 @@ func (s *Store) Demands(have Supply) ([]Demand, error) {
 		}
 		return nil, err
 	}
-	// Nobody can order from a design that is held, returned or replaced.
-	plans, err := planningRequests(tx, `SELECT p.job,r.output,t.release FROM effective_plans p JOIN planner_assignments t USING(job) JOIN planning_reviews r ON r.ref=t.release`)
-	if err != nil {
-		return nil, err
-	}
-	released, err := json.Marshal(plans)
-	if err != nil {
-		return nil, err
-	}
-	stale, err := json.Marshal(have.Stale)
-	if err != nil {
-		return nil, err
-	}
 	type unordered struct {
-		job, ticket string
-		planner     project.Session
+		planner                          project.Session
+		ticket, output, requires, stages string
 	}
 	tickets, err := list(tx, func(r *sql.Rows, u *unordered) error {
-		return r.Scan(&u.job, &u.planner.Home, &u.planner.ID, &u.ticket)
-	}, `WITH prepared AS (`+currentDetails+`), unordered AS (SELECT t.ticket FROM plan_waits t JOIN effective_plans p ON p.revision=t.plan
- WHERE t.ticket NOT IN (SELECT ticket FROM taken_back) AND CASE WHEN t.ticket IN (SELECT ticket FROM normal_claims) THEN t.ticket IN (SELECT ticket FROM withdrawn)
-  ELSE t.ticket NOT IN (SELECT ticket FROM prepared) OR t.ticket IN (SELECT value FROM json_each(?)) END
- GROUP BY t.ticket HAVING min(p.job IN (SELECT json_extract(value,'$.Job') FROM json_each(?))))
- SELECT l.job,l.home,l.session,u.ticket FROM unordered u JOIN initial_launches l ON l.job=`+plannerOf("u.ticket")+`
- WHERE l.session IS NOT NULL AND l.job NOT IN (SELECT planner FROM open_planning) ORDER BY l.job,u.ticket`, string(stale), string(released))
+		return r.Scan(&u.planner.Home, &u.planner.ID, &u.ticket, &u.output, &u.requires, &u.stages)
+	}, `WITH prepared AS (`+currentDetails+`)
+ SELECT l.home,l.session,t.ticket,r.output,t.requires,(SELECT json_group_array(stage) FROM plan_waits WHERE plan=t.revision AND ticket=t.ticket)
+ FROM plan_tickets t JOIN effective_plans p USING(revision) JOIN planner_assignments a USING(job) JOIN planning_reviews r ON r.ref=a.release
+ JOIN initial_launches l ON l.job=a.planner
+ WHERE l.session IS NOT NULL AND a.planner NOT IN (SELECT planner FROM open_planning) AND t.ticket NOT IN (SELECT ticket FROM taken_back)
+  AND CASE WHEN t.ticket IN (SELECT ticket FROM normal_claims) THEN t.ticket IN (SELECT ticket FROM withdrawn) ELSE t.ticket NOT IN (SELECT ticket FROM prepared) END
+ ORDER BY a.planner,t.ticket`)
 	if err != nil {
 		return nil, err
 	}
 	var due []Demand
-	for len(tickets) != 0 {
-		first := tickets[0]
-		d := Demand{Slots: slots, Ready: ready, Planner: first.planner}
-		for len(tickets) != 0 && tickets[0].job == first.job {
-			d.Unordered, tickets = append(d.Unordered, tickets[0].ticket), tickets[1:]
-		}
-		var done bool
-		if d.Fact, done, err = word(tx, first.job, d); err != nil {
+	for _, u := range tickets {
+		var o Order
+		var covered []string
+		if err = errors.Join(json.Unmarshal([]byte(u.requires), &o.Requires), json.Unmarshal([]byte(u.stages), &covered)); err != nil {
 			return nil, err
 		}
-		if !done {
-			due = append(due, d)
+		d, err := s.functional(u.output)
+		if err != nil {
+			return nil, err
 		}
+		o.RequiresStages = d.needed(u.output, covered)
+		if err = released(tx, u.output); err == nil {
+			err = prerequisites(tx, o)
+		}
+		if Refused(err) {
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		if n := len(due); n == 0 || due[n-1].Planner != u.planner {
+			due = append(due, Demand{Slots: slots, Ready: ready, More: more, Planner: u.planner})
+		}
+		last := &due[len(due)-1]
+		last.Unordered = append(last.Unordered, u.ticket)
 	}
-	for i := range due {
-		due[i].More = (more + len(due) - 1) / len(due)
+	for i, d := range due {
+		due[i].Fact = fmt.Sprintf("orders %x", sha256.Sum256([]byte(strings.Join(d.Unordered, " "))))
 	}
 	return due, nil
-}
-
-// word names the request to this planner, and says whether its word that it can
-// prepare no more still holds. The word does not cover what came after the last
-// request to it, also if the word came later: the release of a design with such
-// tickets, and the first plan of another planner's design with a stage that one
-// of them needs.
-func word(tx *sql.Tx, planner string, d Demand) (fact string, holds bool, err error) {
-	about, err := json.Marshal(d.Unordered)
-	if err != nil {
-		return "", false, err
-	}
-	current := supply("?2", `(SELECT awaited FROM exhausted WHERE planner=?2 ORDER BY rowid DESC LIMIT 1)`)
-	const asked = `coalesce((SELECT max(julianday(sent)) FROM messages WHERE about LIKE 'orders %' AND recipient_home=?3 AND recipient=?4),julianday(e.recorded))`
-	err = tx.QueryRow(`SELECT (SELECT count(*) FROM exhausted WHERE planner=?2)||' '||`+current+`,coalesce((SELECT supply=`+current+`
- AND NOT EXISTS(SELECT 1 FROM `+designDecisions+` WHERE decision='release' AND assignment IN `+designsOf(plannedOutputs)+` AND julianday(reviewed)>=`+asked+`)
- AND NOT EXISTS(SELECT 1 FROM plans n JOIN planner_assignments a USING(job) JOIN plan_waits s ON s.plan=n.revision
-  WHERE n.previous='' AND a.planner<>?2 AND julianday(n.recorded)>`+asked+` AND s.stage IN (SELECT j.value FROM plan_waits w
-   JOIN effective_plans o ON o.revision=w.plan JOIN json_each(w.prerequisites) j WHERE w.ticket IN (SELECT value FROM json_each(?1))))
- FROM exhausted e WHERE planner=?2 ORDER BY rowid DESC LIMIT 1),0)`, string(about), planner, d.Planner.Home, d.Planner.ID).Scan(&fact, &holds)
-	if err != nil || holds {
-		return "", holds, err
-	}
-	fact, err = anew(tx, fmt.Sprintf("orders %x", sha256.Sum256([]byte(fact+" "+strings.Join(d.Unordered, " ")))), plannedOutputs, string(about))
-	return fact, false, err
-}
-
-// Exhausted records that this planner can prepare no more orders until one of
-// the awaited tickets has ended. It says nothing for the other planners. A name can be that of a ticket still to come,
-// but not of one that has ended: nothing would follow, and the planner has to look again.
-func (s *Store) Exhausted(actor project.Session, reason string, awaited ...string) error {
-	if strings.TrimSpace(reason) == "" {
-		return errors.New("reason required")
-	}
-	return s.change(func(tx *sql.Tx) error {
-		job, err := planner(tx, actor)
-		if err != nil {
-			return err
-		}
-		names, err := json.Marshal(awaited)
-		if err != nil {
-			return err
-		}
-		ended, err := strs(tx, `SELECT ticket||' is already '||CASE WHEN completed IS NULL THEN 'withdrawn' ELSE 'merged' END FROM tickets
- WHERE ticket IN (SELECT value FROM json_each(?)) AND (completed IS NOT NULL OR ticket IN (SELECT ticket FROM withdrawn))`, string(names))
-		if err != nil {
-			return err
-		}
-		if len(ended) != 0 {
-			return fmt.Errorf("not recorded: %s. Look again at which orders can be prepared now", strings.Join(ended, ", "))
-		}
-		_, err = tx.Exec(`INSERT INTO exhausted(reason,awaited,supply,recorded,planner) SELECT ?1,?2,`+supply("?4", "?2")+`,?3,?4`, reason, string(names), now(), job)
-		return err
-	})
 }
 
 // OwedAnswer says that this conversation has asked something since it last took

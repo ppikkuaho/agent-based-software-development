@@ -123,13 +123,6 @@ func designsOf(outputs string) string {
 	return `(SELECT d.assignment FROM planning_reviews p JOIN design_reviews d ON d.ref=p.source WHERE p.output IN (` + outputs + `))`
 }
 
-// designDecisions are all about a design, and about the assignment behind it.
-const designDecisions = `(SELECT d.assignment,p.decision,p.reviewed FROM planning_reviews p JOIN design_reviews d ON d.ref=p.source
- UNION ALL SELECT assignment,decision,reviewed FROM design_reviews)`
-
-// plannedOutputs are those that the tickets in the list ?1 are planned for.
-const plannedOutputs = `SELECT output FROM plan_waits JOIN effective_plans p ON p.revision=plan WHERE ticket IN (SELECT value FROM json_each(?1))`
-
 // ticketOutputs are those behind the ticket ?1.
 const ticketOutputs = `SELECT revision FROM tickets WHERE ticket=?1 UNION SELECT revision FROM normal_coverage WHERE ticket=?1`
 
@@ -154,7 +147,8 @@ func halted(tx *sql.Tx, ticket string) (*halt, error) {
 // the name stays, also that of a notice from an earlier build.
 func anew(q queryer, about, outputs, of string) (string, error) {
 	var holds int
-	err := q.QueryRow(`SELECT count(*) FROM `+designDecisions+`
+	err := q.QueryRow(`SELECT count(*) FROM (SELECT d.assignment,p.decision,p.reviewed FROM planning_reviews p JOIN design_reviews d ON d.ref=p.source
+ UNION ALL SELECT assignment,decision,reviewed FROM design_reviews)
  WHERE decision IN ('hold','return') AND assignment IN `+designsOf(outputs)+`
  AND julianday(reviewed)>=(SELECT min(julianday(sent)) FROM messages WHERE about=?2)`, of, about).Scan(&holds)
 	if holds != 0 {
