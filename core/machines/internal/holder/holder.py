@@ -1,11 +1,12 @@
 """The holder keeps a place on a machine and runs what it is given there, also
 while nobody is connected.
 
-    holder.py FOLDER NAME PROCESSORS
+    holder.py FOLDER NAME PROCESSORS IDLE
 
 FOLDER is what our places on this machine share. This one is NAME: its socket is
-NAME.sock, its files are in NAME/. Holder and callers send lines of JSON; the
-caller asks one thing for each connection. Runs with Python 3.9, macOS and Linux.
+NAME.sock, its files are in NAME/. After IDLE seconds without a run it ends; 0 is
+never. Holder and callers send lines of JSON; the caller asks one thing for each
+connection. Runs with Python 3.9, macOS and Linux.
 """
 import ctypes
 import fcntl
@@ -23,7 +24,7 @@ import threading
 import time
 
 INSIDE = sys.argv[1] == "inside"
-FOLDER, NAME, PROCESSORS = sys.argv[-3:]
+FOLDER, NAME, PROCESSORS, IDLE = sys.argv[-4:]
 PLACE = os.path.join(FOLDER, NAME)
 
 
@@ -34,7 +35,7 @@ class Run:
         self.ended = threading.Event()
         with open(self.output, "wb") as output:
             self.helper = subprocess.Popen(
-                [sys.executable, os.path.abspath(__file__), "inside", FOLDER, NAME, PROCESSORS],
+                [sys.executable, os.path.abspath(__file__), "inside", FOLDER, NAME, PROCESSORS, IDLE],
                 stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=output, start_new_session=True)
         threading.Thread(target=self.wait, args=(job,), daemon=True).start()
 
@@ -106,6 +107,16 @@ class Caller(socketserver.StreamRequestHandler):
 class Server(socketserver.ThreadingUnixStreamServer):
     daemon_threads = True
     request_queue_size = 128  # On macOS a full queue looks like a holder that is gone.
+    busy = time.monotonic()
+
+    def service_actions(self):  # The server calls it twice a second.
+        if IDLE == "0" or not Caller.beginning.acquire(blocking=False):
+            return
+        if not all(run.ended.is_set() for run in Caller.runs.values()):
+            self.busy = time.monotonic()
+        if time.monotonic() - self.busy > int(IDLE):
+            os._exit(0)  # With the lock, so that no run has just begun.
+        Caller.beginning.release()
 
 
 def hold():
