@@ -1,0 +1,246 @@
+package machines_test
+
+import (
+	"bufio"
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"strconv"
+	"strings"
+	"syscall"
+	"testing"
+	"time"
+
+	"core/machines"
+	"core/number"
+	"core/storage"
+)
+
+// fixture is a project whose main has the file `old`, and Machines with one place
+// for copies, on this machine.
+type fixture struct {
+	*testing.T
+	home    string // everything lies in it, also what a run waits for
+	project string
+	store   *storage.Store
+	door    machines.Door
+	news    chan number.N
+}
+
+func setUp(t *testing.T) *fixture {
+	f := &fixture{T: t, home: t.TempDir(), news: make(chan number.N, 100)}
+	// The holders outlast the program. What they started has the folder in its command.
+	t.Cleanup(func() { exec.Command("pkill", "-KILL", "-f", f.home).Run() })
+	f.project = filepath.Join(f.home, "project.git")
+	work := filepath.Join(f.home, "work")
+	f.must(os.MkdirAll(filepath.Join(f.home, "machines"), 0700))
+	f.must(os.WriteFile(filepath.Join(f.home, "machines/machines.json"), []byte(`{"here": {"places": 1, "processors": 2}}`), 0600))
+	out, err := exec.Command("sh", "-ec", `git init -q -b main "$1"; cd "$1"; echo old > old; git add old
+		git -c user.name=a -c user.email=a@localhost commit -qm first; git clone -q --bare . "$2"`, "sh", work, f.project).CombinedOutput()
+	if err != nil {
+		t.Fatalf("%v: %s", err, out)
+	}
+	return f
+}
+
+func (f *fixture) must(err error) {
+	f.Helper()
+	if err != nil {
+		f.Fatal(err)
+	}
+}
+
+// start is the start of the program.
+func (f *fixture) start() {
+	var err error
+	f.store, err = storage.Open(f.home)
+	f.must(err)
+	f.door = machines.New(f.store, func(_ *storage.Act, n number.N) { f.news <- n })
+	f.act(f.door.Start)
+}
+
+func (f *fixture) act(do func(a *storage.Act)) {
+	f.store.Act(func(a *storage.Act) error { do(a); return nil })
+}
+
+func (f *fixture) run(command string, how machines.How) (n number.N) {
+	f.act(func(a *storage.Act) { n = f.door.Run(a, f.door.Folder(a, f.project, "work", ""), command, how) })
+	return n
+}
+
+func (f *fixture) look(n number.N) (r machines.Report) {
+	f.act(func(a *storage.Act) { r, _ = f.door.Look(a, n) })
+	return r
+}
+
+// until waits for a report on n that is as wanted.
+func (f *fixture) until(n number.N, what string, wanted func(r machines.Report) bool) machines.Report {
+	f.Helper()
+	for end := time.Now().Add(30 * time.Second); time.Now().Before(end); time.Sleep(5 * time.Millisecond) {
+		if r := f.look(n); wanted(r) {
+			return r
+		}
+	}
+	f.Fatalf("run %d is never %s: %+v", n, what, f.look(n))
+	return machines.Report{}
+}
+
+func saysWaiting(r machines.Report) bool { return strings.HasSuffix(r.Output, "waiting\n") }
+
+// ended waits until each of the runs is told of, and fails if one is told of twice.
+func (f *fixture) ended(runs ...number.N) {
+	f.Helper()
+	open := map[number.N]bool{}
+	for _, n := range runs {
+		open[n] = true
+	}
+	for len(open) > 0 {
+		select {
+		case n := <-f.news:
+			if !open[n] || f.look(n).Is == number.Open {
+				f.Fatalf("told of %d, which has not just ended", n)
+			}
+			delete(open, n)
+		case <-time.After(30 * time.Second):
+			f.Fatalf("not told of the end of %v", open)
+		}
+	}
+	select {
+	case n := <-f.news:
+		f.Fatalf("told of %d once more", n)
+	case <-time.After(100 * time.Millisecond):
+	}
+}
+
+// waiting is a command that says so and goes on once the test calls letGo.
+func (f *fixture) waiting() string {
+	return fmt.Sprintf("echo waiting; until [ -e %s/go ]; do sleep 0.02; done; echo done", f.home)
+}
+
+func (f *fixture) letGo() { f.must(os.WriteFile(filepath.Join(f.home, "go"), nil, 0600)) }
+
+// Protects the builder's work: his test sees it as it is, and leaves it so.
+func TestCopySeesTheFolderAndLeavesItAlone(t *testing.T) {
+	f := setUp(t)
+	f.start()
+	f.ended(f.run("echo new > new; echo changed > old", machines.InIt))
+	onCopy := f.run("cat new old; echo x > written; echo x > old", machines.OnCopy)
+	f.ended(onCopy)
+	if r := f.look(onCopy); r.Is != number.Good || r.Output != "new\nchanged\n" {
+		t.Errorf("the copy: %+v", r)
+	}
+	inIt := f.run("ls; cat old", machines.InIt)
+	f.ended(inIt)
+	if r := f.look(inIt); r.Output != "new\nold\nchanged\n" {
+		t.Errorf("the folder afterwards: %+v", r)
+	}
+}
+
+// Protects: a turn or a check that nobody hears of.
+func TestEndArrivesOnceAcrossARestart(t *testing.T) {
+	if home := os.Getenv("MACHINES_TEST_HOME"); home != "" { // the program that ends
+		f := &fixture{T: t, home: home, project: filepath.Join(home, "project.git"), news: make(chan number.N, 100)}
+		f.start()
+		turn, onCopy := f.run(f.waiting(), machines.InIt), f.run(f.waiting(), machines.OnCopy)
+		f.until(turn, "under way", saysWaiting)
+		f.until(onCopy, "under way", saysWaiting)
+		fmt.Println("runs", turn, onCopy)
+		select {}
+	}
+	f := setUp(t)
+	program := exec.Command(os.Args[0], "-test.run=^"+t.Name()+"$")
+	program.Env = append(os.Environ(), "MACHINES_TEST_HOME="+f.home)
+	words, err := program.StdoutPipe()
+	f.must(err)
+	f.must(program.Start())
+	var turn, onCopy number.N
+	said, _ := bufio.NewReader(words).ReadString('\n')
+	_, err = fmt.Sscanf(said, "runs %d %d", &turn, &onCopy)
+	program.Process.Kill()
+	program.Wait()
+	if err != nil {
+		t.Fatalf("the program said %q: %v", said, err)
+	}
+	f.letGo()
+	f.start()
+	f.ended(turn, onCopy)
+	for _, n := range []number.N{turn, onCopy} {
+		if r := f.look(n); r.Is != number.Good || r.Starts != 1 || r.Output != "waiting\ndone\n" {
+			t.Errorf("run %d: %+v", n, r)
+		}
+	}
+}
+
+// Protects: an order that waits for ever, and a check that is stopped because its
+// waiting for another place counted.
+func TestHolderIsGone(t *testing.T) {
+	f := setUp(t)
+	f.start()
+	turn, onCopy := f.run(f.waiting(), machines.InIt), f.run("cat old; "+f.waiting(), machines.OnCopy)
+	f.until(turn, "under way", saysWaiting)
+	first := f.until(onCopy, "under way", saysWaiting)
+	f.must(os.WriteFile(f.folder(), []byte("later\n"), 0600))
+
+	// The holders stand still first. Otherwise they would tell that their runs were killed.
+	holders, runs := `\.py `+f.home, `\.py inside `+f.home+`|-e `+f.home+`/go`
+	for _, kill := range [][]string{{"-STOP", holders}, {"-KILL", runs}, {"-KILL", holders}} {
+		f.must(exec.Command("pkill", kill[0], "-f", "--", kill[1]).Run())
+	}
+
+	f.ended(turn)
+	if r := f.look(turn); r.Is != number.Bad || r.Why != "broken off" || r.Used.Took == 0 {
+		t.Errorf("the turn: %+v", r)
+	}
+	f.until(onCopy, "without a place", func(r machines.Report) bool { return r.Where == "" && r.Since.IsZero() })
+	again := f.until(onCopy, "under way again", func(r machines.Report) bool { return r.Starts == 2 && saysWaiting(r) })
+	if again.Where != "here" || !again.Since.After(first.Since) {
+		t.Errorf("made again: %+v, at first: %+v", again, first)
+	}
+	f.letGo()
+	f.ended(onCopy)
+	if r := f.look(onCopy); r.Is != number.Good || r.Output != "old\nwaiting\ndone\n" {
+		t.Errorf("the copy: %+v", r)
+	}
+}
+
+// folder is where the file `old` lies in the folder of the runs.
+func (f *fixture) folder() string {
+	f.Helper()
+	found, err := filepath.Glob(filepath.Join(f.home, "machines/folders/*/work/old"))
+	f.must(err)
+	if len(found) != 1 {
+		f.Fatalf("the folder: %v", found)
+	}
+	return found[0]
+}
+
+// Protects a machine against a loop that nobody ends, and whoever waits for a run
+// that was stopped before it began.
+func TestStopEndsAllThatARunStarted(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("macOS cannot adopt what a run leaves behind")
+	}
+	f := setUp(t)
+	f.start()
+	n := f.run("setsid sleep 1000 & echo $!; "+f.waiting(), machines.OnCopy)
+	r := f.until(n, "under way", saysWaiting)
+	pid, err := strconv.Atoi(strings.Fields(r.Output)[0])
+	f.must(err)
+	second := f.run("true", machines.OnCopy) // The only place is taken.
+	f.act(func(a *storage.Act) { f.door.Stop(a, second) })
+	f.ended(second)
+	if r := f.look(second); r.Is != number.Bad || r.Why != "stopped" || r.Starts != 0 {
+		t.Errorf("stopped before it began: %+v", r)
+	}
+	f.act(func(a *storage.Act) { f.door.Stop(a, n) })
+	f.ended(n)
+	if r := f.look(n); r.Is != number.Bad {
+		t.Errorf("stopped: %+v", r)
+	}
+	if err := syscall.Kill(pid, 0); !errors.Is(err, syscall.ESRCH) {
+		t.Errorf("what it had started in a session of its own is still there: %v", err)
+	}
+}

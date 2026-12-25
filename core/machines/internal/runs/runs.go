@@ -1,0 +1,314 @@
+// Package runs has the records of all runs. It decides which one gets a place and
+// what it means when a place is gone.
+package runs
+
+import (
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"time"
+
+	"core/machines/internal/folders"
+	"core/machines/internal/holder"
+	"core/machines/internal/places"
+	"core/number"
+	"core/storage"
+)
+
+// Folder is the name of a folder to work in. Only Machines knows the place.
+type Folder string
+
+// How says where a command runs.
+type How int
+
+const (
+	InIt   How = iota // where the folder is, and what it changes there stays
+	OnCopy            // on any machine with room, and nothing in the folder changes
+)
+
+// Report is how a run stands.
+type Report struct {
+	number.State
+	Where  string
+	Since  time.Time
+	Starts int // more than one if a machine was taken back and the run made again
+	Exit   int
+	Output string
+	Used   holder.Used
+}
+
+// folder is what Folder was asked for. Until somebody works in it, a copy of it is
+// a copy of Commit, and it need not be laid out here.
+type folder struct {
+	Project, Name, Commit string
+	Worked                bool
+}
+
+// run is all that is recorded of one. It is under way, or has been, if Since is set.
+type run struct {
+	N            number.N
+	Project      string
+	Folder       Folder
+	Command      string
+	How          How
+	Commit       string // of a copy, the same each time that it is made again
+	Place, Where string // the ID and the machine
+	Since        time.Time
+	Starts       int
+	Stopped      bool
+	State        number.State // while it is open, Why is what it waits for
+	Exit         int
+	Used         holder.Used
+}
+
+var (
+	named = storage.Of[folder]("machines", "folder")
+	all   = storage.Of[run]("machines", "run")
+)
+
+// Runs is the door of Machines; what it does is described there.
+type Runs struct {
+	store   *storage.Store
+	changed func(a *storage.Act, n number.N)
+	folders *folders.Folders
+	places  *places.Places
+	outputs string
+}
+
+func New(s *storage.Store, changed func(a *storage.Act, n number.N)) (*Runs, error) {
+	own := s.Folder("machines")
+	p, err := places.New(own)
+	if err != nil {
+		return nil, err
+	}
+	outputs := filepath.Join(own, "output")
+	return &Runs{s, changed, folders.New(own), p, outputs}, os.MkdirAll(outputs, 0700)
+}
+
+func (r *Runs) Folder(a *storage.Act, project, name, commit string) Folder {
+	f := Folder(project + "//" + name) // No path has two slashes, so no two folders share a name.
+	if _, ok := named.Get(a, f); !ok {
+		named.Put(a, f, folder{Project: project, Name: name, Commit: commit})
+	}
+	return f
+}
+
+func (r *Runs) Run(a *storage.Act, f Folder, command string, how How) number.N {
+	from, _ := named.Get(a, f)
+	x := run{N: a.Number(), Project: from.Project, Folder: f, Command: command, How: how}
+	if how == InIt {
+		from.Worked = true
+		named.Put(a, f, from)
+	} else if !from.Worked {
+		x.Commit = from.Commit
+	}
+	all.Put(a, x.N, x)
+	a.After(func() { r.forward(x.N) })
+	return x.N
+}
+
+func (r *Runs) Look(a *storage.Act, n number.N) (Report, bool) {
+	x, ok := all.Get(a, n)
+	output, _ := os.ReadFile(r.output(n)) // There is none before it has begun.
+	return Report{x.State, x.Where, x.Since, x.Starts, x.Exit, string(output), x.Used}, ok
+}
+
+func (r *Runs) Stop(a *storage.Act, n number.N) {
+	x, ok := all.Get(a, n)
+	if !ok || x.State.Is != number.Open {
+		return
+	}
+	x.Stopped = true
+	all.Put(a, n, x)
+	if x.Since.IsZero() {
+		return // forward sees it before it follows the run.
+	}
+	a.After(func() { // forward may be following the run already, and looks again only after its end.
+		for {
+			place, there := r.places.Find(x.Place)
+			if !there || holder.Stop(place.Socket, n) == nil {
+				return
+			}
+			time.Sleep(time.Second)
+		}
+	})
+}
+
+func (r *Runs) Start(a *storage.Act) {
+	for _, x := range all.All(a) {
+		if x.State.Is == number.Open {
+			a.After(func() { r.forward(x.N) })
+		}
+	}
+}
+
+// forward takes a run to its end. Each step begins with what is recorded, so after
+// a restart the next one is the same as without it. If something is in the way of
+// a step, that is recorded, and the step is taken again.
+func (r *Runs) forward(n number.N) {
+	for {
+		var x run
+		r.act(func(a *storage.Act) { x, _ = all.Get(a, n) })
+		if x.State.Is != number.Open {
+			return
+		}
+		if err := r.step(x); err != nil {
+			if err.Error() != x.State.Why {
+				r.record(n, func(x *run) { x.State.Why = err.Error() })
+			}
+			time.Sleep(time.Second)
+		}
+	}
+}
+
+func (r *Runs) step(x run) error {
+	begun := !x.Since.IsZero()
+	place, there := r.places.Find(x.Place)
+	switch {
+	case x.Stopped && !begun:
+		if there { // It may have begun without a record of it.
+			holder.Stop(place.Socket, x.N)
+		}
+		r.end(x.N, "stopped")
+		return nil
+	case x.Place == "" && x.How == InIt:
+		place, err := r.places.Here()
+		if err == nil {
+			r.record(x.N, func(x *run) { x.Place = place.ID })
+		}
+		return err
+	case x.Place == "":
+		return r.choose(x.N)
+	case !there:
+		r.lost(x)
+		return nil
+	case !begun:
+		return r.begin(x, place)
+	case x.Stopped:
+		if err := holder.Stop(place.Socket, x.N); err != nil {
+			return err
+		}
+	}
+	return r.follow(x.N, place)
+}
+
+// choose gives a copy a place that no other run has.
+func (r *Runs) choose(n number.N) error {
+	ready := r.places.Ready()
+	found := false
+	r.act(func(a *storage.Act) {
+		taken := map[string]bool{}
+		for _, x := range all.All(a) {
+			if x.State.Is == number.Open {
+				taken[x.Place] = true
+			}
+		}
+		for _, place := range ready {
+			if !taken[place.ID] {
+				x, _ := all.Get(a, n)
+				x.Place, found = place.ID, true
+				all.Put(a, n, x)
+				return
+			}
+		}
+	})
+	if found {
+		return nil
+	}
+	r.places.More()
+	return errors.New("waits for a place")
+}
+
+// begin has the place begin the run. What Git says against its folder ends it,
+// because it would say so each time.
+func (r *Runs) begin(x run, place places.Place) error {
+	job := holder.Job{N: x.N, Command: x.Command}
+	if x.How == InIt || x.Commit == "" {
+		var from folder
+		r.act(func(a *storage.Act) { from, _ = named.Get(a, x.Folder) })
+		path, err := r.folders.Make(from.Project, from.Name, from.Commit)
+		if err == nil && x.How == OnCopy {
+			x.Commit, err = r.folders.AsItIs(path)
+		}
+		if err != nil {
+			r.end(x.N, err.Error())
+			return nil
+		}
+		job.Folder = path
+	}
+	if x.How == OnCopy {
+		r.record(x.N, func(now *run) { now.Commit = x.Commit })
+		if err := place.Bring(x.Project, x.Commit); err != nil {
+			return err
+		}
+		job.Folder, job.Repository, job.Commit = "", place.Repository, x.Commit
+		job.Prepare = r.folders.Prepare(x.Project, x.Commit)
+	}
+	// Follow goes on behind what is in the file, and that may be of an earlier try.
+	if err := os.Remove(r.output(x.N)); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	if err := holder.Begin(place.Socket, job); err != nil {
+		return err
+	}
+	r.record(x.N, func(x *run) {
+		x.State.Why, x.Where, x.Since = "", place.Machine, time.Now()
+		x.Starts++
+	})
+	return nil
+}
+
+func (r *Runs) follow(n number.N, place places.Place) error {
+	end, err := holder.Follow(place.Socket, n, r.output(n))
+	if err != nil {
+		return err
+	}
+	r.record(n, func(x *run) {
+		x.State, x.Exit, x.Used = number.State{Is: number.Good}, end.Exit, end.Used
+		if end.Exit != 0 {
+			x.State = number.State{Is: number.Bad, Why: fmt.Sprint("exit ", end.Exit)}
+		}
+	})
+	return nil
+}
+
+// lost is what follows when the place is gone. A copy harms nobody and is made
+// again. A turn has changed its folder; whoever wanted it decides how to go on.
+func (r *Runs) lost(x run) {
+	if x.How == InIt {
+		r.end(x.N, "broken off")
+		return
+	}
+	r.record(x.N, func(x *run) { x.Place, x.Where, x.Since = "", "", time.Time{} })
+}
+
+// end makes a run bad that the holder says nothing of.
+func (r *Runs) end(n number.N, why string) {
+	r.record(n, func(x *run) {
+		x.State = number.State{Is: number.Bad, Why: why}
+		if !x.Since.IsZero() {
+			x.Used.Took = time.Since(x.Since)
+		}
+	})
+}
+
+// record changes what is recorded of an open run now; Stop may have written since
+// it was read. Every end comes through here, and is told in the same act.
+func (r *Runs) record(n number.N, change func(x *run)) {
+	r.act(func(a *storage.Act) {
+		x, _ := all.Get(a, n)
+		change(&x)
+		all.Put(a, n, x)
+		if x.State.Is != number.Open {
+			r.changed(a, n)
+		}
+	})
+}
+
+func (r *Runs) act(do func(a *storage.Act)) {
+	r.store.Act(func(a *storage.Act) error { do(a); return nil })
+}
+
+func (r *Runs) output(n number.N) string { return filepath.Join(r.outputs, fmt.Sprint(n)) }

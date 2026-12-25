@@ -3,39 +3,30 @@
 package machines
 
 import (
-	"time"
+	"fmt"
 
+	"core/machines/internal/holder"
+	"core/machines/internal/runs"
 	"core/number"
 	"core/storage"
 )
 
 // Folder is the name of a folder to work in. Only Machines knows the place.
-type Folder string
+type Folder = runs.Folder
 
 // How says where a command runs.
-type How int
+type How = runs.How
 
 const (
-	InIt   How = iota // where the folder is, and what it changes there stays
-	OnCopy            // on any machine with room, and nothing in the folder changes
+	InIt   = runs.InIt   // where the folder is, and what it changes there stays
+	OnCopy = runs.OnCopy // on any machine with room, and nothing in the folder changes
 )
 
 // Report is how a run stands.
-type Report struct {
-	number.State
-	Where  string
-	Since  time.Time
-	Starts int // more than one if a machine was taken back and the run made again
-	Exit   int
-	Output string
-	Used   Used
-}
+type Report = runs.Report
 
 // Used is what a run has cost.
-type Used struct {
-	Took, Processor time.Duration
-	Memory          int64
-}
+type Used = holder.Used
 
 // Door is all that the other parts know of Machines.
 type Door interface {
@@ -64,24 +55,16 @@ type Door interface {
 	Start(a *storage.Act)
 }
 
-type door struct{}
+type door struct{ *runs.Runs }
 
-// New makes the part. It calls changed when a run has news, inside the act that
-// records it.
-func New(s *storage.Store, changed func(a *storage.Act, n number.N)) Door { return door{} }
-
-func (door) Folder(a *storage.Act, project, name, commit string) Folder {
-	panic("not built yet: machines.Folder")
+// New makes the part. It calls changed when a run has ended, inside the act that
+// records it. A setting that cannot be read ends the program.
+func New(s *storage.Store, changed func(a *storage.Act, n number.N)) Door {
+	r, err := runs.New(s, changed)
+	if err != nil {
+		panic(fmt.Sprint("machines: ", err))
+	}
+	return door{r}
 }
-
-func (door) Run(a *storage.Act, f Folder, command string, how How) number.N {
-	panic("not built yet: machines.Run")
-}
-
-func (door) Look(a *storage.Act, n number.N) (Report, bool) { panic("not built yet: machines.Look") }
-
-func (door) Stop(a *storage.Act, n number.N) { panic("not built yet: machines.Stop") }
 
 func (door) LeaveFree(a *storage.Act, percent int) { panic("not built yet: machines.LeaveFree") }
-
-func (door) Start(a *storage.Act) { panic("not built yet: machines.Start") }
