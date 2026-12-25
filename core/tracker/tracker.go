@@ -1,0 +1,99 @@
+// Package tracker knows what is open and who is next. An item is with exactly
+// one: an agent, the person, or what it waits for. Only whoever gets it hears of
+// it.
+package tracker
+
+import (
+	"time"
+
+	"core/agents"
+	"core/documents"
+	"core/number"
+	"core/storage"
+)
+
+// After is what something waits for: numbers that all have to be good, or a time.
+type After struct {
+	Numbers []number.N
+	Time    time.Time
+}
+
+// Item is something that somebody owes: who has it, from whom, since when, and
+// what it waits for.
+type Item struct {
+	N                         number.N
+	Project, From, With, Text string
+	After                     After
+	State                     number.State
+	Since                     time.Time
+}
+
+// Door is all that the other parts know of the Tracker. by is who calls.
+type Door interface {
+	// Open makes an item: to owes this now, or once after is good. to is an agent,
+	// a role or the person.
+	Open(a *storage.Act, project, by, to, text string, after After) number.N
+
+	// Pass hands an item on, or ends it: done or dropped. If something in after
+	// goes badly, the item comes back to whoever passed it, with the reason.
+	Pass(a *storage.Act, item number.N, by, to, text string, after After) error
+
+	// Change gives an item a new text, also after the start. Whoever has it is
+	// told.
+	Change(a *storage.Act, item number.N, by, text string) error
+
+	// Wake brings who one message, when all in after are good or one is bad.
+	// Nothing is owed.
+	Wake(a *storage.Act, who, text string, after After)
+
+	// Look gives one item. False: item is no item.
+	Look(a *storage.Act, item number.N) (Item, bool)
+
+	// List gives what is open in the project.
+	List(a *storage.Act, project string) []Item
+
+	// Changed is called by main.go when something that has a number has news. A
+	// number that nothing waits for is ignored.
+	Changed(a *storage.Act, n number.N)
+
+	// Rested is called by main.go when an agent's turn has ended. If an item is
+	// still with the agent, it is reminded once; then the coordinator has the item.
+	Rested(a *storage.Act, agent string)
+
+	// Start looks again at all that open items wait for, after the program has
+	// started.
+	Start(a *storage.Act)
+}
+
+type door struct{}
+
+// New makes the part. look gives the state of anything that has a number: an
+// item, a run or a change. False: nothing has that number.
+func New(s *storage.Store, x agents.Door, d documents.Door,
+	look func(a *storage.Act, n number.N) (number.State, bool)) Door {
+	return door{}
+}
+
+func (door) Open(a *storage.Act, project, by, to, text string, after After) number.N {
+	panic("not built yet: tracker.Open")
+}
+
+func (door) Pass(a *storage.Act, item number.N, by, to, text string, after After) error {
+	panic("not built yet: tracker.Pass")
+}
+
+func (door) Change(a *storage.Act, item number.N, by, text string) error {
+	panic("not built yet: tracker.Change")
+}
+
+func (door) Wake(a *storage.Act, who, text string, after After) { panic("not built yet: tracker.Wake") }
+
+func (door) Look(a *storage.Act, item number.N) (Item, bool) { panic("not built yet: tracker.Look") }
+
+func (door) List(a *storage.Act, project string) []Item { panic("not built yet: tracker.List") }
+
+func (door) Changed(a *storage.Act, n number.N) { panic("not built yet: tracker.Changed") }
+
+func (door) Rested(a *storage.Act, agent string) { panic("not built yet: tracker.Rested") }
+
+func (door) Start(a *storage.Act) { panic("not built yet: tracker.Start") }
