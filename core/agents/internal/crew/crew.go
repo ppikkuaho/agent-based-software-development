@@ -31,6 +31,7 @@ type Report struct {
 
 type agent struct {
 	Name, Project, Role string
+	Model, Effort       string // as it began: with another one it would read its whole conversation anew
 	Folder              machines.Folder
 	Run                 number.N // its turn; 0 at rest
 	Since               time.Time
@@ -73,8 +74,8 @@ func (c *Crew) Tell(a *storage.Act, project, who, text string) string {
 		if !ok {
 			return ""
 		}
-		if who == "coordinator" {
-			to, there = coordinator(a, project)
+		if turn.One(who) {
+			to, there = one(a, project, who)
 		}
 		if !there {
 			to = agent{Name: fmt.Sprintf("%s-%d", who, a.Number()), Project: project, Role: who, Since: time.Now()}
@@ -89,9 +90,10 @@ func (c *Crew) Tell(a *storage.Act, project, who, text string) string {
 	return to.Name
 }
 
-func coordinator(a *storage.Act, project string) (agent, bool) {
+// one gives the agent of a role of which a project has one, if it is there yet.
+func one(a *storage.Act, project, role string) (agent, bool) {
 	all := agents.All(a)
-	i := slices.IndexFunc(all, func(x agent) bool { return x.Project == project && x.Role == "coordinator" })
+	i := slices.IndexFunc(all, func(x agent) bool { return x.Project == project && x.Role == role })
 	if i < 0 {
 		return agent{}, false
 	}
@@ -191,7 +193,12 @@ func (c *Crew) begin(there map[number.N]bool) (paused bool) {
 				paused = true
 				return nil
 			}
-			x.Run = c.machines.Run(a, x.Folder, c.turns.Command(x.Name, x.Role), machines.InIt)
+			role := c.turns.Role(x.Role)
+			if x.Model == "" {
+				x.Model, x.Effort = role.Model, role.Effort
+			}
+			role.Model, role.Effort = x.Model, x.Effort
+			x.Run = c.machines.Run(a, x.Folder, c.turns.Command(x.Name, role), machines.InIt)
 			x.Due, x.Since = false, time.Now()
 			agents.Put(a, x.Name, x)
 		}

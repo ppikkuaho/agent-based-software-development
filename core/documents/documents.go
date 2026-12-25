@@ -40,8 +40,8 @@ type Door interface {
 
 	// Read gives one version of a text, or the newest if version is 0. Every
 	// version stays. If the project has no text of that name, 0 gives the one that
-	// comes with the program, as version 0: "role builder" and "role coordinator".
-	// False: there is none.
+	// comes with the program, as version 0: "role builder" and the other files in
+	// internal/texts/roles. False: there is none.
 	Read(a *storage.Act, project, name string, version int) (Text, bool)
 
 	// Look says which version is the newest, since when and by whom, without its
