@@ -19,7 +19,7 @@ import (
 )
 
 // Report is how an agent stands: its role, at work or at rest, since when, and
-// how its last turn ended.
+// how its last turn ended. At work, it has a turn or is about to have one.
 type Report struct {
 	Project string
 	Role    string // the role with which the agent was started, for example "coordinator" or "builder"
@@ -185,7 +185,7 @@ func one(a *storage.Act, project, role string) (agent, bool) {
 
 func (c *Crew) Look(a *storage.Act, name string) (Report, bool) {
 	x, ok := agents.Get(a, name)
-	return Report{Project: x.Project, Role: x.Role, AtWork: x.Run != 0, Waiting: slices.ContainsFunc(c.unheard(x), loud),
+	return Report{Project: x.Project, Role: x.Role, AtWork: x.Run != 0 || x.Due, Waiting: slices.ContainsFunc(c.unheard(x), loud),
 		Since: x.Since, Ended: x.Said, Folder: x.Folder}, ok
 }
 

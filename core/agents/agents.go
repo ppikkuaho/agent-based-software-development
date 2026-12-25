@@ -12,7 +12,7 @@ import (
 )
 
 // Report is how an agent stands: its role, at work or at rest, since when, and
-// how its last turn ended.
+// how its last turn ended. At work, it has a turn or is about to have one.
 type Report = crew.Report
 
 // Door is all that the other parts know of Agents.

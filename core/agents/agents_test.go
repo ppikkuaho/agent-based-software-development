@@ -258,8 +258,8 @@ func TestTurnThatBrokeOffIsBegunAgainOnce(t *testing.T) {
 		w.end(number.Bad, 59*time.Second, false)
 		time.Sleep(time.Hour)
 		w.stands(builder, 2, 1)
-		if !w.look(builder).Waiting {
-			t.Error("the message that nobody heard is gone")
+		if r := w.look(builder); r.AtWork || !r.Waiting {
+			t.Errorf("no turn is coming, and a message is not heard: %+v", r)
 		}
 
 		w.tell(builder, "third")
@@ -281,6 +281,9 @@ func TestOneArchitectButADesignerForEachOrder(t *testing.T) {
 		w.paused = true // no turn begins
 		architect, same := both("architect")
 		later := w.tell("architect", "third")
+		if !w.look(architect).AtWork {
+			t.Error("its turn is still to come, and it counts as at rest")
+		}
 		w.act(func(*storage.Act) { w.paused = false }) // in an act, because the loop reads it in one
 		time.Sleep(time.Second)
 		synctest.Wait()
