@@ -346,6 +346,45 @@ func TestTheTestEngineerHasAnItemWhenMainIsRed(t *testing.T) {
 	})
 }
 
+// The way to main does not stay closed in silence: the repair of a red main begins
+// although every place is taken by an order that waits for main, and whoever hands
+// in one that does not mend main has the item again.
+func TestARepairOfMainBeginsAndComesBackUntilMainIsGreen(t *testing.T) {
+	bothWays(t, func(w *world) {
+		w.orders = 1
+		order := w.order("planner-1", "builder", "one", nil, "builder-1 hears: # from planner-1\n\none")
+		stuck, repair, right := w.change(), w.change(), w.change()
+		w.pass(order, "builder-1", "done", "", []number.N{stuck})
+
+		w.isChange = true
+		w.news = tracker.Change{Project: project, Main: number.State{Is: number.Bad, Why: "red: TestX"}}
+		var item number.N
+		w.step(func(a *storage.Act) {
+			w.tracker.Changed(a, stuck)
+			item = w.tracker.List(a, project)[1].N
+			w.told = nil // what he hears, the test above shows
+		})
+		text := w.item(item).Text
+		w.pass(item, "test-engineer", "builder", "", nil,
+			fmt.Sprintf("builder-2 hears: %d from test-engineer\n\n%s", item, text))
+		w.order("planner-1", "builder", "two", nil)
+
+		w.pass(item, "builder-2", "done", "", []number.N{repair})
+		w.end(stuck, number.Open, "")
+		w.news.Main.Why = "red: TestY"
+		w.end(repair, number.Open, "", fmt.Sprintf(
+			"builder-2 hears: %d from main is red\n\n%s\n\nmain is red: %d: red: TestY", item, text, repair))
+		w.end(repair, number.Open, "")
+
+		w.pass(item, "builder-2", "done", "", []number.N{right})
+		w.news.Main = number.State{Is: number.Good}
+		w.end(right, number.Good, "")
+		if is := w.item(item).State.Is; is != number.Good {
+			t.Errorf("main is mended, and its item is %v", is)
+		}
+	})
+}
+
 // hears is what test-engineer is to hear of an item with this text; "": nothing.
 func hears(text string) []string {
 	if text == "" {
@@ -408,5 +447,66 @@ func TestAPromiseForATimeIsKeptOnce(t *testing.T) {
 			w.tracker.Wake(a, "builder-1", "it was nine", tracker.After{Time: nine})
 		}, "builder-1 hears: it was nine")
 		clock(nine.Add(2 * time.Hour))
+	})
+}
+
+// A look at a part comes due by itself: after so many changes, or a while after the
+// first one, and never a second time while somebody still has the last one.
+func TestALookComesAfterChanges(t *testing.T) {
+	defer func() { waiting.Now = time.Now }()
+	bothWays(t, func(w *world) {
+		nine := time.Date(2026, 12, 27, 9, 0, 0, 0, time.UTC)
+		waiting.Now = func() time.Time { return nine }
+		w.isChange = true
+		// lands gives a change that is on main. In what is to be heard, # is its number.
+		lands := func(file string, want ...string) (n number.N) {
+			t.Helper()
+			w.step(func(a *storage.Act) {
+				n = a.Number()
+				w.news = tracker.Change{Project: project, OnMain: true, Files: []string{file, "core/main.go", "docs/x.md"}}
+				w.tracker.Changed(a, n)
+				for i := range want {
+					want[i] = strings.ReplaceAll(want[i], "#", fmt.Sprint(n))
+				}
+			}, want...)
+			return n
+		}
+		open := func() (item number.N) {
+			t.Helper()
+			w.step(func(a *storage.Act) {
+				for _, i := range w.tracker.List(a, project) {
+					item = i.N
+				}
+			})
+			return item
+		}
+		clock := func(now time.Time, want ...string) {
+			t.Helper()
+			waiting.Now = func() time.Time { return now }
+			w.step(func(a *storage.Act) { w.tracker.Start(a) }, want...)
+		}
+
+		w.step(func(a *storage.Act) {
+			w.tracker.Whenever(a, tracker.Automation{Project: project, Name: "look", To: "architect-1", Text: "Look at it.",
+				When: tracker.When{Changes: 3, In: "core/*", Latest: 24 * time.Hour}})
+		})
+		heard := func(item number.N, changes string) string {
+			return fmt.Sprintf("architect-1 hears: %d from look\n\nLook at it.\n\n%s", item, changes)
+		}
+		one, two := lands("core/tracker/a.go"), lands("core/tracker/internal/b.go")
+		agents := lands("core/agents/a.go")
+		// The item gets the number after that of the change.
+		three := agents + 2 // agents+1 is the count of core/agents
+		lands("core/tracker/c.go", heard(three+1, fmt.Sprintf("core/tracker: %d, %d, #", one, two)))
+
+		first := open()
+		four, five, six := lands("core/tracker/a.go"), lands("core/tracker/a.go"), lands("core/tracker/a.go")
+		seven := lands("core/tracker/a.go")
+		w.pass(first, "architect-1", "done", "", nil,
+			heard(seven+1, fmt.Sprintf("core/tracker: %d, %d, %d, %d", four, five, six, seven)))
+
+		clock(nine.Add(23 * time.Hour))
+		clock(nine.Add(24*time.Hour), heard(seven+2, fmt.Sprintf("core/agents: %d", agents)))
+		clock(nine.Add(72 * time.Hour))
 	})
 }

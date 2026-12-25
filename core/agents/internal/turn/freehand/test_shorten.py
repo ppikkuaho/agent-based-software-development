@@ -7,14 +7,14 @@ import unittest
 from pathlib import Path
 
 sys.path.append(str(Path(__file__).resolve().parent))
-from test_turn import Case, call, say  # noqa: E402
+from test_turn import Conversation, call, say  # noqa: E402
 
 LONG = {"usage": {"input_tokens": 400_001, "cache_creation": None}}     # with such an answer the limit is passed
 ASKED = "This conversation has become long and is being shortened now."
 LIMIT = {"CORE_SHORTEN_AT": "400000"}
 
 
-class Shorten(Case):
+class Shorten(Conversation):
     def setUp(self):
         super().setUp()
         (self.talk / "front").write_text("the text of the role.")
@@ -37,7 +37,7 @@ class Shorten(Case):
         old, new = ("claude-opus-5-6", "medium"), ("claude-other-1", "high")
         self.tell(1, "message number 1.")
         self.answers = [say("Begun.")]
-        self.ends(self.start(*old, **LIMIT), 0, "Begun.\n")
+        self.ends(self.start(setting=old, **LIMIT), 0, "Begun.\n")
         first = self.items()[0]
         self.assertTrue(first.endswith("the named file.\n</file>"))
         for n, name in ((10, "first"), (20, "second")):
@@ -48,7 +48,7 @@ class Shorten(Case):
             self.tell(n, f"message number {n}. " + "news " * 18_000)    # as much as stays word for word
             self.answers = [call(self.put(n + 1, f"message number {n + 1}."), **LONG), say(f"## Goal\nthe {name} summary"),
                             say("Done.")]
-            self.ends(self.start(*new, **LIMIT), 0, "Done.\n")
+            self.ends(self.start(setting=new, **LIMIT), 0, "Done.\n")
             _, question, after = (messages for _, messages in self.asked)
             self.assertEqual([question.count(t) for t in (ASKED, "Begun.", f"message number {n + 1}.")], [1, name == "first", 1])
             self.assertEqual([after.count(t) for t in (ASKED, "Begun.", f"message number {n}.", f"message number {n + 1}.",

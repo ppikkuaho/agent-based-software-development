@@ -8,7 +8,7 @@
 
 It needs nothing of `core`, so it holds, and lets a repair through, whether or not that runs.
 """
-import json, os, shlex, sys, time
+import json, os, re, shlex, sys, time
 from pathlib import Path
 
 HERE = Path(os.environ.get("CORE_HOME") or Path.home() / ".local/share/gui2/core") / "commands"
@@ -23,7 +23,9 @@ def hook(session, name):
     given = event.get("tool_input") or {}
     if event.get("session_id") != session:
         return
-    if event["tool_name"] == "SendMessage" and not str(given.get("to")).startswith(name):
+    # An address does not say whose it is, so it is asked too. So is an agent of this session, known by its ID.
+    to = str(given.get("to"))
+    if event["tool_name"] == "SendMessage" and not (to.startswith((name, "uds:")) or re.fullmatch("a[0-9a-f]{16}", to)):
         return
     text = str(given.get("prompt") or given.get("message") or "").lstrip()
     if text.startswith("Read only:"):
