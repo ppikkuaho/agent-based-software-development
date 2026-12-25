@@ -266,7 +266,7 @@ func TestOneArchitectButADesignerForEachOrder(t *testing.T) {
 		w.paused = true // no turn begins
 		architect, same := both("architect")
 		later := w.tell("architect", "third")
-		w.paused = false
+		w.act(func(*storage.Act) { w.paused = false }) // in an act, because the loop reads it in one
 		time.Sleep(time.Second)
 		synctest.Wait()
 		atWork := w.tell("architect", "fourth")
