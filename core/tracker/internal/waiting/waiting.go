@@ -1,19 +1,24 @@
 // Package waiting works out when something no longer waits. Whatever waits has a
-// number, and so has all that it waits for; what they are it does not know.
+// number, and so has all that it waits for but a time; what they are it does not
+// know.
 package waiting
 
 import (
 	"fmt"
 	"slices"
+	"sync"
+	"time"
 
 	"core/number"
 	"core/storage"
 )
 
-// entry is something that waits, with the numbers that are still open for it.
+// entry is something that waits, with the numbers that are still open for it, and
+// the time that has to come too, if there is one.
 type entry struct {
 	ID   number.N
 	Left []number.N
+	Time time.Time
 }
 
 // entries has one record, the list of all that waits, the oldest first. What is
@@ -22,31 +27,49 @@ var entries = storage.Of[[]entry]("tracker", "waiting")
 
 const all = "all"
 
+// Now is the time that counts here. Only a test sets it.
+var Now = time.Now
+
+// wall is Now by the clock on the wall alone. The other one that Go compares by
+// stands still while the Mac sleeps.
+func wall() time.Time { return Now().Round(0) }
+
 // Waiting is made with New.
 type Waiting struct {
-	look func(a *storage.Act, n number.N) (number.State, bool)
-	met  func(a *storage.Act, id number.N, bad string)
+	store *storage.Store
+	clock *clock
+	look  func(a *storage.Act, n number.N) (number.State, bool)
+	met   func(a *storage.Act, id number.N, bad string)
+}
+
+// clock is the one timer. It changes only once an act is recorded, so one that was
+// refused leaves nothing here.
+type clock struct {
+	sync.Mutex
+	timer *time.Timer
+	at    time.Time // when timer ends; zero: it does not run
 }
 
 // New needs look, which gives the state of a number, false if there is no such
 // number, and met, which gets the answer: id no longer waits. bad is empty if all
-// its numbers are good. Otherwise it is the first bad one, ": " and its Why.
-func New(look func(a *storage.Act, n number.N) (number.State, bool),
+// its numbers are good and its time has come. Otherwise it is the first bad one, ": " and its Why.
+func New(s *storage.Store, look func(a *storage.Act, n number.N) (number.State, bool),
 	met func(a *storage.Act, id number.N, bad string)) Waiting {
-	return Waiting{look, met}
+	return Waiting{s, &clock{}, look, met}
 }
 
-// Until has id wait for these numbers, and no longer for those of an earlier
-// call. The answer comes once: inside this call if all are good or one is bad
-// already, otherwise inside a later Changed. So the caller records all that met
+// Until has id wait for these numbers and until at, and no longer for what an
+// earlier call said. An at that is zero or has passed counts as met. The answer
+// comes once: inside this call if all is met or a number is bad already, otherwise
+// inside a later Changed or Due. So the caller records all that met
 // needs before the call, and nothing after it that met may have changed. A number
 // that does not exist is bad, with an empty Why: nobody would ever bring news of it.
-func (w Waiting) Until(a *storage.Act, id number.N, numbers []number.N) {
+func (w Waiting) Until(a *storage.Act, id number.N, numbers []number.N, at time.Time) {
 	var left []number.N
 	for _, n := range numbers {
 		state, exists := w.look(a, n)
 		if !exists || state.Is == number.Bad {
-			record(a, id, nil)
+			record(a, entry{ID: id})
 			w.met(a, id, fmt.Sprintf("%d: %s", n, state.Why))
 			return
 		}
@@ -54,21 +77,83 @@ func (w Waiting) Until(a *storage.Act, id number.N, numbers []number.N) {
 			left = append(left, n)
 		}
 	}
-	record(a, id, left)
-	if len(left) == 0 {
+	now := wall()
+	if len(left) == 0 && !at.After(now) {
+		record(a, entry{ID: id})
 		w.met(a, id, "")
+		return
+	}
+	record(a, entry{id, left, at})
+	if at.After(now) {
+		w.wake(a, now, at)
 	}
 }
 
-// Left gives the numbers that id still waits for, none if it does not wait.
-func (w Waiting) Left(a *storage.Act, id number.N) []number.N {
+// Due answers all that waited only for a time that has come, and has the clock call
+// it again as long as a time is still to come. It is also the start: what came due
+// while the program was away is met then.
+func (w Waiting) Due(a *storage.Act) {
+	now := wall()
+	for { // anew for each one, as in Changed
+		list, _ := entries.Get(a, all)
+		i := slices.IndexFunc(list, func(e entry) bool { return len(e.Left) == 0 && !e.Time.After(now) })
+		if i >= 0 {
+			w.Until(a, list[i].ID, nil, time.Time{})
+			continue
+		}
+		var next time.Time
+		for _, e := range list {
+			if e.Time.After(now) && (next.IsZero() || e.Time.Before(next)) {
+				next = e.Time
+			}
+		}
+		if !next.IsZero() {
+			w.wake(a, now, next)
+		}
+		return
+	}
+}
+
+// wake has the clock call Due at the time at, or earlier. It waits a minute at
+// most, because timers stand still while the Mac sleeps. The clock ends before Due
+// looks, so whatever is recorded after that look sets it again.
+func (w Waiting) wake(a *storage.Act, now, at time.Time) {
+	wait := min(at.Sub(now), time.Minute)
+	at = now.Add(wait)
+	a.After(func() {
+		c := w.clock
+		c.Lock()
+		defer c.Unlock()
+		if !c.at.IsZero() && !at.Before(c.at) {
+			return
+		}
+		if c.timer != nil {
+			c.timer.Stop()
+		}
+		c.at = at
+		c.timer = time.AfterFunc(wait, func() {
+			c.Lock()
+			c.at = time.Time{}
+			c.Unlock()
+			w.store.Act(func(a *storage.Act) error { w.Due(a); return nil })
+		})
+	})
+}
+
+// Left gives the numbers and the time that id still waits for, neither if it does
+// not wait. A time that has passed is left out, unless it is all that id waits for:
+// then id waits until Due.
+func (w Waiting) Left(a *storage.Act, id number.N) ([]number.N, time.Time) {
 	list, _ := entries.Get(a, all)
 	for _, e := range list {
 		if e.ID == id {
-			return e.Left
+			if len(e.Left) > 0 && !e.Time.After(wall()) {
+				return e.Left, time.Time{}
+			}
+			return e.Left, e.Time
 		}
 	}
-	return nil
+	return nil, time.Time{}
 }
 
 // Changed is called when n has news. It reads the list anew for each one that
@@ -84,24 +169,25 @@ func (w Waiting) Changed(a *storage.Act, n number.N) {
 		if state, exists := w.look(a, n); exists && state.Is == number.Open {
 			return
 		}
-		w.Until(a, list[i].ID, list[i].Left) // n has ended, so it leaves the list
+		w.Until(a, list[i].ID, list[i].Left, list[i].Time) // n has ended, so it leaves the list
 	}
 }
 
-// record puts left in the place of what id waited for. With none left, id leaves
-// the list.
-func record(a *storage.Act, id number.N, left []number.N) {
+// record puts e in the place of what its ID waited for. With no numbers and no
+// time, it leaves the list.
+func record(a *storage.Act, e entry) {
 	list, _ := entries.Get(a, all)
-	i := slices.IndexFunc(list, func(e entry) bool { return e.ID == id })
+	i := slices.IndexFunc(list, func(old entry) bool { return old.ID == e.ID })
+	ends := len(e.Left) == 0 && e.Time.IsZero()
 	switch {
-	case i < 0 && len(left) == 0:
+	case i < 0 && ends:
 		return
 	case i < 0:
-		list = append(list, entry{id, left})
-	case len(left) == 0:
+		list = append(list, e)
+	case ends:
 		list = slices.Delete(list, i, i+1)
 	default:
-		list[i].Left = left
+		list[i] = e
 	}
 	entries.Put(a, all, list)
 }
