@@ -29,6 +29,11 @@
       "uses": ["core/agents/internal/turn/freehand", "core/build.sh"],
       "inputs": ["FreeHand-5415e45.zip", "freehand-python.tar.gz"],
       "on": "linux"
+    },
+    "core-keep": {
+      "run": "sh core/housekeeping/try-keep.sh",
+      "uses": ["core/housekeeping/keep.sh", "core/housekeeping/try-keep.sh"],
+      "on": "linux"
     }
   },
   "build": "FREEHAND=$GUI2_INPUTS/FreeHand-5415e45.zip PYTHON=$GUI2_INPUTS/python/bin/python ./build.sh \"$GUI2_BUILD\"",

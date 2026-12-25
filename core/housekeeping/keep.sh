@@ -1,0 +1,84 @@
+#!/bin/sh
+# keep.sh keeps core running, and turns back a version that ends before it is up. macOS starts it with gui2-helper.
+# `sh keep.sh install [BUILD]` puts that in place, with BUILD (from core/build.sh) or else with the version in `current`;
+# `sh keep.sh remove` ends it and core. Agents, tests and builds go on in both cases. The files are in H, see below:
+# `current` and `next` have the path of the version in use and of the one on trial. core makes next into current once it
+# has run for ten seconds. `ended` has what core said last, `failed` the path of a version turned back and what it said.
+#
+# Putting it back. All paths are below ~/.local/share/gui2/core/, which has to be the same place as before.
+# The Mac is lost: make anew what is in no copy: the Claude program and its login, Freehand's Python (same path) and
+#   ~/.local/share/gui2/gui2-helper. `rsync -rlpt srv1:backups/gui2-core/DATE/ ~/.local/share/gui2/core/`, then install.
+# A version has spoilt the records: 1. remove. 2. `pkill -f ~/.local/share/gui2/core/machines/` ends the turns, or they
+#   would go on beside new ones. 3. housekeeping/cache/before/TIME.db in place of records.db; delete records.db-wal and
+#   records.db-shm, or SQLite mixes the two. 4. The path of the version before, from housekeeping/versions/, into
+#   housekeeping/current, and delete housekeeping/next, or the same version starts again. 5. install.
+#   Only the records go back: main and the conversations stay. What was recorded since is gone.
+# A version came up and later ends again and again: only the path as in 4. It is taken at the next start.
+G=$HOME/.local/share/gui2; H=$G/core/housekeeping
+JOB=local.gui2.core; PLIST=$HOME/Library/LaunchAgents/$JOB.plist; DOMAIN=gui/$(id -u)
+CORE='versions/[^/]*/core serve$'
+gone() { # BEFORE AFTER: returns when no process is left whose command line has BEFORE, H and AFTER, a pattern
+	p=$1$(printf %s "$H" | sed 's/[][\.*^$+?(){}|]/\\&/g')/$2
+	while pkill -f "$p"; do sleep 0.1; done
+}
+stop() {
+	launchctl bootout "$DOMAIN/$JOB" 2> /dev/null || : # there may be none
+	while launchctl print "$DOMAIN/$JOB" > /dev/null 2>&1; do sleep 0.2; done # it can end a little later
+	gone 'sh ' 'keep\.sh$' # first, or it starts core again
+	gone '' "$CORE"
+}
+put() { echo "$2" > "$H/$1.new"; mv -f "$H/$1.new" "$H/$1"; } # FILE TEXT: never half written
+xml() { printf %s "$1" | sed 's/&/\&amp;/g; s/</\&lt;/g'; }
+keep() {
+	H=$(cd "$(dirname "$0")" && pwd) && cd "$H" || exit
+	gone '' "$CORE" # one that outlived the last keep.sh has the lock, and a new one would wait for it
+	while :; do
+		v=$(cat next 2> /dev/null); v=${v:-$(cat current)}
+		began=$(date +%s)
+		"$v/core" serve > said 2>&1
+		mv -f said ended
+		n=$(cat next 2> /dev/null)
+		if test -n "$n"; then
+			test "$n" = "$v" || continue # it has ended for a new version
+			if test "$v" != "$(cat current)"; then put failed "$v
+$(cat ended)"; rm next; continue; fi
+			rm next # it was up, and ended before it had removed next
+		fi
+		test $(($(date +%s) - began)) -ge 60 || sleep "${PAUSE:-10}"
+	done
+}
+install() { # [BUILD]
+	set -e
+	test -x "$G/gui2-helper" || { echo "$G/gui2-helper is missing. Nothing was done." >&2; exit 1; }
+	v=${1:-$(cat "$H/current" 2> /dev/null || :)}
+	test -x "$v/core" || { echo "There is no program core in '$v'. Nothing was done." >&2; exit 1; }
+	(umask 077; mkdir -p "$H/versions" "${PLIST%/*}")
+	if test -n "${1-}"; then v=$H/versions/$(date +%Y%m%d-%H%M%S); cp -cRp "$1/." "$v"; fi
+	cp "$0" "$H/keep.new"; mv -f "$H/keep.new" "$H/keep.sh" # a new file: a shell reads its script while it runs
+	put copy-to srv1:backups/gui2-core
+	cat > "$PLIST" <<END
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+<key>Label</key><string>$JOB</string>
+<key>ProgramArguments</key><array>
+<string>$(xml "$G/gui2-helper")</string>
+<string>$(xml "$H/keep.sh")</string></array>
+<key>EnvironmentVariables</key><dict><key>PATH</key><string>$(xml "$PATH")</string></dict>
+<key>RunAtLoad</key><true/>
+<key>KeepAlive</key><true/>
+<key>ProcessType</key><string>Interactive</string>
+<key>StandardOutPath</key><string>$(xml "$H/keep.log")</string>
+<key>StandardErrorPath</key><string>$(xml "$H/keep.log")</string>
+</dict></plist>
+END
+	stop
+	if test -n "${1-}"; then put current "$v"; rm -f "$H/next"; fi
+	launchctl bootstrap "$DOMAIN" "$PLIST"
+}
+case ${1-} in
+'') keep;;
+install) install "${2-}";;
+remove) stop; rm -f "$PLIST" "$H/keep.log";;
+*) echo 'sh keep.sh [install [BUILD] | remove]' >&2; exit 2;;
+esac
