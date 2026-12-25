@@ -23,6 +23,12 @@
       "run": "cd core && go vet ./... && go test ./...",
       "uses": ["core"],
       "on": "linux"
+    },
+    "core-turn": {
+      "run": "sh core/agents/internal/turn/freehand/check.sh",
+      "uses": ["core/agents/internal/turn/freehand", "core/build.sh"],
+      "inputs": ["FreeHand-5415e45.zip", "freehand-python.tar.gz"],
+      "on": "linux"
     }
   },
   "build": "FREEHAND=$GUI2_INPUTS/FreeHand-5415e45.zip PYTHON=$GUI2_INPUTS/python/bin/python ./build.sh \"$GUI2_BUILD\"",

@@ -1,0 +1,146 @@
+"""core-freehand as core/build.sh makes it, with a scripted Claude: test_turn.py BUILD. Each test has a HOME of its own."""
+import http.server
+import json
+import os
+import signal
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import unittest
+import uuid
+from pathlib import Path
+
+BUILD = Path(sys.argv.pop(1)).resolve()
+FAKE = Path(__file__).resolve().with_name("fake_claude.py")
+
+
+def say(text, **more):
+    return {"content": [{"type": "text", "text": text}], "stop_reason": "end_turn", **more}
+
+
+def call(*commands, **more):
+    return {"content": [{"type": "tool_use", "id": f"toolu_{uuid.uuid4().hex}", "name": "mcp__freehand__bash",
+                         "input": {"command": c}} for c in commands], "stop_reason": "tool_use", **more}
+
+
+class Turn(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.dir = Path(tmp.name).resolve()
+        self.gui2, self.work = self.dir / "home/.local/share/gui2", self.dir / "work"
+        self.talk = self.dir / "core/agents/sessions/builder-43"
+        for d in (self.gui2 / "claude", self.work, self.talk / "inbox"):
+            d.mkdir(parents=True)
+        (self.gui2 / "claude/.credentials.json").touch()            # the scripted Claude looks only whether it is there
+        program = self.gui2 / "claude-program"
+        program.write_text(f"#!{sys.executable} -I\nimport runpy\n"
+                           f"runpy.run_path({str(FAKE)!r}, {{'PROGRAM': __file__}}, '__main__')\n")
+        program.chmod(0o700)
+        self.answers, self.asked = [], []                           # what Claude says next; when it was asked, and what
+        test = self
+
+        class Model(http.server.BaseHTTPRequestHandler):
+            def log_message(self, *_):
+                pass
+
+            def do_POST(self):
+                body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+                test.asked.append((time.time(), json.dumps(body["messages"])))
+                self.send_response(200)
+                self.end_headers()
+                self.wfile.write(json.dumps(test.answers.pop(0)).encode())
+        server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Model)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        (self.gui2 / "api").write_text(f"http://127.0.0.1:{server.server_port}/")
+
+    def tell(self, n, text):
+        (self.talk / "inbox/new").write_text(text)
+        (self.talk / "inbox/new").rename(self.talk / f"inbox/{n}")
+
+    def start(self, **more):
+        """The line that Agents gives to Machines, which starts it as a process group of its own."""
+        turn = subprocess.Popen(
+            ["core-freehand", "claude-opus-5-6", "medium"], cwd=self.work, start_new_session=True, text=True,
+            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env={
+                "HOME": str(self.dir / "home"), "USER": "local", "LOGNAME": "local", "CORE_HOME": str(self.dir / "core"),
+                "PATH": f"{BUILD}:{os.environ['PATH']}", "CORE_AGENT": "builder-43",
+                "FREEHAND_HOME": str(self.dir / "core/agents"), "CLAUDE_CODE_PROMPT_CACHE_TTL": "1h", **more})
+        self.addCleanup(turn.stdout.close)
+        self.addCleanup(turn.wait)
+        self.addCleanup(lambda: turn.poll() is None and os.killpg(turn.pid, signal.SIGKILL))
+        return turn
+
+    def ends(self, turn, code, output):
+        said, _ = turn.communicate(timeout=30)
+        self.assertEqual((turn.returncode, said), (code, output))
+
+    def comes(self, file):
+        end = time.time() + 30
+        while not file.exists():
+            self.assertLess(time.time(), end, f"{file} did not come")
+            time.sleep(0.02)
+
+    def test_messages_and_work_survive_a_kill(self):
+        # Protects against a message or work that is lost, or heard or done twice, and nobody notices.
+        words = {n: f"message number {n}." for n in (9, 10, 11, 12, 13)}
+        self.tell(10, words[10])
+        self.tell(9, words[9])
+        (self.work / "later").write_text(words[11])
+        put = 'cp later "$FREEHAND_SESSION/inbox/new"; mv "$FREEHAND_SESSION/inbox/new" "$FREEHAND_SESSION/inbox/11"'
+        self.answers = [call(put), call("echo x >> began; until test -e go; do sleep 0.02; done; echo x >> finished"),
+                        say("All is done."), say("And more."), say("No", stop_reason="refusal")]
+        turn = self.start()
+        self.comes(self.work / "began")
+        self.assertEqual({f.name for f in (self.talk / "inbox").iterdir()}, {"9.heard", "10.heard", "11.heard"})
+        self.assertIn(words[9], self.asked[0][1])
+        self.assertNotIn(words[11], self.asked[0][1])
+        self.assertIn(words[11], self.asked[1][1])                  # in the same turn, right after the command
+        self.tell(12, words[12])
+        os.killpg(turn.pid, signal.SIGKILL)
+        self.ends(turn, -signal.SIGKILL, "")
+        (self.work / "go").touch()
+        self.comes(self.work / "finished")                          # the command has a session of its own
+
+        self.ends(self.start(), 0, "All is done.\n")
+        self.assertIn("this tool call has no result", self.asked[2][1])
+        self.tell(13, words[13])
+        self.ends(self.start(), 0, "And more.\n")
+        heard = self.asked[3][1]                                    # the whole conversation, as Claude has it
+        self.assertEqual([heard.count(w) for w in words.values()], [1] * 5)
+        self.assertEqual(sorted(words.values(), key=heard.index), list(words.values()))
+        self.tell(14, "one more.")
+        self.ends(self.start(), 1, "the model's safety classifier declined this turn; nothing from that response was kept or run\n")
+        self.assertEqual((self.work / "began").read_text(), "x\n")
+        self.assertEqual(json.loads((self.talk / "config.json").read_text())["bash_timeout_s"], 660)
+
+    def test_a_used_up_plan_costs_nothing(self):
+        # Protects the owner's money: paid credits are used after a used-up plan, or a key instead of the plan, and only
+        # the bill would show it.
+        shared = self.gui2 / "freehand/claude-plan-used-up-until"
+        until = [time.time() + 3]
+        self.answers = [call("echo one"), say("All is done.")]
+        shared.parent.mkdir()
+        shared.write_text(str(until[0]))                            # as today's program writes it
+        self.tell(1, "message number 1.")
+        turn = self.start(ANTHROPIC_API_KEY="secret-key", ANTHROPIC_AUTH_TOKEN="secret-token",
+                          CLAUDE_CODE_OAUTH_TOKEN="secret-login", ANTHROPIC_BASE_URL="http://secret")
+        until.append(int(until[0]) + 3)                             # and the first answer has used paid credits
+        self.answers[0]["limits"] = [{"status": "allowed", "isUsingOverage": True, "resetsAt": until[1]}]
+        waits = [f"The plan is used up until {time.strftime('%H:%M on %B %d', time.localtime(t))}. "
+                 "Until then an answer would use paid credits, so Claude is not asked.\n" for t in until]
+        self.ends(turn, 0, "".join(waits) + "All is done.\n")
+        self.assertEqual(float(shared.read_text()), until[1])
+        runs = (self.gui2 / "runs.jsonl").read_text()
+        self.assertEqual((len(self.asked), len(runs.splitlines())), (2, 2))     # each start of the program asks
+        for (asked, _), t in zip(self.asked, until):
+            self.assertGreater(asked, t)
+        self.assertNotIn("secret", runs)
+
+
+if __name__ == "__main__":
+    unittest.main()

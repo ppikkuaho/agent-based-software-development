@@ -20,6 +20,10 @@ type Check struct {
 	Limit int    `json:"limit"` // seconds
 }
 
+// NoCheck is the error of Check for a commit that has no project.json, in Git's
+// words.
+type NoCheck struct{ error }
+
 const mainRef = "refs/heads/main"
 
 // At is the repository at the path project.
@@ -63,10 +67,14 @@ func (r Repository) Join(main, commit string) (joined string, conflicts []string
 }
 
 // Check reads the check from the project.json of the commit. Without that file
-// it is an error.
+// the error is a NoCheck.
 func (r Repository) Check(commit string) (Check, error) {
 	out, err := r.git("cat-file", "blob", commit+":project.json")
 	if err != nil {
+		// Git ends with the same number for every failure of cat-file.
+		if files, unread := r.git("ls-tree", commit, "project.json"); unread == nil && files == "" {
+			return Check{}, NoCheck{err}
+		}
 		return Check{}, err
 	}
 	var c Check
