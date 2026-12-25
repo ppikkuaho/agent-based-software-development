@@ -388,6 +388,7 @@ class Trial:
         self.env = {"HOME": str(self.home), "FREEHAND_HOME": str(self.freehand), "TMPDIR": str(folder / "tmp"), "TZ": "Europe/Helsinki",
                     "TERM": "xterm-256color", "LANG": "en_US.UTF-8", "PATH": f"{self.bin}:{folder}/disk:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin", "GUI2_PROJECT": str(self.project)}
         # Nobody new starts on a short disk. No trial depends on that of this Mac: here 100 GB are always free.
+        # So the real disk is watched by whoever runs a trial, and not by the trial.
         (folder / "disk").mkdir()
         (folder / "disk/df").write_text("#!/bin/sh\necho Filesystem 1024-blocks Used Available Capacity Mounted\necho /dev/x 1 1 104857600 1% /\n")
         (folder / "disk/df").chmod(0o700)
