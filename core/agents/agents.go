@@ -3,8 +3,7 @@
 package agents
 
 import (
-	"time"
-
+	"core/agents/internal/crew"
 	"core/documents"
 	"core/housekeeping"
 	"core/machines"
@@ -14,15 +13,7 @@ import (
 
 // Report is how an agent stands: its role, at work or at rest, since when, and
 // how its last turn ended.
-type Report struct {
-	Project string
-	Role    string // the role with which the agent was started, for example "coordinator" or "builder"
-	AtWork  bool
-	Waiting bool // a message is there that the agent has not heard yet
-	Since   time.Time
-	Ended   string
-	Folder  machines.Folder
-}
+type Report = crew.Report
 
 // Door is all that the other parts know of Agents.
 type Door interface {
@@ -44,23 +35,11 @@ type Door interface {
 	Start(a *storage.Act)
 }
 
-type door struct{}
-
 // New makes the part. env is what every agent's commands get so that they reach
 // this program: CORE_HOME, and PATH with the folder of the running program in
 // front. It calls rested when an agent's turn has ended, inside the act that
 // records it.
 func New(s *storage.Store, m machines.Door, d documents.Door, h housekeeping.Door, env []string,
 	rested func(a *storage.Act, agent string)) Door {
-	return door{}
+	return crew.New(s, m, d, h, env, rested)
 }
-
-func (door) Tell(a *storage.Act, project, who, text string) (agent string) {
-	panic("not built yet: agents.Tell")
-}
-
-func (door) Look(a *storage.Act, agent string) (Report, bool) { panic("not built yet: agents.Look") }
-
-func (door) Changed(a *storage.Act, n number.N) { panic("not built yet: agents.Changed") }
-
-func (door) Start(a *storage.Act) { panic("not built yet: agents.Start") }
