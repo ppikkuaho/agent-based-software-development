@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"slices"
 	"strings"
-	"unicode/utf8"
 
 	"core/commands/internal/way"
 	"core/documents"
@@ -21,9 +20,6 @@ func write(a *storage.Act, p Parts, by caller, words []string, text string) (way
 	}
 	if err := needText(text); err != nil {
 		return way.Answer{}, err
-	}
-	if !utf8.ValidString(text) {
-		return way.Answer{}, errors.New("The text on stdin is not UTF-8, so letters of it would be lost. Nothing was done.")
 	}
 	version, err := p.Documents.Write(a, by.project, name, text, by.name, seen)
 	var newer documents.Newer
