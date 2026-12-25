@@ -25,6 +25,8 @@ type fixture struct {
 	queue mergequeue.Door
 	news  chan news
 	pool  *pool
+	// folder is the person's own, which follows main; "": there is none.
+	folder string
 }
 
 // news is one call of changed, and what Main said inside it.
@@ -101,7 +103,8 @@ func red(output string) machines.Report {
 
 func (f *fixture) start(paused func() bool) {
 	f.queue = mergequeue.New(f.store, f.pool, house{paused: paused},
-		func(a *storage.Act, n number.N) { f.news <- news{n, f.queue.Main(a, f.project())} }, nil)
+		func(a *storage.Act, n number.N) { f.news <- news{n, f.queue.Main(a, f.project())} },
+		func(string) string { return f.folder })
 	f.act(f.queue.Start)
 }
 
@@ -289,4 +292,42 @@ func TestCheckIsStoppedAtItsLimit(t *testing.T) {
 		t.Errorf("the check that hangs: %+v", r)
 	}
 	f.good(all[1])
+}
+
+// The person's folder follows main, and what the person has changed there stays
+// as it is.
+func TestFolderFollowsMainAndKeepsThePersonsWork(t *testing.T) {
+	f := setUp(t, never)
+	f.folder = f.TempDir()
+	f.git("clone", "-q", "-b", "main", f.project(), f.folder)
+	conflict := f.commit("main", "a", "conflict")
+	// getsIn waits also for the change after it, because by then the folder has
+	// been seen to.
+	getsIn := func(file, text string) {
+		t.Helper()
+		all := f.handIn(f.commit("main", file, text), conflict)
+		f.good(all[0])
+		f.next(all[1])
+	}
+	is := func(at, a, status string) {
+		t.Helper()
+		text, err := os.ReadFile(filepath.Join(f.folder, "a"))
+		head, changed := f.git("-C", f.folder, "rev-parse", "main"), f.git("-C", f.folder, "status", "--porcelain")
+		if err != nil || head != at || string(text) != a || changed != status {
+			t.Fatalf("the folder is at %s, not at %s, with %q in a, status %q, %v", head, at, text, changed, err)
+		}
+	}
+	getsIn("a", "one")
+	one := f.git("rev-parse", "main")
+	is(one, "one", "")
+
+	if err := os.WriteFile(filepath.Join(f.folder, "a"), []byte("mine"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	getsIn("a", "two")
+	is(one, "mine", "M a")
+
+	f.git("-C", f.folder, "checkout", "-q", "--", "a")
+	getsIn("b", "three")
+	is(f.git("rev-parse", "main"), "two", "")
 }
