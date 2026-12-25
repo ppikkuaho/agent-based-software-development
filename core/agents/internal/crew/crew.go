@@ -39,6 +39,8 @@ type agent struct {
 	Waiting             []message // what it had not heard when its last turn ended, and all that came since
 	Due                 bool      // at rest, and a turn has to begin
 	Again               bool      // this turn was begun because the one before broke off
+	Front               string    // what begins its conversation, as long as it is not written; no turn begins before
+	Files               []string  // written with it: the paths whose text belongs behind it
 }
 
 type message struct {
@@ -80,14 +82,60 @@ func (c *Crew) Tell(a *storage.Act, project, who, text string) string {
 		if !there {
 			to = agent{Name: fmt.Sprintf("%s-%d", who, a.Number()), Project: project, Role: who, Since: time.Now()}
 			to.Folder = c.machines.Folder(a, project, to.Name, "")
-			text = role.Text + "\n\n" + text
+			begins := []string{role.Text}
+			if !turn.One(who) { // else an order from days ago would stand in front for ever
+				begins, text = append(begins, text), ""
+			}
+			to.Front, to.Files = c.front(a, project, begins...)
 		}
 	}
-	to.Waiting = append(to.Waiting, message{a.Number(), text})
+	if text != "" {
+		to.Waiting = append(to.Waiting, message{a.Number(), text})
+	}
 	to.Due = to.Run == 0
 	agents.Put(a, to.Name, to)
 	a.After(c.look)
 	return to.Name
+}
+
+// front puts together what begins a conversation: the texts, and behind them those
+// of Documents that they name. Every other name is a path in files.
+func (c *Crew) front(a *storage.Act, project string, texts ...string) (front string, files []string) {
+	var names []string
+	for _, text := range texts {
+		names = append(names, named(text)...)
+	}
+	front = strings.Join(texts, "\n\n")
+	for i, name := range names {
+		if slices.Contains(names[:i], name) {
+			continue
+		}
+		if text, ok := c.documents.Read(a, project, name, 0); ok {
+			front += "\n\n<file path=\"" + name + "\">\n" + text.Text + "\n</file>"
+		} else {
+			files = append(files, name)
+		}
+	}
+	return front, files
+}
+
+// named gives the names below "## Files" in a text. The section ends at an empty
+// line after its first name, at the next heading, or where core tell ends a message.
+func named(text string) (names []string) {
+	inside := false
+	for _, line := range strings.Split(text, "\n") {
+		line = strings.TrimSpace(line)
+		switch {
+		case !inside:
+			inside = line == "## Files"
+		case line == "" && names == nil:
+		case line == "", strings.HasPrefix(line, "## "), line == "[End of message]":
+			return names
+		default:
+			names = append(names, line)
+		}
+	}
+	return names
 }
 
 // one gives the agent of a role of which a project has one, if it is there yet.
@@ -124,6 +172,15 @@ func (c *Crew) Changed(a *storage.Act, n number.N) {
 }
 
 func (c *Crew) Start(a *storage.Act) {
+	for _, x := range agents.All(a) { // this version can have another text of the role
+		if !turn.One(x.Role) || x.Front == "" && !c.turns.HasFront(x.Name) {
+			continue
+		}
+		if role, ok := c.documents.Read(a, x.Project, "role "+x.Role, 0); ok {
+			x.Front, x.Files = c.front(a, x.Project, role.Text)
+			agents.Put(a, x.Name, x)
+		}
+	}
 	for _, x := range agents.All(a) {
 		c.Changed(a, x.Run) // looks at the record anew: rested may have told x something
 	}
@@ -167,12 +224,24 @@ func (c *Crew) look() {
 	}
 }
 
-// bring puts every message that waits into its inbox, and says which those are.
+// bring writes every front that is recorded, puts every message that waits into
+// its inbox, and says which those are.
 func (c *Crew) bring() map[number.N]bool {
 	var all []agent
 	c.store.Act(func(a *storage.Act) error { all = agents.All(a); return nil })
 	there := map[number.N]bool{}
 	for _, x := range all {
+		if x.Front != "" {
+			c.turns.Front(x.Name, x.Front, x.Files)
+			c.store.Act(func(a *storage.Act) error {
+				// A newer one can have been recorded meanwhile. It stays for the next round.
+				if now, _ := agents.Get(a, x.Name); now.Front == x.Front && slices.Equal(now.Files, x.Files) {
+					now.Front, now.Files = "", nil
+					agents.Put(a, x.Name, now)
+				}
+				return nil
+			})
+		}
 		for _, m := range x.Waiting {
 			c.turns.Put(x.Name, m.N, m.Text)
 			there[m.N] = true
@@ -181,13 +250,13 @@ func (c *Crew) bring() map[number.N]bool {
 	return there
 }
 
-// begin begins a turn for everyone who is due and whose messages are there. If
+// begin begins a turn for everyone who is due and whose front and messages are there. If
 // somebody has to wait for the end of a pause, it says so.
 func (c *Crew) begin(there map[number.N]bool) (paused bool) {
 	c.store.Act(func(a *storage.Act) error {
 		for _, x := range agents.All(a) {
-			if !x.Due || slices.ContainsFunc(x.Waiting, func(m message) bool { return !there[m.N] }) {
-				continue // a message that is not there came a moment ago, and its Tell has the loop look again
+			if !x.Due || x.Front != "" || slices.ContainsFunc(x.Waiting, func(m message) bool { return !there[m.N] }) {
+				continue // what is not there was recorded a moment ago, and that has the loop look again
 			}
 			if c.house.Paused(a) {
 				paused = true
