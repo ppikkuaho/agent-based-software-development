@@ -4,35 +4,20 @@
 package tracker
 
 import (
-	"time"
-
 	"core/agents"
 	"core/documents"
 	"core/number"
 	"core/storage"
+	"core/tracker/internal/items"
 	"core/tracker/internal/reminders"
 	"core/tracker/internal/waiting"
 )
 
-// After is what something waits for: numbers that all have to be good, or a time.
-type After struct {
-	Numbers []number.N
-	Time    time.Time
-}
+// After is what something waits for.
+type After = items.After
 
-// Item is something that somebody owes: who has it, from whom, since when, and
-// what it waits for.
-type Item struct {
-	N                         number.N
-	Project, From, With, Text string
-	After                     After
-	State                     number.State
-	Since                     time.Time
-
-	// Wake is what the agent that has the item waits to be woken for. Only List
-	// fills it in; in Look it is empty.
-	Wake []number.N
-}
+// Item is something that somebody owes.
+type Item = items.Item
 
 // Door is all that the other parts know of the Tracker. by is who calls.
 type Door interface {
@@ -43,9 +28,11 @@ type Door interface {
 
 	// Pass hands an item on, or ends it: done or dropped. If a number in after
 	// is bad, also if it already was, the item goes to by, who passed it, with the
-	// reason. It returns an error if there is no such item, if it has ended, or if
-	// by neither has it nor opened it and is neither coordinator nor manager. That
-	// the item is already handed in is no error.
+	// reason. Whoever has the item may pass it, whoever opened it, the coordinator,
+	// and while it waits whoever passed it on; whoever gets it later may not yet.
+	// It returns an error if by is nobody of these, if there is no such item, or if
+	// it has ended. That the item is already handed in is no error: the new after
+	// takes the place of the old one.
 	Pass(a *storage.Act, item number.N, by, to, text string, after After) error
 
 	// Change gives an item a new text, also after the start. Whoever has it is
@@ -60,7 +47,8 @@ type Door interface {
 	// Look gives one item. False: item is no item.
 	Look(a *storage.Act, item number.N) (Item, bool)
 
-	// List gives what is open in the project.
+	// List gives what is open in the project. For an item that waits, State.Why
+	// has what is known of the numbers it waits for.
 	List(a *storage.Act, project string) []Item
 
 	// Changed is called by main.go when something that has a number has news. A
@@ -69,6 +57,8 @@ type Door interface {
 
 	// Rested is called by main.go when an agent's turn has ended. If an item is
 	// still with the agent, it is reminded once; then the coordinator has the item.
+	// An agent that waits to be woken is left alone. The coordinator is reminded
+	// once too, and then keeps the item.
 	Rested(a *storage.Act, agent string)
 
 	// Start does nothing. News and what follows from it are recorded in one act,
@@ -79,6 +69,7 @@ type Door interface {
 
 type door struct {
 	waiting   waiting.Waiting
+	items     items.Items
 	reminders reminders.Reminders
 }
 
@@ -86,35 +77,65 @@ type door struct {
 // item, a run or a change. False: nothing has that number.
 func New(s *storage.Store, x agents.Door, d documents.Door,
 	look func(a *storage.Act, n number.N) (number.State, bool)) Door {
-	r := reminders.Reminders{Agents: x}
-	return door{waiting: waiting.New(look, r.Met), reminders: r}
+	t := &door{}
+	t.waiting = waiting.New(look, t.met)
+	t.items = items.New(x, d, t.waiting, look)
+	t.reminders = reminders.Reminders{Agents: x, Items: t.items}
+	return t
 }
 
-func (door) Open(a *storage.Act, project, by, to, text string, after After) number.N {
-	panic("not built yet: tracker.Open")
-}
-
-func (door) Pass(a *storage.Act, item number.N, by, to, text string, after After) error {
-	panic("not built yet: tracker.Pass")
-}
-
-func (door) Change(a *storage.Act, item number.N, by, text string) error {
-	panic("not built yet: tracker.Change")
-}
-
-func (d door) Wake(a *storage.Act, who, text string, after After) {
-	if !after.Time.IsZero() {
-		panic("not built yet: waiting for a time")
+// met brings the answer of waiting to whatever has the number id: an item or a
+// wake.
+func (t *door) met(a *storage.Act, id number.N, bad string) {
+	if !t.items.Met(a, id, bad) {
+		t.reminders.Met(a, id, bad)
 	}
-	d.waiting.Until(a, d.reminders.Wake(a, who, text), after.Numbers)
 }
 
-func (door) Look(a *storage.Act, item number.N) (Item, bool) { panic("not built yet: tracker.Look") }
+func (t *door) Open(a *storage.Act, project, by, to, text string, after After) number.N {
+	needNoTime(after)
+	return t.items.Open(a, project, by, to, text, after)
+}
 
-func (door) List(a *storage.Act, project string) []Item { panic("not built yet: tracker.List") }
+func (t *door) Pass(a *storage.Act, item number.N, by, to, text string, after After) error {
+	needNoTime(after)
+	return t.items.Pass(a, item, by, to, text, after)
+}
 
-func (d door) Changed(a *storage.Act, n number.N) { d.waiting.Changed(a, n) }
+func (t *door) Change(a *storage.Act, item number.N, by, text string) error {
+	return t.items.Change(a, item, by, text)
+}
 
-func (door) Rested(a *storage.Act, agent string) { panic("not built yet: tracker.Rested") }
+func (t *door) Wake(a *storage.Act, who, text string, after After) {
+	needNoTime(after)
+	t.waiting.Until(a, t.reminders.Wake(a, who, text), after.Numbers)
+}
 
-func (door) Start(a *storage.Act) {}
+func (t *door) Look(a *storage.Act, item number.N) (Item, bool) { return t.items.Look(a, item) }
+
+func (t *door) List(a *storage.Act, project string) []Item {
+	list := t.items.List(a, project)
+	for i, item := range list {
+		if len(item.After.Numbers) > 0 {
+			continue // nobody has it
+		}
+		for _, wake := range t.reminders.Open(a, item.With) {
+			list[i].Wake = append(list[i].Wake, t.waiting.Left(a, wake)...)
+		}
+	}
+	return list
+}
+
+func (t *door) Changed(a *storage.Act, n number.N) { t.waiting.Changed(a, n) }
+
+func (t *door) Rested(a *storage.Act, agent string) { t.reminders.Rested(a, agent) }
+
+func (t *door) Start(a *storage.Act) {}
+
+// needNoTime ends the program if after has a time. Nothing would wait for it, so
+// an item or a wake for tomorrow would come at once.
+func needNoTime(after After) {
+	if !after.Time.IsZero() {
+		panic("tracker: waiting for a time is for later")
+	}
+}
