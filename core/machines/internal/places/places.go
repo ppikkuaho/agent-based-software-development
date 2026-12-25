@@ -63,7 +63,10 @@ func ours(name string) string {
 
 // New reads the setting machines.json in folder, which is the part's own.
 func New(folder string) (*Places, error) {
-	p := &Places{folder: filepath.Join(folder, "cache"), machines: map[string]machine{"srv1": {Places: 2, Processors: 2}}}
+	p := &Places{folder: filepath.Join(folder, "cache"), machines: map[string]machine{
+		"srv1":   {Places: 2, Processors: 2},
+		"laptop": {Places: 1, Processors: 2}, // It has little memory, and tests write there.
+	}}
 	setting := filepath.Join(folder, "machines.json")
 	text, err := os.ReadFile(setting)
 	if errors.Is(err, fs.ErrNotExist) {
@@ -72,7 +75,7 @@ func New(folder string) (*Places, error) {
 	if err != nil {
 		return nil, err
 	}
-	p.machines = nil // Otherwise srv1 would stay beside what the file names.
+	p.machines = nil // Otherwise these would stay beside what the file names.
 	if err := json.Unmarshal(text, &p.machines); err != nil {
 		return nil, fmt.Errorf("%s: %w", setting, err)
 	}
