@@ -21,11 +21,21 @@ type Newer = texts.Newer
 type Found = texts.Found
 
 // Door is all that the other parts know of Documents.
+//
+// "charter" and "current work" are files in the person's own folder of the project,
+// .gui2/charter.md and .gui2/current-work.md, and the file counts. If it was edited,
+// Look, Read of the newest and Write first record it as the next version, with the
+// file's time and by "". So whoever passes on a number from here has to let the act
+// be recorded, also after a Newer: otherwise the number belongs to no text, and a
+// Write with it could go over a further edit that nobody has seen. While the file
+// is missing or cannot be read, the newest recorded version counts.
 type Door interface {
 	// Write records text as the newest version and gives the number of that
 	// version. seen is the version that the writer has read, 0 if the project has
 	// none of its own. If somebody else has written since, nothing is written, and
-	// the error is a Newer with the newer text: the writer reads it first.
+	// the error is a Newer with the newer text: the writer reads it first. Let
+	// the act be recorded all the same, see above. With any other error the file could
+	// not be read or written, and nothing is recorded.
 	Write(a *storage.Act, project, name, text, by string, seen int) (int, error)
 
 	// Read gives one version of a text, or the newest if version is 0. Every
@@ -47,5 +57,5 @@ type Door interface {
 
 // New makes the part. folder gives the person's own folder of a project, where the
 // charter and the current work lie as files; "": there is none, and only the
-// records count. Nothing asks it yet.
-func New(s *storage.Store, folder func(project string) string) Door { return texts.Texts{} }
+// records count.
+func New(s *storage.Store, folder func(project string) string) Door { return texts.New(folder) }
