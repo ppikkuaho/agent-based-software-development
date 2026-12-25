@@ -26,7 +26,10 @@ type Door interface {
 	// a change stays open and is tried again by itself. False: n is no change.
 	Look(a *storage.Act, n number.N) (Report, bool)
 
-	// Main says whether main itself is good or red.
+	// Main is bad while a change waits because of main itself: main fails the same
+	// check, or Git refuses to move it. Why is main's output, or Git's words. It is
+	// so already inside the changed that tells of it. Otherwise it is good, also if
+	// main is red and nobody waits.
 	Main(a *storage.Act, project string) number.State
 
 	// Changed is called by main.go when something that has a number has news. A
@@ -38,16 +41,10 @@ type Door interface {
 	Start(a *storage.Act)
 }
 
-type door struct{ *line.Line }
-
 // New makes the part. It calls changed when a change has news, inside the act
 // that records it. folder gives the person's own folder of a project, which
 // follows main; "": there is none, and nothing follows. Nothing asks it yet.
 func New(s *storage.Store, m machines.Door, h housekeeping.Door, changed func(a *storage.Act, n number.N),
 	folder func(project string) string) Door {
-	return door{line.New(s, m, h, changed)}
-}
-
-func (door) Main(a *storage.Act, project string) number.State {
-	panic("not built yet: mergequeue.Main")
+	return line.New(s, m, h, changed)
 }

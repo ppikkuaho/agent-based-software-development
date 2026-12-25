@@ -23,8 +23,14 @@ type fixture struct {
 	work  string // the folder in which the test makes commits
 	store *storage.Store
 	queue mergequeue.Door
-	news  chan number.N
+	news  chan news
 	pool  *pool
+}
+
+// news is one call of changed, and what Main said inside it.
+type news struct {
+	n    number.N
+	main number.State
 }
 
 // pool stands in for Machines. A run has ended at once, as check says. It is
@@ -71,7 +77,7 @@ func (h house) Paused(*storage.Act) bool { return h.paused() }
 
 // setUp makes a main whose check may take a second.
 func setUp(t *testing.T, paused func() bool) *fixture {
-	f := &fixture{T: t, work: t.TempDir(), news: make(chan number.N, 100)}
+	f := &fixture{T: t, work: t.TempDir(), news: make(chan news, 100)}
 	f.pool = &pool{folders: map[machines.Folder]string{}, runs: map[number.N]machines.Report{}}
 	f.pool.check = func(string) machines.Report { return green }
 	f.git("init", "-q", "-b", "main")
@@ -95,9 +101,11 @@ func red(output string) machines.Report {
 
 func (f *fixture) start(paused func() bool) {
 	f.queue = mergequeue.New(f.store, f.pool, house{paused: paused},
-		func(_ *storage.Act, n number.N) { f.news <- n }, nil)
+		func(a *storage.Act, n number.N) { f.news <- news{n, f.queue.Main(a, f.project())} }, nil)
 	f.act(f.queue.Start)
 }
+
+func (f *fixture) project() string { return filepath.Join(f.work, ".git") }
 
 func (f *fixture) act(do func(a *storage.Act)) {
 	f.store.Act(func(a *storage.Act) error { do(a); return nil })
@@ -136,25 +144,36 @@ func (f *fixture) commit(first, file, text string) string {
 func (f *fixture) handIn(commits ...string) (all []number.N) {
 	f.act(func(a *storage.Act) {
 		for _, c := range commits {
-			all = append(all, f.queue.HandIn(a, filepath.Join(f.work, ".git"), c))
+			all = append(all, f.queue.HandIn(a, f.project(), c))
 		}
 	})
 	return all
 }
 
-// next waits for the next news, which has to be of n, and gives its report.
-func (f *fixture) next(n number.N) (r mergequeue.Report) {
+// next waits for the next news, which has to be of n, and gives its report. Main
+// has to be good inside that news.
+func (f *fixture) next(n number.N) mergequeue.Report {
+	f.Helper()
+	r, main := f.nextWithMain(n)
+	if main != (number.State{Is: number.Good}) {
+		f.Errorf("main is not good inside the news of %d: %+v", n, main)
+	}
+	return r
+}
+
+func (f *fixture) nextWithMain(n number.N) (r mergequeue.Report, main number.State) {
 	f.Helper()
 	select {
 	case got := <-f.news:
-		if got != n {
-			f.Fatalf("news of %d, not of %d", got, n)
+		if got.n != n {
+			f.Fatalf("news of %d, not of %d", got.n, n)
 		}
+		main = got.main
 	case <-time.After(20 * time.Second):
 		f.Fatalf("no news of %d", n)
 	}
 	f.act(func(a *storage.Act) { r, _ = f.queue.Look(a, n) })
-	return r
+	return r, main
 }
 
 func (f *fixture) good(n number.N) mergequeue.Report {
@@ -185,7 +204,8 @@ func TestChangesGetInOneAfterTheOther(t *testing.T) {
 	}
 }
 
-// Nobody is refused for another's fault, and the way to main stays open.
+// Nobody is refused for another's fault, the way to main stays open, and whoever
+// is told of a change learns whether main itself is red.
 func TestRedCountsAgainstWhoeverCausedIt(t *testing.T) {
 	f := setUp(t, never)
 	first := f.git("rev-parse", "main")
@@ -203,8 +223,12 @@ func TestRedCountsAgainstWhoeverCausedIt(t *testing.T) {
 	main := f.commit(first, "needs repair", "somebody else")
 	f.git("update-ref", "refs/heads/main", main)
 	waits := f.handIn(f.commit(first, "a", "innocent"))[0]
-	if r := f.next(waits); r.Is != number.Open || r.Why != "red at "+main || r.Main != "" {
+	r, is := f.nextWithMain(waits)
+	if r.Is != number.Open || r.Why != "red at "+main || r.Main != "" || r.Project != f.project() {
 		t.Errorf("red, and main alone red: %+v", r)
+	}
+	if is != (number.State{Is: number.Bad, Why: "red at " + main}) {
+		t.Errorf("main is red, and inside the news of it Main says %+v", is)
 	}
 	f.good(f.handIn(f.commit(first, "repair", "repair"))[0])
 	f.good(waits)
