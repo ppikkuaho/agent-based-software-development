@@ -105,7 +105,7 @@ class Names(unittest.TestCase):
             with self.subTest(provider):
                 self.got.clear()
                 self.sent.clear()
-                work = self.dir / provider / "vmaki" / "Mäki"
+                work = self.dir / provider / "vmaki" / "Mäki" / "Weiß"
                 work.mkdir(parents=True)
                 (work / "notes").write_text("\n".join(lines) + "\n")
                 (work / "long").write_text("x" + "Mäki" * 15000)     # Freehand cuts it within a name
@@ -124,7 +124,8 @@ class Names(unittest.TestCase):
 
                 begun = self.turn(provider, work, names, f"Work in {work}, says Väinö Mäki.", look, edit, lambda _: "ok")
                 self.assertEqual((work / "notes").read_text(), "\n".join(lines).replace("old", "new") + "\n")
-                self.turn(provider, work, [*names, "Aino"], "VÄINÖ asks again", lambda _: f"It is in {seen['path']}.",
+                # Weiß is not given any more, as an earlier name of this Mac, but the conversation has it.
+                self.turn(provider, work, [*names[:-1], "Aino"], "VÄINÖ asks again", lambda _: f"It is in {seen['path']}.",
                           lambda r: [f"cd '{re.search('It is in (.*)[.]', r)[1]}' && echo went on > later"], lambda _: "ok",
                           session=begun["id"], GUI2_COMPACT_AT="1000")
                 self.assertIn("summarization assistant", self.sent[3])
