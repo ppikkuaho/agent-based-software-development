@@ -728,8 +728,7 @@ func TestDevRunsLeaveTheMacToMerges(t *testing.T) {
 }
 
 // Protects: a dev run finds the inputs of every check, also one that two of them
-// name. One that is missing is named before anything runs, and no name in a
-// pipeline.json that is not on main opens a file beside the folder for inputs.
+// name. One that is missing is named before anything runs.
 func TestDevRunHasTheInputsOfAllChecks(t *testing.T) {
 	if merging.Apart(t) {
 		return
@@ -742,7 +741,7 @@ func TestDevRunHasTheInputsOfAllChecks(t *testing.T) {
 	m, err := merging.New(p, f.authority, "", "", os.Getenv("PATH"), nil)
 	f.must(err)
 	m.Inputs = inputs
-	for _, name := range []string{"inputs/one", "inputs/two", "secret"} {
+	for _, name := range []string{"inputs/one", "inputs/two"} {
 		f.must(os.WriteFile(filepath.Join(f.root, name), []byte(name+"\n"), 0600))
 	}
 	run := func(second, command string) (string, bool, error) {
@@ -761,9 +760,46 @@ func TestDevRunHasTheInputsOfAllChecks(t *testing.T) {
 	if _, err := os.Stat(ran); err == nil {
 		t.Error("the command ran without an input")
 	}
-	if out, ok, err := run("../secret", `cat "$GUI2_INPUTS/../secret"; ls "$GUI2_INPUTS"`); err != nil || !ok || strings.Contains(out, "secret\n") {
-		t.Errorf("a name that leads out: %q %v %v", out, ok, err)
+}
+
+// Protects: a mistake in pipeline.json is named with the words of dev submit before
+// the command of a dev run starts, also a name that would open a file beside the
+// folder for inputs. Where no check is named, the command runs.
+func TestDevRunNamesTheMistake(t *testing.T) {
+	if merging.Apart(t) {
+		return
 	}
+	f := newFixture(t)
+	p, err := project.Open(f.workspace)
+	f.must(err)
+	m, err := merging.New(p, f.authority, "", "", os.Getenv("PATH"), nil)
+	f.must(err)
+	file, ran := filepath.Join(f.workspace, "pipeline.json"), filepath.Join(f.root, "ran")
+	for i, text := range []string{"no JSON", `{"fast": {"a": {"run": "true", "inputs": ["../secret"]}}}`} {
+		f.must(os.WriteFile(file, []byte(text), 0600))
+		ok, err := m.RunCommand(f.workspace, "touch '"+ran+"'", io.Discard)
+		if _, missing := os.Stat(ran); missing == nil {
+			t.Fatal("the command ran with", text)
+		}
+		f.git(f.workspace, "commit", "-qam", "mistake")
+		change := f.submit(fmt.Sprintf("mistake-%d", i), f.git(f.workspace, "rev-parse", "HEAD"))
+		f.merge("")
+		reason := f.answer(change).Reason
+		want := "dev run did not start the command: " + reason + ". Correct the file first; without it the command would not get the inputs of the checks."
+		if ok || err == nil || err.Error() != want || strings.Count(want, "pipeline.json:") != 1 {
+			t.Errorf("%s: %v %v, and dev submit says %q", text, ok, err, reason)
+		}
+	}
+	runs := func(what string) {
+		t.Helper()
+		if ok, err := m.RunCommand(f.workspace, "true", io.Discard); err != nil || !ok {
+			t.Errorf("%s: %v %v", what, ok, err)
+		}
+	}
+	f.must(os.WriteFile(file, []byte(`{"fast": {}}`), 0600))
+	runs("an empty fast")
+	f.must(os.Remove(file))
+	runs("no pipeline.json")
 }
 
 // Protects: a dev run that is killed, as the shell tool does after its timeout,

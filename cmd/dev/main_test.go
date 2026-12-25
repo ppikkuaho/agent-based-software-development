@@ -26,7 +26,8 @@ func TestReportKeepsOrRefusesText(t *testing.T) {
 }
 
 // Protects: a reviewer runs what it judges where the checks run, with its own
-// changes and in the checkout it stands in, and gets no way to main by that.
+// changes and in the checkout it stands in, and gets no way to main by that. The
+// built dev says on stderr, with status 1, why a mistake in pipeline.json stops it.
 func TestReviewerRunsItsCheckout(t *testing.T) {
 	must := func(err error) {
 		t.Helper()
@@ -37,6 +38,10 @@ func TestReviewerRunsItsCheckout(t *testing.T) {
 	root, err := filepath.EvalSymlinks(t.TempDir())
 	must(err)
 	workspace, authority := filepath.Join(root, "project"), filepath.Join(root, "authority.git")
+	built := filepath.Join(root, "dev")
+	if out, err := exec.Command("go", "build", "-o", built, ".").CombinedOutput(); err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
 	git := func(args ...string) string {
 		t.Helper()
 		cmd := exec.Command("git", append([]string{"-C", workspace, "-c", "user.name=t", "-c", "user.email=t@localhost"}, args...)...)
@@ -97,5 +102,15 @@ func TestReviewerRunsItsCheckout(t *testing.T) {
 		if _, err := dev(command); err == nil || err.Error() != "not the active assignment" {
 			t.Errorf("dev %s: %v", command, err)
 		}
+	}
+
+	must(os.WriteFile(filepath.Join(review.Root, "pipeline.json"), []byte(`{"budget": -1, "fast": {"any": {"run": "true"}}}`), 0600))
+	var stderr strings.Builder
+	cmd := exec.Command(built, "run", "--", "echo", "ran")
+	cmd.Stderr = &stderr
+	out, _ := cmd.Output()
+	want := "dev: dev run did not start the command: pipeline.json: the budget is a number of seconds. Correct the file first; without it the command would not get the inputs of the checks.\n"
+	if status := cmd.ProcessState.ExitCode(); status != 1 || len(out) != 0 || stderr.String() != want {
+		t.Errorf("a mistake in pipeline.json: status %d, %q, and on stderr %q", status, out, &stderr)
 	}
 }
