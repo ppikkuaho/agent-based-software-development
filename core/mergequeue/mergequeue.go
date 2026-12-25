@@ -10,8 +10,9 @@ import (
 	"core/storage"
 )
 
-// Report is how a change stands. Good: it is on main, and Main is that commit.
-// Files are then those that it touched. Bad: Files are in conflict, or a check
+// Report is how a change stands. Good: it is on main, and Main is the commit that
+// was checked and has it, the same for all that were checked together. Files are
+// then those that it touched itself. Bad: Files are in conflict, or a check
 // failed with Output. Project is the one it was handed in for, however it stands.
 type Report = line.Report
 

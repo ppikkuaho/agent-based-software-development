@@ -195,22 +195,27 @@ func (f *fixture) good(n number.N) mergequeue.Report {
 func never() bool { return false }
 
 // Only what was checked together with the newest main gets in.
-func TestChangesGetInOneAfterTheOther(t *testing.T) {
+func TestChangesInLineGetInTogether(t *testing.T) {
 	f := setUp(t, never)
 	first := f.git("rev-parse", "main")
-	all := f.handIn(f.commit(first, "a", "one"), f.commit(first, "b", "two"), f.commit(first, "a", "three"))
+	mine := []string{f.commit(first, "a", "one"), f.commit(first, "b", "two")}
+	all := f.handIn(append(mine, f.commit(first, "a", "three"))...)
 	one, two, three := f.good(all[0]), f.good(all[1]), f.next(all[2])
-	if parent := f.git("rev-parse", two.Main+"^1"); parent != one.Main {
-		t.Errorf("the second was joined with %s, not with the first on main, %s", parent, one.Main)
+	if merges := f.git("log", "--first-parent", "--reverse", "--format=%P", first+"..main"); merges !=
+		first+" "+mine[0]+"\n"+f.git("rev-parse", "main^1")+" "+mine[1] {
+		t.Errorf("not each has a merge commit of its own, on top of the one before: %s", merges)
 	}
-	if !slices.Equal(f.pool.checked, []string{one.Main, two.Main}) {
+	if !slices.Equal(f.pool.checked, []string{two.Main}) {
 		t.Errorf("checked were %v, not what is on main and nothing for the conflict", f.pool.checked)
+	}
+	if !slices.Equal(one.Files, []string{"a"}) || !slices.Equal(two.Files, []string{"b"}) {
+		t.Errorf("the files of each are %v and %v", one.Files, two.Files)
 	}
 	if three.Is != number.Bad || !slices.Equal(three.Files, []string{"a"}) || three.Why != "Conflicts: a" || three.Main != "" {
 		t.Errorf("the change in conflict: %+v", three)
 	}
 	none := f.next(f.handIn(f.commit(first, "project.json", `{"limit": 1}`))[0])
-	if none.Is != number.Bad || none.Why != "project.json names no checks" || len(f.pool.checked) != 2 {
+	if none.Is != number.Bad || none.Why != "project.json names no checks" || len(f.pool.checked) != 1 {
 		t.Errorf("the change whose project.json names no check: %+v, checked were %v", none, f.pool.checked)
 	}
 }
@@ -280,6 +285,30 @@ func TestRedCountsAgainstWhoeverCausedIt(t *testing.T) {
 	}
 	f.good(f.handIn(f.commit(first, "repair", "repair"))[0])
 	f.good(waits)
+}
+
+// Of several that were red together only the one at fault is refused, nobody hears
+// of that round, and the others are on main.
+func TestRedRoundCountsAgainstTheOneAtFault(t *testing.T) {
+	f := setUp(t, never)
+	first := f.git("rev-parse", "main")
+	f.pool.check = func(commit string) machines.Report {
+		if f.has(commit, "fault") {
+			return red("red")
+		}
+		return green
+	}
+	all := f.handIn(f.commit(first, "a", "one"), f.commit(first, "fault", "two"),
+		f.commit(first, "b", "three"), f.commit(first, "c", "four"))
+	f.good(all[0])
+	if r := f.next(all[1]); r.Is != number.Bad || r.Output != "red" {
+		t.Errorf("the one at fault: %+v", r)
+	}
+	f.good(all[2])
+	f.good(all[3])
+	if len(f.pool.checked) != 5 { // all, the first, the second, main alone, the rest
+		t.Errorf("checked were %v, so the rest did not go together again", f.pool.checked)
+	}
 }
 
 // Work gets in once, also if the program ends after main has moved and before
