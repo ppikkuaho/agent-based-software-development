@@ -35,7 +35,8 @@ import (
 )
 
 // limits go before everything else, so env -i also takes out what bash adds to the
-// environment. They are the highest that a command can have: files of 2 GB, and new
+// environment. They are the highest that a command can have: files of 2 GB
+// (architecture.md names what this does not stop), and new
 // processes only while the person has fewer than 6,000 in all, of the 8,000 that
 // macOS allows. -p: nothing in the caller's environment changes what bash does.
 var limits = []string{"/bin/bash", "-pc", `ulimit -f 2097152 -u 6000 && exec "$@"`, "limits"}
