@@ -1,6 +1,7 @@
 {
   "prepare": "sh core/prepare.sh",
   "limit": 300,
+  "on": "linux",
   "checks": [
     {
       "run": "cd core && go vet ./... && go test ./...",

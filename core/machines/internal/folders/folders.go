@@ -105,18 +105,19 @@ func (f *Folders) AsItIs(path string) (string, error) {
 	return strings.TrimSpace(commit), err
 }
 
-// Settings gives what the project.json of the commit says of a run: the command
-// that makes a machine ready for the project, and after how many seconds a run is
-// ended. Each is empty or 0 if the file does not name it or cannot be read.
-func (f *Folders) Settings(project, commit string) (prepare string, limit int) {
-	var says struct {
-		Prepare string
-		Limit   int
-	}
+// Settings are what the project.json of a commit says of a run. Each is empty or 0
+// if the file does not name it or cannot be read.
+type Settings struct {
+	Prepare string // the command that makes a machine ready for the project
+	Limit   int    // after so many seconds a run is ended
+	On      string // the kind of machine for checks, "linux" or "mac"; empty is any
+}
+
+func (f *Folders) Settings(project, commit string) (says Settings) {
 	if text, err := git(nil, "", "--git-dir", project, "cat-file", "blob", commit+":project.json"); err == nil {
 		json.Unmarshal([]byte(text), &says)
 	}
-	return says.Prepare, says.Limit
+	return says
 }
 
 // git runs one command, without hooks, and gives what it printed. A machine has no
