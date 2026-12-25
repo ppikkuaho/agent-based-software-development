@@ -1,4 +1,4 @@
-"""practice.py BUILD LIST N [--places P] [--model M --effort E [--maker NAME] [--real]] [--copy FOLDER] [--keep]: a practice project made from our own repository as it was at
+"""practice.py BUILD LIST N [--places P] [--model M --effort E [--maker NAME] [--real]] [--copy FOLDER] [--keep] [--workers laptop,srv1]: a practice project made from our own repository as it was at
 an earlier commit, with orders that we have built already, and thrown away at the end. N is how many of the list, from its
 beginning, or names with commas. Here a script hands in our own change of each ticket. A scenario of its own brings another
 implementer, and more if it wants:
@@ -25,7 +25,11 @@ Claude builds, on the owner's plan, and all other roles stay scripted, also the 
 merged or nobody goes on. FOLDER gets what compare.py reads, also after a failure or a kill.
 
 With --maker NAME the model is one of another maker, and the implementers ask it through the login of that name: with --real that
-of GUI 2's own Freehand home, which has to have a key and be no sign-in, without it a scripted one of this trial."""
+of GUI 2's own Freehand home, which has to have a key and be no sign-in, without it a scripted one of this trial.
+
+With --workers the project has workers of its own in the pool, one on each machine named, if there is room at that moment. Each first gets
+the inputs and makes main's checks once, some minutes before the first order goes out. The output says where each check of a merge ran, and
+at the end what could not be removed there."""
 import argparse
 import contextlib
 import difflib
@@ -40,7 +44,7 @@ import tempfile
 from pathlib import Path
 
 SANDBOX = True                                          # for kit.py: the tests of some tickets start one. A scenario says it itself
-from kit import HERE, MANAGER, NOBODY, REPO, answer, answers, command, trial
+from kit import HERE, MANAGER, NOBODY, REPO, Pool, answer, answers, command, ran_on, trial
 
 SOURCES = "sources"
 SHARE = Path.home() / ".local/share"
@@ -184,22 +188,32 @@ class Sources:
 
 
 @contextlib.contextmanager
-def practice(t, file, which, places=2, model=None, effort=None, maker=None):
+def practice(t, file, which, places=2, model=None, effort=None, maker=None, workers=()):
     """Makes the project in this trial and begins production. Gives the tickets, once all their orders are in line. At the
     end it waits for the checks that run, a minute or two on a busy Mac: outside the sandbox they have folders of their own
     in /tmp, which only they can remove. Another Ctrl-C ends them at once and can leave these. So can a dev run outside the
     sandbox that is under way, because nothing waits for it. What was in the sandbox leaves nothing: the kit removes it."""
     try:
-        yield begin(t, file, which, places, model, effort, maker)
+        yield begin(t, file, which, places, model, effort, maker, workers)
     finally:
         with contextlib.suppress(StopIteration):        # there are no records yet
             with open(t.records() / "merging.lock", "a") as lock:
                 t.manager("gui2", "prepared", "pause", t.project)
                 print("waiting for the checks that still run", flush=True)
                 fcntl.flock(lock, fcntl.LOCK_EX)
+            if workers:
+                where(t)
 
 
-def begin(t, file, which, places, model, effort, maker):
+def where(t):
+    """For each check of a merge that ran, also of a refused one: where. One that had passed for the same files did not run again."""
+    for number, ticket, outcome in t.sql("SELECT id,coalesce(ticket,who),coalesce(outcome,'in line') FROM merges ORDER BY id"):
+        ran = [f"{f.name.removesuffix('.log')} on {', '.join(ran_on(f.read_text(errors='replace'))) or 'no place to its end'}"
+               for f in sorted(t.records().glob(f"merging/output/{number}/*")) if f.is_file()]
+        print(f"merge {number}, {ticket}, {outcome}: {'; '.join(ran) or 'no check of its own ran'}", flush=True)
+
+
+def begin(t, file, which, places, model, effort, maker, workers):
     base, tickets = chosen(file, which)
     t.git("fetch", "-q", "--no-tags", "--no-write-fetch-head", WORK, base)
     t.git("reset", "-q", "--hard", base)                # the kit's own first commit goes
@@ -237,9 +251,15 @@ def begin(t, file, which, places, model, effort, maker):
     listed = {"Models": [{"Model": model} | ({"Maker": maker} if maker else {"Sandbox": True})],
               "Roles": {r: {"Model": "scripted"} for r in ("architect", "coordinator", "implementer", "qa", "code")}} if model else {}
     # Modules: the archive of Go modules and, beside it, the other inputs of the checks
-    t.begin(implementers=0, assignment="Build the tickets that are in line.", Modules=json.loads((LIVE / "settings.json").read_text())["Modules"], **listed)
+    live = json.loads((LIVE / "settings.json").read_text())
+    if workers:
+        t.pool = Pool(t, workers)
+        listed["SDK"] = live["SDK"]                     # Go for Linux
+    t.begin(implementers=0, assignment="Build the tickets that are in line.", Modules=live["Modules"], **listed)
     t.compiled()
     t.until("all orders are in line", lambda: t.sql("SELECT count(*) FROM ticket_details")[0][0] == len(orders))
+    if workers:
+        t.pool.ready(t)
     t.manager("gui2", "production", "allowance", t.project, Slots=places, Decision="trial")
     return tickets
 
@@ -324,6 +344,7 @@ def main():
     p.add_argument("--real", action="store_true")
     p.add_argument("--copy")
     p.add_argument("--keep", action="store_true")
+    p.add_argument("--workers", type=lambda names: names.split(","), default=())
     a = p.parse_args()
     if bool(a.model) != bool(a.effort) or a.real and not (a.model and a.copy):
         p.error("--model and --effort belong together, and --real needs both and --copy")
@@ -337,7 +358,7 @@ def main():
     with trial(a.build, {}, real={a.model} if a.real else (), copy=a.copy, maker=a.maker) as t:
         if not a.real:
             t.roles["implementer"] = our_change(t, tickets)
-        with practice(t, a.list, a.which, a.places, a.model, a.effort, a.maker):
+        with practice(t, a.list, a.which, a.places, a.model, a.effort, a.maker, a.workers):
             if a.real:                                  # GUI 2 itself tells the manager when nobody goes on
                 t.until("all is reviewed or stands still", lambda: reviewed() or t.sql("SELECT 1 FROM messages WHERE recipient=? AND about LIKE 'open %'", MANAGER), 6 * 3600)
                 for row in tickets:

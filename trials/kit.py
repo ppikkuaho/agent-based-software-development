@@ -28,6 +28,7 @@ rules behind the kit's own, so sandbox-exec is then let out of them."""
 import contextlib
 import ctypes
 import fcntl
+import hashlib
 import http.server
 import itertools
 import json
@@ -55,6 +56,7 @@ FREEHAND = Path.home() / ".local/share/gui2/freehand"     # GUI 2's own, with th
 USED_UP = "claude-plan-used-up-until"
 NOBODY = "Nobody can add anything in this trial. Decide by the order, and say in your report what was unclear."
 LIMIT = 300                                             # seconds for one wait or one command, generous on a busy machine
+PAUSE = 5                                               # seconds between two questions to the pool
 HERE = '"$GUI2_PROJECT"'
 # What only the order of this role has. The first that fits counts.
 ROLES = {"Goal": "implementer", "Kind": "reviewer", "CoordinatorAssignment": "coordinator", "Functional": "planner",
@@ -224,9 +226,106 @@ class Way:
         return told["Outcome"] == "merged"
 
 
+class Pool:
+    """Workers of this trial's own, one for each machine named, before t.begin(): the product starts them itself, from the list in
+    the trial's home, and this is the offload that it finds. The folder on the machines has its name from that of the trial, so
+    nobody else has it. What a kill -9 leaves ends by itself: no job starts once this process is gone, and one that runs ends after
+    30 minutes without a check. The pool clears its folder away 72 hours after the last use."""
+    def __init__(self, trial, machines):
+        if not machines or set(machines) - {"laptop", "srv1"}:
+            raise SystemExit("workers of a trial can be only on laptop and srv1")
+        self.asked, self.left = list(dict.fromkeys(machines)), []
+        self.folder, self.log, self.offload = trial.home / ".local/share/gui2/workers", trial.folder / "workers.log", trial.bin / "offload"
+        real = shutil.which("offload") or cannot_judge("offload is not installed")
+        (own := trial.folder / "pool").mkdir()
+        self.log.touch()
+        # Connections of its own. A shared one that began here would be ended with the trial, and with it those of our own workers.
+        (own / "ssh").write_text('#!/bin/sh\nexec /usr/bin/ssh -o ControlMaster=no -o ControlPath=none "$@"\n')
+        self.offload.write_text(f"""#!/bin/sh
+export HOME={shlex.quote(str(Path.home()))} PATH={shlex.quote(str(own))}:"$PATH"
+case $1 in stop | rm) exec {shlex.quote(real)} "$@" ;; esac
+[ "$1" != place ] || {{ only=1; shift; }}
+kill -0 {os.getpid()} 2>/dev/null || {{ echo "the trial has ended"; exit 1; }}
+[ -n "$only" ] || [ "$1" != {self.asked[-1]} ] || sleep {PAUSE * (len(self.asked) - 1)} # not both at once
+free=$({shlex.quote(real)} free "$1" 2>&1)
+echo "$free" | awk '$5 ~ /^CPUs/ && $2 >= 4 && $7 >= 1024 {{ ok = 1 }} END {{ exit !ok }}' ||
+	{{ echo "$(date +%H:%M) no place for a worker: $free" | tee -a {shlex.quote(str(self.log))}; exit 1; }}
+[ -n "$only" ] || {shlex.quote(real)} "$@" 2>&1 | tee -a {shlex.quote(str(self.log))}
+""")
+        for file in (own / "ssh", self.offload):
+            file.chmod(0o700)
+        self.list = []
+        for machine in self.asked:
+            if self.list or machine != self.asked[0]:
+                time.sleep(PAUSE)
+            if not trial_run([self.offload, "place", machine]).returncode:
+                self.list.append(machine)
+        self.folder.mkdir(parents=True)
+        (self.folder / "workers.json").write_text(json.dumps(self.list))
+        print(self.said(), flush=True)
+
+    def had(self):
+        """The machines on which a worker has begun."""
+        return set(re.findall(r"^worker: (\S+) ", self.log.read_text(), re.M))
+
+    def said(self):
+        """What has to stand beside every figure of the run."""
+        had = sorted(self.had())
+        refused = re.findall(r"^\d\d:\d\d no place .*", self.log.read_text(), re.M)
+        return "\n".join([f"Workers of its own: {len(had)} of {len(self.asked)} asked for" + f" ({', '.join(had)})" * bool(had)] + refused)
+
+    def ready(self, t):
+        """After t.begin(), before the first change: waits for the workers, and has each make the first runs of main's checks. Before
+        these it takes no check, and with changes always in line nobody would make them."""
+        if not self.list:
+            return
+        end = time.monotonic() + LIMIT
+        t.until("the workers have begun", lambda: self.had() >= set(self.list) or time.monotonic() > end, 2 * LIMIT)
+        for _ in range(3 if self.had() else 0):             # one that did not end in time is made again, with what it has compiled
+            subprocess.run([t.bin / "gui2", "merge", t.project], env=t.env, cwd=t.project, stdin=subprocess.DEVNULL, check=True, timeout=1800)
+            texts = {f.parent.name: f.read_text() for f in t.records().glob("merging/first/*/output")}
+            for name, text in sorted(texts.items()):
+                print(f"first run of {name}: {', '.join(ran_on(text)) or 'nowhere'}", flush=True)
+            if not any("did not end within" in text for text in texts.values()):
+                break
+        print(self.said(), flush=True)
+
+    def clear(self):
+        """After kill(): nobody starts one any more. offload notes a job before it sends anything, with the folder it came from."""
+        index = Path.home() / ".local/state/offload/index.json"
+        jobs = [i for i, row in json.loads(index.read_text()).items() if row["repo"] == str(self.folder / "worker")] if index.exists() else []
+        key = f"dir-worker-{hashlib.sha256(os.fsencode(self.folder / 'worker')).hexdigest()[:16]}"      # project_key() of offload
+        gone = f"cd offload/projects && {{ chmod -R u+rwX {key} 2>/dev/null; rm -rf {key} .locks/{key}; }}"
+        steps = [[self.offload, "stop", i] for i in jobs] + [[self.offload, "rm", i] for i in jobs]
+        if self.list:                                       # the pool sends everything from srv1
+            steps += [["/usr/bin/ssh", "-o", "BatchMode=yes", "-o", "ControlPath=none", "-o", "ConnectTimeout=5", m, gone] for m in sorted({*self.list, "srv1"})]
+        for _ in range(4):
+            left = []
+            for step in steps:
+                if (done := trial_run(step)).returncode:
+                    left.append((step, (done.stdout + done.stderr).strip()))
+                time.sleep(PAUSE)
+            if not (steps := [step for step, _ in left]):
+                return print("The trial's jobs are gone from the pool, and its folders from the machines" if self.list else "No worker was started", flush=True)
+        for step, why in left:
+            print(f"LEFT: {why}\n  remove it with: {shlex.join(['offload' if a == self.offload else str(a) for a in step])}", flush=True)
+        print("A job that is left ends by itself after 30 minutes without a check, its folder goes 72 hours after the last use", flush=True)
+
+
+def trial_run(args):
+    try:
+        return subprocess.run(args, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=120)
+    except subprocess.TimeoutExpired:
+        return subprocess.CompletedProcess(args, 1, "", "no answer within 120 s")
+
+
+def ran_on(text):
+    return re.findall(r"^Ran on (.*)\.$", text, re.M)
+
+
 class Trial:
     def __init__(self, build, roles, folder, real=(), maker=None):
-        self.roles, self.folder, self.error = roles, folder, None
+        self.roles, self.folder, self.error, self.pool = roles, folder, None, None
         self.real, self.silent = real, None                 # the models that are asked, and why they answer nobody now
         self.calls, self.answered, self.failed = {}, 0, (0, None)   # answers by conversation, when the last came, the last failure
         self.maker, self.login, self.service = maker, None, f"the service of {maker}" if maker else "Claude"
@@ -400,8 +499,9 @@ exec {shlex.quote(str(place / "scripted"))} "$@"
             shutil.copytree(source, to / name, symlinks=True, ignore=without if source != self.authority else None)
         with contextlib.closing(sqlite3.connect(to / "records/work.sqlite")) as db, db:     # compare.py finds the models there
             db.execute("UPDATE targets SET home=?", (str(to / "freehand"),))
-        if self.real or self.maker:
-            (to / "about.txt").write_text(self.about() + "\n")
+        about = [self.about()] * bool(self.real or self.maker) + ([self.pool.said()] if self.pool else [])
+        if about:
+            (to / "about.txt").write_text("\n".join(about) + "\n")
         print(f"copied to {to}", flush=True)
 
     def next(self, messages):
@@ -605,6 +705,9 @@ def trial(build, roles, place="/tmp", real=(), copy=None, maker=None):
                 shutil.rmtree(left)
         if t and (real or maker):
             print(t.about(), flush=True)
+        if t and t.pool:
+            print(t.pool.said(), flush=True)
+            t.pool.clear()
         if copy and t:
             t.copy(copy)                                    # if this fails, the folder stays
         if "--keep" not in sys.argv:
