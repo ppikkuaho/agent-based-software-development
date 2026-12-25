@@ -41,13 +41,15 @@ class Names:
         while GIVEN and "names" not in agent.meta:      # kept with the conversation: its words hold in every later turn
             chance = uuid.uuid4().hex
             look = subprocess.run(["git", "-c", "core.hooksPath=/dev/null", "grep", "--no-index", "-qF",
-                                   *(f"-e{w}" for w in runs(spelled(chance))), "."],
+                                   *(f"-e{w}" for w in runs(spelled(chance, GIVEN))), "."],
                                   cwd=agent.cfg["workdir"], stderr=subprocess.PIPE)
             if look.returncode > 1:
                 raise ValueError(f"cannot look for the words in the project: {look.stderr.decode()}")
             if look.returncode:                         # no file has one of them
                 agent.meta["names"] = chance
-        names = spelled(agent.meta["names"]) if GIVEN else {}
+        if GIVEN:       # with those of earlier turns: the conversation has them, and hostname can change with the network
+            agent.meta["names_given"] = sorted({*GIVEN, *agent.meta.get("names_given", [])})
+        names = spelled(agent.meta["names"], agent.meta["names_given"]) if GIVEN else {}
         self.names, self.words = [*names.values()], runs(names)
         # A word that is there already comes first, so nothing in it is taken for a name.
         self.find = re.compile("|".join([f"{w}[0-9a-f]{{{size(s)}}}" for w, s in self.words.items()]
@@ -115,10 +117,10 @@ class Names:
         return request
 
 
-def spelled(chance: str) -> dict[str, list[Part]]:
+def spelled(chance: str, given: list[str]) -> dict[str, list[Part]]:
     """What finds each name in each spelling, the longest first, and the parts of what it finds."""
     names = {}
-    for name in sorted(GIVEN, key=lambda n: (-len(n.removeprefix(HOME)), n)):
+    for name in sorted(given, key=lambda n: (-len(n.removeprefix(HOME)), n)):
         for spell in SPELLINGS:
             letters = [(spell(c.lower()), spell(c.upper())) for c in unicodedata.normalize("NFC", name.removeprefix(HOME))]
             # Escaped, a letter like ß has other parts than its capitals SS. Then each is a spelling of its own.
