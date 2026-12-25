@@ -35,7 +35,7 @@ NOT_ITS_FAULT = "nothing about the result: our change does not fit on the practi
 BESIDE = ("Each order was built {0} times: {0} tickets of one task are not {0} cases. Such a run does not show the planner, designs, and changes that all meet in one "
           "place. A group with changes in several folders runs more checks at once than a real project would.")
 SIZES = "up to 50 lines", "up to 200 lines", "more than 200 lines"
-# As internal/figures/size.go has them.
+# What is a test and what is no program, by the name of the file.
 TESTS = re.compile(r"(^|/)((tests?|trials|testdata|__tests__)/|test[_.][^/]*$)|[._](test|spec)\.\w+$")
 NOT_PROGRAM = re.compile(r"(^|/)((vendor|node_modules)/|\.)|\.(md|rst|adoc|txt|jsonl?|ya?ml|toml|xml|plist|csv|tsv|svg|lock|sum|mod)$")
 

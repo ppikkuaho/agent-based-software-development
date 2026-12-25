@@ -29,6 +29,10 @@ const (
 	mergeFields = `SELECT id,who,coalesce(ticket,''),coalesce(attempt,0),revision,report,files,submitted,coalesce(joined,''),result FROM merges `
 )
 
+// Outside is who submitted a commit if it was no agent of the project. Earlier
+// builds wrote it for every commit without a ticket.
+const Outside = "outside"
+
 // Merge is a commit on its way to main. One from outside has no ticket.
 type Merge struct {
 	ID int64

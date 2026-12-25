@@ -93,10 +93,6 @@ func TestTicketHasOneOwner(t *testing.T) {
 	if len(told) != 2 || told[0].Worker != first.Session || told[1].Worker != second.Session {
 		t.Fatal("told", told)
 	}
-	h := ask(t, f.p, (*work.Store).History)
-	if a := h.Tickets[1].Attempts; len(a) != 3 || a[0].Taken.IsZero() || a[1].Taken.IsZero() || !a[2].Taken.IsZero() {
-		t.Fatalf("%+v", a)
-	}
 }
 
 // A release that stops started work costs every implementer its turn, and a

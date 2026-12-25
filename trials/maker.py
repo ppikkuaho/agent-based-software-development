@@ -246,10 +246,7 @@ with trial(sys.argv[1], ROLES | {"planner": planner, "implementer": implementer}
         at = sent.find(what.lower())
         assert at < 0, f"{what!r} went out: …{sent[max(0, at - 200):at + 100]}…"
     assert "the files of main at" in sent and "now theirs" in sent and "owner" in sent    # it did see its history, main and the words
-    figures = t.run("gui2", "summary", t.project)
-    assert re.search(rf"the price of the model {re.escape(MODEL)}", figures), figures
     print(f"{len(got)} calls, {len(sent)} characters, none of {names + BEFORE + ours}")
-    print("\n".join(line[:300] for line in figures.splitlines() if MODEL in line))
 
     # The manager is a role too.
     settings = json.loads(path.read_text())
@@ -260,7 +257,7 @@ with trial(sys.argv[1], ROLES | {"planner": planner, "implementer": implementer}
 
     # The key, which the service has also repeated in a refusal. The keychain file itself is encrypted.
     assert seen["closed"] and t.run("sh", "-c", ask_keychain()) == KEY and not (t.freehand / "auth.json").exists()
-    said = "\n".join([*map(str, t.ran), *t.heard.values(), figures, done.stdout, done.stderr, t.run("gui2", "status", t.project), *map(str, t.sql("SELECT * FROM messages"))])
+    said = "\n".join([*map(str, t.ran), *t.heard.values(), done.stdout, done.stderr, t.run("gui2", "status", t.project), *map(str, t.sql("SELECT * FROM messages"))])
     at = said.find(KEY)
     assert at < 0, f"the key was told: …{said[max(0, at - 300):at + 100]}…"
     assert KEY not in json.dumps([g["body"] for g in got])     # only in the header

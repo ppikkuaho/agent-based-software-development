@@ -60,7 +60,7 @@ func TestWhoseDesign(t *testing.T) {
 	f.must(err)
 	f.must(s.AttachInitial(role, f.coordinator))
 
-	// The page has its design in both forms, and the figures its role.
+	// The page has its design in both forms.
 	duties, err := s.Duties()
 	f.must(err)
 	owes := map[string]string{}
@@ -82,33 +82,20 @@ func TestWhoseDesign(t *testing.T) {
 
 	g := f // the reader's planner
 	g.planner = agent("reader's")
-	recorded := func(want map[string]int) {
-		t.Helper()
-		all, err := s.Recorded()
-		f.must(err)
-		for by, n := range want {
-			if len(all[by]) != n {
-				t.Errorf("%s recorded %d, want %d", by, len(all[by]), n)
-			}
-		}
-	}
 	f.must(s.SetAllowance(p.Manager, "fixture", 9))
 	old := g.plan(read, "read", "", "T", "left", "open")
 	shared, err := s.RecordPlan(f.planner, work.ImplementationPlan{PlanningRequest: edit, Sequence: "any", Verification: "show",
 		Shared:  []work.SharedCoverage{{Stage: "edit", Ticket: "T", Plan: old}},
 		Tickets: []work.PlannedTicket{{Ticket: "E", Stage: "edit", Title: "E", Description: "E", Size: "small"}}})
 	f.must(err)
-	recorded(map[string]int{"planner": 1, "reader's": 1})
 	plans(map[string]string{"T": readers, "E": work.Planner, "unknown": work.Planner})
 	both, err := s.Detail(g.planner, work.TicketDetail{Ticket: "T", Plans: []string{old, shared.Revision}, Goal: "g", Boundaries: "b", Sources: "s", Verification: "v"})
 	f.must(err)
 	left := g.order(old, "left")
-	recorded(map[string]int{"planner": 1, "reader's": 3})
 	f.land(f.start("T", both.Revision).Attempt)
 	f.start("left", left)
 	direct, err := s.Detail(f.planner, work.TicketDetail{Ticket: "D", Title: "Repair", Reason: "r", Acceptance: "a", Goal: "g", Boundaries: "b", Sources: "s", Verification: "v"})
 	f.must(err)
-	recorded(map[string]int{"planner": 2, "reader's": 3})
 	plans(map[string]string{"D": work.Planner})
 	f.start("D", direct.Revision)
 
@@ -138,15 +125,4 @@ func TestWhoseDesign(t *testing.T) {
 	g.plan(next, "read", "", "anew")
 	plans(map[string]string{"T": readers, "left": readers, "K": readers, "anew": readers, "E": work.Planner})
 
-	h, err := s.History()
-	f.must(err)
-	planners := 0
-	for _, c := range h.Conversations {
-		if c.Role == work.Planner {
-			planners++
-		}
-	}
-	if planners != 2 {
-		t.Fatal("planners in the figures", planners)
-	}
 }

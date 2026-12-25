@@ -44,9 +44,6 @@ func (s *Store) trials(where string, args ...any) ([]Trial, error) {
 	return result, rows.Err()
 }
 
-// Trials lists every run, the oldest first.
-func (s *Store) Trials() ([]Trial, error) { return s.trials(`ORDER BY rowid`) }
-
 // LastTrial is the last run of a test, or nil.
 func (s *Store) LastTrial(test string) (*Trial, error) {
 	return first(s.trials(`WHERE test=? ORDER BY rowid DESC LIMIT 1`, test))

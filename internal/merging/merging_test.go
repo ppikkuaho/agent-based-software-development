@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -391,10 +390,9 @@ func TestWaitingChangesAreMergedTogether(t *testing.T) {
 	if n := runs(); n != 1 || f.answer(three[0]).Main != f.answer(three[2]).Main {
 		t.Error("three changes were checked", n, "times")
 	}
-	// Each can be taken back alone, and has its own size.
-	var files []string
-	f.must(merging.Merger{Authority: f.authority}.Changed(f.answer(three[1]).Main, three[1].Revision, func(name string, _ int) { files = append(files, name) }))
-	if !slices.Equal(files, []string{"eight"}) {
+	// Each can be taken back alone.
+	second := f.answer(three[1]).Main + "^1"
+	if files := f.git(f.authority, "diff", "--name-only", second+"^1", second); files != "eight" {
 		t.Error(files)
 	}
 
@@ -870,14 +868,7 @@ func TestFolderFollowsMain(t *testing.T) {
 	f.git(f.workspace, "config", "user.name", "fixture")
 	f.git(f.workspace, "config", "user.email", "fixture@example.invalid")
 
-	write(beside, ".gitattributes", "shared export-ignore\n")
-	f.git(beside, "add", ".gitattributes")
 	follows("clean", "shared")
-	var files []string
-	f.must(merging.Merger{Authority: f.authority}.Files(func(name string, _ []byte) { files = append(files, name) }))
-	if !slices.Contains(files, "shared") {
-		t.Fatal("main is read without a file that is marked export-ignore:", files)
-	}
 
 	write(f.workspace, "pipeline.json", "mine")
 	write(f.workspace, "staged", "mine")
@@ -1013,33 +1004,5 @@ func TestRefusalNamesMain(t *testing.T) {
 	f.git(beside, "merge", "-q", "-X", "ours", "-m", "joined", a.Main)
 	if a = try("joined", f.git(beside, "rev-parse", "HEAD")); a.Outcome != work.Merged {
 		t.Fatalf("%+v", a)
-	}
-}
-
-// Protects: the real size of a change is that of the merge, with lines that go.
-// Of a moved file only what is different counts.
-func TestChangedLines(t *testing.T) {
-	f := newFixture(t)
-	write := func(name, text string) {
-		f.must(os.WriteFile(filepath.Join(f.workspace, name), []byte(text), 0600))
-	}
-	write("old", "1\n2\n3\n")
-	write("here", "1\n2\n3\n4\n5\n6\n")
-	f.git(f.workspace, "add", ".")
-	f.git(f.workspace, "commit", "-qm", "before")
-	f.git(f.workspace, "checkout", "-qb", "side")
-	f.git(f.workspace, "mv", "here", "moved")
-	write("moved", "1\n2\n3\n4\n5\n6\n7\n")
-	write("old", "1\n4\n")
-	write("new ü", "1\n2\n")
-	write("binary", "\x00")
-	f.git(f.workspace, "add", ".")
-	f.git(f.workspace, "commit", "-qm", "change")
-	f.git(f.workspace, "checkout", "-q", "-")
-	f.git(f.workspace, "merge", "-q", "--no-ff", "-m", "merge", "side")
-	got := map[string]int{}
-	f.must((merging.Merger{Authority: f.workspace}).Changed("HEAD", f.git(f.workspace, "rev-parse", "side"), func(name string, lines int) { got[name] = lines }))
-	if want := map[string]int{"old": 3, "moved": 1, "new ü": 2, "binary": 0}; !maps.Equal(got, want) {
-		t.Error(got)
 	}
 }

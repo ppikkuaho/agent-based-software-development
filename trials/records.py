@@ -118,9 +118,11 @@ class Copy:
         """What a person and an agent get to see, without the time of day and which build could not deliver a message."""
         w = self.project["Workspace"]
         page = re.sub(r", \d\d:\d\d$", "", self.run(build, "status", w), count=1, flags=re.M)
-        # The facts and not the figures, which count hours until now. A build before --records gives nothing else.
-        facts = ["--records"] * ("--records" in self.run(build, "--help"))
-        return re.sub(r"\s+", " ", page).replace("/new/gui2", "/old/gui2") + self.run(build, "summary", w, *facts)
+        with contextlib.closing(self.open()) as db:         # one that was merged or withdrawn is only in its stage
+            stages = db.execute("SELECT DISTINCT stage,revision FROM normal_coverage ORDER BY 1,2").fetchall()
+        facts = [self.run(build, "prepared", "inspect", w),
+                 *(self.run(build, "prepared", "stage", w, text=json.dumps({"Stage": s, "Revision": r})) for s, r in stages)]
+        return "\n".join([re.sub(r"\s+", " ", page), *facts]).replace("/new/gui2", "/old/gui2")
 
     def write(self, build, to):
         self.run(build, "message", "send", to, text=f"From {build.name}.")

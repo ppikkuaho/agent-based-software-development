@@ -35,16 +35,6 @@ func run(args []string) error {
        gui2 open [--] WORKSPACE        show the association and record paths without starting a session
        gui2 status WORKSPACE           how the project stands: progress, what is under way, what waits and why, open findings
                                        and whose decision is needed; works in any terminal and changes nothing
-       gui2 summary WORKSPACE [--by kind,size,model,sensitive] [--since TIME [--until TIME]]
-                                       the key figures: each with its definition, its values and what is missing; --by divides those
-                                       that can be divided, by one of these words or several; nothing is changed.
-                                       --since takes only what happened from then until now, or until --until, and leaves out what
-                                       cannot be told for a span; TIME is "2026-12-24 15:04", in local time
-       gui2 summary --all [...]        the same for every project
-       gui2 summary WORKSPACE --records
-                                       what is recorded, as one JSON object, to check the figures against: the history, the tokens
-                                       of each conversation, each change handed in for main and the runs of long tests; nothing is
-                                       added up, and what is not known is left out or has the reason
        gui2 prepared --help             pause, resume and inspect production
        gui2 production --help           bound manager assignment and authorized entry
        gui2 continue WORKSPACE          look again for work to start or merge; every recorded change does this too
@@ -144,9 +134,6 @@ such as true, 120 or a list of objects. An unknown name, a name given twice and 
 	}
 	if args[0] == "plan" {
 		return plan(args[1:])
-	}
-	if args[0] == "summary" && args[len(args)-1] != "--help" {
-		return summary(args[1:])
 	}
 	if args[0] == "design" {
 		return design(args[1:])
