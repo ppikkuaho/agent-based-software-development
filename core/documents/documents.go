@@ -24,7 +24,7 @@ type Found = texts.Found
 //
 // "charter" and "current work" are files in the person's own folder of the project,
 // .gui2/charter.md and .gui2/current-work.md, and the file counts. If it was edited,
-// Look, Read of the newest and Write first record it as the next version, with the
+// Look, Read of the newest, Write and Find first record it as the next version, with the
 // file's time and by "". So whoever passes on a number from here has to let the act
 // be recorded, also after a Newer: otherwise the number belongs to no text, and a
 // Write with it could go over a further edit that nobody has seen. While the file
