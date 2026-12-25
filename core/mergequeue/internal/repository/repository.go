@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"os/exec"
+	"path"
 	"slices"
 	"strings"
 )
@@ -15,14 +16,16 @@ import (
 // given and named by their full hash.
 type Repository struct{ path string }
 
-// Check is what a commit says about its own check.
+// Check is all that has to be run for a change, as one command. Without Run
+// nothing has to.
 type Check struct {
-	Run   string `json:"check"`
-	Limit int    `json:"limit"` // seconds
+	Run    string
+	Checks string // those in Run as project.json has them, to be read
+	Limit  int    // seconds, for all together
 }
 
-// NoCheck is the error of Check for a commit that has no project.json, in Git's
-// words.
+// NoCheck is the error of Check for a commit that names no checks. If it has no
+// project.json, that is said in Git's words.
 type NoCheck struct{ error }
 
 const mainRef = "refs/heads/main"
@@ -67,9 +70,21 @@ func (r Repository) Join(main, commit string) (joined string, conflicts []string
 	return strings.TrimSpace(out), nil, err
 }
 
-// Check reads the check from the project.json of the commit. Without that file
-// the error is a NoCheck.
-func (r Repository) Check(commit string) (Check, error) {
+// Touched are the files that differ between joined and its first parent, the main
+// it was joined with. One that was moved counts under both names.
+func (r Repository) Touched(joined string) ([]string, error) {
+	out, err := r.git("diff-tree", "-r", "-z", "--name-only", "--no-renames", joined+"^1", joined)
+	return strings.FieldsFunc(out, func(c rune) bool { return c == 0 }), err
+}
+
+// Check is what the project.json of the commit wants to have run for the files
+// that joined touched: each check that uses one of them or names no uses, and all
+// if project.json is among them. What else stands there is let through.
+func (r Repository) Check(commit, joined string) (Check, error) {
+	touched, err := r.Touched(joined)
+	if err != nil {
+		return Check{}, err
+	}
 	out, err := r.git("cat-file", "blob", commit+":project.json")
 	if err != nil {
 		// Git ends with the same number for every failure of cat-file.
@@ -78,14 +93,41 @@ func (r Repository) Check(commit string) (Check, error) {
 		}
 		return Check{}, err
 	}
-	var c Check
-	if err := json.Unmarshal([]byte(out), &c); err != nil {
+	var says struct {
+		Limit  int
+		Checks []struct {
+			Run  string
+			Uses []string
+		}
+	}
+	if err := json.Unmarshal([]byte(out), &says); err != nil {
 		return Check{}, fmt.Errorf("project.json of %s: %w", commit, err)
 	}
-	if strings.TrimSpace(c.Run) == "" { // An empty command would be green.
-		return Check{}, errors.New("project.json names no checks")
+	none := NoCheck{errors.New("project.json names no checks")}
+	if len(says.Checks) == 0 {
+		return Check{}, none
 	}
-	return c, nil
+	var needed, named []string
+	for _, c := range says.Checks {
+		if strings.TrimSpace(c.Run) == "" { // An empty command would be green.
+			return Check{}, none
+		}
+		if len(c.Uses) == 0 || slices.ContainsFunc(touched, func(file string) bool {
+			return file == "project.json" || slices.ContainsFunc(c.Uses, func(use string) bool { return below(file, use) })
+		}) {
+			needed = append(needed, "(\n"+c.Run+"\n)\n") // so that each begins in the root of the files
+			named = append(named, c.Run)
+		}
+	}
+	// Not with && or ||, which would switch off a set -e inside the check.
+	run := strings.Join(needed, "red=$?; [ $red = 0 ] || exit $red\n")
+	return Check{run, strings.Join(named, "; "), says.Limit}, nil
+}
+
+// below says whether file is the one at place, or in the folder there.
+func below(file, place string) bool {
+	place = path.Clean(place)
+	return file == place || strings.HasPrefix(file, place+"/")
 }
 
 // Move moves main from one commit to the other, and only from that one. There

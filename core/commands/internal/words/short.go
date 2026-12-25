@@ -138,7 +138,11 @@ func readNumber(a *storage.Act, p Parts, _ caller, words []string, _ string) (st
 			said += ", on main as " + c.Main
 		}
 		if len(c.Files) > 0 {
-			said += "\n\nIn conflict:\n" + strings.Join(c.Files, "\n")
+			lead := "In conflict"
+			if c.Is == number.Good {
+				lead = "Touched"
+			}
+			said += "\n\n" + lead + ":\n" + strings.Join(c.Files, "\n")
 		}
 		return said + below(c.Output), nil
 	}
