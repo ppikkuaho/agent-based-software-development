@@ -37,15 +37,28 @@ class Run:
         with open(self.output, "wb") as output:
             self.helper = subprocess.Popen(
                 [sys.executable, os.path.abspath(__file__), "inside", FOLDER, NAME, PROCESSORS, IDLE],
-                stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=output, start_new_session=True)
+                stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                # On Linux, who opens /dev/stderr by name would empty a file, but not a pipe.
+                stderr=subprocess.PIPE if job["Commit"] else output, start_new_session=True)
         threading.Thread(target=self.wait, args=(job,), daemon=True).start()
 
     def wait(self, job):
+        pipe, self.helper.stderr = self.helper.stderr, None  # communicate would keep it in memory.
+        if pipe:
+            writer = threading.Thread(target=self.write, args=(pipe,), daemon=True)
+            writer.start()
         said, _ = self.helper.communicate(json.dumps(job).encode())
+        if pipe:
+            writer.join()  # It comes to an end, because the helper has ended all who could write.
         # A helper that says nothing was stopped before it began, or it failed
         # and the reason is in the output.
         self.end = json.loads(said) if said else {"Exit": shell_code(self.helper.returncode)}
         self.ended.set()
+
+    def write(self, pipe):
+        with pipe, open(self.output, "ab", buffering=0) as output:
+            while piece := pipe.read1(65536):
+                output.write(piece)
 
     def stop(self):
         self.helper.terminate()
@@ -188,12 +201,17 @@ def copy(job):
 
 
 def step(command, folder, env=None):
-    """Runs one command to its end, or to a stop, and ends its process group."""
+    """Runs one command to its end, or to a stop, and ends its process group.
+    After a stop it never gives 0, so that no other step follows."""
+    if signal.SIGTERM in signal.sigpending():
+        return shell_code(-signal.SIGKILL)
+    stopped = False
     child = subprocess.Popen(command, cwd=folder, env=env, stdin=subprocess.DEVNULL, stdout=sys.stderr,
                              start_new_session=True,
                              preexec_fn=lambda: signal.pthread_sigmask(signal.SIG_UNBLOCK, WAKE))
     while child.returncode is None:
         if signal.sigwait(WAKE) == signal.SIGTERM:
+            stopped = True
             end_group(child.pid)
         try:
             pid = -1
@@ -204,7 +222,7 @@ def step(command, folder, env=None):
         except ChildProcessError:
             pass
     end_group(child.pid)
-    return shell_code(child.returncode)
+    return shell_code(child.returncode or (-signal.SIGKILL if stopped else 0))
 
 
 def end_group(leader):
