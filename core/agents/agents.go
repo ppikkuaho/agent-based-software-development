@@ -12,10 +12,11 @@ import (
 	"core/storage"
 )
 
-// Report is how an agent stands: at work or at rest, since when, and how its
-// last turn ended.
+// Report is how an agent stands: its role, at work or at rest, since when, and
+// how its last turn ended.
 type Report struct {
 	Project string
+	Role    string // the role with which the agent was started, for example "coordinator" or "builder"
 	AtWork  bool
 	Waiting bool // a message is there that the agent has not heard yet
 	Since   time.Time
