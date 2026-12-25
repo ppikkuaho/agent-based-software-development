@@ -261,6 +261,7 @@ func (f fixture) answer(m *work.Merge) work.MergeAnswer {
 // A merge that is killed neither loses a change nor puts it in twice, and
 // meanwhile nobody can take the ticket away. All changes that were checked
 // together are recorded with the version that was checked, and no other counts.
+// One that is only found on main has no beginning of a try.
 func TestKilledMergeIsFinishedByTheNext(t *testing.T) {
 	if merging.Apart(t) {
 		return
@@ -293,6 +294,9 @@ func TestKilledMergeIsFinishedByTheNext(t *testing.T) {
 			if i < len(group)-1 && a.Seconds != nil {
 				t.Fatalf("%s: the seconds of the check count more than once: %+v", moment, a)
 			}
+			if found := moment == "moved" || moment == "recorded" && i > 0; a.Began.IsZero() != found {
+				t.Fatalf("%s: change %d has the beginning %v", moment, i, a.Began)
+			}
 			if m.Ticket == "" {
 				continue
 			}
@@ -323,14 +327,15 @@ func TestKilledMergeIsFinishedByTheNext(t *testing.T) {
 
 // Changes that wait together are checked once, and one that fails or is in
 // conflict costs only itself its merge. A pause during the check stops the
-// tickets, and a commit without one goes on.
+// tickets, and a commit without one goes on. Each has the beginning of its last
+// try, so that the tries before it count as waiting.
 func TestWaitingChangesAreMergedTogether(t *testing.T) {
 	if merging.Apart(t) {
 		return
 	}
 	f := newFixture(t)
 	ran, stop := filepath.Join(f.root, "ran"), filepath.Join(f.root, "stop")
-	f.must(os.WriteFile(filepath.Join(f.workspace, "pipeline.json"), []byte(fmt.Sprintf(`{"fast": {"all": {"run": "echo >>'%s'; while test -e '%s'; do sleep 0.1; done; test ! -e bad"}}}`, ran, stop)), 0600))
+	f.must(os.WriteFile(filepath.Join(f.workspace, "pipeline.json"), []byte(fmt.Sprintf(`{"fast": {"all": {"run": "echo >>'%[1]s'; test -e '%[1]s-first' || touch '%[1]s-first'; while test -e '%[2]s'; do sleep 0.1; done; test ! -e bad"}}}`, ran, stop)), 0600))
 	f.git(f.workspace, "commit", "-qam", "count")
 	f.git(f.workspace, "tag", "-f", "start")
 	f.git(f.workspace, "push", "-q", f.authority, "start^{commit}:refs/heads/main")
@@ -362,6 +367,24 @@ func TestWaitingChangesAreMergedTogether(t *testing.T) {
 		t.Errorf("%+v", a)
 	}
 	t.Log("the check ran", runs(), "times")
+	first, err := os.Stat(ran + "-first")
+	f.must(err)
+	// The first try has all but the conflict. After it one, two and outside pass
+	// together, then four fails with bad and passes alone, bad fails alone, the
+	// conflict is found, and five and six pass.
+	last := first.ModTime()
+	for i, group := range [][]*work.Merge{{good[0], good[1], good[2]}, {good[3]}, {bad}, {conflict}, {good[4], good[5]}} {
+		began := f.answer(group[0]).Began
+		if !began.After(last) {
+			t.Errorf("try %d began at %v, not after %v", i, began, last)
+		}
+		for _, m := range group {
+			if a := f.answer(m); !a.Began.Equal(began) {
+				t.Errorf("%s has another beginning than its group: %v, not %v", m.Ticket, a.Began, began)
+			}
+		}
+		last = began
+	}
 
 	three := []*work.Merge{f.submit("seven", f.commit("seven")), f.submit("eight", f.commit("eight")), f.submit("nine", f.commit("nine"))}
 	f.merge("")
@@ -388,8 +411,9 @@ func TestWaitingChangesAreMergedTogether(t *testing.T) {
 	f.must(f.s.Pause(project.Session{Home: f.root, ID: "manager"}, true))
 	f.must(os.Remove(stop))
 	<-done
-	if a := f.answer(paused); a.Outcome != work.StillWaits || a.Reason != "The project is paused." {
-		t.Errorf("%+v", a)
+	held := f.answer(paused)
+	if held.Outcome != work.StillWaits || held.Reason != "The project is paused." || held.Began.IsZero() {
+		t.Errorf("%+v", held)
 	}
 	if a := f.answer(free); a.Outcome != work.Merged || a.Main != f.git(f.authority, "rev-parse", "main") {
 		t.Errorf("%+v", a)
@@ -400,7 +424,7 @@ func TestWaitingChangesAreMergedTogether(t *testing.T) {
 	f.must(f.s.Pause(project.Session{Home: f.root, ID: "manager"}, false))
 	f.must(f.s.RetryMerges())
 	f.merge("")
-	if a := f.answer(paused); a.Outcome != work.Merged {
+	if a := f.answer(paused); a.Outcome != work.Merged || !a.Began.After(held.Began) {
 		t.Errorf("%+v", a)
 	}
 }
