@@ -4,9 +4,10 @@ while nobody is connected.
     holder.py FOLDER NAME PROCESSORS IDLE
 
 FOLDER is what our places on this machine share. This one is NAME: its socket is
-NAME.sock, its files are in NAME/. After IDLE seconds without a run it ends; 0 is
-never. Holder and callers send lines of JSON; the caller asks one thing for each
-connection. Runs with Python 3.9, macOS and Linux.
+NAME.sock, its files are in NAME/. After IDLE seconds without a run, and without
+somebody who asks for the place, it ends. Holder and callers send lines of JSON;
+the caller asks one thing for each connection. Runs with Python 3.9, macOS and
+Linux.
 """
 import ctypes
 import fcntl
@@ -68,7 +69,9 @@ class Caller(socketserver.StreamRequestHandler):
         self.wfile.write(json.dumps(words).encode() + b"\n")
 
     def do_who(self, asked):
-        self.say(Token=self.token)
+        self.server.busy = time.monotonic()  # Whoever asks may be about to begin a run.
+        df = subprocess.run(["df", "-Pk", FOLDER], stdout=subprocess.PIPE, check=True).stdout
+        self.say(Token=self.token, Free=int(df.splitlines()[-1].split()[3]) / 2**20)
 
     def do_begin(self, asked):
         job = asked["Job"]
@@ -110,7 +113,7 @@ class Server(socketserver.ThreadingUnixStreamServer):
     busy = time.monotonic()
 
     def service_actions(self):  # The server calls it twice a second.
-        if IDLE == "0" or not Caller.beginning.acquire(blocking=False):
+        if not Caller.beginning.acquire(blocking=False):
             return
         if not all(run.ended.is_set() for run in Caller.runs.values()):
             self.busy = time.monotonic()

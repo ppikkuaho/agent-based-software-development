@@ -58,15 +58,16 @@ type question struct {
 type answer struct {
 	Error  string
 	Token  string
+	Free   float64
 	Output int64 // so many bytes of the output come after this line
 	End    *End
 }
 
-// Who gives a word that only this one holder has. An error: none answers there
-// within that time.
-func Who(socket string, within time.Duration) (token string, err error) {
+// Who gives a word that only this one holder has, and how many GB of disk are free
+// where its folder lies. An error: none answers there within that time.
+func Who(socket string, within time.Duration) (token string, free float64, err error) {
 	a, err := once(socket, question{Do: "who"}, within)
-	return a.Token, err
+	return a.Token, a.Free, err
 }
 
 // Begin starts the job. The same number again is the same run. A copy first ends

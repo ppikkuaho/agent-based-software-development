@@ -199,7 +199,7 @@ func (r *Runs) step(x run) error {
 // that wait. One place is kept for checks, unless it is the only one: tests of
 // builders have no limit of time, and main would wait for them.
 func (r *Runs) choose(n number.N) error {
-	ready := r.places.Ready()
+	ready, why := r.places.Ready()
 	found := false
 	r.act(func(a *storage.Act) {
 		me, _ := all.Get(a, n)
@@ -231,6 +231,9 @@ func (r *Runs) choose(n number.N) error {
 		return nil
 	}
 	r.places.More()
+	if why != "" {
+		return errors.New("waits for a place: " + why)
+	}
 	return errors.New("waits for a place")
 }
 

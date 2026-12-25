@@ -4,14 +4,17 @@
 package places
 
 import (
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
 	"log"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -25,13 +28,14 @@ import (
 // in the same place has another, because it knows nothing of the runs before.
 type Place struct {
 	ID, Machine, Socket string
-	Repository          string // on that machine, of the project that Bring was last called for
-	folder              string // what our places on that machine share
+	Repository          string  // on that machine, of the project that Bring was last called for
+	folder              string  // what our places on that machine share
+	free                float64 // GB of disk there
 }
 
 // Places are all places, for turns and for copies.
 type Places struct {
-	folder   string
+	folder   string // all in it can be made again
 	machines map[string]machine
 	starting sync.Mutex
 }
@@ -45,11 +49,20 @@ const (
 
 	now      = 2 * time.Second // for an answer when somebody only looks who is there
 	patience = time.Minute     // after that a place is gone
+
+	idle  = "1800" // seconds without a run, after which a holder ends
+	least = 11     // GB free where a copy begins: 10 stay free on every machine, and a run writes some
 )
+
+// ours is the full name of a place. A version of this program with another holder
+// has places of its own, and the runs in those from before go on there.
+func ours(name string) string {
+	return fmt.Sprintf("%s-%.4x", name, sha256.Sum256(holder.Program))
+}
 
 // New reads the setting machines.json in folder, which is the part's own.
 func New(folder string) (*Places, error) {
-	p := &Places{folder: folder, machines: map[string]machine{"srv1": {Places: 2, Processors: 2}}}
+	p := &Places{folder: filepath.Join(folder, "cache"), machines: map[string]machine{"srv1": {Places: 2, Processors: 2}}}
 	setting := filepath.Join(folder, "machines.json")
 	text, err := os.ReadFile(setting)
 	if errors.Is(err, fs.ErrNotExist) {
@@ -65,32 +78,57 @@ func New(folder string) (*Places, error) {
 	return p, nil
 }
 
-// Here is the place for turns, always the same one, for any number of them.
-func (p *Places) Here() (Place, error) { return p.hold(turns, 0) }
+// Here is the place for turns, always the same one, for any number of them, however
+// little disk is free: without a turn no agent could make room.
+func (p *Places) Here() (Place, error) { return p.hold(ours(turns), 0) }
 
-// Ready gives the places for copies that answer now.
-func (p *Places) Ready() []Place {
-	var ready []Place
-	for machine, m := range p.machines {
-		for i := 1; i <= m.Places; i++ {
-			if place, err := p.at(machine, strconv.Itoa(i), now); err == nil {
+// Ready gives the places for copies that answer now and have room on their disk.
+// If there is none, why says what is in the way on each machine.
+func (p *Places) Ready() (ready []Place, why string) {
+	var reasons, silent []string
+	for _, machine := range slices.Sorted(maps.Keys(p.machines)) {
+		answers, free := false, 0.0
+		for i := 1; i <= p.machines[machine].Places; i++ {
+			place, err := p.at(machine, ours(strconv.Itoa(i)), now)
+			if err != nil {
+				continue
+			}
+			answers, free = true, place.free
+			if free >= least {
 				ready = append(ready, place)
 			}
 		}
+		if !answers {
+			silent = append(silent, machine)
+		} else if free < least {
+			reasons = append(reasons, fmt.Sprintf("%s has %d GB free", machine, int(free)))
+		}
 	}
-	return ready
+	if len(ready) > 0 {
+		return ready, ""
+	}
+	if last := len(silent) - 1; last > 0 {
+		reasons = append(reasons, strings.Join(silent[:last], ", ")+" and "+silent[last]+" do not answer")
+	} else if last == 0 {
+		reasons = append(reasons, silent[0]+" does not answer")
+	}
+	return nil, strings.Join(reasons, ", ")
 }
 
 // More says that somebody waits for a place for copies. If the setting allows one
-// more, there will be one. A machine is asked for one at a time.
+// more, there will be one. A machine is asked for one at a time, and for none while
+// its disk is nearly full.
 func (p *Places) More() {
 	for machine, m := range p.machines {
 		for i := 1; i <= m.Places; i++ {
-			name := strconv.Itoa(i)
-			if _, err := p.at(machine, name, now); err == nil {
+			name := ours(strconv.Itoa(i))
+			place, err := p.at(machine, name, now)
+			if err == nil && place.free < least {
+				break
+			}
+			if err == nil {
 				continue
 			}
-			var err error
 			if machine == here {
 				_, err = p.hold(name, m.Processors)
 			} else {
@@ -139,11 +177,11 @@ func (p *Places) at(machine, name string, within time.Duration) (Place, error) {
 			return Place{}, err
 		}
 	}
-	token, err := holder.Who(place.Socket, within)
+	token, free, err := holder.Who(place.Socket, within)
 	if err != nil && machine != here {
 		return Place{}, errors.Join(err, p.connect(place, name))
 	}
-	place.ID = machine + "/" + name + "/" + token
+	place.ID, place.free = machine+"/"+name+"/"+token, free
 	return place, err
 }
 
@@ -169,7 +207,7 @@ func (p *Places) hold(name string, processors int) (Place, error) {
 		return Place{}, err
 	}
 	defer words.Close()
-	cmd := exec.Command("python3", program, folder, name, strconv.Itoa(processors), "0")
+	cmd := exec.Command("python3", program, folder, name, strconv.Itoa(processors), idle)
 	cmd.Dir, cmd.Stdout, cmd.Stderr = folder, words, words
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true} // It goes on when this program ends.
 	if err := cmd.Start(); err != nil {
