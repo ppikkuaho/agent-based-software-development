@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"core/agents"
 	"core/documents"
@@ -49,9 +50,11 @@ func (w *world) state(a *storage.Act, n number.N) (number.State, bool) {
 	return state, ok
 }
 
-func (w *world) Left(_ *storage.Act, id number.N) []number.N { return w.left[id] }
+func (w *world) Left(_ *storage.Act, id number.N) ([]number.N, time.Time) {
+	return w.left[id], time.Time{}
+}
 
-func (w *world) Until(a *storage.Act, id number.N, numbers []number.N) {
+func (w *world) Until(a *storage.Act, id number.N, numbers []number.N, _ time.Time) {
 	delete(w.left, id)
 	var left []number.N
 	for _, n := range numbers {
@@ -74,7 +77,7 @@ func (w *world) Until(a *storage.Act, id number.N, numbers []number.N) {
 func (w *world) Changed(a *storage.Act, n number.N) {
 	for id, left := range w.left {
 		if slices.Contains(left, n) {
-			w.Until(a, id, left)
+			w.Until(a, id, left, time.Time{})
 		}
 	}
 }

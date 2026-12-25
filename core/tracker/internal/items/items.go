@@ -14,8 +14,8 @@ import (
 	"core/storage"
 )
 
-// After is what something waits for: numbers that all have to be good. Time is
-// for later and has to be empty.
+// After is what something waits for: numbers that all have to be good, and
+// a Time that has to have come. Zero: no time.
 type After struct {
 	Numbers []number.N
 	Time    time.Time
@@ -34,6 +34,10 @@ type Item struct {
 	// Wake is what the agent that has the item waits to be woken for. Only List
 	// of the door fills it in; here it is always empty.
 	Wake []number.N
+
+	// WakeAt is the earliest time at which that agent waits to be woken, zero if
+	// there is none. Only List of the door fills it in too.
+	WakeAt time.Time
 }
 
 // In place of somebody who gets the item, these end it.
@@ -54,11 +58,13 @@ const (
 // Waiting is what this part needs of internal/waiting. Until and Changed may call
 // Met before they return, and ask for the state of any item.
 type Waiting interface {
-	// Until: from now on id waits for these numbers and for nothing else.
-	Until(a *storage.Act, id number.N, numbers []number.N)
+	// Until: from now on id waits for these numbers and this time, and for nothing
+	// else.
+	Until(a *storage.Act, id number.N, numbers []number.N, at time.Time)
 
-	// Left gives the numbers that id still waits for.
-	Left(a *storage.Act, id number.N) []number.N
+	// Left gives the numbers and the time that id still waits for; neither: it
+	// does not wait.
+	Left(a *storage.Act, id number.N) ([]number.N, time.Time)
 
 	// Changed says that n has news.
 	Changed(a *storage.Act, n number.N)
@@ -266,7 +272,7 @@ func (t Items) move(a *storage.Act, r record, by, to, reason string, after After
 	r.From, r.With, r.Reason, r.Since = by, to, reason, time.Now()
 	r.Queued, r.Named = false, len(after.Numbers) > 0
 	records.Put(a, r.N, r)
-	t.waiting.Until(a, r.N, after.Numbers)
+	t.waiting.Until(a, r.N, after.Numbers, after.Time)
 	t.fill(a, r.Project) // Met may not have come
 }
 
@@ -330,14 +336,17 @@ func (t Items) role(a *storage.Act, who string) string {
 	return ""
 }
 
-// waits says whether nobody has the item yet: it waits for numbers or for a place.
+// waits says whether nobody has the item yet: it waits for numbers, for a time or
+// for a place.
 func (t Items) waits(a *storage.Act, r record) bool {
-	return r.Queued || len(t.waiting.Left(a, r.N)) > 0
+	numbers, at := t.waiting.Left(a, r.N)
+	return r.Queued || len(numbers) > 0 || !at.IsZero()
 }
 
 func (t Items) item(a *storage.Act, r record) Item {
+	numbers, at := t.waiting.Left(a, r.N)
 	return Item{N: r.N, Project: r.Project, From: r.From, With: r.With, Text: t.text(a, r),
-		After: After{Numbers: t.waiting.Left(a, r.N)}, State: r.State, Since: r.Since}
+		After: After{numbers, at}, State: r.State, Since: r.Since}
 }
 
 func (t Items) text(a *storage.Act, r record) string {

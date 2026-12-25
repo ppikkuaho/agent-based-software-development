@@ -220,8 +220,8 @@ func (r *Runs) path(x run) (string, error) {
 }
 
 // choose gives a copy a place that no other run has, if it is the first of those
-// that wait. One place is kept for checks, unless it is the only one: tests of
-// builders have no limit of time, and main would wait for them.
+// that wait. One place is kept for checks, unless it is the only one: main
+// would wait for tests of builders, up to the limit of their project.
 func (r *Runs) choose(n number.N) error {
 	ready, why := r.places.Ready()
 	found := false
@@ -277,7 +277,7 @@ func (r *Runs) begin(x run, place places.Place) error {
 			return err
 		}
 		job.Repository, job.Commit = place.Repository, x.Commit
-		job.Prepare = r.folders.Prepare(x.Project, x.Commit)
+		job.Prepare, job.Limit = r.folders.Settings(x.Project, x.Commit)
 	}
 	// Follow goes on behind what is in the file, and that may be of an earlier try.
 	if err := os.Remove(r.output(x.N)); err != nil && !errors.Is(err, fs.ErrNotExist) {
