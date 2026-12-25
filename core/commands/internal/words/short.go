@@ -108,6 +108,9 @@ func tell(a *storage.Act, p Parts, by caller, words []string, text string) (stri
 	if agent == "" {
 		return "", nobody(words[0])
 	}
+	if _, ok := p.Agents.Look(a, by.name); ok { // it may stop until the answer is there; 99 of 100 come in this time
+		p.Tracker.Wake(a, by.name, "", tracker.After{Time: time.Now().Add(15 * time.Minute)})
+	}
 	return agent, nil
 }
 

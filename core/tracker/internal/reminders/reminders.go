@@ -11,7 +11,8 @@ import (
 	"core/tracker/internal/items"
 )
 
-// wake is a message that an agent gets when id no longer waits.
+// wake is a message that an agent gets when id no longer waits. Without Text, the
+// agent is only left alone until then.
 type wake struct {
 	ID        number.N
 	Who, Text string
@@ -47,13 +48,20 @@ func (r Reminders) Wake(a *storage.Act, who, text string) number.N {
 }
 
 // Met brings the message of the wake id, which is then gone. bad is empty, or the
-// number that turned bad and why.
+// number that turned bad and why. A wake without a text brings none: its agent is
+// looked at as after a turn, unless a turn is under way or about to come.
 func (r Reminders) Met(a *storage.Act, id number.N, bad string) {
 	list, _ := wakes.Get(a, all)
 	i := slices.IndexFunc(list, func(w wake) bool { return w.ID == id })
 	w := list[i]
 	wakes.Put(a, all, slices.Delete(list, i, i+1))
 	agent, _ := r.Agents.Look(a, w.Who)
+	if w.Text == "" {
+		if !agent.AtWork && !agent.Waiting {
+			r.Rested(a, w.Who)
+		}
+		return
+	}
 	r.Agents.Tell(a, agent.Project, w.Who, woken(w.Text, bad))
 }
 
