@@ -10,6 +10,8 @@ import (
 	"core/documents"
 	"core/number"
 	"core/storage"
+	"core/tracker/internal/reminders"
+	"core/tracker/internal/waiting"
 )
 
 // After is what something waits for: numbers that all have to be good, or a time.
@@ -50,8 +52,9 @@ type Door interface {
 	// told. It returns an error in the same cases as Pass.
 	Change(a *storage.Act, item number.N, by, text string) error
 
-	// Wake brings who one message, when all in after are good or one is bad.
-	// Nothing is owed.
+	// Wake brings the agent who one message, when all in after are good or one is
+	// bad, also if that is so already: text, and below it the bad number with its
+	// reason. A number that does not exist is bad. Nothing is owed.
 	Wake(a *storage.Act, who, text string, after After)
 
 	// Look gives one item. False: item is no item.
@@ -68,18 +71,23 @@ type Door interface {
 	// still with the agent, it is reminded once; then the coordinator has the item.
 	Rested(a *storage.Act, agent string)
 
-	// Start looks again at all that open items wait for, after the program has
-	// started.
+	// Start does nothing. News and what follows from it are recorded in one act,
+	// so nothing can be missed while the program is away. What ended meanwhile is
+	// found by the other parts, and their news comes through Changed and Rested.
 	Start(a *storage.Act)
 }
 
-type door struct{}
+type door struct {
+	waiting   waiting.Waiting
+	reminders reminders.Reminders
+}
 
 // New makes the part. look gives the state of anything that has a number: an
 // item, a run or a change. False: nothing has that number.
 func New(s *storage.Store, x agents.Door, d documents.Door,
 	look func(a *storage.Act, n number.N) (number.State, bool)) Door {
-	return door{}
+	r := reminders.Reminders{Agents: x}
+	return door{waiting: waiting.New(look, r.Met), reminders: r}
 }
 
 func (door) Open(a *storage.Act, project, by, to, text string, after After) number.N {
@@ -94,14 +102,19 @@ func (door) Change(a *storage.Act, item number.N, by, text string) error {
 	panic("not built yet: tracker.Change")
 }
 
-func (door) Wake(a *storage.Act, who, text string, after After) { panic("not built yet: tracker.Wake") }
+func (d door) Wake(a *storage.Act, who, text string, after After) {
+	if !after.Time.IsZero() {
+		panic("not built yet: waiting for a time")
+	}
+	d.waiting.Until(a, d.reminders.Wake(a, who, text), after.Numbers)
+}
 
 func (door) Look(a *storage.Act, item number.N) (Item, bool) { panic("not built yet: tracker.Look") }
 
 func (door) List(a *storage.Act, project string) []Item { panic("not built yet: tracker.List") }
 
-func (door) Changed(a *storage.Act, n number.N) { panic("not built yet: tracker.Changed") }
+func (d door) Changed(a *storage.Act, n number.N) { d.waiting.Changed(a, n) }
 
 func (door) Rested(a *storage.Act, agent string) { panic("not built yet: tracker.Rested") }
 
-func (door) Start(a *storage.Act) { panic("not built yet: tracker.Start") }
+func (door) Start(a *storage.Act) {}
