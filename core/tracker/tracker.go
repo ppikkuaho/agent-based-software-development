@@ -59,7 +59,8 @@ type Door interface {
 
 	// Whenever sets up an automation, in place of the one that has the same name
 	// in the project. Without To, that one is gone. While its last item is open,
-	// it opens no other.
+	// it opens no other; for changes that holds in each folder alone, and they go on
+	// being counted.
 	Whenever(a *storage.Act, w Automation)
 
 	// Look gives one item. False: item is no item.
@@ -74,7 +75,8 @@ type Door interface {
 	// Changed is called by main.go when something that has a number has news. A
 	// number that nothing waits for is ignored. If it is a change and main is red,
 	// test-engineer gets an item with main's output, unless the last one is still
-	// open. Nobody has to set that up.
+	// open. Nobody has to set that up. A change that is on main counts once for the
+	// automations, however often its news comes.
 	Changed(a *storage.Act, n number.N)
 
 	// Rested is called by main.go when an agent's turn has ended. If an item is
@@ -111,14 +113,14 @@ func New(s *storage.Store, x agents.Door, d documents.Door,
 	t.waiting = waiting.New(s, look, t.met)
 	t.items = items.New(x, d, t.waiting, look, orders)
 	t.reminders = reminders.Reminders{Agents: x, Items: t.items}
-	t.automations = automations.Automations{Items: t.items, Change: change}
+	t.automations = automations.Automations{Items: t.items, Waiting: t.waiting, Change: change}
 	return t
 }
 
-// met brings the answer of waiting to whatever has the number id: an item or a
-// wake.
+// met brings the answer of waiting to whatever has the number id: an item, a count
+// of changes or a wake.
 func (t *door) met(a *storage.Act, id number.N, bad string) {
-	if !t.items.Met(a, id, bad) {
+	if !t.items.Met(a, id, bad) && !t.automations.Met(a, id) {
 		t.reminders.Met(a, id, bad)
 	}
 }
@@ -139,7 +141,7 @@ func (t *door) Wake(a *storage.Act, who, text string, after After) {
 	t.waiting.Until(a, t.reminders.Wake(a, who, text), after.Numbers, after.Time)
 }
 
-func (t *door) Whenever(a *storage.Act, w Automation) { panic("not built yet: tracker.Whenever") }
+func (t *door) Whenever(a *storage.Act, w Automation) { t.automations.Whenever(a, w) }
 
 func (t *door) Look(a *storage.Act, item number.N) (Item, bool) { return t.items.Look(a, item) }
 
