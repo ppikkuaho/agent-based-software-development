@@ -229,7 +229,8 @@ func TestHolderIsGone(t *testing.T) {
 	}
 }
 
-// Protects the way to main: it stays open whatever the builders have running.
+// Protects the way to main from the tests of builders that wait, and them from a
+// place that stands idle.
 func TestCheckGetsAPlaceBeforeBuilders(t *testing.T) {
 	f := setUp(t)
 	f.must(os.WriteFile(filepath.Join(f.home, "machines/machines.json"), []byte(`{"here": {"places": 2, "processors": 2}}`), 0600))
@@ -258,17 +259,17 @@ func TestCheckGetsAPlaceBeforeBuilders(t *testing.T) {
 	begins(check2) // Now both places are there.
 	test1, test2 := run("test1", ""), run("test2", "")
 	end("check1")
-	end("check2")
 	begins(test1, test2)
-	time.Sleep(1500 * time.Millisecond) // A run that waits looks each second.
-	begins(run("check3", string(commit)), test2)
-	check4, check5 := run("check4", string(commit)), run("check5", string(commit))
-	end("test1") // Now test2 could have its place, and has waited longest.
-	begins(check4, check5, test2)
+	end("check2")
+	begins(test2) // No check waits, so builders have the last place too.
+	test3 := run("test3", "")
+	check3, check4 := run("check3", string(commit)), run("check4", string(commit))
+	end("test1") // test3 has waited longest.
+	begins(check3, check4, test3)
+	end("test2")
+	begins(check4, test3)
 	end("check3")
-	begins(check5, test2)
-	end("check4")
-	begins(test2)
+	begins(test3)
 }
 
 // Protects all builders of a project from one whose test hangs.

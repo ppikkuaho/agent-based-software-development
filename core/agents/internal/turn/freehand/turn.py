@@ -32,6 +32,17 @@ def nobody_answers(exc):
     return exc.status in (0, 401, 402, 408, 429) or exc.status >= 500
 
 
+def in_full(name):
+    """The block for one file that the role or the order names, read in the agent's folder."""
+    try:
+        text = Path(name).read_bytes().decode("utf-8")
+    except (OSError, ValueError):
+        text = "\0"
+    if "\0" in text:
+        return f"\n\n{name}: no such file at the start of your worktree."
+    return f'\n\n<file path="{name}">\n{text}\n</file>'
+
+
 def until_the_plan_is_back():
     """Seconds, if the shared file says that the plan is used up and names a time within the next minute."""
     with contextlib.suppress(OSError, ValueError):
@@ -68,11 +79,22 @@ class Worker(freehand.Agent):
         return resumed
 
     def take_pending(self, limit=None):
-        self.taken = sorted((f for f in (self.h / "inbox").iterdir() if f.name.isdigit()), key=lambda f: int(f.name))
+        self.taken = sorted((f for f in (self.h / "inbox").glob("*") if f.name.isdigit()), key=lambda f: int(f.name))
         texts = [f.read_text(encoding="utf-8") for f in self.taken]
-        if texts and not self.items:
-            texts[0] = session.context_block(Path.cwd(), project=False) + texts[0]
+        if not self.items:
+            if (self.h / "front").exists():             # not for an agent that a version without it has begun
+                texts.insert(0, self.front())
+            if texts:
+                texts[0] = session.context_block(Path.cwd(), project=False) + texts[0]
         return [(t, []) for t in texts]
+
+    def front(self):
+        """What begins the conversation. crew has written it, and files before it."""
+        text, files = (self.h / "front").read_text(encoding="utf-8"), self.h / "files"
+        names = files.read_text(encoding="utf-8").splitlines() if files.exists() else []
+        if names:
+            text += "\n\nThese files are here in full, as they are at the start of your worktree:"
+        return text + "".join(map(in_full, names))
 
     def hear(self):
         self.save_transcript()

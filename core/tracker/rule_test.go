@@ -44,7 +44,7 @@ type itsDocuments struct {
 
 func (w *world) Tell(_ *storage.Act, _, who, text string) string {
 	if !strings.Contains(who, "-") { // a role
-		if who != "coordinator" || w.begun[who] == 0 {
+		if who != "coordinator" && who != "manager" || w.begun[who] == 0 {
 			w.begun[who]++
 		}
 		who = fmt.Sprintf("%s-%d", who, w.begun[who])
@@ -200,8 +200,8 @@ func TestAStageOutlivesADroppedOrder(t *testing.T) {
 		w.pass(review, "coordinator-1", "reviewer", "", []number.N{kept, instead})
 		w.pass(kept, "builder-1", "done", "", nil)
 		w.pass(instead, "builder-3", "done", "", nil,
-			fmt.Sprintf("tester-1 hears: %d from coordinator-1\n\ntest", test),
-			fmt.Sprintf("reviewer-1 hears: %d from coordinator-1\n\nreview", review))
+			fmt.Sprintf("tester-1 hears: %d from coordinator-1\n\ntest\n\n%d: new design", test, dropped),
+			fmt.Sprintf("reviewer-1 hears: %d from coordinator-1\n\nreview\n\n%d: new design", review, dropped))
 		w.pass(test, "tester-1", "done", "", nil)
 		w.pass(review, "reviewer-1", "done", "", nil,
 			fmt.Sprintf("coordinator-1 hears: %d from coordinator-1\n\naccept", acceptance))
@@ -217,22 +217,57 @@ func TestAnAgentThatStopsIsRemindedOnce(t *testing.T) {
 			w.tracker.Wake(a, "builder-1", "the run has ended", tracker.After{Numbers: []number.N{run}})
 		})
 		w.rested("builder-1")
+		red := w.change()
+		w.pass(item, "builder-1", "done", "", []number.N{red})
+		text := fmt.Sprintf("build it\n\n%d: red: TestX", red)
+		w.end(red, number.Bad, "red: TestX", fmt.Sprintf("builder-1 hears: %d from builder-1\n\n%s", item, text))
 		w.end(run, number.Good, "", "builder-1 hears: the run has ended")
 
 		reminder := fmt.Sprintf(" hears: You stopped, and your assignment is still open: %d. If you need an answer first, "+
 			"ask with core tell. If you cannot go on, tell the coordinator why.", item)
 		w.rested("builder-1", "builder-1"+reminder)
 		w.ended = "I give up."
-		w.rested("builder-1", fmt.Sprintf("coordinator-1 hears: %d from builder-1\n\nbuild it\n\nbuilder-1: "+
-			"The agent on %d stopped again before it was finished. Nobody else has been started.\n\nI give up.", item, item))
+		again := fmt.Sprintf(" hears: The agent on %d stopped again before it was finished. Nobody else has been started.", item)
+		text += "\n\nbuilder-1: I give up."
+		w.rested("builder-1", "coordinator-1"+again,
+			fmt.Sprintf("coordinator-1 hears: %d from builder-1\n\n%s", item, text))
 		w.rested("builder-1")
 
 		w.rested("coordinator-1", "coordinator-1"+reminder)
+		w.ended = "I do not know."
+		text += "\n\ncoordinator-1: I do not know."
+		w.rested("coordinator-1", "manager-1"+again,
+			fmt.Sprintf("manager-1 hears: %d from coordinator-1\n\n%s", item, text))
 		w.rested("coordinator-1")
-		w.rested("coordinator-1")
-		if with := w.item(item).With; with != "coordinator-1" {
+		w.rested("manager-1", "manager-1"+reminder)
+		w.rested("manager-1")
+		w.rested("manager-1")
+		w.step(func(a *storage.Act) {
+			if list := w.tracker.List(a, project); len(list) != 1 || list[0].With != "manager-1" {
+				t.Errorf("List does not show the item with the manager: %+v", list)
+			}
+		})
+
+		w.pass(item, "coordinator-1", "builder", "", nil,
+			fmt.Sprintf("builder-2 hears: %d from coordinator-1\n\n%s", item, text),
+			fmt.Sprintf("manager-1 hears: Ticket %d was taken from you: “”. Nothing more is needed on it.", item))
+	})
+}
+
+// A stage that needs a yes of the person does not stand still unnoticed: the
+// manager hears of it, and with his answer it goes on.
+func TestTheManagerAnswersForThePerson(t *testing.T) {
+	bothWays(t, func(w *world) {
+		change := w.change()
+		yes := w.order("coordinator-1", "person", "may it?", []number.N{change})
+		test := w.order("coordinator-1", "tester", "test", []number.N{yes})
+		w.end(change, number.Good, "", fmt.Sprintf("manager-1 hears: %d from coordinator-1 for person\n\nmay it?", yes))
+		if with := w.item(yes).With; with != "person" {
 			t.Errorf("the item is with %s", with)
 		}
+		w.rested("manager-1")
+		w.pass(yes, "manager-1", "done", "yes", nil,
+			fmt.Sprintf("tester-1 hears: %d from coordinator-1\n\ntest", test))
 	})
 }
 
@@ -373,5 +408,66 @@ func TestAPromiseForATimeIsKeptOnce(t *testing.T) {
 			w.tracker.Wake(a, "builder-1", "it was nine", tracker.After{Time: nine})
 		}, "builder-1 hears: it was nine")
 		clock(nine.Add(2 * time.Hour))
+	})
+}
+
+// A look at a part comes due by itself: after so many changes, or a while after the
+// first one, and never a second time while somebody still has the last one.
+func TestALookComesAfterChanges(t *testing.T) {
+	defer func() { waiting.Now = time.Now }()
+	bothWays(t, func(w *world) {
+		nine := time.Date(2026, 12, 27, 9, 0, 0, 0, time.UTC)
+		waiting.Now = func() time.Time { return nine }
+		w.isChange = true
+		// lands gives a change that is on main. In what is to be heard, # is its number.
+		lands := func(file string, want ...string) (n number.N) {
+			t.Helper()
+			w.step(func(a *storage.Act) {
+				n = a.Number()
+				w.news = tracker.Change{Project: project, OnMain: true, Files: []string{file, "core/main.go", "docs/x.md"}}
+				w.tracker.Changed(a, n)
+				for i := range want {
+					want[i] = strings.ReplaceAll(want[i], "#", fmt.Sprint(n))
+				}
+			}, want...)
+			return n
+		}
+		open := func() (item number.N) {
+			t.Helper()
+			w.step(func(a *storage.Act) {
+				for _, i := range w.tracker.List(a, project) {
+					item = i.N
+				}
+			})
+			return item
+		}
+		clock := func(now time.Time, want ...string) {
+			t.Helper()
+			waiting.Now = func() time.Time { return now }
+			w.step(func(a *storage.Act) { w.tracker.Start(a) }, want...)
+		}
+
+		w.step(func(a *storage.Act) {
+			w.tracker.Whenever(a, tracker.Automation{Project: project, Name: "look", To: "architect-1", Text: "Look at it.",
+				When: tracker.When{Changes: 3, In: "core/*", Latest: 24 * time.Hour}})
+		})
+		heard := func(item number.N, changes string) string {
+			return fmt.Sprintf("architect-1 hears: %d from look\n\nLook at it.\n\n%s", item, changes)
+		}
+		one, two := lands("core/tracker/a.go"), lands("core/tracker/internal/b.go")
+		agents := lands("core/agents/a.go")
+		// The item gets the number after that of the change.
+		three := agents + 2 // agents+1 is the count of core/agents
+		lands("core/tracker/c.go", heard(three+1, fmt.Sprintf("core/tracker: %d, %d, #", one, two)))
+
+		first := open()
+		four, five, six := lands("core/tracker/a.go"), lands("core/tracker/a.go"), lands("core/tracker/a.go")
+		seven := lands("core/tracker/a.go")
+		w.pass(first, "architect-1", "done", "", nil,
+			heard(seven+1, fmt.Sprintf("core/tracker: %d, %d, %d, %d", four, five, six, seven)))
+
+		clock(nine.Add(23 * time.Hour))
+		clock(nine.Add(24*time.Hour), heard(seven+2, fmt.Sprintf("core/agents: %d", agents)))
+		clock(nine.Add(72 * time.Hour))
 	})
 }

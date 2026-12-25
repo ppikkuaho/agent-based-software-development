@@ -31,6 +31,11 @@ type Item struct {
 	State                     number.State
 	Since                     time.Time
 
+	// Next is whom the item was going to, or done or dropped, when a number turned
+	// bad and it came back. It is empty if that was a builder. A pass with after
+	// empties it, because it names anew who gets the item; a plain pass leaves it.
+	Next string
+
 	// Wake is what the agent that has the item waits to be woken for. Only List
 	// of the door fills it in; here it is always empty.
 	Wake []number.N
@@ -46,8 +51,12 @@ const (
 	dropped = "dropped"
 )
 
+// The person hears through the manager: whatever would be told to him goes there.
+const person = "person"
+
 const (
 	coordinator = "coordinator"
+	manager     = "manager"
 	builder     = "builder"
 )
 
@@ -97,6 +106,8 @@ type record struct {
 	// meanwhile. Queued: it waits only for a place, or for fill to begin it.
 	Place, Queued bool
 	Named         bool // the last pass named numbers to wait for
+
+	Next string // as in Item
 }
 
 var records = storage.Of[record]("tracker", "item")
@@ -122,8 +133,8 @@ func (t Items) Pass(a *storage.Act, item number.N, by, to, text string, after Af
 	// Only now is it certain who has the item: to may be a role, and after may be
 	// good or bad already.
 	r, _ = records.Get(a, item)
-	if !waited && had != by && (r.With != had || t.waits(a, r)) {
-		t.agents.Tell(a, r.Project, had, taken(item, text))
+	if !waited && !t.knows(a, by, had) && (t.reader(a, r.With) != t.reader(a, had) || t.waits(a, r)) {
+		t.tell(a, r.Project, had, taken(item, text))
 	}
 	return nil
 }
@@ -134,8 +145,8 @@ func (t Items) Change(a *storage.Act, item number.N, by, text string) error {
 		return err
 	}
 	t.write(a, r, by, text)
-	if r.With != by && !t.waits(a, r) {
-		t.agents.Tell(a, r.Project, r.With, message(item, by, text, ""))
+	if !t.knows(a, by, r.With) && !t.waits(a, r) {
+		t.tell(a, r.Project, r.With, message(item, by, r.With, text))
 	}
 	return nil
 }
@@ -186,15 +197,19 @@ func (t Items) Held(a *storage.Act, agent string) []Item {
 }
 
 // Met is called when the item id waits for nothing any more: all is good if bad is
-// empty, otherwise bad is the reason, and the item goes back to whoever passed it
-// on. False: id is no item.
+// empty, otherwise bad is the reason, which the text keeps, and the item goes back
+// to whoever passed it on. False: id is no item.
 func (t Items) Met(a *storage.Act, id number.N, bad string) bool {
 	r, ok := records.Get(a, id)
 	if !ok {
 		return false
 	}
 	if bad != "" {
+		if !t.builds(a, r.With) { // nobody who hands in without a name means another builder
+			r.Next = r.With
+		}
 		r.With = r.From
+		t.write(a, r, r.From, t.text(a, r)+"\n\n"+bad)
 	}
 	switch r.With {
 	case done:
@@ -204,10 +219,10 @@ func (t Items) Met(a *storage.Act, id number.N, bad string) bool {
 	case builder:
 		r.Queued = true
 	default:
-		if bad == "" && r.Named && !t.isBuilder(a, r.With) {
+		if bad == "" && r.Named && !t.builds(a, r.With) {
 			r.Place = false // its change is on main
 		}
-		t.hand(a, r, bad)
+		t.hand(a, r)
 		t.fill(a, r.Project)
 		return true
 	}
@@ -222,10 +237,10 @@ func (t Items) Met(a *storage.Act, id number.N, bad string) bool {
 
 // hand gives the item to r.With and tells him. It is recorded before too, because
 // Tell may lead back here.
-func (t Items) hand(a *storage.Act, r record, bad string) {
+func (t Items) hand(a *storage.Act, r record) {
 	r.Since = time.Now()
 	records.Put(a, r.N, r)
-	if agent := t.agents.Tell(a, r.Project, r.With, message(r.N, r.From, t.text(a, r), bad)); agent != "" {
+	if agent := t.tell(a, r.Project, r.With, message(r.N, r.From, r.With, t.text(a, r))); agent != "" {
 		r.With = agent
 		records.Put(a, r.N, r)
 	}
@@ -240,7 +255,7 @@ func (t Items) fill(a *storage.Act, project string) {
 			return
 		}
 		next.Place, next.Queued = true, false
-		t.hand(a, next, "")
+		t.hand(a, next)
 	}
 }
 
@@ -261,16 +276,14 @@ func (t Items) places(a *storage.Act, project string) (taken int, next record, o
 	return taken, next, ok
 }
 
-func (t Items) isBuilder(a *storage.Act, who string) bool {
-	agent, ok := t.agents.Look(a, who)
-	return ok && agent.Role == builder
-}
-
 // move records who gets the item, and from whom. Met does the rest, maybe before
 // Until returns, so nobody may record the r of before after this.
 func (t Items) move(a *storage.Act, r record, by, to, reason string, after After) {
 	r.From, r.With, r.Reason, r.Since = by, to, reason, time.Now()
 	r.Queued, r.Named = false, len(after.Numbers) > 0
+	if r.Named || !after.Time.IsZero() {
+		r.Next = ""
+	}
 	records.Put(a, r.N, r)
 	t.waiting.Until(a, r.N, after.Numbers, after.Time)
 	t.fill(a, r.Project) // Met may not have come
@@ -297,10 +310,48 @@ func (t Items) movable(a *storage.Act, item number.N, by string) (record, error)
 	if by == has || by == r.Opener {
 		return r, nil
 	}
-	if agent, ok := t.agents.Look(a, by); ok && agent.Role == coordinator {
+	if role := t.role(a, by); role == coordinator || role == manager { // they may move every item
 		return r, nil
 	}
 	return r, errors.New(about(item, has))
+}
+
+// tell gives the agent that has the message. What is for the person the manager
+// gets, but it gives "" then: the item stays with the person.
+func (t Items) tell(a *storage.Act, project, who, text string) string {
+	if who == person {
+		t.agents.Tell(a, project, manager, text)
+		return ""
+	}
+	return t.agents.Tell(a, project, who, text)
+}
+
+// knows says that who need not be told what by does: it is himself, or by is the
+// manager, who would be told in place of the person.
+func (t Items) knows(a *storage.Act, by, who string) bool {
+	return by == who || who == person && t.role(a, by) == manager
+}
+
+// reader gives who reads what is told to who. An item that goes from the person to
+// the manager, or back, keeps its reader, so it is not taken from him.
+func (t Items) reader(a *storage.Act, who string) string {
+	if who == person || t.role(a, who) == manager {
+		return manager
+	}
+	return who
+}
+
+// role gives the role of an agent, "" if who is none.
+func (t Items) role(a *storage.Act, who string) string {
+	if agent, ok := t.agents.Look(a, who); ok {
+		return agent.Role
+	}
+	return ""
+}
+
+// builds says whether who is a builder: the role or an agent of it.
+func (t Items) builds(a *storage.Act, who string) bool {
+	return who == builder || t.role(a, who) == builder
 }
 
 // waits says whether nobody has the item yet: it waits for numbers, for a time or
@@ -313,7 +364,7 @@ func (t Items) waits(a *storage.Act, r record) bool {
 func (t Items) item(a *storage.Act, r record) Item {
 	numbers, at := t.waiting.Left(a, r.N)
 	return Item{N: r.N, Project: r.Project, From: r.From, With: r.With, Text: t.text(a, r),
-		After: After{numbers, at}, State: r.State, Since: r.Since}
+		After: After{numbers, at}, State: r.State, Since: r.Since, Next: r.Next}
 }
 
 func (t Items) text(a *storage.Act, r record) string {

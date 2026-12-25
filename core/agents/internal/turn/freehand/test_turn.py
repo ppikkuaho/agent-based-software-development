@@ -51,7 +51,8 @@ class Turn(unittest.TestCase):
                 test.asked.append((time.time(), json.dumps(body["messages"])))
                 self.send_response(200)
                 self.end_headers()
-                self.wfile.write(json.dumps(test.answers.pop(0)).encode())
+                answer = test.answers.pop(0)
+                self.wfile.write(json.dumps(answer() if callable(answer) else answer).encode())
         server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Model)
         threading.Thread(target=server.serve_forever, daemon=True).start()
         self.addCleanup(server.server_close)
@@ -117,6 +118,21 @@ class Turn(unittest.TestCase):
         self.ends(self.start(), 1, "the model's safety classifier declined this turn; nothing from that response was kept or run\n")
         self.assertEqual((self.work / "began").read_text(), "x\n")
         self.assertEqual(json.loads((self.talk / "config.json").read_text())["bash_timeout_s"], 660)
+
+    def test_begins_with_its_order_and_the_files_it_names(self):
+        # Protects against an agent that works without its order or a file of it, and says nothing.
+        parts = ["the text of the role.", "the order.", "the file, first line.\\nits last line."]
+        (self.work / "docs").mkdir()
+        (self.work / "docs/named.md").write_text(parts[2].replace("\\n", "\n"))
+        (self.talk / "files").write_text("docs/named.md")
+        (self.talk / "front").write_text("\n\n".join(parts[:2]))
+        (self.talk / "inbox").rmdir()                               # nobody has told it anything yet
+        self.answers = [lambda: os.killpg(turn.pid, signal.SIGKILL) or say("Nobody hears this."), say("All is done.")]
+        turn = self.start()
+        self.ends(turn, -signal.SIGKILL, "")
+        self.ends(self.start(), 0, "All is done.\n")
+        self.assertEqual([[asked.count(p) for p in parts] for _, asked in self.asked], [[1] * 3] * 2)
+        self.assertEqual(sorted(parts, key=self.asked[0][1].index), parts)
 
     def test_a_used_up_plan_costs_nothing(self):
         # Protects the owner's money: paid credits are used after a used-up plan, or a key instead of the plan, and only

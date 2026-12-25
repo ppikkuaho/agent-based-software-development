@@ -6,14 +6,13 @@ import (
 	"core/number"
 )
 
-// message is what whoever gets an item is told. why is empty, or the reason for
-// which the item came back.
-func message(n number.N, from, text, why string) string {
-	told := fmt.Sprintf("%d from %s\n\n%s", n, from, text)
-	if why != "" {
-		told += "\n\n" + why
+// message is what whoever gets an item is told. The manager reads in the head
+// which items are for the person.
+func message(n number.N, from, to, text string) string {
+	if to == person {
+		from += " for " + person
 	}
-	return told
+	return fmt.Sprintf("%d from %s\n\n%s", n, from, text)
 }
 
 func taken(n number.N, reason string) string {

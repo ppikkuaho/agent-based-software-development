@@ -23,9 +23,8 @@ func stopped(open []number.N) string {
 		"ask with core tell. If you cannot go on, tell the coordinator why.", list)
 }
 
-// stoppedAgain tells the coordinator why it has the item. ended is what the agent
-// said last.
-func stoppedAgain(n number.N, ended string) string {
+// stoppedAgain tells the coordinator, or the manager, why he gets the item next.
+func stoppedAgain(n number.N) string {
 	return fmt.Sprintf("The agent on %d stopped again before it was finished. "+
-		"Nobody else has been started.\n\n%s", n, ended)
+		"Nobody else has been started.", n)
 }

@@ -8,7 +8,9 @@ mkdir "$1"; out=$(cd "$1" && pwd)
 "$PYTHON" -I -m zipfile -e "$FREEHAND" "$out/unpacked"
 mv "$out"/unpacked/FreeHand-* "$out/freehand"; rmdir "$out/unpacked"
 cd "$(dirname "$0")"
-cp agents/internal/turn/freehand/turn.py agents/internal/turn/freehand/claude.py "$out/freehand/"
+for file in agents/internal/turn/freehand/*.py; do
+	case $file in */test_*|*/fake_claude.py) ;; *) cp "$file" "$out/freehand/" ;; esac
+done
 cat > "$out/core-freehand" <<END
 #!/bin/sh
 exec "$PYTHON" -I "\$(dirname "\$0")/freehand/turn.py" "\$@"

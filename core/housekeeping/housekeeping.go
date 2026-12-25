@@ -24,7 +24,8 @@ type Door interface {
 
 	// Use brings the version in folder into use, once the act is recorded; the
 	// program ends for it. If the new version does not come up, the one before goes
-	// on. It returns an error if folder is none that core/build.sh has made.
+	// on. It returns an error if folder is none that core/build.sh has made, and
+	// while another version is still coming, which the error names.
 	Use(a *storage.Act, folder string) error
 
 	// Start goes on with what is still open, after the program has started. It is
