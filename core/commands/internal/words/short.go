@@ -13,13 +13,13 @@ import (
 	"core/tracker"
 )
 
-var _ = command("open", "core open WHO [after N...]                     the text of the order on stdin", inOneAct(open))
+var _ = command("open", "core open WHO [after [N...] [[DATE] TIME]]     the text of the order on stdin", inOneAct(open))
 
 func open(a *storage.Act, p Parts, by caller, words []string, text string) (string, error) {
 	if len(words) == 0 {
 		return "", errForm
 	}
-	after, err := parseAfter(words[1:])
+	after, err := parseAfter(words[1:], time.Now())
 	if err != nil {
 		return "", err
 	}
@@ -32,17 +32,22 @@ func open(a *storage.Act, p Parts, by caller, words []string, text string) (stri
 	if err := needNoneBad(a, p, after); err != nil {
 		return "", fmt.Errorf("Nothing was opened: %w", err)
 	}
-	return fmt.Sprint(p.Tracker.Open(a, by.project, by.name, words[0], text, after)), nil
+	n := p.Tracker.Open(a, by.project, by.name, words[0], text, after)
+	if after.Time.IsZero() {
+		return fmt.Sprint(n), nil
+	}
+	return fmt.Sprintf("%d: %s%s", n, words[0], waits(" after ", after)), nil // the day shows a slip
 }
 
-var _ = command("pass", "core pass N WHO|done|dropped [after N...]      a text on stdin, if there is something to say", inOneAct(pass))
+var _ = command("pass", `core pass N WHO|done|dropped [after [N...] [[DATE] TIME]]
+                                               a text on stdin, if there is something to say`, inOneAct(pass))
 
 func pass(a *storage.Act, p Parts, by caller, words []string, text string) (string, error) {
 	if len(words) < 2 {
 		return "", errForm
 	}
 	item, to := parseNumber(words[0]), words[1]
-	after, err := parseAfter(words[2:])
+	after, err := parseAfter(words[2:], time.Now())
 	if item == 0 || err != nil {
 		return "", errForm
 	}
@@ -215,18 +220,19 @@ func parseNumber(word string) number.N {
 	return number.N(n)
 }
 
-// parseAfter reads `after N...`, or nothing.
-func parseAfter(words []string) (after tracker.After, err error) {
+// parseAfter reads `after [N...] [[DATE] TIME]`, or nothing.
+func parseAfter(words []string, now time.Time) (after tracker.After, err error) {
 	if len(words) == 0 {
 		return after, nil
 	}
 	if words[0] != "after" || len(words) == 1 {
 		return after, errForm
 	}
-	for _, word := range words[1:] {
+	for i, word := range words[1:] {
 		n := parseNumber(word)
 		if n == 0 {
-			return after, errForm
+			after.Time, err = parseTime(words[1+i:], now)
+			return after, err
 		}
 		after.Numbers = append(after.Numbers, n)
 	}
@@ -237,15 +243,22 @@ func parseAfter(words []string) (after tracker.After, err error) {
 // agent waits to be woken for. That comes last: the reason belongs to the item.
 func stands(i tracker.Item) string {
 	return fmt.Sprintf("with %s since %s%s%s%s", i.With, when(i.Since), waits(", after ", i.After), because(i.State),
-		waits(", to be woken after ", tracker.After{Numbers: i.Wake}))
+		waits(", to be woken after ", tracker.After{Numbers: i.Wake, Time: i.WakeAt}))
 }
 
 // waits is empty if after is.
 func waits(lead string, after tracker.After) string {
-	if len(after.Numbers) == 0 {
+	var parts []string
+	if len(after.Numbers) > 0 {
+		parts = append(parts, strings.Trim(fmt.Sprint(after.Numbers), "[]"))
+	}
+	if !after.Time.IsZero() {
+		parts = append(parts, when(after.Time))
+	}
+	if parts == nil {
 		return ""
 	}
-	return lead + strings.Trim(fmt.Sprint(after.Numbers), "[]")
+	return lead + strings.Join(parts, ", ")
 }
 
 func because(s number.State) string {
