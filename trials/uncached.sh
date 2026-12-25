@@ -4,6 +4,7 @@
 # checks before a merge keep what is compiled, and most of them run on Linux. GUI2_TEST_SANDBOX adds the Go tests that need
 # sandboxes, which look at all ports and are too slow for those checks (cmd/dev/closed_test.go).
 set -e
+: "${GUI2_INPUTS:?}" # before the trap, see check.sh
 cd "$(dirname "$0")/.."
 GOCACHE=$(mktemp -d); export GOCACHE; trap 'rm -rf "$GOCACHE"' EXIT
 go vet ./...

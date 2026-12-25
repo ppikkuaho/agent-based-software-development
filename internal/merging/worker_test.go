@@ -378,7 +378,7 @@ func TestDevRunsLeaveAPlaceToChecks(t *testing.T) {
 while [ "$1" = -o ]; do shift 2; done
 cd '`+dir+`' && mkdir "busy-$1" 2>/dev/null || exit 1
 echo; cat >/dev/null
-while [ "$4" = run ] && [ ! -e end ]; do sleep 0.05; done
+while [ "$4" = run ] && [ -e ssh ] && [ ! -e end ]; do sleep 0.05; done
 rmdir "busy-$1"; exit 41
 `), 0700))
 	t.Setenv("PATH", dir+":"+os.Getenv("PATH"))
@@ -401,7 +401,7 @@ rmdir "busy-$1"; exit 41
 	places := make(chan int, here+2)
 	for n := range cap(places) { // One more than there are places.
 		go func() {
-			places <- do("run-"+strconv.Itoa(n), "", "touch ../../began; while [ ! -e '"+dir+"/end' ]; do sleep 0.05; done", true)
+			places <- do("run-"+strconv.Itoa(n), "", "touch ../../began; while [ -e '"+dir+"/ssh' ] && [ ! -e '"+dir+"/end' ]; do sleep 0.05; done", true)
 		}()
 	}
 	taken := func() int {
