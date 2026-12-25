@@ -273,6 +273,9 @@ func TestOneArchitectButADesignerForEachOrder(t *testing.T) {
 		if architect == "" || same != architect || later != architect || atWork != architect || len(w.runs) != 1 {
 			t.Errorf("four orders reached %q, %q, %q and %q in %d turns", architect, same, later, atWork, len(w.runs))
 		}
+		if line := w.runs[0].line; !strings.Contains(line, " 'CORE_SHORTEN_AT=400000' ") {
+			t.Errorf("its conversation would grow until the model's window is full: %s", line)
+		}
 		w.begins(architect, "text of role architect")
 		w.hear(architect, "first", "second", "third", "fourth")
 
