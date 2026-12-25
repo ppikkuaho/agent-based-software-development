@@ -28,8 +28,8 @@ With --maker NAME the model is one of another maker, and the implementers ask it
 of GUI 2's own Freehand home, which has to have a key and be no sign-in, without it a scripted one of this trial.
 
 With --workers the project has workers of its own in the pool, one on each machine named, if there is room at that moment. Each first gets
-the inputs and makes main's checks once, some minutes before the first order goes out. The output says where each check of a merge ran, and
-at the end what could not be removed there."""
+the inputs and makes main's checks once, some minutes before the first order goes out. While somebody else waits for the machine, its worker
+is stopped, and the output says so. It also says where each check of a merge ran, and at the end what could not be removed there."""
 import argparse
 import contextlib
 import difflib
@@ -44,7 +44,7 @@ import tempfile
 from pathlib import Path
 
 SANDBOX = True                                          # for kit.py: the tests of some tickets start one. A scenario says it itself
-from kit import HERE, MANAGER, NOBODY, REPO, Pool, answer, answers, command, ran_on, trial
+from kit import HERE, MANAGER, NOBODY, REPO, Pool, answer, answers, command, trial
 
 SOURCES = "sources"
 SHARE = Path.home() / ".local/share"
@@ -208,7 +208,7 @@ def practice(t, file, which, places=2, model=None, effort=None, maker=None, work
 def where(t):
     """For each check of a merge that ran, also of a refused one: where. One that had passed for the same files did not run again."""
     for number, ticket, outcome in t.sql("SELECT id,coalesce(ticket,who),coalesce(outcome,'in line') FROM merges ORDER BY id"):
-        ran = [f"{f.name.removesuffix('.log')} on {', '.join(ran_on(f.read_text(errors='replace'))) or 'no place to its end'}"
+        ran = [f"{f.name.removesuffix('.log')} on {', '.join(re.findall(r'^Ran on (.*)[.]$', f.read_text(errors='replace'), re.M)) or 'no place to its end'}"
                for f in sorted(t.records().glob(f"merging/output/{number}/*")) if f.is_file()]
         print(f"merge {number}, {ticket}, {outcome}: {'; '.join(ran) or 'no check of its own ran'}", flush=True)
 
