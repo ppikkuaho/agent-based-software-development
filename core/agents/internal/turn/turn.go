@@ -45,18 +45,35 @@ func (t Turns) Put(agent string, n number.N, text string) {
 	if exists(t.file(agent, n)) || t.Heard(agent, n) {
 		return
 	}
-	inbox := filepath.Dir(t.file(agent, n))
-	must(os.MkdirAll(inbox, 0700))
-	part := inbox + ".part"
-	must(write(part, text))
-	must(os.Rename(part, t.file(agent, n)))
+	place(t.file(agent, n), text)
 }
+
+// Front lays down what begins the agent's conversation, in place of what was
+// there, and the paths whose text belongs behind it.
+func (t Turns) Front(agent, front string, files []string) {
+	place(filepath.Join(filepath.Dir(t.front(agent)), "files"), strings.Join(files, "\n"))
+	place(t.front(agent), front) // last: where it is, files is there too
+}
+
+// HasFront says whether there is one. An agent of an earlier version has none.
+func (t Turns) HasFront(agent string) bool { return exists(t.front(agent)) }
+
+func (t Turns) front(agent string) string { return filepath.Join(t.home, "sessions", agent, "front") }
 
 // Heard says whether the conversation has the message.
 func (t Turns) Heard(agent string, n number.N) bool { return exists(t.file(agent, n) + ".heard") }
 
 func (t Turns) file(agent string, n number.N) string {
 	return filepath.Join(t.home, "sessions", agent, "inbox", fmt.Sprint(n))
+}
+
+// place puts a whole file at the path, never a part of one. The part lies beside
+// the folder: a turn looks through its inbox at any time.
+func place(path, text string) {
+	folder := filepath.Dir(path)
+	must(os.MkdirAll(folder, 0700))
+	must(write(folder+".part", text))
+	must(os.Rename(folder+".part", path))
 }
 
 // write returns once the text is on the disk. Otherwise a crash of the Mac could

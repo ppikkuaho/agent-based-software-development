@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -58,6 +59,9 @@ func (m itsMachines) Folder(_ *storage.Act, project, name, commit string) machin
 }
 
 func (m itsMachines) Run(a *storage.Act, f machines.Folder, line string, _ machines.How) number.N {
+	if agent := strings.Fields(string(f))[1]; m.w.front(agent) == "" {
+		m.w.t.Errorf("a turn of %s begins, and what it begins with is not there", agent)
+	}
 	n := a.Number()
 	m.w.runs = append(m.w.runs, run{n: n, folder: f, line: line})
 	return n
@@ -133,6 +137,20 @@ func (w *world) end(is number.Is, took time.Duration, exchanged bool) {
 	w.act(func(a *storage.Act) { w.door.Changed(a, n) })
 }
 
+// front is what the agent's conversation begins with, "" if it is not there.
+func (w *world) front(agent string) string {
+	text, _ := os.ReadFile(filepath.Join(w.home, "agents/sessions", agent, "front"))
+	return string(text)
+}
+
+// begins checks front.
+func (w *world) begins(agent, want string) {
+	w.t.Helper()
+	if text := w.front(agent); text != want {
+		w.t.Fatalf("%s begins with %q, not %q", agent, text, want)
+	}
+}
+
 // inbox is what lies there unheard, in the order in which a turn takes it.
 func (w *world) inbox(agent string) (files []string, texts []string) {
 	folder := filepath.Join(w.home, "agents/sessions", agent, "inbox")
@@ -183,15 +201,15 @@ func TestMessageThatATurnMissedBeginsTheNext(t *testing.T) {
 			inWorld(t, func(w *world) {
 				builder := w.tell("builder", "the order")
 				w.stands(builder, 1, 0)
-				if r := w.look(builder); !r.AtWork || !r.Waiting || r.Role != "builder" || r.Project != project {
-					t.Errorf("before it has heard the order it stands so: %+v", r)
+				if r := w.look(builder); !r.AtWork || r.Waiting || r.Role != "builder" || r.Project != project {
+					t.Errorf("with its order in front it stands so: %+v", r)
 				}
-				w.hear(builder, "text of role builder\n\nthe order")
-				if r := w.look(builder); !r.AtWork || r.Waiting {
-					t.Errorf("at work, and all is heard: %+v", r)
-				}
+				w.begins(builder, "text of role builder\n\nthe order")
 
 				w.tell(builder, "just before the end")
+				if r := w.look(builder); !r.AtWork || !r.Waiting {
+					t.Errorf("at work, and a message is not heard: %+v", r)
+				}
 				w.stands(builder, 1, 0)
 				w.end(number.Good, time.Hour, exchanged)
 				w.stands(builder, 2, 0)
@@ -216,7 +234,7 @@ func TestMessageThatATurnMissedBeginsTheNext(t *testing.T) {
 func TestTurnThatBrokeOffIsBegunAgainOnce(t *testing.T) {
 	inWorld(t, func(w *world) {
 		builder := w.tell("builder", "the order")
-		w.hear(builder, "text of role builder\n\nthe order")
+		w.begins(builder, "text of role builder\n\nthe order")
 		w.tell(builder, "second")
 		w.end(number.Bad, time.Second, false)
 		w.stands(builder, 2, 0)
@@ -255,7 +273,8 @@ func TestOneArchitectButADesignerForEachOrder(t *testing.T) {
 		if architect == "" || same != architect || later != architect || atWork != architect || len(w.runs) != 1 {
 			t.Errorf("four orders reached %q, %q, %q and %q in %d turns", architect, same, later, atWork, len(w.runs))
 		}
-		w.hear(architect, "text of role architect\n\nfirst", "second", "third", "fourth")
+		w.begins(architect, "text of role architect")
+		w.hear(architect, "first", "second", "third", "fourth")
 
 		var elsewhere string
 		w.act(func(a *storage.Act) { elsewhere = w.door.Tell(a, "/projects/b.git", "architect", "first") })
