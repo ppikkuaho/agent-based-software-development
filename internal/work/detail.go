@@ -71,9 +71,16 @@ func detailReceipt(q queryer, request string) (DetailReceipt, error) {
 }
 
 // Ordered is what the planner gave for this version of an order, for the next
-// one. Its plans are left out, as they may have been replaced.
+// one. Its plans are left out, as they may have been replaced, and what only an
+// order without a design has, once a plan has the ticket.
 func (s *Store) Ordered(revision string) (TicketDetail, error) {
 	d, err := s.requested(`revision=?`, revision)
+	if err == nil && len(d.Plans) == 0 {
+		var plans []string
+		if plans, err = plansInForce(s.db, d.Ticket); len(plans) != 0 {
+			d.Title, d.Reason, d.Acceptance, d.FromTicket, d.Kind, d.ExpectedLines, d.Sensitive = "", "", "", "", "", nil, nil
+		}
+	}
 	d.Plans = nil
 	return d, err
 }

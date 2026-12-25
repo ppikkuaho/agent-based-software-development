@@ -379,9 +379,13 @@ func TestAnOrderSaysThatPreviousIsMissing(t *testing.T) {
 	f := producing(t)
 	d := work.TicketDetail{Ticket: "T", Goal: "g", Boundaries: "b", Sources: "s", Verification: "v"}
 	direct := d
-	direct.Title, direct.Reason, direct.Acceptance = "Repair", "a fault", "it works"
+	lines, no := uint(5), false
+	direct.Title, direct.Reason, direct.Acceptance, direct.Kind, direct.ExpectedLines, direct.Sensitive = "Repair", "a fault", "it works", "repair", &lines, &no
 	first, err := f.s.Detail(f.planner, direct)
 	f.must(err)
+	if kept, err := f.s.Ordered(first.Revision); err != nil || !reflect.DeepEqual(kept, direct) {
+		t.Fatal("without a plan the next version starts from", kept, err)
+	}
 	f.must(f.s.TakeBack(f.planner, work.Ended{Ticket: "T", Reason: "belongs to the design"}))
 	refused := func(d work.TicketDetail, want string) {
 		t.Helper()
@@ -399,7 +403,9 @@ func TestAnOrderSaysThatPreviousIsMissing(t *testing.T) {
 	if shown := ask(t, f.p, (*work.Store).Orders); len(shown.Orders) != 0 {
 		t.Fatal("a refusal put an order in line", shown.Orders)
 	}
-	d.Previous = first.Revision
+	d, err = f.s.Ordered(first.Revision) // as gui2 plan detail does
+	f.must(err)
+	d.Previous, d.Goal = first.Revision, "changed"
 	second, err := f.s.Detail(f.planner, d)
 	f.must(err)
 	if again, err := f.s.Detail(f.planner, d); err != nil || again != second {
