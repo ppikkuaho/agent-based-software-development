@@ -49,5 +49,7 @@
            "uncached": {"run": "sh trials/uncached.sh", "every": "24h"},
            "into-use": {"run": "python3 trials/into_use.py \"$GUI2_BUILD\"", "every": "24h"},
            "nightly": {"run": "python3 trials/nightly.py \"$GUI2_BUILD\"", "every": "24h"},
+           "use-script": {"run": "python3 trials/use.py", "every": "24h"},
+           "sandbox": {"run": "python3 trials/sandbox.py", "every": "24h"},
            "limit": {"run": "python3 trials/limit.py \"$GUI2_BUILD\"", "every": "168h"}}
 }
