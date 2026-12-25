@@ -778,7 +778,7 @@ func (w *watcher) attend(name, what string, agent *project.Session, text, ticket
 	if to == *agent { // It cannot decide about itself.
 		to = w.Project.Manager
 	}
-	words := stoppedAgain(what, *agent)
+	words := stoppedAgain(what, sessions.LastError(*agent), *agent)
 	if len(held) != 0 {
 		if due, err := w.s.Wakes(*agent); err != nil || len(due) == 0 || arrives(w.Project, held[0]) {
 			return err // It is about to take this, or does so when its model answers again. Or nobody has to decide.
