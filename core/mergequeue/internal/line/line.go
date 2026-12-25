@@ -83,6 +83,22 @@ func (l *Line) Look(a *storage.Act, n number.N) (Report, bool) {
 	return r, ok
 }
 
+// Main goes by the change that began to wait last, because main can have moved
+// since the others did. One that has a run does not count: its Why can be the
+// output of its own check. Nor does one without Again: main has moved since.
+func (l *Line) Main(a *storage.Act, project string) number.State {
+	var last change
+	for _, c := range changes.All(a) {
+		if c.State.Is == number.Open && c.Project == project && c.Run == 0 && c.Again.After(last.Again) {
+			last = c
+		}
+	}
+	if last.Again.IsZero() {
+		return number.State{Is: number.Good}
+	}
+	return number.State{Is: number.Bad, Why: last.State.Why}
+}
+
 // Changed only wakes the loop, whatever has news: what the news means for a
 // change is in the records.
 func (l *Line) Changed(a *storage.Act, n number.N) { a.After(l.wake) }
