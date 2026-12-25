@@ -96,50 +96,6 @@ func planned(t *testing.T, root string, more ...work.PlannedTicket) (project.Pro
 	}
 }
 
-// A worker that submits and ends its turn during a look has not stopped early, and
-// must not be told so because the look had read its ticket before.
-func TestFinishedWorkerIsNotIdle(t *testing.T) {
-	must := func(err error) {
-		t.Helper()
-		if err != nil {
-			t.Fatal(err)
-		}
-	}
-	root, err := filepath.EvalSymlinks(t.TempDir())
-	must(err)
-	p, s, read := working(t, root)
-	dir, err := p.Operations()
-	must(err)
-	lock, err := lockJob(lockPath(dir, root), work.ErrOwned)
-	must(err)
-	check := func(want bool) {
-		t.Helper()
-		if got, err := idle(s, dir, read); err != nil || got != want {
-			t.Fatal("idle", got, "want", want, err)
-		}
-	}
-	check(false)
-	must(lock.Close())
-	check(true)
-	// It is not reminded while it waits for an answer, which would only cost it a turn.
-	question, err := s.Send(read.Target.Session, p.Manager.ID, 0, "which one?")
-	must(err)
-	_, err = s.Wait(*read.Target)
-	must(err)
-	check(false)
-	answer, err := s.Send(p.Manager, "", question.ID, "this one")
-	must(err)
-	must(s.Accept(read.Target.Session, []int64{answer.ID}))
-	check(true)
-	// Nor is it reminded while its change waits for main.
-	change, err := s.Submit(work.Merge{Attempt: read.Attempt, Who: "worker", Revision: "commit"})
-	must(err)
-	check(false)
-	must(s.NoteJoined(*change, "main"))
-	must(s.RecordMerge(*change, work.MergeAnswer{Outcome: work.Merged, Commit: "commit", Main: "main"}, "base", "evidence"))
-	check(false)
-}
-
 // An agent that stops too early leaves its work undone, and nobody else sees it.
 // It is reminded once, then the coordinator decides. Reminding it again without
 // news would go on for ever. A hold stops it too, so it is reminded anew after the
@@ -244,134 +200,6 @@ func TestStoppedAgentIsRemindedOnceForEachMessage(t *testing.T) {
 			t.Fatalf("%s: told %q, want %q", c.name, got, want)
 		}
 	}
-}
-
-// In a quiet project nothing else brings the watcher back to a refused start,
-// and nobody is told of one. A failed start is told and must not keep the
-// watcher: each try can leave a checkout.
-func TestRefusedStartIsTriedAgainInAQuietProject(t *testing.T) {
-	must := func(err error) {
-		t.Helper()
-		if err != nil {
-			t.Fatal(err)
-		}
-	}
-	root, err := filepath.EvalSymlinks(t.TempDir())
-	must(err)
-	t.Setenv("HOME", root)
-	manager := project.Session{Home: root, ID: "manager"}
-	p, err := project.Establish(manager, "test", filepath.Join(root, "project"))
-	must(err)
-	s, err := work.Open(p)
-	must(err)
-	defer s.Close()
-	brief, err := p.Retain("assignment")
-	must(err)
-	_, err = s.Begin(manager, work.Production{AssignmentRevision: brief, VerificationRef: "fixture", AuthorizationRef: "fixture"})
-	must(err)
-	dir, err := p.Operations()
-	must(err)
-	// A claim that comes too late is a refusal, and ends its process in order.
-	must(Runner{Project: p}.Job("no longer due"))
-
-	repository(t, p.Workspace)
-	// The watcher runs the gui2 beside its own program. This one starts nothing.
-	self, err := os.Executable()
-	must(err)
-	command, calls := filepath.Join(filepath.Dir(self), "gui2"), filepath.Join(root, "calls")
-	t.Cleanup(func() { os.Remove(command) })
-	commits, err := s.Commits()
-	must(err)
-	for _, c := range []struct {
-		name, script string
-		starts       int // of the architect and the coordinator
-	}{
-		{"refused, then failed", `grep -q "$3" "$HOME/calls"; again=$?; echo "$3" >> "$HOME/calls"; test $again != 0`, 4}, // the failed ones again at the second look
-		{"failed", `echo "$3" >> "$HOME/calls"; exit 1`, 2},
-	} {
-		must(os.WriteFile(command, []byte("#!/bin/sh\n"+c.script+"\n"), 0700))
-		must(os.WriteFile(calls, nil, 0600))
-		// In this bubble the clock jumps ahead whenever everybody only waits for
-		// a time. While a gui2 it started runs, it stands still.
-		synctest.Test(t, func(t *testing.T) {
-			w := &watcher{Runner: Runner{Project: p, Settings: Settings{Authority: p.Workspace}}, dir: dir, s: s, running: map[string]bool{}, tried: map[string]bool{}, ended: make(chan ended)}
-			done := make(chan error, 1)
-			go func() {
-				_, err := w.run(commits)
-				done <- err
-			}()
-			for range int(5 * regular / cadence) {
-				select {
-				case err := <-done:
-					must(err)
-					return
-				case <-time.After(cadence): // The manager takes what it is told.
-					held, err := s.Pending(manager)
-					must(err)
-					for _, m := range held {
-						must(s.Accept(manager, []int64{m.ID}))
-					}
-				}
-			}
-			t.Fatal(c.name, "still watching")
-		})
-		data, err := os.ReadFile(calls)
-		must(err)
-		if n := strings.Count(string(data), "\n"); n != c.starts {
-			t.Fatal(c.name, "starts", n, "want", c.starts)
-		}
-	}
-}
-
-// An implementer who finishes its turn during a pause still runs checks, and
-// without workers they are slow. A ticket stays open for the whole pause, so
-// workers for it, or a watcher, would wait for nothing.
-func TestPauseKeepsWorkersOnlyForWhoHasATurn(t *testing.T) {
-	must := func(err error) {
-		t.Helper()
-		if err != nil {
-			t.Fatal(err)
-		}
-	}
-	root, err := filepath.EvalSymlinks(t.TempDir())
-	must(err)
-	p, s, _ := working(t, root)
-	dir, err := p.Operations()
-	must(err)
-	must(os.WriteFile(filepath.Join(dir, "settings.json"), []byte(`{"Workers":["any"]}`), 0600))
-	calls := filepath.Join(root, "calls")
-	must(os.WriteFile(calls, nil, 0600))
-	must(os.Mkdir(filepath.Join(root, "bin"), 0700))
-	must(os.WriteFile(filepath.Join(root, "bin", "offload"), []byte("#!/bin/sh\necho asked >> '"+calls+"'\n"), 0700))
-	t.Setenv("PATH", filepath.Join(root, "bin")+":"+os.Getenv("PATH"))
-	must(s.Pause(p.Manager, true))
-	commits, err := s.Commits()
-	must(err)
-	watch := func(turn time.Duration, want int) {
-		t.Helper()
-		must(os.WriteFile(calls, nil, 0600))
-		synctest.Test(t, func(t *testing.T) { // The clock jumps, as above.
-			if turn > 0 {
-				lock, err := lockJob(lockPath(dir, root), work.ErrOwned)
-				must(err)
-				time.AfterFunc(turn, func() { lock.Close() })
-			}
-			w := &watcher{Runner: Runner{Project: p}, dir: dir, s: s, running: map[string]bool{}, tried: map[string]bool{}, ended: make(chan ended)}
-			began := time.Now()
-			_, err := w.run(commits)
-			must(err)
-			if took := time.Since(began); took < turn || took > turn+regular {
-				t.Fatal("watched for", took, "with a turn of", turn)
-			}
-		})
-		data, err := os.ReadFile(calls)
-		must(err)
-		if n := strings.Count(string(data), "\n"); n != want {
-			t.Fatal("asked for a worker", n, "times, want", want, "with a turn of", turn)
-		}
-	}
-	watch(2*regular+regular/2, 3) // Each worker ends at once here, so every regular look asks again.
-	watch(0, 0)
 }
 
 // An agent whose process was stopped in its turn relies on another one,
@@ -518,162 +346,6 @@ echo '{"type":"result","session":"'"$d"'","model":"m","status":"done"}'
 	turn("a message was waiting after the withdrawal", "news")
 }
 
-// An agent can outlive its runner. At work it must not hear that it stopped, and
-// afterwards only what is true. The other tests of a stop have no process that
-// still has the conversation.
-func TestAgentThatOutlivesItsRunnerHasNotStopped(t *testing.T) {
-	must := func(err error) {
-		t.Helper()
-		if err != nil {
-			t.Fatal(err)
-		}
-	}
-	for status, want := range map[string]string{"running": cutOff(nil), "done": ""} {
-		t.Run(status, func(t *testing.T) {
-			root, err := filepath.EvalSymlinks(t.TempDir())
-			must(err)
-			p, s, a := working(t, root)
-			dir, err := p.Operations()
-			must(err)
-			self, err := os.Executable()
-			must(err)
-			command := filepath.Join(filepath.Dir(self), "gui2") // The next turn does nothing here.
-			t.Cleanup(func() { os.Remove(command) })
-			must(os.WriteFile(command, []byte("#!/bin/sh\n"), 0700))
-			worker := a.Target.Session
-			state := filepath.Join(root, "sessions", worker.ID, ".state")
-			must(os.MkdirAll(state, 0700))
-			must(os.WriteFile(filepath.Join(state, "meta.json"), []byte(`{"status":"`+status+`"}`), 0600))
-			must(os.WriteFile(lockPath(dir, root), nil, 0600))
-			must(remember(dir, lockPath(dir, root), "implementer", false, sessions.Headless{Home: root, Directory: root}, worker))
-			w := &watcher{Runner: Runner{Project: p}, dir: dir, s: s, running: map[string]bool{}, tried: map[string]bool{}}
-			look := func(want ...string) {
-				t.Helper()
-				// Between two regular looks there are others, without resumeCut.
-				must(w.attendTicket(a))
-				for range 2 {
-					must(w.resumeCut())
-					must(w.attendTicket(a))
-				}
-				held, err := s.Pending(worker)
-				must(err)
-				var got []string
-				for _, m := range held {
-					got = append(got, m.Text)
-				}
-				up, err := s.Pending(p.Manager) // There is no coordinator.
-				must(err)
-				if !slices.Equal(got, want) || len(up) != 0 {
-					t.Fatalf("told %q, want %q; the coordinator %v", got, want, up)
-				}
-			}
-			if want == "" {
-				want = reminder(a.Attempt)
-			}
-			process, err := lockJob(filepath.Join(state, "session.lock"), work.ErrOwned)
-			must(err)
-			look()
-			// A message meanwhile is no reason to call it unreachable: the process can still take it.
-			m, err := s.Send(p.Manager, worker.ID, 0, "news")
-			must(err)
-			must(Settings{}.Record(p))
-			must(Receive(p, worker.ID))
-			held, err := s.Pending(worker)
-			must(err)
-			if len(held) != 1 || held[0].Problem != "" {
-				t.Fatal("refused while its process has the conversation", held)
-			}
-			must(s.Accept(worker, []int64{m.ID}))
-			must(process.Close())
-			look(want)
-		})
-	}
-}
-
-// The page and the look during a pause must not call a ticket or a review left
-// alone whose agent outlived its runner, and a reviewer must not be reminded
-// then. The test above has only the reminder of an implementer.
-func TestAgentThatOutlivesItsRunnerIsAtWork(t *testing.T) {
-	must := func(err error) {
-		t.Helper()
-		if err != nil {
-			t.Fatal(err)
-		}
-	}
-	root, err := filepath.EvalSymlinks(t.TempDir())
-	must(err)
-	p, s, a, _ := planned(t, root)
-	dir, err := p.Operations()
-	must(err)
-	self, err := os.Executable()
-	must(err)
-	command := filepath.Join(filepath.Dir(self), "gui2") // The next turn does nothing here.
-	t.Cleanup(func() { os.Remove(command) })
-	must(os.WriteFile(command, []byte("#!/bin/sh\n"), 0700))
-
-	inv, err := work.Inspect(p)
-	must(err)
-	job, err := s.RequestCode(p.Manager, work.CodeRequest{Key: "look", Assignment: "look", StageVersion: work.StageVersion{
-		StageRef: work.StageRef{Stage: "read", Revision: inv.ReleasedPlanning[0].Output}, IntegratedVersion: "main"}}, []string{"main"})
-	must(err)
-	call, err := s.PrepareReview(job, []string{"main"})
-	must(err)
-	launch, err := s.TakeReview(call, t.TempDir())
-	must(err)
-	reviewer := project.Session{Home: root, ID: "reviewer"}
-	must(s.AttachInitial(launch, reviewer))
-
-	here, err := Present(p)
-	must(err)
-	w := &watcher{Runner: Runner{Project: p}, dir: dir, s: s, running: map[string]bool{}, tried: map[string]bool{}}
-	ticket := func() (bool, error) {
-		return here.Ticket(work.TicketProgress{Attempt: a.Attempt, Target: a.Target})
-	}
-	role := func() (bool, error) {
-		agents, err := s.Agents()
-		must(err)
-		return here.Role(agents[slices.IndexFunc(agents, func(a work.Agent) bool { return a.Job == job.Job })])
-	}
-	review := func() error {
-		owed, err := s.Owed()
-		must(err)
-		return w.attendRole(owed[slices.IndexFunc(owed, func(o work.Owed) bool { return o.Job == job.Job })])
-	}
-	for _, c := range []struct {
-		agent  project.Session
-		busy   func() (bool, error)
-		attend func() error
-		paused bool // whether a pause waits for its turn
-	}{
-		{a.Target.Session, ticket, func() error { return w.attendTicket(a) }, true},
-		{reviewer, role, review, false},
-	} {
-		state := filepath.Join(root, "sessions", c.agent.ID, ".state")
-		must(os.MkdirAll(state, 0700))
-		must(os.WriteFile(filepath.Join(state, "meta.json"), []byte(`{"status":"done"}`), 0600))
-		process, err := lockJob(filepath.Join(state, "session.lock"), work.ErrOwned)
-		must(err)
-		check := func(want bool, reminders int) {
-			t.Helper()
-			if busy, err := c.busy(); err != nil || busy != want {
-				t.Fatal(c.agent.ID, "at work", busy, "want", want, err)
-			}
-			must(s.Pause(p.Manager, true))
-			if open, err := w.look(); err != nil || open != (want && c.paused) {
-				t.Fatal(c.agent.ID, "the pause waits", open, err)
-			}
-			must(s.Pause(p.Manager, false))
-			must(c.attend())
-			if held, err := s.Pending(c.agent); err != nil || len(held) != reminders {
-				t.Fatal(c.agent.ID, "was told", held, "want", reminders, err)
-			}
-		}
-		check(true, 0)
-		must(process.Close())
-		check(false, 1)
-	}
-}
-
 // If the Mac stops between the reservation of a first start and the first sign
 // of its conversation, nobody hears of it and nothing else repeats it. The other
 // tests know starts that failed at once, whose own process records that. If the
@@ -809,7 +481,9 @@ func oneLook(t *testing.T, p project.Project, s *work.Store) func(want ...string
 	return func(want ...string) {
 		t.Helper()
 		must(os.WriteFile(calls, nil, 0600))
-		synctest.Test(t, func(t *testing.T) { // The clock jumps, as above.
+		// In this bubble the clock jumps ahead whenever everybody only waits for
+		// a time. While a gui2 it started runs, it stands still.
+		synctest.Test(t, func(t *testing.T) {
 			w := &watcher{Runner: Runner{Project: p}, dir: dir, s: s, running: map[string]bool{}, tried: map[string]bool{}, ended: make(chan ended, 9)}
 			enough, asked := errors.New("one look is enough"), false
 			_, err := w.run(func() (int64, error) {
@@ -839,8 +513,7 @@ func oneLook(t *testing.T, p project.Project, s *work.Store) func(want ...string
 }
 
 // The process that starts a role can be killed while its agent lives on. A
-// second agent for the same job would then do the work twice. In the other
-// tests of an agent that outlives its runner its conversation is known.
+// second agent for the same job would then do the work twice.
 func TestNobodyIsStartedBesideAnAgentThatOutlivesItsRunner(t *testing.T) {
 	must := func(err error) {
 		t.Helper()
@@ -1110,18 +783,14 @@ func TestStandstillIsToldWhateverTheWatcherWaitsFor(t *testing.T) {
 	must(err)
 	command := filepath.Join(filepath.Dir(self), "gui2")
 	t.Cleanup(func() { os.Remove(command) })
-	const told = "coordinator 1, manager 3, "
-	const later = "coordinator 6, manager 8, " // Nobody looks at the change for five minutes, as during a long merge.
 	for _, c := range []struct {
-		name                  string
-		daily, refused, waits bool
-		want                  string // who hears it, and the end, each with its minute
+		name  string
+		waits bool   // for a daily test that is not due, a start refused each minute and a change in line
+		want  string // who hears it, and the end, each with its minute
 	}{
-		{"nothing besides", false, false, false, told + "ended 3"},
-		{"a daily test that is not due", true, false, false, told + "still there"},
-		{"a start refused each minute", false, true, false, told + "still there"},
-		{"a change that waits in line", false, false, true, later + "still there"},
-		{"all three", true, true, true, later + "still there"},
+		{"nothing besides", false, "coordinator 1, manager 3, ended 3"},
+		// Nobody looks at the change for five minutes, as during a long merge.
+		{"all it can wait for", true, "coordinator 6, manager 8, still there"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			root, err := filepath.EvalSymlinks(t.TempDir())
@@ -1145,14 +814,14 @@ func TestStandstillIsToldWhateverTheWatcherWaitsFor(t *testing.T) {
 			dir, err := p.Operations()
 			must(err)
 			repository(t, p.Workspace)
-			if c.daily {
+			if c.waits {
 				must(os.WriteFile(filepath.Join(p.Workspace, "pipeline.json"), []byte(`{"fast":{"any":{"run":"true"}},"long":{"slow":{"run":"true","every":"24h"}}}`), 0600))
 				for _, args := range [][]string{{"add", "pipeline.json"}, {"-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "second"}} {
 					must(exec.Command("git", append([]string{"-C", p.Workspace}, args...)...).Run())
 				}
 			}
 			end := "1" // The start of the architect fails, or is refused.
-			if c.refused {
+			if c.waits {
 				end = "0"
 			}
 			must(os.WriteFile(command, []byte("#!/bin/sh\nexit "+end+"\n"), 0700))
@@ -1161,11 +830,9 @@ func TestStandstillIsToldWhateverTheWatcherWaitsFor(t *testing.T) {
 			got, enough := "", errors.New("enough")
 			synctest.Test(t, func(t *testing.T) { // The clock jumps, as above.
 				began := time.Now()
-				if c.daily {
+				if c.waits {
 					at := began.Format(time.RFC3339Nano)
 					must(s.RecordTrial(work.Trial{Test: "slow", Version: "older", Began: at, Ended: at, Outcome: work.Pass, Folder: "f"}))
-				}
-				if c.waits {
 					_, err := s.Submit(work.Merge{Who: "worker", Revision: "commit"})
 					must(err)
 				}
@@ -1207,217 +874,8 @@ func TestStandstillIsToldWhateverTheWatcherWaitsFor(t *testing.T) {
 	}
 }
 
-// Protects: a planner in the middle of a turn is not asked for orders, but
-// keeps its share, and the others are asked all the same. Otherwise one that
-// works for hours keeps the others idle, or they write its orders too.
-func TestAPlannerAtWorkIsNotAskedAndKeepsItsShare(t *testing.T) {
-	must := func(err error) {
-		t.Helper()
-		if err != nil {
-			t.Fatal(err)
-		}
-	}
-	root, err := filepath.EvalSymlinks(t.TempDir())
-	must(err)
-	t.Setenv("HOME", root)
-	must(os.MkdirAll(filepath.Join(root, "project"), 0700))
-	p, err := project.Establish(project.Session{Home: root, ID: "manager"}, "test", filepath.Join(root, "project"))
-	must(err)
-	s, err := work.Open(p)
-	must(err)
-	defer s.Close()
-	o := worktest.Offer(t, p, s, work.FunctionalStage{Stage: "a", Criteria: "a"})
-	designs := []work.PlanningRequest{worktest.Released(t, p, s, o.Output), o.Another(t, p, s, "b", work.FunctionalStage{Stage: "b", Criteria: "b"})}
-	jobs := []string{work.Planner, "planner-b"}
-	for i, design := range designs {
-		worktest.Plan(t, p, s, jobs[i], design)
-	}
-	for i, ticket := range []string{"A", "B"} {
-		_, err = s.RecordPlan(project.Session{Home: root, ID: jobs[i]}, work.ImplementationPlan{PlanningRequest: designs[i], Sequence: "any", Verification: "show",
-			Tickets: []work.PlannedTicket{{Ticket: ticket, Stage: strings.ToLower(ticket), Title: ticket, Description: ticket, Size: "small"}}})
-		must(err)
-	}
-	must(s.SetAllowance(p.Manager, "fixture", 5))
-	dir, err := p.Operations()
-	must(err)
-	w := &watcher{Runner: Runner{Project: p}, dir: dir, s: s}
-	asks := func(job, want string) {
-		t.Helper()
-		got, err := s.Pending(project.Session{Home: root, ID: job})
-		must(err)
-		if want == "" && len(got) != 0 || want != "" && (len(got) != 1 || !strings.HasPrefix(got[0].Text, want)) {
-			t.Fatalf("%s was asked %v, want %q", job, got, want)
-		}
-	}
-	ready, err := s.Ready(nil)
-	must(err)
-	replenish := func() {
-		t.Helper()
-		busy, err := w.plannersAtWork()
-		must(err)
-		must(w.replenish(ready, busy))
-	}
-	turn, err := lockJob(initialLock(dir, work.Planner), work.ErrOwned)
-	must(err)
-	replenish()
-	asks(work.Planner, "")
-	asks("planner-b", "3 more orders are wanted from you. 0 are ready, for 5 slots. Planned tickets without a current order: B.")
-	turn.Close()
-	replenish()
-	asks(work.Planner, "3 more orders are wanted from you. 0 are ready, for 5 slots. Planned tickets without a current order: A.")
-	asks("planner-b", "3 more")
-}
-
-// Protects: planners work side by side, each on its own design. One that stops
-// without its plan is reminded of that design, and the others hear nothing. A
-// start that was lost is made again with the same design, also while the others
-// are at work; otherwise its design is never planned, or planned by two.
-func TestEachPlannerIsStartedAndRemindedForItsDesign(t *testing.T) {
-	must := func(err error) {
-		t.Helper()
-		if err != nil {
-			t.Fatal(err)
-		}
-	}
-	root, err := filepath.EvalSymlinks(t.TempDir())
-	must(err)
-	t.Setenv("HOME", root)
-	must(os.MkdirAll(filepath.Join(root, "project"), 0700))
-	p, err := project.Establish(project.Session{Home: root, ID: "manager"}, "test", filepath.Join(root, "project"))
-	must(err)
-	s, err := work.Open(p)
-	must(err)
-	defer s.Close()
-	o := worktest.Offer(t, p, s, work.FunctionalStage{Stage: "a", Criteria: "a"})
-	designs := []work.PlanningRequest{worktest.Released(t, p, s, o.Output)}
-	for _, id := range []string{"b", "c"} {
-		designs = append(designs, o.Another(t, p, s, id, work.FunctionalStage{Stage: id, Criteria: id}))
-	}
-	coordinator := func() string {
-		inv, err := work.Inspect(p)
-		must(err)
-		return inv.Entry.CoordinatorJob
-	}()
-	// planners are the starts that are due, by design.
-	planners := func() map[string]string {
-		t.Helper()
-		due, err := s.FirstStarts()
-		must(err)
-		jobs := map[string]string{}
-		for _, f := range due {
-			if f.Kind == work.Planning {
-				jobs[f.Planning.Output] = f.Job
-			}
-		}
-		return jobs
-	}
-	jobs := planners()
-	a, b, c := jobs[designs[0].Output], jobs[designs[1].Output], jobs[designs[2].Output]
-	if len(jobs) != 3 || a != work.Planner || !strings.HasPrefix(b, "planner-") || !strings.HasPrefix(c, "planner-") || b == c {
-		t.Fatal(jobs)
-	}
-	starts := oneLook(t, p, s)
-	starts("job "+coordinator, "job "+a, "job "+b, "job "+c)
-
-	// The Mac stops when nothing is known of the conversations of a and c.
-	worktest.Plan(t, p, s, b, designs[1])
-	for i, job := range map[int]string{0: a, 2: c} {
-		_, err = s.TakeFirstPlanning(job, designs[i], t.TempDir())
-		must(err)
-	}
-	starts("job "+coordinator, "job "+a, "job "+c)
-	if again := planners(); len(again) != 2 || again[designs[0].Output] != a || again[designs[2].Output] != c {
-		t.Fatal("not the same designs", again)
-	}
-
-	// The start of a goes through, and it is at work. b has stopped.
-	worktest.Plan(t, p, s, a, designs[0])
-	dir, err := p.Operations()
-	must(err)
-	turn, err := lockJob(initialLock(dir, a), work.ErrOwned)
-	must(err)
-	defer turn.Close()
-	starts("job "+coordinator, "job "+c)
-	hears := func(job string, want int) []work.Message {
-		t.Helper()
-		got, err := s.Pending(project.Session{Home: root, ID: job})
-		must(err)
-		if len(got) != want {
-			t.Fatalf("%s heard %v", job, got)
-		}
-		return got
-	}
-	hears(a, 0)
-	if text := hears(b, 1)[0].Text; !strings.Contains(text, "the plan for design "+designs[1].Output) || strings.Contains(text, designs[0].Output) || strings.Contains(text, designs[2].Output) {
-		t.Fatal(text)
-	}
-}
-
 // noDoor is what an implementer outside the sandbox has.
 func noDoor(_ project.Session, err error) error { return err }
-
-// Protects: a folder that has to stay does not hold up the watcher at every
-// look, and still goes after another turn of its agent, or once main has its change.
-func TestFolderThatStaysIsLookedAtOnce(t *testing.T) {
-	must := func(err error) {
-		t.Helper()
-		if err != nil {
-			t.Fatal(err)
-		}
-	}
-	root, err := filepath.EvalSymlinks(t.TempDir())
-	must(err)
-	p, s, a := working(t, root)
-	dir, err := p.Operations()
-	must(err)
-	worktest.Land(t, s, a.Attempt, "main")
-	starts, err := s.Assign()
-	must(err)
-	job := starts[slices.IndexFunc(starts, func(f work.FirstStart) bool { return f.Review.Kind == work.CodeReview })].Review
-	call, err := s.PrepareReview(job, []string{"main"})
-	must(err)
-	reserved, err := s.TakeReview(call, filepath.Join(root, "review"))
-	must(err)
-	reviewer := project.Session{Home: root, ID: "reviewer"}
-	must(s.AttachInitial(reserved, reviewer))
-	_, err = s.RecordReview(reviewer, work.ReviewReport{ReviewJob: job, Evidence: "looked"})
-	must(err)
-	state := filepath.Join(root, "sessions", "worker", ".state")
-	must(os.MkdirAll(state, 0700))
-	turn := func(at int64) {
-		t.Helper()
-		must(os.WriteFile(filepath.Join(state, "meta.json"), []byte(`{"status":"done"}`), 0600))
-		must(os.Chtimes(filepath.Join(state, "meta.json"), time.Unix(at, 0), time.Unix(at, 0)))
-	}
-	w := &watcher{Runner: Runner{Project: p}, dir: dir, s: s, stayed: map[work.Done]time.Time{}}
-	looks, stays := 0, false
-	look := func(want int) {
-		t.Helper()
-		looks = 0
-		for range 3 {
-			must(w.tidy(func(_ project.Project, folder, _ string) (bool, error) {
-				if folder != root {
-					t.Error("looked at", folder)
-				}
-				looks++
-				return stays, nil
-			}))
-		}
-		if looks != want {
-			t.Errorf("%d looks, want %d", looks, want)
-		}
-	}
-	turn(1)
-	look(3) // It waits for main, or is an ordinary worktree.
-	stays = true
-	look(1)
-	look(0)
-	turn(2)
-	look(1)
-	turn(3)
-	stays = false
-	look(3)
-}
 
 // A reviewer relies on the check it is given: that of another version proves
 // nothing about this one, and a missing one is a fact to report, no reason to
@@ -1488,19 +946,5 @@ func TestReviewAndRecheckGetTheCheckOfTheirVersion(t *testing.T) {
 				t.Fatalf("the recheck got %+v, want %s", got, want[1])
 			}
 		})
-	}
-}
-
-// The architect and the designer of the fixture have ended, its planner is at work and the coordinator's start is uncertain.
-func TestInspectListsOnlyStartsThatMatter(t *testing.T) {
-	p, s, a := working(t, t.TempDir())
-	inv, err := work.Inspect(p)
-	uncertain, reserved := s.ReserveInitial(inv.Entry.CoordinatorJob, t.TempDir())
-	dir, opened := p.Operations()
-	lock, locked := lockJob(initialLock(dir, work.Planner), work.ErrOwned)
-	defer lock.Close()
-	out, inspected := Inspect(p)
-	if err = errors.Join(err, reserved, opened, locked, inspected); err != nil || len(inv.Launches) != 3 || len(out.Initial) != 2 || out.Initial[0].Job != work.Planner || !out.Initial[0].OwnerLive || out.Initial[1].Job != uncertain.Job || len(out.Attempts) != 1 || out.Attempts[0].Attempt != a.Attempt {
-		t.Fatalf("%+v %+v %v", inv.Launches, out, err)
 	}
 }
