@@ -166,21 +166,37 @@ func (m Merger) line(s *work.Store) error {
 
 // round merges the first change in line and all that join cleanly on top of it,
 // or finds out why the first cannot be merged. If they do not pass together, the
-// first half goes alone, and the rest is in line for the next round.
+// first half goes alone. Once that is on main the fault must be in the rest, which
+// goes on in halves until one change is refused or none is left. This only says
+// what is tried next. All others are in line for the next round.
 func (l *line) round(waiting []work.Merge) error {
 	group, err := l.record(waiting, nil)
+	var rest []work.Merge // the other half of the last group that failed together
 	for err == nil && len(group) > 0 {
 		var a work.MergeAnswer
 		group, a, err = l.try(group)
-		if len(group) == 0 || err == nil && a.Outcome == "" {
+		if err == nil && a.Outcome == "" {
+			if len(group) == 0 && !l.replaced() {
+				group, rest = halves(rest)
+			}
+			group, err = l.record(group, nil) // One can have come to main with another.
+			continue
+		}
+		if len(group) == 0 {
 			continue
 		}
 		if len(group) == 1 {
 			return l.end(group[0], a, err)
 		}
-		group, err = group[:len(group)/2], nil // One change can be the reason for an error, too.
+		group, rest = halves(group)
+		err = nil // One change can be the reason for an error, too.
 	}
 	return err
+}
+
+func halves(group []work.Merge) (first, rest []work.Merge) {
+	n := min(len(group), max(1, len(group)/2))
+	return group[:n], group[n:]
 }
 
 // end records why a change is not merged.
