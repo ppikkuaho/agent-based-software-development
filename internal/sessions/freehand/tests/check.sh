@@ -1,6 +1,7 @@
 #!/bin/sh
-# check.sh: the check "freehand" of pipeline.json. Makes a complete build of these files and runs test.sh against it, with
-# or without Git. It relies on python3.14, go, patch, shasum and a C compiler; the rest are its inputs.
+# check.sh: the check "freehand" of pipeline.json. Makes a build of the files that are there and runs test.sh against
+# it, with or without Git. It relies on python3.14, patch and shasum, and for a complete build on go and a C compiler; the
+# rest are its inputs.
 set -eu
 : "${GUI2_INPUTS:?}" # before the trap: with one, the sh of macOS ends with 0 when a variable is missing
 cd "$(dirname "$0")/../../../.."

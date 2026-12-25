@@ -25,9 +25,15 @@ from freehand.runtime.agent import Agent, Cancelled, StreamFailure
 from freehand.runtime.gui2 import Manager
 
 
+def program() -> str:
+    """Our gui2. The check before a merge has only the files of Freehand; trials/uncached.sh runs these tests once a day."""
+    path = Path(os.environ["GUI2_TEST_BIN"])
+    return str(path.resolve()) if path.exists() else unittest.TestCase().skipTest("this build has no gui2")
+
+
 class ManagerContext(unittest.TestCase):
     def test_manager_reconsiders_intervening_edit(self) -> None:
-        binary = str(Path(os.environ["GUI2_TEST_BIN"]).resolve(strict=True))
+        binary = program()
         with tempfile.TemporaryDirectory() as home, patch.dict(os.environ, {
             "HOME": home, "FREEHAND_HOME": str(Path(home) / "freehand"),
         }), patch.object(socket.socket, "connect", side_effect=AssertionError("offline only")):
@@ -79,7 +85,7 @@ class ManagerContext(unittest.TestCase):
     def test_outside_edit_is_told_once_while_the_conversation_has_it(self) -> None:
         # Told twice, a manager reads for nothing. Told of its own save, it looks for an editor who does not exist.
         # Lost with a conversation that Freehand takes back, it works on with an old direction, and nothing shows it.
-        binary = str(Path(os.environ["GUI2_TEST_BIN"]).resolve(strict=True))
+        binary = program()
         text = "The charter was edited at 14:05. You have not read the latest version."
         requests: list[dict[str, Any]] = []
         steps: list[Any] = []
@@ -138,7 +144,7 @@ class ManagerContext(unittest.TestCase):
             self.assertEqual((charter.read_text(), str(requests[-1]["input"]).count("it counts:\\nthree")), ("three", 1))
 
     def test_exact_resume_and_compaction(self) -> None:
-        binary = str(Path(os.environ["GUI2_TEST_BIN"]).resolve(strict=True))
+        binary = program()
         instruction = "offline manager"
         seen: list[str] = []
 
@@ -205,7 +211,7 @@ class ManagerContext(unittest.TestCase):
                 check_pair()
 
     def test_establish_retry_and_picker_return(self) -> None:
-        binary = str(Path(os.environ["GUI2_TEST_BIN"]).resolve(strict=True))
+        binary = program()
         with tempfile.TemporaryDirectory() as home, patch.dict(os.environ, {
             "HOME": home, "FREEHAND_HOME": str(Path(home) / "freehand"),
         }), patch.object(socket.socket, "connect", side_effect=AssertionError("offline only")):
@@ -278,7 +284,7 @@ class ManagerContext(unittest.TestCase):
     def test_pause_reaches_a_running_turn_and_wakes_no_window(self) -> None:
         # Both ask the same bridge. With the wrong question either nobody at work can be reached, or a pause wakes
         # the manager. The Go tests know the two answers, but not who asks for which.
-        binary = str(Path(os.environ["GUI2_TEST_BIN"]).resolve(strict=True))
+        binary = program()
         seen: list[str] = []
 
         def send(_: Any, url: str, headers: Any, body: dict[str, Any], read: Any) -> dict[str, Any]:
@@ -421,7 +427,7 @@ class Front(unittest.TestCase):
     def test_steering_changes_only_the_end_of_the_conversation(self) -> None:
         # Protects the cache: a changed beginning is read anew with everything after it, and nothing shows it but the
         # used up allowance. And it protects that the manager still works on the current files, whatever brought them.
-        binary = str(Path(os.environ["GUI2_TEST_BIN"]).resolve(strict=True))
+        binary = program()
         workspace, agent = self.dir / "project", self.agent(interactive=True)
         agent.gui2 = Manager(binary, "fixture", False)
         agent.start()
