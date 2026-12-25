@@ -170,7 +170,7 @@ func (m Merger) line(s *work.Store) error {
 // goes on in halves until one change is refused or none is left. This only says
 // what is tried next. All others are in line for the next round.
 func (l *line) round(waiting []work.Merge) error {
-	group, err := l.record(waiting, nil)
+	group, err := l.record(waiting, work.MergeAnswer{})
 	var rest []work.Merge // the other half of the last group that failed together
 	for err == nil && len(group) > 0 {
 		var a work.MergeAnswer
@@ -179,7 +179,7 @@ func (l *line) round(waiting []work.Merge) error {
 			if len(group) == 0 && !l.replaced() {
 				group, rest = halves(rest)
 			}
-			group, err = l.record(group, nil) // One can have come to main with another.
+			group, err = l.record(group, work.MergeAnswer{}) // One can have come to main with another.
 			continue
 		}
 		if len(group) == 0 {
@@ -189,7 +189,7 @@ func (l *line) round(waiting []work.Merge) error {
 			return l.end(group[0], a, err)
 		}
 		group, rest = halves(group) // One change can be the reason for an error, too.
-		group, err = l.record(group, nil)
+		group, err = l.record(group, work.MergeAnswer{})
 	}
 	return err
 }
@@ -203,7 +203,9 @@ func halves(group []work.Merge) (first, rest []work.Merge) {
 func (l *line) end(c work.Merge, a work.MergeAnswer, err error) error {
 	if err != nil && !errors.Is(err, work.ErrReplaced) { // Of ours or of the machine, not of the change.
 		l.problem = errors.Join(l.problem, err)
+		began := a.Began
 		a, err = waits(fmt.Sprintf("The merge could not be done, and is tried again every minute: %v", err)), nil
+		a.Began = began
 	}
 	if err == nil {
 		a.Commit = c.Revision
@@ -215,14 +217,15 @@ func (l *line) end(c work.Merge, a work.MergeAnswer, err error) error {
 	return err
 }
 
-// ask gives the changes that Work allows, and answers the others.
-func (l *line) ask(group []work.Merge, may func(work.Merge) error) (allowed []work.Merge, err error) {
+// ask gives the changes that Work allows, and answers the others, whose try began then.
+func (l *line) ask(group []work.Merge, began time.Time, may func(work.Merge) error) (allowed []work.Merge, err error) {
 	for _, c := range group {
 		if err = may(c); err == nil {
 			allowed = append(allowed, c)
 			continue
 		}
 		a, err := asked(err)
+		a.Began = began
 		if err = l.end(c, a, err); err != nil {
 			return nil, err
 		}
@@ -277,7 +280,7 @@ func asked(err error) (work.MergeAnswer, error) {
 // After that record finds the changes on main. Without an answer or an error,
 // those that it gives back are to be tried again.
 func (l *line) try(group []work.Merge) ([]work.Merge, work.MergeAnswer, error) {
-	var none work.MergeAnswer
+	none := work.MergeAnswer{Began: time.Now()} // the same for the whole group
 	main, err := l.git("rev-parse", "--verify", "refs/heads/main")
 	if err != nil {
 		return group, none, err
@@ -287,10 +290,10 @@ func (l *line) try(group []work.Merge) ([]work.Merge, work.MergeAnswer, error) {
 		return group[:1], none, err
 	}
 	if conflicts != nil {
-		return group[:1], work.MergeAnswer{Outcome: work.NotMerged, Main: main, Conflicts: conflicts}, l.fetch(main)
+		return group[:1], work.MergeAnswer{Outcome: work.NotMerged, Main: main, Conflicts: conflicts, Began: none.Began}, l.fetch(main)
 	}
 	group = clean
-	allowed, err := l.ask(group, func(c work.Merge) error { return l.s.NoteJoined(c, joined) })
+	allowed, err := l.ask(group, none.Began, func(c work.Merge) error { return l.s.NoteJoined(c, joined) })
 	if err != nil || len(allowed) < len(group) {
 		return allowed, none, err
 	}
@@ -303,6 +306,7 @@ func (l *line) try(group []work.Merge) ([]work.Merge, work.MergeAnswer, error) {
 		return group, none, err
 	}
 	answer, err := m.check(joined, main, output, seconds, l.broken, len(group) == 1)
+	answer.Began = none.Began
 	if err == nil && answer.Outcome == work.NotMerged {
 		answer.Main = main
 		err = l.fetch(main)
@@ -310,7 +314,7 @@ func (l *line) try(group []work.Merge) ([]work.Merge, work.MergeAnswer, error) {
 	if err != nil || answer.Outcome != "" {
 		return group, answer, err
 	}
-	allowed, err = l.ask(group, l.s.MayMerge)
+	allowed, err = l.ask(group, none.Began, l.s.MayMerge)
 	if err != nil || len(allowed) < len(group) {
 		return allowed, none, err
 	}
@@ -326,7 +330,7 @@ func (l *line) try(group []work.Merge) ([]work.Merge, work.MergeAnswer, error) {
 	for i := range group {
 		group[i].Joined = joined
 	}
-	_, err = l.record(group, seconds)
+	_, err = l.record(group, work.MergeAnswer{Began: none.Began, Seconds: seconds})
 	return nil, none, err
 }
 
@@ -379,14 +383,14 @@ func (m Merger) stack(main string, waiting []work.Merge) (group []work.Merge, jo
 // checked together have that of the last one.
 func (m Merger) output(id int64) string { return filepath.Join(m.Dir, "output", fmt.Sprint(id)) }
 
-// record records the changes that are on main, and gives the others. The last
-// one gets the seconds.
-func (l *line) record(group []work.Merge, seconds map[string]float64) (others []work.Merge, err error) {
+// record records the changes that are on main, and gives the others. try is what
+// is known of the try that brought them, if one did; the last one gets its seconds.
+func (l *line) record(group []work.Merge, try work.MergeAnswer) (others []work.Merge, err error) {
 	merged := false
 	for i, c := range group {
-		a := work.MergeAnswer{}
-		if i == len(group)-1 {
-			a.Seconds = seconds
+		a := try
+		if i < len(group)-1 {
+			a.Seconds = nil
 		}
 		a, err := l.recordOne(c, a)
 		if err == nil && a.Outcome == "" {
