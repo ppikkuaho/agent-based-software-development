@@ -197,6 +197,29 @@ class ClaudeProgram(unittest.TestCase):
                 self.assertEqual(self.heard(self.asked[-1]).count("RESULT-TWO"), 1)
                 self.assertEqual(compaction.text(str(agent.items)).count("line ends"), 1)
 
+    def test_texts_of_one_turn_stay_apart(self) -> None:
+        # Protects who said what: typed text and messages that begin a turn, in a new session and in a resumed one, or
+        # come during it. The other tests only count the messages.
+        agent = self.agent()
+        for n, flags in ((7, ["--session-id"]), (8, ["--resume", "--resume-session-at"]), (9, ["--resume"])):
+            texts = [f"typed {n}", *(f"[Agent message from planner · message {i}]\nplease check\n[End of message {i}]"
+                                     for i in (n, n + 10))]
+            offered = self.pending(texts[1:])
+
+            def tool(a: Agent, *_: Any) -> str:
+                a.items.append(a.provider.user([{"type": "input_text", "text": texts[0]}]))
+                state["bridge"] = offered
+                return "ran"
+            state = {"bridge": self.pending([]) if n == 9 else offered}
+            self.answers = [call("true")] if n == 9 else []
+            with self.subTest(n), patch.dict(os.environ, GUI2_BRIDGE="fixture"), patch.object(
+                    gui2, "call", lambda *a: state["bridge"](*a)), patch.object(Agent, "tool_bash", tool):
+                agent.submit("go" if n == 9 else texts[0])
+                self.assertEqual(self.flags(), flags)
+                said = [m["content"] if isinstance(m["content"], str) else "".join(b.get("text", "") for b in m["content"])
+                        for m in self.asked[-1]["messages"]]
+                self.assertEqual(sum("\n\n".join(texts) in t for t in said), 1, said)
+
     def restart(self, agent: Agent) -> Agent:
         again = Agent(agent.h)
         again.log_to_stderr = False

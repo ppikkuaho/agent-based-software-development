@@ -174,7 +174,7 @@ class Claude(providers.Anthropic):
         if any(b["role"] == "assistant" for b in blocks) or [b["tool_use_id"] for b in results] != calls:
             return None
         if not calls:
-            return {"prompt": rest or [{"type": "text", "text": CONTINUE}]}
+            return {"prompt": parted(rest) or [{"type": "text", "text": CONTINUE}]}
         given, context = [b["content"] for b in results], "\n\n".join(b.get("text", "") for b in rest)
         if any(b["type"] != "text" for b in rest) or len(context) > CONTEXT_MAX or not all(isinstance(r, str) for r in given):
             return None
@@ -184,7 +184,7 @@ class Claude(providers.Anthropic):
         """The prompt of a new session. Images stay images."""
         blocks = self.wire(agent, 0)
         if all(b["role"] != "assistant" for b in blocks):
-            return blocks
+            return parted(blocks)
         out: list[dict[str, Any]] = [{"type": "text", "text": EARLIER}]
         for b in blocks:
             who = b["role"].title()
@@ -288,6 +288,12 @@ class Claude(providers.Anthropic):
                   "parent_tool_use_id": None, "client_composed": True}
         put("prompt.jsonl", json.dumps(prompt) + "\n" if blocks else "")
         return argv
+
+
+def parted(blocks: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """An empty line between texts that begin a turn together. Claude would read them as one."""
+    return [{**b, "text": b["text"] + "\n\n"} if b["type"] == then["type"] == "text" else b
+            for b, then in zip(blocks, blocks[1:])] + blocks[-1:]
 
 
 def joined(results: list[str]) -> str:

@@ -15,7 +15,8 @@ import (
 // Attributed is what the recipient reads, as if someone had typed it. Only
 // this line, never the body, says who sent it. The reference is unique in the
 // project, so the exact text also shows whether a conversation already has it.
-// A notice from GUI 2 itself is no agent's word and says so.
+// A notice from GUI 2 itself is no agent's word and says so. The last line shows
+// the reader where the message ends when typed text or another one follows.
 func Attributed(from string, message, replyTo int64, text string) string {
 	if message == 0 { // Not in Work: only a running manager is told, and nothing is pending.
 		return "[Message from GUI 2, not from an agent or the user]\n" + text
@@ -24,12 +25,11 @@ func Attributed(from string, message, replyTo int64, text string) string {
 	if replyTo != 0 {
 		ref += fmt.Sprintf(", reply to %d", replyTo)
 	}
+	head := "Agent message from " + from
 	if from == "GUI 2" {
-		return fmt.Sprintf("[Message from GUI 2, not from an agent or the user · %s]\n%s", ref, text)
+		head = "Message from GUI 2, not from an agent or the user"
 	}
-	// Freehand drops blanks at the end of what begins a turn. It would take the
-	// message once more if it then did not find it in the conversation.
-	return fmt.Sprintf("[Agent message from %s · %s]\n%s", from, ref, strings.TrimRightFunc(text, unicode.IsSpace))
+	return fmt.Sprintf("[%s · %s]\n%s\n[End of message %d]", head, ref, strings.TrimRightFunc(text, unicode.IsSpace), message)
 }
 
 // isMessage says that a text is from Attributed. Freehand puts its own context
