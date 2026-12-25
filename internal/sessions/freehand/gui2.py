@@ -263,6 +263,7 @@ def intake(agent: Agent, rollback: tuple[list[dict[str, Any]], bool] | None) -> 
 def connection(settings: dict[str, Any], name: str) -> dict[str, Any]:
     """The settings as if the login with this name were the active one. No other may take its place unseen."""
     from freehand import connections
+    from . import providers
 
     saved = settings.get("connections")
     found = [i for i, c in saved.items() if isinstance(c, dict) and c.get("name") == name] if isinstance(saved, dict) else []
@@ -274,7 +275,27 @@ def connection(settings: dict[str, Any], name: str) -> dict[str, Any]:
     # A gateway always takes its key, whatever is said beside it.
     if settings.get("auth") not in (("api_key",) if settings.get("gateway") else ("chatgpt", "google", "api_key", "none")):
         raise ValueError(f"The login {name} does not say whether it is a sign-in or a key.")
+    providers.get(settings.get("provider"))         # says so if it knows no such kind
+    # Freehand would take the address of the kind, a company that nobody chose. Only the ChatGPT sign-in belongs to one.
+    if settings["auth"] != "chatgpt" and not (settings.get("gateway") or settings).get("api_base"):
+        raise ValueError(f"The login {name} does not say to which address it belongs.")
     return settings
+
+
+SECURITY = ["/usr/bin/security", "find-generic-password", "-a", "gui2", "-w", "-s"]    # and the name; HOME says which keychain
+SECURITY_LIMIT_S = 10
+keychain: dict[str, str] = {}       # the keys it gave, only here and until this process ends; providers.api_key() looks here last
+
+
+def ask_keychain(name: str) -> None:
+    """Whatever goes wrong is the same: there is no key, and nothing that security says is told to anybody."""
+    try:
+        done = subprocess.run([*SECURITY, name], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                              timeout=SECURITY_LIMIT_S)
+    except (OSError, subprocess.TimeoutExpired):
+        return
+    if done.returncode == 0 and (key := done.stdout.decode(errors="replace").strip()):
+        keychain[name] = key
 
 
 def login_problem(cfg: dict[str, Any]) -> str | None:
@@ -286,8 +307,11 @@ def login_problem(cfg: dict[str, Any]) -> str | None:
     if not name or mode == "none":
         return None
     if mode == "api_key":
-        there = providers.api_key(providers.key_env(cfg, providers.get(cfg.get("provider"))))
-        return None if there else f"The login {name} has no saved key."
+        env = providers.key_env(cfg, providers.get(cfg.get("provider")))
+        if env and not providers.api_key(env):
+            ask_keychain(env)
+        return None if providers.api_key(env) else (
+            f"The login {name} has no saved key, or this Mac's keychain does not give it.")
     there = auth.google_problem() is None if mode == "google" else plan_signs(cfg) and auth.Store().has_login()
     return None if there else f"The login {name} is not signed in."
 

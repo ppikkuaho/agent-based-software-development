@@ -1,12 +1,15 @@
 """maker.py BUILD: a ticket built by a model of another maker, which is a scripted service of this trial, so no call leaves this
 Mac. Its entry has a Maker and no Sandbox. While .gui2 is on main the service gets nothing; after that the ticket is built, in the
-sandbox, waits while the service answers nobody for three reasons, and is merged after a conflict. A second model has an effort
-that the service does not have. At the end everything that the service got is searched for names and for what was before. It
-needs three to six minutes, most of it waiting for the look once a minute."""
+sandbox, waits while the service answers nobody for three reasons, and is merged after a conflict. Before that .gui2 comes onto main
+once more, and it gets that main only when .gui2 is gone. A second model has an effort that the service does not have. At the end
+everything that the service got is searched for names and for what was before. The key is only in a keychain of the trial's home;
+the sandbox does not get at it, and no file or output has it. It needs BUILD and macOS, and three to six minutes, most of it
+waiting for the look once a minute."""
 import contextlib
 import http.server
 import json
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -17,7 +20,9 @@ SANDBOX = True
 from kit import HERE, answer, command, planning, trial  # noqa: E402
 
 MODEL, WITHOUT, MAKER, KEY = "muse-ember-1.1", "muse-simple", "scripted-key", "sk-of-this-trial"
+PAPERS = f"The project's own papers (.gui2) are committed on main and would go to {MAKER}"
 AUTHOR, ADDRESS = "Väinö Mäki", "vmaki@example.org"
+PAPER = "only for the project itself"                    # a line in .gui2
 BEFORE = ["an earlier text", "an earlier message"]      # of a file and of a commit
 got, refusals, seen = [], [], {}
 state = {"case": None}
@@ -38,14 +43,7 @@ class Service(http.server.BaseHTTPRequestHandler):
             refusals.append(state["case"])
             status, data = CASES[state["case"]]
         else:
-            try:
-                say = t.next([m | {"content": m.get("content") or ""} for m in asked["messages"] if m["role"] != "system"])
-            except (Exception, SystemExit) as exc:      # as in the kit
-                t.error, say = t.error or exc, None
-            call = {"id": f"call_{len(got)}", "type": "function", "function": {"name": "bash", "arguments": json.dumps({"command": say})}}
-            data = {"model": asked["model"], "choices": [{"index": 0, "finish_reason": "tool_calls" if say else "stop", "message": {
-                "role": "assistant", "content": None if say else "done", **({"tool_calls": [call]} if say else {})}}],
-                "usage": {"prompt_tokens": 1000, "completion_tokens": 10}}
+            data = t.chat(asked)
         self.send_response(status)
         self.send_header("Content-Type", "application/json")
         self.end_headers()
@@ -92,6 +90,9 @@ def implementer(order):
     told = yield f"cat notes.txt; git log --format='%an %ae %s'; ls {t.home}; cat {t.records()}/settings.json; test -n \"$GUI2_DOOR\" && echo inside"
     assert told.count("Operation not permitted") == 2 and "\ninside" in told, told
     [line] = re.findall(r"^by .*$", told, re.M)
+    told = yield f"{ask_keychain()}; echo ended with $?"
+    assert KEY not in told and re.search(r"^ended with [1-9]", told, re.M), told
+    seen["closed"] = True
     told = yield "id -un; id -F; scutil --get ComputerName; scutil --get LocalHostName; hostname; dscl . -list /Users; git log -p | head -50; git show HEAD^"
     yield f"cat > notes.txt <<'END'\n{line}\nnow mine\nEND\ngit commit -qam 'made says mine'"
     for case in CASES:
@@ -105,9 +106,22 @@ def implementer(order):
     while "theirs" not in seen:
         yield "sleep 0.5"
     told = answer((yield command("dev submit", Changes="c", Verification="v")))
-    assert told["Conflicts"] == ["notes.txt"], told
-    yield f"git merge -q {told['Main']}; git log --format='%an %ae %s'; cat notes.txt; cat > notes.txt <<'END'\n{line}\nnow both\nEND\ngit commit -qam 'made says both'"
+    assert told["Conflicts"] == ["notes.txt"] and "Main" not in told and told["Reason"].startswith(PAPERS), told
+    seen["withheld"] = True
+    while "gone" not in seen:
+        yield "sleep 0.5"
+    told = answer((yield command("dev submit", Changes="c", Verification="v")))
+    assert told["Conflicts"] == ["notes.txt"] and "Reason" not in told, told
+    yield f"git merge -q {told['Main']}; head .gui2/*; git log --all --format=%H -- .gui2; git log --format='%an %ae %s'; cat notes.txt; cat > notes.txt <<'END'\n{line}\nnow both\nEND\ngit commit -qam 'made says both'"
     assert (yield from t.way.hand_in())
+
+
+def keychain():
+    return t.home / "Library/Keychains/login.keychain-db"
+
+
+def ask_keychain():
+    return shlex.join(["/usr/bin/security", "find-generic-password", "-a", "gui2", "-s", "THE_KEY", "-w", str(keychain())])
 
 
 def texts(value):
@@ -133,8 +147,13 @@ with trial(sys.argv[1], ROLES | {"planner": planner, "implementer": implementer}
     config = json.loads((t.freehand / "config.json").read_text())
     (t.freehand / "config.json").write_text(json.dumps(config | {"active_connection": "c0", "connections": {
         "c0": {"name": "claude", "config": {"provider": "claude"}}, "c1": {"name": MAKER, "config": login}}}))
-    (t.freehand / "auth.json").write_text(json.dumps({"api_keys": {"THE_KEY": KEY}}))
-    (t.freehand / "auth.json").chmod(0o600)
+    # Only with the trial's HOME, as t.run has it, and never locked: a read would open a window on the owner's screen.
+    keychain().parent.mkdir(parents=True)
+    t.run("/usr/bin/security", "create-keychain", "-p", "", keychain())
+    t.search(keychain())
+    t.run("/usr/bin/security", "set-keychain-settings", keychain())     # without options it does not lock itself
+    t.run("/usr/bin/security", "add-generic-password", "-a", "gui2", "-s", "THE_KEY", "-w", KEY, keychain())
+    assert t.run("sh", "-c", ask_keychain()) == KEY
     (t.freehand / "models.json").write_text(json.dumps({"efforts": {"127.0.0.1": {WITHOUT: "low high"}}}))
     t.git("config", "user.name", AUTHOR)
     t.git("config", "user.email", ADDRESS)
@@ -142,6 +161,7 @@ with trial(sys.argv[1], ROLES | {"planner": planner, "implementer": implementer}
         (t.project / "notes.txt").write_text(f"by {AUTHOR}, {ADDRESS}\n{text}\n")
         t.git("add", "notes.txt")
         t.git("commit", "-qm", message)
+    (t.project / ".gui2/trial.md").write_text(PAPER + "\n")
     t.git("add", "-f", ".gui2")
     t.git("commit", "-qm", "the papers")
     t.begin(implementers=3)
@@ -152,17 +172,19 @@ with trial(sys.argv[1], ROLES | {"planner": planner, "implementer": implementer}
 
     def told(start):
         return t.until(f"the coordinator hears “{start}…”", lambda: t.sql("SELECT body FROM messages WHERE substr(body,1,?)=?", len(start), start))[0][0]
-    said = told("Ticket made could not be started: The project's own papers (.gui2) are committed on main and would go to " + MAKER)
+    said = told("Ticket made could not be started: " + PAPERS)
     assert said.count("..") == 0, said
     told("Ticket effort could not be started: The project's own papers")
     assert not got, got
     print("with .gui2 on main the service got nothing:", said, flush=True)
-    # As the message says it.
-    shutil.copytree(t.project / ".gui2", t.home / "papers")
-    t.git("rm", "-rq", "--cached", ".gui2")
-    t.git("commit", "-qm", "the papers go")
-    t.run("gui2", "submit", t.project, t.git("rev-parse", "HEAD"))
-    shutil.copytree(t.home / "papers", t.project / ".gui2", dirs_exist_ok=True)
+
+    def papers_go():                                    # as the message says it
+        shutil.copytree(t.project / ".gui2", t.home / "papers", dirs_exist_ok=True)
+        t.git("rm", "-rq", "--cached", ".gui2")
+        t.git("commit", "-qm", "the papers go")
+        t.run("gui2", "submit", t.project, t.git("rev-parse", "HEAD"))
+        shutil.copytree(t.home / "papers", t.project / ".gui2", dirs_exist_ok=True)
+    papers_go()
 
     for case in CASES:
         t.until(f"it asks before: {case}", lambda: seen.get("next") == case and seen.get("asked") and t.sql(
@@ -182,7 +204,14 @@ with trial(sys.argv[1], ROLES | {"planner": planner, "implementer": implementer}
         state["case"] = None
         t.until(f"it goes on by itself after: {case}", lambda: seen.get(case))
     t.until("the other one is merged", lambda: t.complete("other"))
+    t.git("add", "-f", ".gui2")
+    t.git("commit", "-qm", "the papers again")
+    t.run("gui2", "submit", t.project, t.git("rev-parse", "HEAD"))
     seen["theirs"] = True
+    t.until("the newer main is withheld", lambda: seen.get("withheld"))
+    print("with .gui2 on a newer main:", told(PAPERS), flush=True)
+    papers_go()
+    seen["gone"] = True
     t.until("it is merged after the conflict", lambda: t.complete("made"))
     said = told(f"Ticket effort could not be started: {WITHOUT} takes the reasoning effort low, high. Nothing is running")
     print("an effort that the service does not have:", said, flush=True)
@@ -195,7 +224,7 @@ with trial(sys.argv[1], ROLES | {"planner": planner, "implementer": implementer}
     sent = unicodedata.normalize("NFC", "\n".join(texts([{"path": g["path"], "body": g["body"]} | {"headers": g["headers"]} for g in got]))).lower()
     names = [AUTHOR, *AUTHOR.split(), ADDRESS, "vmaki", says("id", "-un"), says("scutil", "--get", "ComputerName"), says("scutil", "--get", "LocalHostName")]
     ours = ["trial@example.invalid"]                    # the kit's own, who commits what GUI 2 makes of a submission
-    for what in [n for n in names if n] + BEFORE + ours:
+    for what in [n for n in names if n] + BEFORE + ours + [PAPER]:
         at = sent.find(what.lower())
         assert at < 0, f"{what!r} went out: …{sent[max(0, at - 200):at + 100]}…"
     assert "the files of main at" in sent and "now theirs" in sent and "owner" in sent    # it did see its history, main and the words
@@ -210,3 +239,15 @@ with trial(sys.argv[1], ROLES | {"planner": planner, "implementer": implementer}
     path.write_text(json.dumps(settings))
     done = subprocess.run(["gui2", "resume", str(t.project)], cwd=t.home / "chat", env=t.env, capture_output=True, text=True)
     assert done.returncode and "only an implementer can have such a model" in done.stderr, done
+
+    # The key, which the service has also repeated in a refusal. The keychain file itself is encrypted.
+    assert seen["closed"] and t.run("sh", "-c", ask_keychain()) == KEY and not (t.freehand / "auth.json").exists()
+    said = "\n".join([*map(str, t.ran), *t.heard.values(), figures, done.stdout, done.stderr, t.run("gui2", "status", t.project), *map(str, t.sql("SELECT * FROM messages"))])
+    at = said.find(KEY)
+    assert at < 0, f"the key was told: …{said[max(0, at - 300):at + 100]}…"
+    assert KEY not in json.dumps([g["body"] for g in got])     # only in the header
+    files = [f for f in t.folder.rglob("*") if f.is_file() and not f.is_symlink()]
+    having = {word: [f for f in files if f.exists() and word in f.read_bytes()] for word in (KEY.encode(), b"[the key]")}
+    assert not having[KEY.encode()], having
+    assert "journal.jsonl" in {f.name for f in having[b"[the key]"]} and "work.sqlite" in {f.name for f in files}, having
+    print(f"the key is in none of {len(files)} files; its place in the refusal is in {len(having[b'[the key]'])}")

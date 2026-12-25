@@ -22,9 +22,28 @@ func MainFails(p project.Project, s *work.Store) func(commit, check, output stri
 	}
 }
 
+// withheld is why this conversation does not get a version of main, or empty.
+// The coordinator is told, too.
+func withheld(p project.Project, s *work.Store, session, main string) (string, error) {
+	dir, err := p.ExistingOperations()
+	if err != nil {
+		return "", err
+	}
+	c, err := recalled(recallPath(dir, session))
+	if err != nil {
+		return "", err
+	}
+	why, err := papers(p, c.Connection, main)
+	if why != "" {
+		err = Runner{Project: p}.tellCoordinator(s, "papers for "+c.Connection+" "+main, why)
+	}
+	return why, err
+}
+
 // Submit waits for the outcome of a commit and prints it. A refusal is a
 // failure of the command, as with a check. Waiting is none. bring, if set, gives
-// the commit that whoever submits has for the version of main in a refusal.
+// the commit that whoever submits has for the version of main in a refusal. If
+// that version has the project's own papers, another maker does not get it.
 func Submit(p project.Project, s *work.Store, m work.Merge, bring func(main string) (string, error), out io.Writer) error {
 	if _, err := ReadSettings(p); err != nil {
 		return err
@@ -35,7 +54,12 @@ func Submit(p project.Project, s *work.Store, m work.Merge, bring func(main stri
 		return err
 	}
 	if bring != nil && a.Outcome == work.NotMerged && a.Main != "" {
-		if a.Main, err = bring(a.Main); err != nil {
+		if a.Reason, err = withheld(p, s, m.Who, a.Main); err != nil {
+			return err
+		}
+		if a.Reason != "" {
+			a.Main = ""
+		} else if a.Main, err = bring(a.Main); err != nil {
 			return err
 		}
 	}

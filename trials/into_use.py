@@ -1,6 +1,6 @@
 """into_use.py BUILD: a good version comes into use by itself. The project of the trial builds a copy of BUILD for each
 version and has a long test `start`, marked use, and one `other`. use.sh and keeper.sh work on the app folder in the
-trial's home."""
+trial's home. It needs BUILD and macOS, and three minutes."""
 import os
 import re
 import shutil

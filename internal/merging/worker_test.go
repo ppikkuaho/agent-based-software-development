@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -193,6 +194,7 @@ done`
 		must(os.MkdirAll(filepath.Join(at, "work"), 0700))
 		must(os.WriteFile(filepath.Join(at, "work", "worker.sh"), []byte(script), 0600))
 		cmd := exec.Command("bash", filepath.Join(at, "work", "worker.sh"), "work")
+		cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true} // Ended alone, what it has just called still writes in the folder.
 		cmd.Env = append(os.Environ(), "OFFLOAD_JOB_DIR="+at, "OFFLOAD_MACHINE=machine", "BASE="+kept, "_CONDOR_JOB_AD="+filepath.Join(at, ".job.ad"))
 		if starts != "" {
 			must(os.WriteFile(filepath.Join(at, ".job.ad"), []byte("NumInputTransferStarts = 1\nNumJobStarts = "+starts+"\nNumShadowStarts = 1\n"), 0600))
@@ -210,7 +212,8 @@ done`
 			}
 		}
 		must(os.WriteFile(m.worker(0), []byte("worker: machine "+at+" "+kept+"\n"), 0600))
-		return func() error { _ = cmd.Process.Kill(); return cmd.Wait() } // nil if it had ended by itself
+		// It says nil if the worker had ended by itself.
+		return func() error { _ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL); return cmd.Wait() }
 	}
 	input := func(text string) {
 		j.Inputs = []string{"input"}
@@ -230,12 +233,13 @@ done`
 	}
 	const machine, mac = 0, 1
 	end := worker("one", "") // without that file
-	// Protects: a dev run, which has no inputs, goes to each machine that has the Go and the modules of the project, and to
-	// no other. It does not pass for the first run of a check, which would then never be made.
+	// Protects: a dev run goes to each machine that has the Go and the modules of the project, and to no other, and brings
+	// the inputs. It does not pass for the first run of a check, which would then never be made.
 	devRun := func(when string, place int) {
 		t.Helper()
-		j.limited, j.Inputs, j.sums = true, nil, nil
-		check(when, "", "true", passed, place)
+		input("dev")
+		j.limited = true
+		check(when, "", `grep -q dev "$GUI2_INPUTS/input"`, passed, place)
 		j.limited = false
 	}
 	devRun("a dev run before Go is there", mac)
@@ -243,8 +247,8 @@ done`
 	check("before a first run", "", "true", passed, mac)
 	check("no other place", "linux", "exit 1", failed, machine)
 	check("after a first run that failed", "", "true", passed, machine)
-	devRun("a dev run where a check with inputs has run", machine)
-	check("a check without inputs after a dev run", "", "true", passed, mac)
+	devRun("a dev run whose input is not there", machine)
+	check("a check with the same input after a dev run", "", "true", passed, mac)
 	check("its first run", "linux", "true", passed, machine)
 	check("after its first run", "", "true", passed, machine)
 	input("b")
@@ -387,7 +391,7 @@ func TestDevRunsLeaveAPlaceToChecks(t *testing.T) {
 while [ "$1" = -o ]; do shift 2; done
 cd '`+dir+`' && mkdir "busy-$1" 2>/dev/null || exit 1
 echo; cat >/dev/null
-while [ "$4" = run ] && [ ! -e end ]; do sleep 0.05; done
+while [ "$4" = run ] && [ -e ssh ] && [ ! -e end ]; do sleep 0.05; done
 rmdir "busy-$1"; exit 41
 `), 0700))
 	t.Setenv("PATH", dir+":"+os.Getenv("PATH"))
@@ -410,7 +414,7 @@ rmdir "busy-$1"; exit 41
 	places := make(chan int, here+2)
 	for n := range cap(places) { // One more than there are places.
 		go func() {
-			places <- do("run-"+strconv.Itoa(n), "", "touch ../../began; while [ ! -e '"+dir+"/end' ]; do sleep 0.05; done", true)
+			places <- do("run-"+strconv.Itoa(n), "", "touch ../../began; while [ -e '"+dir+"/ssh' ] && [ ! -e '"+dir+"/end' ]; do sleep 0.05; done", true)
 		}()
 	}
 	taken := func() int {

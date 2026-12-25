@@ -121,6 +121,7 @@ func freehand() error {
 // outside is needed that no project has: this one has only a repository. The
 // second implementer works through a door, see behindDoor.
 func TestOrderGetsToMainAndTheNextOneStarts(t *testing.T) {
+	seesProcesses(t)
 	must := func(err error) {
 		t.Helper()
 		if err != nil {
@@ -223,11 +224,23 @@ func TestOrderGetsToMainAndTheNextOneStarts(t *testing.T) {
 	}
 }
 
+// seesProcesses leaves a test out in the sandbox of this Mac. Nobody is given
+// the list of processes there, so pgrep would find that everything has ended.
+// The journey also starts a sandbox, and macOS takes none inside another.
+func seesProcesses(t *testing.T) {
+	t.Helper()
+	var ended *exec.ExitError
+	if err := exec.Command("pgrep", "-x", "nobody").Run(); errors.As(err, &ended) && ended.ExitCode() > 1 {
+		t.Skip("the list of processes is closed here")
+	}
+}
+
 // Without the helper, nothing but the manager's return lets production go on
 // after a crash, and it must not end a pause. The journey never returns. This
 // build has no Freehand, so no window opens and the ticket's start fails, which
 // the manager is told: that shows that it was tried.
 func TestReturnToTheManagerLetsProductionGoOnUnlessPaused(t *testing.T) {
+	seesProcesses(t)
 	must := func(err error) {
 		t.Helper()
 		if err != nil {

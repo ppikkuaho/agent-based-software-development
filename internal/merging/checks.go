@@ -365,5 +365,5 @@ func digest(path string) (string, error) {
 func tail(file string) string {
 	data, _ := os.ReadFile(file)
 	lines := strings.Split(strings.TrimSpace(string(data)), "\n")
-	return strings.Join(lines[max(0, len(lines)-30):], "\n")
+	return strings.Join(lines[max(0, len(lines)-200):], "\n")
 }

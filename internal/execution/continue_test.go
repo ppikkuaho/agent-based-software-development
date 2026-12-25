@@ -828,10 +828,10 @@ func TestNobodyIsStartedBesideAnAgentThatOutlivesItsRunner(t *testing.T) {
 	must(err)
 	defer other.Close()
 
-	// An agent that says nothing of its conversation until it may end.
+	// An agent that says nothing of its conversation until it may end, or until a test that was killed has lost its folder.
 	here, end := filepath.Join(root, "here"), filepath.Join(root, "end")
 	must(os.WriteFile(filepath.Join(root, "config.json"), []byte(`{"provider":"claude"}`), 0600))
-	must(os.WriteFile(filepath.Join(root, "gui2-freehand"), []byte("#!/bin/sh\ntouch '"+here+"'\nwhile test ! -e '"+end+"'; do sleep 0.05; done\n"), 0700))
+	must(os.WriteFile(filepath.Join(root, "gui2-freehand"), []byte("#!/bin/sh\ntouch '"+here+"'\nwhile test -d '"+root+"' && test ! -e '"+end+"'; do sleep 0.05; done\n"), 0700))
 	until := func(what string, happened func() bool) {
 		t.Helper()
 		for began := time.Now(); !happened(); time.Sleep(20 * time.Millisecond) {
@@ -1132,7 +1132,7 @@ func TestStandstillIsToldWhateverTheWatcherWaitsFor(t *testing.T) {
 							must(s.Accept(to, []int64{m.ID}))
 						}
 					}
-					if time.Since(began) >= 15*time.Minute {
+					if time.Since(began) >= 5*time.Minute { // Two more than the last one that is told.
 						return 0, enough
 					}
 					return commits()

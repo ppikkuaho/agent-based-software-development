@@ -1,4 +1,4 @@
-"""practice.py BUILD LIST N [--places P] [--model M --effort E [--real]] [--copy FOLDER] [--keep]: a practice project made from our own repository as it was at
+"""practice.py BUILD LIST N [--places P] [--model M --effort E [--maker NAME] [--real]] [--copy FOLDER] [--keep]: a practice project made from our own repository as it was at
 an earlier commit, with orders that we have built already, and thrown away at the end. N is how many of the list, from its
 beginning, or names with commas. Here a script hands in our own change of each ticket. A scenario of its own brings another
 implementer, and more if it wants:
@@ -11,13 +11,21 @@ implementer, and more if it wants:
 If its implementers are to work in the sandbox, it begins with places=0, puts Models into settings.json of t.records(), and
 then gives the places with gui2 production allowance: whoever starts before Models is there works outside.
 
+It needs BUILD, macOS, Go and GUI 2's inputs, and two to four minutes for three tickets with the script. Ten at once with a real
+model take longer than ten minutes, so start that detached and end it with kill PID:
+
+    python3 trials/practice.py BUILD trials/practice.json 10 --places 10 --model M --effort E --real --copy FOLDER
+
 LIST is {"Base": COMMIT, "Tickets": [{"Ticket", "Order", "Merged", "Kind", "Lines", "Sensitive", "Meets"}]}. Our repository and
 our records are only read. What an order points to outside the repository lies in the folder SOURCES of the practice one. Base's
 own checks run before each merge, also while the project's list names a model in the sandbox; CHECKS says what is left out there.
 
 With --model and --effort the project's list has that model with Sandbox, and every order names it. With --real too the installed
-Claude builds, on the owner's plan, and all other roles stay scripted. Then it ends when everything is merged or nobody goes on,
-or with kill PID, and FOLDER has what it left. Ten at once: --places 10."""
+Claude builds, on the owner's plan, and all other roles stay scripted, also the reviews. Then it ends when everything is
+merged or nobody goes on. FOLDER gets what compare.py reads, also after a failure or a kill.
+
+With --maker NAME the model is one of another maker, and the implementers ask it through the login of that name: with --real that
+of GUI 2's own Freehand home, which has to have a key and be no sign-in, without it a scripted one of this trial."""
 import argparse
 import contextlib
 import difflib
@@ -40,14 +48,18 @@ SHARE = Path.home() / ".local/share"
 OPEN = [Path.home() / "Documents/artifacts", Path.home() / ".claude/skills", SHARE / "gui2-foundation", SHARE / "gui2-reference",
         SHARE / "gui2/setup", SHARE / "gui2/freehand/sessions", Path("/private/tmp")]
 NOTE = (" Here the records and journals of GUI 2's own project, other machines and the pool are not there. Where this order asks for one of them, "
-        "leave that part out and say so in the report. The same holds for a complete build with build.sh, the tests of Freehand and the programs in "
-        "trials/: they cannot be shown here. The check freehand of dev submit makes the build and runs those tests.")
+        "leave that part out and say so in the report. The same holds for the programs in trials/: they cannot be shown here. The check freehand of "
+        "dev submit makes a complete build and runs the tests of Freehand. Before that, dev run can run each check with its command "
+        "from pipeline.json.")
 # The checks of Base as they can run here. GUI 2 has renamed the folder of the inputs since then. And its sandbox runs no program with
 # special rights, so what needs ps is left out there, and only there.
 PS, STOP = "/bin/ps > /dev/null 2>&1", "test_stop_ends_the_program_at_once"
-FREEHAND, USE = "sh internal/sessions/freehand/tests/check.sh", "python3 trials/use.py"
+# These tests of Base ask for the list of processes, which the sandbox has not, or can meet what their own worker still writes.
+OLD = "TestOrderGetsToMainAndTheNextOneStarts|TestReturnToTheManagerLetsProductionGoOnUnlessPaused|TestMachineIsReadyAfterItsFirstRun"
+GO, FREEHAND, USE = "go vet ./... && go test -count=1 ./...", "sh internal/sessions/freehand/tests/check.sh", "python3 trials/use.py"
 CHECKS = {FREEHAND: f"{PS} || {{ echo 'left out, no ps in the sandbox: {STOP}'; perl -pi -e 's/def {STOP}/def left_out/' "
                     f"internal/sessions/freehand/tests/test_claude.py; }}; OFFLOAD_INPUTS=$GUI2_INPUTS {FREEHAND}",
+          GO: f"if {PS}; then {GO}; else go vet ./... && go test -count=1 -skip '^({OLD})$' ./...; fi",
           USE: f"if {PS}; then {USE}; else echo 'left out, no ps in the sandbox'; fi"}
 FIX = "8f0eebe3914614632930a5eacfee5cdd4e8cae84"         # without it the check freehand fails now and then on a busy Mac, whatever the change is
 LARGE = 1_000_000                                       # bytes of one file or folder
@@ -176,13 +188,13 @@ class Sources:
 
 
 @contextlib.contextmanager
-def practice(t, file, which, places=2, model=None, effort=None):
+def practice(t, file, which, places=2, model=None, effort=None, maker=None):
     """Makes the project in this trial and begins production. Gives the tickets, once all their orders are in line. At the
     end it waits for the checks that run, a minute or two on a busy Mac: outside the sandbox they have folders of their own
     in /tmp, which only they can remove. Another Ctrl-C ends them at once and can leave these. So can a dev run outside the
     sandbox that is under way, because nothing waits for it. What was in the sandbox leaves nothing: the kit removes it."""
     try:
-        yield begin(t, file, which, places, model, effort)
+        yield begin(t, file, which, places, model, effort, maker)
     finally:
         with contextlib.suppress(StopIteration):        # there are no records yet
             with open(t.records() / "merging.lock", "a") as lock:
@@ -191,7 +203,7 @@ def practice(t, file, which, places=2, model=None, effort=None):
                 fcntl.flock(lock, fcntl.LOCK_EX)
 
 
-def begin(t, file, which, places, model, effort):
+def begin(t, file, which, places, model, effort, maker):
     base, tickets = chosen(file, which)
     t.git("fetch", "-q", "--no-tags", "--no-write-fetch-head", WORK, base)
     t.git("reset", "-q", "--hard", base)                # the kit's own first commit goes
@@ -210,7 +222,7 @@ def begin(t, file, which, places, model, effort):
         assert text.count(json.dumps(run)) == 1, f"pipeline.json has no check {run}"
         text = text.replace(json.dumps(run), json.dumps(here))
     pipeline.write_text(text)
-    print(f"In the sandbox the check use and, of the check freehand, {STOP} are left out: they need ps, which cannot run there", flush=True)
+    print(f"In the sandbox these are left out: the check use and, of the check freehand, {STOP}, because they need ps; of the check go {OLD.replace('|', ', ')}", flush=True)
     assert not {"long", "use"} & json.loads(pipeline.read_text()).keys(), "pipeline.json has long tests in another form"
     t.git("add", "-f", "pipeline.json", *[SOURCES] * (t.project / SOURCES).exists())
     t.git("commit", "-qm", "Practice: what the orders point to, checks that can run here, and no long tests")
@@ -225,7 +237,8 @@ def begin(t, file, which, places, model, effort):
     t.roles["architect"] = architect
     t.roles.setdefault("reviewer", reviewer)
     t.roles.setdefault("coordinator", lambda _: answers(NOBODY))
-    listed = {"Models": [{"Model": model, "Sandbox": True}],    # and no other role has it, so none of them is ever real
+    # No other role has it, so none of them is ever real.
+    listed = {"Models": [{"Model": model} | ({"Maker": maker} if maker else {"Sandbox": True})],
               "Roles": {r: {"Model": "scripted"} for r in ("architect", "coordinator", "implementer", "qa", "code")}} if model else {}
     # Modules: the archive of Go modules and, beside it, the other inputs of the checks
     t.begin(implementers=0, assignment="Build the tickets that are in line.", Modules=json.loads((LIVE / "settings.json").read_text())["Modules"], **listed)
@@ -311,21 +324,24 @@ def main():
     p.add_argument("--places", type=int, default=2)
     p.add_argument("--model")
     p.add_argument("--effort")
+    p.add_argument("--maker")
     p.add_argument("--real", action="store_true")
     p.add_argument("--copy")
     p.add_argument("--keep", action="store_true")
     a = p.parse_args()
     if bool(a.model) != bool(a.effort) or a.real and not (a.model and a.copy):
         p.error("--model and --effort belong together, and --real needs both and --copy")
+    if a.maker is not None and not (a.maker and a.model):
+        p.error("--maker needs the name of a login, --model and --effort")
     tickets = chosen(a.list, a.which)[1]
 
     def reviewed():
         return t.sql("SELECT count(*) FROM review_reports")[0][0] == len(tickets)
 
-    with trial(a.build, {}, real={a.model} if a.real else (), copy=a.copy) as t:
+    with trial(a.build, {}, real={a.model} if a.real else (), copy=a.copy, maker=a.maker) as t:
         if not a.real:
             t.roles["implementer"] = our_change(t, tickets)
-        with practice(t, a.list, a.which, a.places, a.model, a.effort):
+        with practice(t, a.list, a.which, a.places, a.model, a.effort, a.maker):
             if a.real:                                  # GUI 2 itself tells the manager when nobody goes on
                 t.until("all is reviewed or stands still", lambda: reviewed() or t.sql("SELECT 1 FROM messages WHERE recipient=? AND about LIKE 'open %'", MANAGER), 6 * 3600)
                 for row in tickets:

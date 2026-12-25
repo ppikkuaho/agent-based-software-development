@@ -1,6 +1,7 @@
 """crash.py BUILD: everything of the trial is killed at once, as when the machine goes down, at three moments of a merge:
 while the check runs, just before main moves, and just after. Then only keeper.sh runs, once. The change has to be on
-main exactly once and its ticket complete, and the change after it has to get there too."""
+main exactly once and its ticket complete, and the change after it has to get there too. It needs only BUILD, and one to
+two minutes."""
 import sys
 
 from kit import REPO, command, kill, planning, trial

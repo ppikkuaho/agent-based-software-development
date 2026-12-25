@@ -1,6 +1,7 @@
 """disk.py BUILD: the disk is full while a change is being merged, and then while an implementer hands one in. The trial
 lies on a small disk image of its own, which shows nowhere on the screen. After space is freed nobody helps: main has to have
-each change exactly once, the records have to be whole, and gui2 and dev submit have to have named the full disk. It prints what was said."""
+each change exactly once, the records have to be whole, and gui2 and dev submit have to have named the full disk. It prints what was said.
+It needs BUILD and macOS, and five minutes, nearly all of it waiting."""
 import contextlib
 import re
 import shutil

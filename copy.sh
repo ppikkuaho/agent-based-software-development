@@ -49,6 +49,9 @@ gather() { # The database first: what it names is there by then, and what comes 
 		mkdir "$to"
 		if test -e "$from/settings.json"; then # production has begun
 			sqlite3 -cmd '.timeout 60000' "file:$from/work.sqlite?mode=rw" "VACUUM INTO '$to/work.sqlite'"
+			for s in "$from"/tickets/*.closed; do # before the commits: GUI 2 writes them after what they name
+				test ! -e "$s" || { mkdir -p "$to/tickets"; take "$s" "$to/tickets"; }
+			done
 			a=$(value Authority "$from/settings.json")
 			if test -d "$a"; then
 				git clone -q --mirror --shared "$a" "$NEW/all.git"

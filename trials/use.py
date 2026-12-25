@@ -1,4 +1,5 @@
-"""What use.sh and keeper.sh do, with stand-ins for gui2, in a home of its own: python3 trials/use.py. Needs macOS, cc and Go."""
+"""What use.sh and keeper.sh do, with stand-ins for gui2, in a home of its own: python3 trials/use.py. Needs macOS, cc and Go;
+half a minute."""
 import hashlib
 import os
 import plistlib

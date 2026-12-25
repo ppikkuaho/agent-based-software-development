@@ -5,6 +5,7 @@
 # The version of Go for Linux has to be the one installed here, or no worker is asked. build.sh checks the archive of
 # Freehand, and go.sum the modules; the other digests are here.
 set -eu
+: "${1:?}" # before the trap, see internal/sessions/freehand/tests/check.sh
 mkdir -p "$1"; out=$(cd "$1" && pwd)
 cd "$(dirname "$0")"
 work=$out/part; rm -rf "$work"; mkdir "$work"; trap 'rm -rf "$work"' EXIT # there, so that mv names only what is whole
