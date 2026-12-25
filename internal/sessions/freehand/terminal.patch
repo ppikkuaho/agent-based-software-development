@@ -226,11 +226,11 @@
              tasks = [(prepared["history"], prepared["previous"], False)]
              if prepared["prefix"]:
                  tasks.append((prepared["prefix"], "", True))
-+            if not force and request.ask(prepared["first"]):       # force: there is no room left for the question
++            if own := not force and request.ask(prepared["first"]):    # force: there is no room left for the question
 +                tasks = [([], "", False)]
              for messages, previous, split in tasks:
 -                if not messages and not previous:
-+                if not messages and not previous and not request.branch:
++                if not messages and not previous and not own:
                      continue
                  # A split summary can have spent the budget on its first part.
                  if stop := self._budget_stop():
@@ -251,7 +251,7 @@
 -                    extra.pop(key, None)
 -                request.cfg = {**original_cfg, "max_output_tokens": cap, "mid_turn_steering": "off",
 -                               "parallel_tool_calls": True, "request_extra": extra}
-+                if not request.branch:
++                if not own:
 +                    content = _compaction.prompt(messages, self.provider, previous, split, first=prepared["first"])
 +                    request.items = [self.provider.user([{"type": "input_text", "text": content}])]
 +                    cap = int(original_cfg.get("max_output_tokens") or 16384)
@@ -273,7 +273,7 @@
                  self.meta["last_context_tokens"], self.context_est = last_context, context_est
                  _, calls, reply = self.provider.digest(resp, False)
                  if (resp.get("status") != "completed" or calls or not reply.strip()
-+                        or request.branch and "## Goal" not in reply    # it went on with the work instead
++                        or own and "## Goal" not in reply    # it went on with the work instead
                          or resp.get("refusal") or resp.get("stop_reason") == "refusal"
                          or any(p.get("type") == "refusal" for item in resp.get("output") or []
                                 if isinstance(item, dict) for p in item.get("content") or []
@@ -439,29 +439,31 @@
  SPLIT_FORMAT = ("Summarize the beginning of this user task so the retained later messages can be understood. "
                  "Use headings: Original Request, Early Progress, Context Needed to Continue. "
                  "Preserve exact paths, decisions, constraints and pending work. Do not infer later messages.")
-@@ -44,6 +63,21 @@
+@@ -44,9 +63,22 @@
          object.__setattr__(self, "prompt", SYSTEM)
          object.__setattr__(self, "tools", [])
          object.__setattr__(self, "request_ends", [])
-+        object.__setattr__(self, "branch", False)
 +
 +    def ask(self, first: list[dict[str, Any]]) -> bool:
 +        """Put the question to the agent itself, at the end of its own conversation, so that all before it comes from the
-+        cache. False, and nothing changed, if there is no session of Claude's that this would continue."""
-+        agent, own = self.agent, SummaryRequest(self.agent)
-+        if not hasattr(agent.provider, "branches"):
-+            return False
++        cache. False if there is no session of Claude's that this would continue."""
++        agent = self.agent
 +        words = "\n\n".join([OWN, *([STAYS] if first else []), OWN_FORMAT])
-+        own.items = [*agent.items, agent.provider.user([{"type": "input_text", "text": words}])]
-+        own.prompt = agent.gui2.running(agent) if agent.gui2 is not None else agent.prompt
-+        own.tools, own.branch = agent.tools, agent.provider.branches(own)
-+        if own.branch:
-+            self.__dict__.update(own.__dict__)
-+        return own.branch
++        self.items = [*agent.items, agent.provider.user([{"type": "input_text", "text": words}])]
++        if not hasattr(agent.provider, "branches") or not agent.provider.branches(self):
++            return False
++        self.prompt = agent.gui2.running(agent) if agent.gui2 is not None else agent.prompt
++        self.tools = agent.tools
++        return True
 
      def __getattr__(self, name: str) -> Any:
-         return getattr(self.agent, name)
-@@ -172,10 +206,26 @@
+-        return getattr(self.agent, name)
++        value = getattr(self.agent, name)       # a summary, and each retry of it, has a new copy of the record
++        return dict(value) if name == "meta" and self.agent._compacting else value
+
+     def __setattr__(self, name: str, value: Any) -> None:
+         if name in self.__dict__:
+@@ -172,10 +204,26 @@
              and not text(item.get("content")).startswith(("[harness]", PREFIX)))
 
 
@@ -491,7 +493,7 @@
      pending: set[str] = set()
      valid = []
      for i, item in enumerate(items):
-@@ -203,7 +253,7 @@
+@@ -203,7 +251,7 @@
      cut = candidates[-1]
      turn_start = max((i for i in range(start, cut + 1) if user_start(items[i])), default=start)
      split = not user_start(items[cut]) and turn_start < cut
@@ -500,7 +502,7 @@
              "prefix": items[turn_start:cut] if split else [], "kept": items[cut:]}
 
 
-@@ -241,8 +291,12 @@
+@@ -241,8 +289,12 @@
      return "\n\n".join(lines)
 
 

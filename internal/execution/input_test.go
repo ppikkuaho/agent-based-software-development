@@ -137,8 +137,6 @@ echo '{"type":"result","session":"'"$d"'","model":"m","status":"done"}'
 	reviewers("Run the code with dev run where that is enough. What such a model wrote then runs in a sandbox and not with the rights of the user. ")
 	as("designer")
 	turn("designer", "1h", "400000", designer)
-	as("delegate")
-	turn("designer", "1h", "400000", messaging)
 	stays = "" // These have a charter or an assignment from days ago in front, and need today's instruction.
 	for _, role := range []string{"architect", "coordinator", "planner", "test-engineer"} {
 		as(role)

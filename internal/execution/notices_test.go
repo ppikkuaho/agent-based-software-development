@@ -58,10 +58,9 @@ func TestOnlyDutiesWithACommandSayHowTheyEnd(t *testing.T) {
 	defer s.Close()
 	brief, err := p.Retain("assignment")
 	must(err)
-	entry, err := s.Begin(manager, work.Production{AssignmentRevision: brief, VerificationRef: "fixture", AuthorizationRef: "fixture"})
+	_, err = s.Begin(manager, work.Production{AssignmentRevision: brief, VerificationRef: "fixture", AuthorizationRef: "fixture"})
 	must(err)
 	r := Runner{Project: p, Bin: root, Settings: Settings{Home: root}} // It has no Freehand, so nothing starts.
-	architect := project.Session{Home: root, ID: "architect"}
 	due, err := s.FirstStarts()
 	must(err)
 	// With a model of another maker a role would send it the records of the project.
@@ -80,14 +79,6 @@ func TestOnlyDutiesWithACommandSayHowTheyEnd(t *testing.T) {
 			t.Fatal(f.Kind, "started", err)
 		}
 	}
-	launch, err := s.ReserveInitial(entry.ArchitectureJob, t.TempDir())
-	must(err)
-	must(s.AttachInitial(launch, architect))
-	pair, err := s.PrepareProposals(architect, entry.ArchitectureJob, "key", work.ProposalInputs{Brief: "b", Inputs: "i"})
-	must(err)
-	if err = r.Delegate(architect, pair); err == nil {
-		t.Fatal("a proposal started")
-	}
 	inputs, err := filepath.Glob(filepath.Join(dir, "execution-*", "order.txt"))
 	must(err)
 	found := map[string]int{}
@@ -98,14 +89,12 @@ func TestOnlyDutiesWithACommandSayHowTheyEnd(t *testing.T) {
 		switch {
 		case strings.Contains(input, `"CoordinatorAssignment"`):
 			found["coordinator "+between]++
-		case strings.Contains(input, `"Destination"`):
-			found["proposal "+between]++
 		default:
 			found["architect "+between]++
 		}
 	}
 	want := "architect " + guidance["architect"] + " It ends with gui2 architecture offer " + p.Workspace + ".\n\n"
-	if len(inputs) != 4 || found["coordinator "+guidance["coordinator"]+" "] != 1 || found["proposal "] != 2 || found[want] != 1 {
+	if len(inputs) != 2 || found["coordinator "+guidance["coordinator"]+" "] != 1 || found[want] != 1 {
 		t.Fatalf("%q", found)
 	}
 }

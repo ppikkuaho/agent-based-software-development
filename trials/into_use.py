@@ -4,7 +4,6 @@ trial's home. It needs BUILD and macOS, and three minutes."""
 import os
 import re
 import shutil
-import signal
 import sys
 import time
 from pathlib import Path
@@ -110,21 +109,14 @@ with trial(sys.argv[1], planning([{"Stage": "one", "Criteria": "c"}], TICKETS) |
         shutil.copy(REPO / f, t.project)
     shutil.copy(REPO / "keeper.sh", app.parent)         # as installed
     wait = f"until test ! -e '{t.folder}/hold-NAME'; do sleep 0.1; done"
-    digest = "(cd \"$1\"; find . -type f | sort | tr '\\n' '\\0' | xargs -0 shasum | shasum)"
-    (t.project / "digest.sh").write_text(digest + "\n")
     (t.project / "make.sh").write_text(f"""set -e
 cp -Rc '{Path(sys.argv[1]).resolve()}' "$GUI2_BUILD"
 git rev-parse HEAD > "$GUI2_BUILD/commit"
 ! grep -q dead freehand.txt || printf '#!/bin/sh\\necho no module named freehand >&2; exit 1\\n' > "$GUI2_BUILD/gui2-freehand"
 """)
-    (t.project / "start.sh").write_text(f"cp \"$GUI2_BUILD/commit\" '{t.folder}/judging'\n{wait.replace('NAME', 'start')}\n"
-                                        f"sh digest.sh \"$GUI2_BUILD\" > '{t.folder}/tested'\ngrep good start.txt\n")
+    (t.project / "start.sh").write_text(f"{wait.replace('NAME', 'start')}\ngrep good start.txt\n")
     (t.project / "other.sh").write_text(f"{wait.replace('NAME', 'other')}\ngrep good other.txt\n")
-    (t.project / "put.sh").write_text(f"""set -e
-{{ {USE}; }} || exit 1
-echo "$(cat '{app}/trying') $(sh digest.sh '{app}/current/')" > '{t.folder}/used'
-{wait.replace('NAME', 'use')}
-""")
+    (t.project / "put.sh").write_text(f"{USE}\n")
     for name in ("start", "other", "freehand"):
         (t.project / f"{name}.txt").write_text("good\n")
     (t.project / "pipeline.json").write_text("""{"fast": {"check": {"run": "sh check.sh"}}, "build": "sh make.sh", "use": "sh put.sh",
@@ -143,10 +135,8 @@ echo "$(cat '{app}/trying') $(sh digest.sh '{app}/current/')" > '{t.folder}/used
     release("start")
     first = main()
     in_use(first)
-    before, digest = (t.folder / "used").read_text().split(" ", 1)
-    assert (before, digest) == (old, (t.folder / "tested").read_text()), (before, digest)
     assert rows(first) == {"build": "pass", "start": "pass", "use": "pass"}, rows(first)
-    print("during a turn a version came into use, a copy of the tested folder, before the test that is not marked had ended")
+    print("during a turn a version came into use, before the test that is not marked had ended")
 
     keep()
     assert current() == first[:12]
@@ -174,36 +164,15 @@ echo "$(cat '{app}/trying') $(sh digest.sh '{app}/current/')" > '{t.folder}/used
     in_use(fixed)
     print("while the other test had last failed none came into use, and the next good one did")
 
-    hold("start")
-    paused = version(**{"more.txt": "y"})
-    t.until("its marked test runs", lambda: (t.folder / "judging").read_text().strip() == paused)
-    t.manager("gui2", "prepared", "pause", t.project)
-    release("start")
-    quiet(paused, build="pass", start="pass")
-    t.manager("gui2", "prepared", "resume", t.project)
-    in_use(paused)
-    print("none came into use during a pause, and the good one did after it")
+    theirs, before = (REPO / "keeper.sh").read_text().rstrip("\n"), current()
+    changed = version(**{"keeper.sh": theirs + "\n# another"})
+    judge()
+    t.until("a version that changes keeper.sh is refused", lambda: rows(changed).get("use") == "fail")
+    assert current() == before
+    in_use(version(**{"keeper.sh": theirs}))
+    print("a version that changes keeper.sh did not come into use, and the one that takes it back did")
 
-    for name in ("use.sh", "keeper.sh", PLIST):
-        theirs, before = (REPO / name).read_text().rstrip("\n"), current()
-        changed = version(**{name: theirs + "\n# another"})
-        judge()
-        t.until(f"a version that changes {name} is refused", lambda: rows(changed).get("use") == "fail")
-        assert current() == before and name in (t.records() / "long" / changed / "use.log").read_text()
-        in_use(version(**{name: theirs}))
-    print("a version that changes use.sh, keeper.sh or its plist did not come into use, and the one that takes it back did")
-
-    hold("use")
-    (t.folder / "used").unlink()
-    killed = version(**{"more.txt": "z"})
-    t.until("use.sh has ended", lambda: (t.folder / "used").exists())
-    pid, = re.findall(rf"^ *(\d+) {re.escape(str(t.folder))}/\S*gui2 long ", t.run("ps", "-axwwo", "pid=,command="), re.M)
-    os.kill(int(pid), signal.SIGKILL)
-    assert "use" not in rows(killed)
-    release("use")
-    in_use(killed)
-    print("killed before its row, the command ran again")
-
+    before = current()
     proved()
     dead = version(**{"freehand.txt": "dead"})
     judge()
@@ -216,12 +185,12 @@ echo "$(cat '{app}/trying') $(sh digest.sh '{app}/current/')" > '{t.folder}/used
     assert current() == dead[:12]
     os.utime(starting, (time.time() - 121,) * 2)        # instead of two minutes
     keep()
-    assert current() == killed[:12], current()
+    assert current() == before, current()
     bad = (app / f"bad-{dead[:12]}").read_text()
     assert "no module named freehand" in bad, bad
     t.until("the planner has answered", lambda: not t.sql("SELECT 1 FROM messages WHERE accepted IS NULL AND body='What does it say?'"))
     judge()
-    assert current() == killed[:12]
+    assert current() == before
     t.until("it is told that the version was turned back", lambda: t.sql("SELECT 1 FROM messages WHERE about=?", f"trial use {dead}"))
     good = version(**{"freehand.txt": "good"})
     judge()

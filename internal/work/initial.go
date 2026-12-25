@@ -52,8 +52,7 @@ func (s *Store) ReserveInitial(job, evidence string) (Reservation, error) {
 	})
 }
 
-// The first process for each role or delegation uses the same durable
-// reservation. Check the source of the assignment in the same transaction.
+// The first process for each role uses the same durable reservation. Check the source of the assignment in the same transaction.
 func (s *Store) reserveLaunch(job, evidence string, eligible func(*sql.Tx) error) (Reservation, error) {
 	if !filepath.IsAbs(evidence) {
 		return Reservation{}, ErrAttempt
@@ -86,7 +85,7 @@ func (s *Store) reserveLaunch(job, evidence string, eligible func(*sql.Tx) error
 }
 
 // Unconfirmed lists the first starts without a conversation. One whose lock is
-// free was lost, because its agent has that lock too. The two of a comparison are left out: their caller sees it.
+// free was lost, because its agent has that lock too.
 func (s *Store) Unconfirmed() ([]Reservation, error) {
 	tx, err := s.db.Begin()
 	if err != nil {
@@ -94,8 +93,7 @@ func (s *Store) Unconfirmed() ([]Reservation, error) {
 	}
 	defer tx.Rollback()
 	return list(tx, func(rows *sql.Rows, r *Reservation) error { return rows.Scan(&r.Job, &r.evidence) },
-		`SELECT job,evidence FROM initial_launches WHERE session IS NULL AND not_started IS NULL
- AND job NOT IN (SELECT first_call FROM interface_comparisons UNION SELECT second_call FROM interface_comparisons)`)
+		`SELECT job,evidence FROM initial_launches WHERE session IS NULL AND not_started IS NULL`)
 }
 
 // NotStarted makes the job due again. It is for a process that could not be
@@ -151,32 +149,13 @@ func (s *Store) AttachInitial(r Reservation, ref project.Session) error {
 	})
 }
 
-const launchQuery = `SELECT job,evidence,reserved,coalesce(not_started,''),home,session,coalesce(attached,'') FROM initial_launches`
-
-func scanLaunch(row interface{ Scan(...any) error }, l *Launch) error {
-	var home, id sql.NullString
-	if err := row.Scan(&l.Job, &l.Evidence, &l.Reserved, &l.NotStarted, &home, &id, &l.Attached); err != nil {
-		return err
-	}
-	if id.Valid {
-		l.Session = &project.Session{Home: home.String, ID: id.String}
-	}
-	return nil
-}
-
 func launches(tx *sql.Tx) ([]Launch, error) {
-	rows, err := tx.Query(launchQuery + ` ORDER BY rowid`)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var result []Launch
-	for rows.Next() {
-		var l Launch
-		if err = scanLaunch(rows, &l); err != nil {
-			return nil, err
+	return list(tx, func(row *sql.Rows, l *Launch) error {
+		var home, id sql.NullString
+		err := row.Scan(&l.Job, &l.Evidence, &l.Reserved, &l.NotStarted, &home, &id, &l.Attached)
+		if id.Valid {
+			l.Session = &project.Session{Home: home.String, ID: id.String}
 		}
-		result = append(result, l)
-	}
-	return result, rows.Err()
+		return err
+	}, `SELECT job,evidence,reserved,coalesce(not_started,''),home,session,coalesce(attached,'') FROM initial_launches ORDER BY rowid`)
 }

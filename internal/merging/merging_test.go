@@ -460,6 +460,7 @@ func TestFaultIsSoughtOnlyWhereItCanBe(t *testing.T) {
 				write("fails-1", "")
 				write("hold-3", "")
 			}
+			byHand := "main"
 			done := make(chan bool)
 			go func() { defer close(done); f.merge("") }()
 			if c.byHand {
@@ -475,9 +476,11 @@ func TestFaultIsSoughtOnlyWhereItCanBe(t *testing.T) {
 					tree := f.git(f.authority, "merge-tree", "--write-tree", "main", revision)
 					f.git(f.authority, "update-ref", "refs/heads/main", f.git(f.authority, "commit-tree", tree, "-p", "main", "-p", revision, "-m", "by hand"))
 				}
+				byHand = f.git(f.authority, "rev-parse", "main")
 				f.must(os.Remove(at("hold-3")))
 			}
 			<-done
+			f.git(f.authority, "merge-base", "--is-ancestor", byHand, "main") // Nobody's work is overwritten.
 			parents := f.git(f.authority, "log", "--first-parent", "--format=%P", "main")
 			for letter, m := range rows {
 				want, times := work.Merged, 1

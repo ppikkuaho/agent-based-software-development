@@ -48,8 +48,8 @@ type RoleSetting struct {
 
 // leastCompactAt has room for what a compaction leaves, and for some work after
 // it. The last 20,000 tokens that Freehand keeps are its own count, characters
-// divided by 4; as Claude counts, they are about 36,000. With a summary of up to
-// 16,384, the prompt and the instruction a trial had 54,463 left. At 50,000 each
+// divided by 4; as Claude counts, they are about 36,000. With a summary of about
+// 16,000, the prompt and the instruction a trial had 54,463 left. At 50,000 each
 // turn compacted again. Where the first message stays (headless), it is left too:
 // about 27,000 more, 82,000 in all (calculated). Such a role needs a number well
 // above this one.
@@ -64,7 +64,6 @@ func standard() map[string]RoleSetting {
 		"manager":       {Model: model, Effort: "high", Cache: "1h"},
 		"architect":     {Model: model, Effort: "xhigh", Cache: "1h"},
 		"coordinator":   {Model: model, Effort: "medium", Cache: "1h"},
-		"delegate":      {Model: model, Effort: "medium", Cache: "5m"},
 		"designer":      {Model: model, Effort: "high", Cache: "5m"},
 		"planner":       {Model: model, Effort: "high", Cache: "1h"},
 		"implementer":   {Model: model, Effort: "medium", Cache: "1h"},

@@ -160,7 +160,7 @@ func (r Runner) headless(role sessions.Role, root, lock string) sessions.Headles
 	dir := filepath.Dir(lock) // that of the project's records
 	env := append(merging.GoEnv(dir), role.Env()...)
 	switch role.Name { // They have one job, and their first message is all of it. The others need today's instruction.
-	case "implementer", "designer", "delegate", "qa", "code":
+	case "implementer", "designer", "qa", "code":
 		env = append(env, "GUI2_FIRST_STAYS=1") // for Freehand, whose compaction leaves that message as it is
 	}
 	return sessions.Headless{
