@@ -70,8 +70,7 @@ func (w Waiting) Until(a *storage.Act, id number.N, numbers []number.N, at time.
 	for _, n := range numbers {
 		state, exists := w.look(a, n)
 		if !exists || state.Is == number.Bad {
-			record(a, entry{ID: id})
-			w.met(a, id, fmt.Sprintf("%d: %s", n, state.Why))
+			w.End(a, id, fmt.Sprintf("%d: %s", n, state.Why))
 			return
 		}
 		if state.Is == number.Open {
@@ -80,14 +79,19 @@ func (w Waiting) Until(a *storage.Act, id number.N, numbers []number.N, at time.
 	}
 	now := wall()
 	if len(left) == 0 && !at.After(now) {
-		record(a, entry{ID: id})
-		w.met(a, id, "")
+		w.End(a, id, "")
 		return
 	}
 	record(a, entry{id, left, at})
 	if at.After(now) {
 		w.wake(a, now, at)
 	}
+}
+
+// End has id wait for nothing any more, and gives met the answer bad.
+func (w Waiting) End(a *storage.Act, id number.N, bad string) {
+	record(a, entry{ID: id})
+	w.met(a, id, bad)
 }
 
 // Due answers all that waited only for a time that has come, and has the clock call
