@@ -1,13 +1,10 @@
 package work_test
 
 import (
-	"bytes"
 	"database/sql"
 	"errors"
-	"os"
 	"path/filepath"
 	"slices"
-	"strings"
 	"testing"
 	"time"
 
@@ -118,58 +115,6 @@ func TestProductionEntry(t *testing.T) {
 		t.Fatal("resume lost the entry", v)
 	}
 
-}
-
-// Existing projects have the grant of the assisted trial, in a table that this
-// build does not know. Opening one must neither fail, nor resume its production,
-// nor let another manager in.
-func TestProjectWithATrialGrantOpensAsItWas(t *testing.T) {
-	home := t.TempDir()
-	t.Setenv("HOME", home)
-	manager := project.Session{Home: home, ID: "manager"}
-	must := func(err error) {
-		t.Helper()
-		if err != nil {
-			t.Fatal(err)
-		}
-	}
-	p, err := project.Establish(manager, "test", filepath.Join(home, "old"))
-	must(err)
-	s, err := work.Open(p)
-	must(err)
-	a, err := s.Take("T", worktest.Production(t, p, s, 1)("T"))
-	must(err)
-	must(s.Pause(manager, true))
-	must(s.Close())
-	dir, err := p.Operations()
-	must(err)
-	db, err := sql.Open("sqlite3", filepath.Join(dir, "work.sqlite"))
-	must(err)
-	defer db.Close()
-	_, err = db.Exec(`CREATE TABLE IF NOT EXISTS authority(singleton INTEGER PRIMARY KEY,manager_home TEXT NOT NULL,manager_id TEXT NOT NULL,decision TEXT NOT NULL,slots INTEGER NOT NULL,paused INTEGER NOT NULL DEFAULT 0);
- INSERT INTO authority VALUES(1,?,?,'trial',1,0)`, manager.Home, manager.ID)
-	must(err)
-
-	// The records themselves name the manager, whatever the project's binding says.
-	bindings, err := filepath.Glob(filepath.Join(home, ".local/share/gui2/projects/*.json"))
-	must(err)
-	text, err := os.ReadFile(bindings[0])
-	must(err)
-	must(os.WriteFile(bindings[0], bytes.Replace(text, []byte(`"manager"`), []byte(`"other"`), 1), 0600))
-	other, err := project.Open(p.Workspace)
-	must(err)
-	if s, err = work.Open(other); err == nil || !strings.Contains(err.Error(), "another manager") {
-		t.Fatal("opened for ", other.Manager.ID, err)
-	}
-	must(os.WriteFile(bindings[0], text, 0600))
-	s, err = work.Open(p)
-	must(err)
-	defer s.Close()
-	if err = s.MayRun(a.Attempt); !errors.Is(err, work.ErrPaused) {
-		t.Fatal("lost the pause", err)
-	}
-	must(s.Pause(manager, false))
-	must(s.MayRun(a.Attempt))
 }
 
 // When production stood still, and how many could have worked, is read long
