@@ -1,10 +1,9 @@
 // Package line decides whose turn it is and what the result of a check means. It
-// has the records of the merge queue and the limit of time.
+// has the records of the merge queue.
 package line
 
 import (
 	"errors"
-	"fmt"
 	"log"
 	"slices"
 	"strings"
@@ -20,13 +19,13 @@ import (
 // Report is how a change stands. Good: it is on main, and Main is the commit that
 // was checked and has it, the same for all that were checked together. Files are
 // then those that it touched itself. Bad: Files are in conflict, or a check
-// failed with Output. Project is the one it was handed in for, however it stands.
+// failed and Why is its output. Project is the one it was handed in for, however
+// it stands.
 type Report struct {
 	number.State
 	Project string
 	Main    string
 	Files   []string
-	Output  string
 }
 
 // change is all that is recorded of one. It has at most one run that is open:
@@ -45,7 +44,6 @@ type change struct {
 	Touched         []string     // by this change
 	Ready           bool         // Joined needs no check
 	Command         string       // of the check that runs, to be read
-	Limit           int          // seconds, of the same
 	Run, OnMain     number.N     // the check of Joined; the same on Main alone
 	Again           time.Time    // not before
 	Alone           bool         // was in a red round of several, and is tried by itself
@@ -93,10 +91,6 @@ func (l *Line) Look(a *storage.Act, n number.N) (Report, bool) {
 	if c.State.Is == number.Good { // Until then c.Main is only what it was joined with.
 		r.Main, r.Files = c.Main, c.Touched
 	}
-	if c.State.Is == number.Bad && c.Run != 0 {
-		run, _ := l.machines.Look(a, c.Run)
-		r.Output = run.Output
-	}
 	return r, ok
 }
 
@@ -130,8 +124,8 @@ func (l *Line) wake() {
 }
 
 // loop takes steps as long as one leads to the next. Then it waits for news, and
-// while a change is open at most a second, for the limits and for Again. At first
-// the folders catch up, because the program can end between a move and follow.
+// while a change is open at most a second, for Again and the end of a pause. At
+// first the folders catch up, because the program can end between a move and follow.
 func (l *Line) loop() {
 	projects := map[string]bool{}
 	l.record(func(a *storage.Act) {
@@ -188,7 +182,7 @@ func (l *Line) turns() (turns []turn, open bool) {
 			c := t.round[0]
 			if run := max(c.Run, c.OnMain); run != 0 { // OnMain is the later one.
 				report, _ := l.machines.Look(a, run)
-				t.result = result(report, c.Command, c.Limit)
+				t.result = result(report, c.Command)
 			} else if c.Ready {
 				t.result.Is = number.Good
 			}
@@ -219,17 +213,14 @@ func next(line []change) []change {
 	return slices.DeleteFunc(due, func(c change) bool { return c.Alone })
 }
 
-// result is how a check came out. One that is over its limit counts as red from
-// then on; it is not waited for until it has really ended. One that printed nothing
-// is told by its command and how it ended, so that a reason is never empty.
-func result(r machines.Report, command string, limit int) number.State {
+// result is how a check came out. One that printed nothing is told by its command
+// and how it ended, so that a reason is never empty.
+func result(r machines.Report, command string) number.State {
 	switch {
 	case r.Is == number.Bad && strings.TrimSpace(r.Output) == "":
 		return number.State{Is: number.Bad, Why: command + ": " + r.Why}
 	case r.Is == number.Bad:
 		return number.State{Is: number.Bad, Why: r.Output}
-	case r.Is == number.Open && r.Where != "" && time.Since(r.Since) > time.Duration(limit)*time.Second:
-		return number.State{Is: number.Bad, Why: fmt.Sprintf("The check did not end within %d seconds.", limit)}
 	}
 	return number.State{Is: r.Is}
 }
@@ -316,7 +307,7 @@ func (l *Line) begin(due []change) {
 		}
 		for _, c := range round {
 			c.Main, c.Joined, c.Run, c.Ready = main, top, run, run == 0
-			c.Command, c.Limit = check.Checks, check.Limit
+			c.Command = check.Checks
 			changes.Put(a, c.N, c)
 		}
 	})
@@ -343,9 +334,8 @@ func (l *Line) tryMain(c change, why string) {
 		l.wait([]change{c}, err.Error())
 		return
 	}
-	c.State.Why, c.Command, c.Limit = why, check.Checks, check.Limit
+	c.State.Why, c.Command = why, check.Checks
 	l.record(func(a *storage.Act) {
-		l.stop(a, c)
 		c.OnMain = l.run(a, c.Project, c.Main, check)
 		changes.Put(a, c.N, c)
 	})
@@ -397,7 +387,6 @@ func (l *Line) good(round []change, main string) {
 // that is explained, and the others of it go together again.
 func (l *Line) refuse(c change, why string) {
 	l.record(func(a *storage.Act) {
-		l.stop(a, c)
 		c.State = number.State{Is: number.Bad, Why: why}
 		changes.Put(a, c.N, c)
 		if c.Alone {
@@ -435,10 +424,8 @@ func eachOpen(a *storage.Act, project string, do func(c *change)) {
 	}
 }
 
-// put records what do makes of each change of a round, and stops the check that
-// they share if it still runs.
+// put records what do makes of each change of a round.
 func (l *Line) put(a *storage.Act, round []change, do func(c *change)) {
-	l.stop(a, round[0])
 	for _, c := range round {
 		do(&c)
 		changes.Put(a, c.N, c)
@@ -457,16 +444,6 @@ func (l *Line) tell(a *storage.Act, round []change) {
 func (l *Line) run(a *storage.Act, project, commit string, check repository.Check) number.N {
 	folder := l.machines.Folder(a, project, "check-"+commit, commit)
 	return l.machines.Run(a, folder, check.Run, machines.OnCopy)
-}
-
-// stop ends what still runs for the change: a check that is over its limit. It
-// belongs to the act that records the result, so that the reason is not lost.
-func (l *Line) stop(a *storage.Act, c change) {
-	for _, n := range []number.N{c.Run, c.OnMain} {
-		if run, ok := l.machines.Look(a, n); ok && run.Is == number.Open {
-			l.machines.Stop(a, n)
-		}
-	}
 }
 
 func (l *Line) record(do func(a *storage.Act)) {
