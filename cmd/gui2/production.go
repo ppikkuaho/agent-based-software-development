@@ -31,7 +31,7 @@ const productionUsage = `gui2 production ACTION WORKSPACE (bound manager only)
                release a design again if it still fits.
   allowance    how many implementers may work at once, now or changed later, JSON: Slots, and
                Decision (what the number rests on). Until it is set, no ticket starts.
-Use gui2 prepared inspect for the entry, the assignment in force, actual launches and outstanding work.`
+Use gui2 prepared inspect for the entry, the assignment in force, running or uncertain first starts and outstanding work.`
 
 func production(args []string) error {
 	if len(args) == 0 || args[0] == "--help" {

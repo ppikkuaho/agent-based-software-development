@@ -13,7 +13,7 @@ type Inspection struct {
 	AssignmentChanges []work.AssignmentChange `json:",omitempty"`
 	Paused            bool
 	Slots             *int             // how many implementers may work at once, null until it is set
-	Initial           []LaunchPresence `json:",omitempty"`
+	Initial           []LaunchPresence `json:",omitempty"` // only those at work or uncertain
 	Attempts          []AttemptPresence
 }
 
@@ -48,7 +48,9 @@ func Inspect(p project.Project) (Inspection, error) {
 				return out, err
 			}
 		}
-		out.Initial = append(out.Initial, l)
+		if l.OwnerLive || l.Session == nil && l.NotStarted == "" {
+			out.Initial = append(out.Initial, l)
+		}
 	}
 	for _, item := range inv.Attempts {
 		a := AttemptPresence{Outstanding: item, Worktree: rootOf(dir, item)}
