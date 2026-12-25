@@ -1,0 +1,245 @@
+"""The holder keeps a place on a machine and runs what it is given there, also
+while nobody is connected.
+
+    holder.py FOLDER NAME PROCESSORS
+
+FOLDER is what our places on this machine share. This one is NAME: its socket is
+NAME.sock, its files are in NAME/. Holder and callers send lines of JSON; the
+caller asks one thing for each connection. Runs with Python 3.9, macOS and Linux.
+"""
+import ctypes
+import fcntl
+import glob
+import hashlib
+import json
+import os
+import resource
+import shutil
+import signal
+import socketserver
+import subprocess
+import sys
+import threading
+import time
+
+INSIDE = sys.argv[1] == "inside"
+FOLDER, NAME, PROCESSORS = sys.argv[-3:]
+PLACE = os.path.join(FOLDER, NAME)
+
+
+class Run:
+    def __init__(self, job):
+        self.output = os.path.join(PLACE, "%d.output" % job["N"])
+        self.end = None
+        self.ended = threading.Event()
+        with open(self.output, "wb") as output:
+            self.helper = subprocess.Popen(
+                [sys.executable, os.path.abspath(__file__), "inside", FOLDER, NAME, PROCESSORS],
+                stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=output, start_new_session=True)
+        threading.Thread(target=self.wait, args=(job,), daemon=True).start()
+
+    def wait(self, job):
+        said, _ = self.helper.communicate(json.dumps(job).encode())
+        # A helper that says nothing was stopped before it began, or it failed
+        # and the reason is in the output.
+        self.end = json.loads(said) if said else {"Exit": shell_code(self.helper.returncode)}
+        self.ended.set()
+
+    def stop(self):
+        self.helper.terminate()
+
+
+class Caller(socketserver.StreamRequestHandler):
+    runs = {}
+    beginning = threading.Lock()
+    token = str(time.time_ns())
+
+    def handle(self):
+        asked = json.loads(self.rfile.readline())
+        try:
+            getattr(self, "do_" + asked["Do"])(asked)
+        except ConnectionError:
+            pass  # The caller is gone and will ask again.
+        except (OSError, LookupError) as problem:
+            self.say(Error="%s: %s" % (type(problem).__name__, problem))
+
+    def say(self, **words):
+        self.wfile.write(json.dumps(words).encode() + b"\n")
+
+    def do_who(self, asked):
+        self.say(Token=self.token)
+
+    def do_begin(self, asked):
+        job = asked["Job"]
+        with self.beginning:
+            if job["N"] not in self.runs:
+                if job["Commit"]:  # One copy at a time in a place.
+                    for run in self.runs.values():
+                        run.stop()
+                        run.ended.wait()
+                self.runs[job["N"]] = Run(job)
+        self.say()
+
+    def do_stop(self, asked):
+        self.runs[asked["N"]].stop()
+        self.say()
+
+    def do_follow(self, asked):
+        run = self.runs[asked["N"]]
+        with open(run.output, "rb") as output:
+            output.seek(asked["From"])
+            quiet = 0
+            while True:
+                ended = run.ended.is_set()  # Before reading, so that nothing comes after it.
+                piece = output.read(65536)
+                if piece or quiet == 100:  # An empty piece every ten seconds: the place still answers.
+                    self.say(Output=len(piece))
+                    self.wfile.write(piece)
+                    quiet = 0
+                elif ended:
+                    return self.say(End=run.end)
+                else:
+                    run.ended.wait(0.1)
+                    quiet += 1
+
+
+class Server(socketserver.ThreadingUnixStreamServer):
+    daemon_threads = True
+    request_queue_size = 128  # On macOS a full queue looks like a holder that is gone.
+
+
+def hold():
+    os.makedirs(PLACE, exist_ok=True)
+    socket = PLACE + ".sock"
+    if os.path.exists(socket):
+        os.remove(socket)
+    Server(socket, Caller).serve_forever()
+
+
+# What follows runs in the helper, one for each run. SIGCHLD and SIGTERM (stop)
+# are blocked and only taken in step, so a stop cannot fall between two lines.
+WAKE = {signal.SIGCHLD, signal.SIGTERM}
+
+
+def inside():
+    signal.pthread_sigmask(signal.SIG_BLOCK, WAKE)
+    signal.signal(signal.SIGCHLD, lambda *_: None)  # macOS drops what has no handler.
+    began = time.monotonic_ns()
+    job = json.load(sys.stdin)
+    exit = copy(job) if job["Commit"] else step(["/bin/bash", "-c", job["Command"]], job["Folder"])
+    used = resource.getrusage(resource.RUSAGE_CHILDREN)
+    print(json.dumps({"Exit": exit, "Used": {
+        "Took": time.monotonic_ns() - began,
+        "Processor": int((used.ru_utime + used.ru_stime) * 1e9),
+        "Memory": used.ru_maxrss * (1 if sys.platform == "darwin" else 1024)}}))
+
+
+def copy(job):
+    """Runs prepare and the command in the files of the commit, and ends all that they started."""
+    if sys.platform == "linux":  # Adopt what a run leaves behind: PR_SET_CHILD_SUBREAPER.
+        if ctypes.CDLL(None, use_errno=True).prctl(36, 1, 0, 0, 0) != 0:
+            raise OSError(ctypes.get_errno(), "prctl")
+    # The same path each time, because Go's cache goes by it.
+    files, index = os.path.join(PLACE, "copy"), os.path.join(PLACE, "index")
+    memory = "/dev/shm/core-" + short(PLACE) if os.path.isdir("/dev/shm") else os.path.join(PLACE, "tmp")
+    home = os.path.join(FOLDER, "home", short(job["Repository"]))
+    for folder in files, memory:
+        clear(folder)
+        os.mkdir(folder, 0o700)
+    if os.path.exists(index):
+        os.remove(index)
+    os.makedirs(home, exist_ok=True)
+    env = {"HOME": home, "TMPDIR": memory, "GOMAXPROCS": PROCESSORS,
+           "PATH": "/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"}
+
+    def shell(command):
+        return step(["/bin/bash", "-c", '[ ! -f "$HOME/.profile" ] || . "$HOME/.profile"\n' + command], files, env)
+
+    exit = step(["git", "--git-dir", job["Repository"], "--work-tree", files, "-c", "core.hooksPath=/dev/null",
+                 "read-tree", "--reset", "-u", job["Commit"]], files, dict(os.environ, GIT_INDEX_FILE=index))
+    if exit == 0 and job["Prepare"]:
+        with open(os.path.join(FOLDER, "prepare.lock"), "w") as lock:
+            while signal.SIGTERM not in signal.sigpending():
+                try:
+                    fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    break
+                except BlockingIOError:
+                    time.sleep(0.1)
+            exit = shell(job["Prepare"])
+    if exit == 0:
+        exit = shell(job["Command"])
+    end_all()
+    clear(memory)
+    return exit
+
+
+def step(command, folder, env=None):
+    """Runs one command to its end, or to a stop, and ends its process group."""
+    child = subprocess.Popen(command, cwd=folder, env=env, stdin=subprocess.DEVNULL, stdout=sys.stderr,
+                             start_new_session=True,
+                             preexec_fn=lambda: signal.pthread_sigmask(signal.SIG_UNBLOCK, WAKE))
+    while child.returncode is None:
+        if signal.sigwait(WAKE) == signal.SIGTERM:
+            end_group(child.pid)
+        try:
+            pid = -1
+            while pid != 0:  # Also what was adopted.
+                pid, status = os.waitpid(-1, os.WNOHANG)
+                if pid == child.pid:
+                    child.returncode = os.waitstatus_to_exitcode(status)
+        except ChildProcessError:
+            pass
+    end_group(child.pid)
+    return shell_code(child.returncode)
+
+
+def end_group(leader):
+    try:
+        os.killpg(leader, signal.SIGKILL)
+    except (ProcessLookupError, PermissionError):
+        pass  # Nobody is left. macOS says it the second way if only the dead are.
+
+
+def end_all():
+    """Ends all that is below this process. Whoever loses its parent comes up to it."""
+    while True:
+        parents = {}
+        for path in glob.glob("/proc/[0-9]*/stat"):
+            try:
+                with open(path) as stat:
+                    parents[int(path.split("/")[2])] = int(stat.read().rpartition(")")[2].split()[1])
+            except OSError:
+                pass  # It has just ended.
+        below = {os.getpid()}
+        while True:
+            more = {pid for pid, parent in parents.items() if parent in below} - below
+            if not more:
+                break
+            below |= more
+        for pid in below - {os.getpid()}:
+            try:
+                os.kill(pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+        try:
+            os.wait()
+        except ChildProcessError:
+            return
+
+
+def clear(folder):
+    if os.path.exists(folder):
+        # Tests and Go leave folders in which nothing may be removed.
+        subprocess.run(["chmod", "-R", "u+rwX", folder])
+        shutil.rmtree(folder)
+
+
+def shell_code(code):
+    return code if code >= 0 else 128 - code
+
+
+def short(path):
+    return hashlib.sha256(path.encode()).hexdigest()[:12]
+
+
+inside() if INSIDE else hold()
