@@ -206,6 +206,48 @@ func TestHolderIsGone(t *testing.T) {
 	}
 }
 
+// Protects the way to main: it stays open whatever the builders have running.
+func TestCheckGetsAPlaceBeforeBuilders(t *testing.T) {
+	f := setUp(t)
+	f.must(os.WriteFile(filepath.Join(f.home, "machines/machines.json"), []byte(`{"here": {"places": 2, "processors": 2}}`), 0600))
+	commit, err := exec.Command("git", "--git-dir", f.project, "rev-parse", "main").Output()
+	f.must(err)
+	f.start()
+	run := func(name, commit string) (n number.N) { // until there is a file with its name
+		command := fmt.Sprintf("echo waiting; until [ -e %s/%s ]; do sleep 0.02; done", f.home, name)
+		f.act(func(a *storage.Act) {
+			n = f.door.Run(a, f.door.Folder(a, f.project, name, strings.TrimSpace(commit)), command, machines.OnCopy)
+		})
+		return n
+	}
+	end := func(name string) { f.must(os.WriteFile(filepath.Join(f.home, name), nil, 0600)) }
+	begins := func(n number.N, before ...number.N) {
+		t.Helper()
+		f.until(n, "under way", saysWaiting)
+		for _, later := range before {
+			if r := f.look(later); r.Starts != 0 {
+				t.Fatalf("%d has begun, and %d should first: %+v", later, n, r)
+			}
+		}
+	}
+	check1, check2 := run("check1", string(commit)), run("check2", string(commit))
+	begins(check1)
+	begins(check2) // Now both places are there.
+	test1, test2 := run("test1", ""), run("test2", "")
+	end("check1")
+	end("check2")
+	begins(test1, test2)
+	time.Sleep(1500 * time.Millisecond) // A run that waits looks each second.
+	begins(run("check3", string(commit)), test2)
+	check4, check5 := run("check4", string(commit)), run("check5", string(commit))
+	end("test1") // Now test2 could have its place, and has waited longest.
+	begins(check4, check5, test2)
+	end("check3")
+	begins(check5, test2)
+	end("check4")
+	begins(test2)
+}
+
 // folder is where the file `old` lies in the folder of the runs.
 func (f *fixture) folder() string {
 	f.Helper()

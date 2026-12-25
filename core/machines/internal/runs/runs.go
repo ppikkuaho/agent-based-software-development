@@ -53,6 +53,7 @@ type run struct {
 	Folder       Folder
 	Command      string
 	How          How
+	Check        bool   // a copy of the commit that its folder was given, where nobody has worked
 	Commit       string // of a copy, the same each time that it is made again
 	Place, Where string // the ID and the machine
 	Since        time.Time
@@ -102,7 +103,7 @@ func (r *Runs) Run(a *storage.Act, f Folder, command string, how How) number.N {
 		from.Worked = true
 		named.Put(a, f, from)
 	} else if !from.Worked {
-		x.Commit = from.Commit
+		x.Commit, x.Check = from.Commit, from.Commit != ""
 	}
 	all.Put(a, x.N, x)
 	a.After(func() { r.forward(x.N) })
@@ -194,22 +195,34 @@ func (r *Runs) step(x run) error {
 	return r.follow(x.N, place)
 }
 
-// choose gives a copy a place that no other run has.
+// choose gives a copy a place that no other run has, if it is the first of those
+// that wait. One place is kept for checks, unless it is the only one: tests of
+// builders have no limit of time, and main would wait for them.
 func (r *Runs) choose(n number.N) error {
 	ready := r.places.Ready()
 	found := false
 	r.act(func(a *storage.Act) {
-		taken := map[string]bool{}
+		me, _ := all.Get(a, n)
+		taken, others := map[string]bool{}, 0 // others are all but checks
 		for _, x := range all.All(a) {
-			if x.State.Is == number.Open {
+			switch {
+			case x.State.Is != number.Open || x.How != OnCopy:
+			case x.Place != "":
 				taken[x.Place] = true
+				if !x.Check {
+					others++
+				}
+			case !x.Stopped && (x.Check && !me.Check || x.Check == me.Check && x.N < me.N):
+				return // It goes first, and looks within a second.
 			}
+		}
+		if !me.Check && others >= max(1, len(ready)-1) {
+			return
 		}
 		for _, place := range ready {
 			if !taken[place.ID] {
-				x, _ := all.Get(a, n)
-				x.Place, found = place.ID, true
-				all.Put(a, n, x)
+				me.Place, found = place.ID, true
+				all.Put(a, n, me)
 				return
 			}
 		}
