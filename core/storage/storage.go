@@ -158,25 +158,23 @@ func (s *Store) copyFolder(folder, to string) (objects []string, err error) {
 		return nil, err
 	}
 	for _, e := range slices.Backward(entries) {
-		path := filepath.Join(folder, e.Name())
+		path, err := filepath.Join(folder, e.Name()), error(nil)
 		switch parent := filepath.Dir(folder); {
 		case slices.Contains([]string{"records.db", "records.db-wal", "records.db-shm", "lock"}, path):
 		case folder != "." && parent == "." && e.Name() == "cache" && e.IsDir():
 		case parent == "projects" && e.Name() == "objects":
 			objects = append(objects, path)
 		case e.IsDir() && (folder == "." || folder == "projects"):
-			if err := os.Mkdir(filepath.Join(to, path), 0700); err != nil {
-				return nil, err
+			if err = os.Mkdir(filepath.Join(to, path), 0700); err == nil {
+				var more []string
+				more, err = s.copyFolder(path, to)
+				objects = append(objects, more...)
 			}
-			more, err := s.copyFolder(path, to)
-			if err != nil {
-				return nil, err
-			}
-			objects = append(objects, more...)
 		default:
-			if err := s.copyFiles(path, to); err != nil {
-				return nil, err
-			}
+			err = s.copyFiles(path, to)
+		}
+		if err != nil {
+			return nil, err
 		}
 	}
 	return objects, nil
