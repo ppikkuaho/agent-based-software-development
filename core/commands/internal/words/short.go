@@ -139,7 +139,8 @@ func read(p Parts, r way.Request) way.Answer {
 func readNumber(a *storage.Act, p Parts, _ caller, words []string, _ string) (string, error) {
 	n := parseNumber(words[0])
 	if i, ok := p.Tracker.Look(a, n); ok {
-		return fmt.Sprintf("%d %s, %s, from %s\n\n%s", n, is(i.State), stands(i), i.From, i.Text), nil
+		return fmt.Sprintf("%d %s, %s, from %s%s\n\n%s", n, is(i.State), stands(i), i.From,
+			waits(" after ", tracker.After{Numbers: i.Waited}), i.Text), nil
 	}
 	if c, ok := p.Queue.Look(a, n); ok {
 		said := fmt.Sprintf("%d %s", n, is(c.State))

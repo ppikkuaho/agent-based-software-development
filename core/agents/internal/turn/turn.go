@@ -53,13 +53,18 @@ func quoted(words ...string) (line string) {
 }
 
 // Put lays a message into the agent's inbox, unless it has been there already.
-// The turn takes the lowest number first.
-func (t Turns) Put(agent string, n number.N, text string) {
+// The turn takes the lowest number first. A quiet one is heard like any other, but
+// it is no reason for a turn to begin or to go on.
+func (t Turns) Put(agent string, n number.N, text string, quiet bool) {
+	file := t.file(agent, n)
+	if quiet {
+		file += ".quiet"
+	}
 	// In this order: the turn may rename the file between the two questions.
-	if exists(t.file(agent, n)) || t.Heard(agent, n) {
+	if exists(file) || t.Heard(agent, n) {
 		return
 	}
-	place(t.file(agent, n), text)
+	place(file, text)
 }
 
 // Front lays down what begins the agent's conversation, in place of what was
