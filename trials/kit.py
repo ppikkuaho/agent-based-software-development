@@ -232,11 +232,15 @@ class Pool:
     """Workers of this trial's own, one for each machine named, made before t.begin(): the product starts them, from the list in the
     trial's home, with the offload that is made here. Nobody else has their folder on the machines. After a kill -9 none starts any more,
     and one that runs ends after 30 minutes without a check; the pool clears its folder away 72 hours after the last use. Everybody else
-    goes first: while a job of others waits that may run on a machine, none starts there, and one there is stopped. One question a minute."""
+    goes first: while a job of others waits that may run on a machine, none starts there, and one there is stopped. One question a minute.
+    offload free does not know everything that a job needs, the disk for example. So a job of the trial that still waits at the second look
+    is stopped, and a machine where none has begun gets no other. Only one sent less than two looks before a kill -9 can stay in line:
+    it begins whenever there is room, and its 30 minutes count from then."""
     def __init__(self, trial, machines):
         if not machines or set(machines) - {"laptop", "srv1"}:
             raise SystemExit("workers of a trial can be only on laptop and srv1")
         self.asked, self.list, self.stopped = list(dict.fromkeys(machines)), [], set()
+        self.waiting, self.never = set(), set()             # the trial's jobs that waited at the last look; machines that get no other
         self.folder, self.log, self.offload = trial.home / ".local/share/gui2/workers", trial.folder / "workers.log", trial.bin / "offload"
         real = shutil.which("offload") or cannot_judge("offload is not installed")
         (own := trial.folder / "pool").mkdir()
@@ -280,7 +284,7 @@ why=$(grep "^$1 " {shlex.quote(str(self.taken))}) || free=$({shlex.quote(real)} 
         for machine in self.asked:
             if no := re.findall(rf"^(\d\d:\d\d) no worker on {machine}: (.*)", text, re.M):
                 said.append(f"{machine}: not started {len(no)} times, {no[0][0]} to {no[-1][0]}, the last because: {no[-1][1]}")
-        return "\n".join(said + re.findall(r"^\d\d:\d\d given back: .*", text, re.M))
+        return "\n".join(said + re.findall(r"^\d\d:\d\d (?:given back|did not begin): .*", text, re.M))
 
     def look(self):
         """Notes for whom the machines are, and stops the workers there."""
@@ -289,18 +293,26 @@ why=$(grep "^$1 " {shlex.quote(str(self.taken))}) || free=$({shlex.quote(real)} 
         taken = dict.fromkeys(self.asked, "condor_q does not answer, which counts as somebody who waits")
         with contextlib.suppress(ValueError):
             jobs, taken = json.loads("no answer" if done.returncode else done.stdout.strip() or "[]"), {}
+        before, self.waiting, placed = self.waiting, set(), self.jobs()
         for job in [] if taken else jobs:
-            if not (name := str(job.get("PoolRequestId"))).startswith(f"offload.{self.key}-"):
+            if (name := str(job.get("PoolRequestId"))).startswith(f"offload.{self.key}-"):
+                self.waiting.add(name.removeprefix("offload."))
+            else:
                 # Whoever names machines names all where it may run. The pool calls the laptop pc.
                 named = set(re.findall(r'PoolHost\s*(?:==|=\?=|is)\s*\\?"([\w-]+)', str(job.get("Requirements")), re.I))
                 taken |= {m: f"{name} waits" for m in self.asked if not named or named & {m, {"laptop": "pc", "srv1": "srv"}[m]}}
+        still = {placed[job] for job in before & self.waiting & placed.keys()}
+        self.never |= still - self.had()
+        taken |= dict.fromkeys(still | self.never, "a job of this trial still waited there at the second look")
         self.taken.with_suffix(".new").write_text("".join(f"{m} {why}\n" for m, why in taken.items()))
         self.taken.with_suffix(".new").replace(self.taken)
-        for job, machine in self.jobs().items():
+        for job, machine in placed.items():
             if machine in taken and job not in self.stopped and not trial_run([self.offload, "stop", job]).returncode:
                 self.stopped.add(job)
+                time.sleep(PAUSE)
+                trial_run([self.offload, "rm", job])        # if it fails, clear() does it
                 with open(self.log, "a") as log:
-                    log.write(line := f"{time.strftime('%H:%M')} given back: {machine}, {taken[machine]}\n")
+                    log.write(line := f"{time.strftime('%H:%M')} {'given back' if machine in self.had() else 'did not begin'}: {machine}, {taken[machine]}\n")
                 print(line, end="", flush=True)
 
     def watch(self):
@@ -318,7 +330,7 @@ why=$(grep "^$1 " {shlex.quote(str(self.taken))}) || free=$({shlex.quote(real)} 
         """After t.begin(), before the first change: waits for the workers, and has each make the first runs of main's checks. Before
         these it takes no check, and with changes always in line nobody would make them."""
         end = time.monotonic() + LIMIT
-        t.until("the workers have begun", lambda: self.had() >= set(self.list) or time.monotonic() > end, 2 * LIMIT)
+        t.until("the workers have begun", lambda: self.had() | self.never >= set(self.list) or time.monotonic() > end, 2 * LIMIT)
         for _ in range(3 if self.had() else 0):             # one that did not end in time is made again, with what it has compiled
             with open(t.records() / "first.lock", "a") as lock:     # a merge just before may be at them, and then the next would do nothing
                 fcntl.flock(lock, fcntl.LOCK_EX)
@@ -342,11 +354,14 @@ why=$(grep "^$1 " {shlex.quote(str(self.taken))}) || free=$({shlex.quote(real)} 
                 if (done := trial_run(step)).returncode:
                     left.append((step, (done.stdout + done.stderr).strip()))
                 time.sleep(PAUSE)
+            known = self.jobs()                             # after rm offload does not know the job, and a stop that failed before can only fail
+            left = [(step, why) for step, why in left if step[0] != self.offload or step[2] in known]
             if not (steps := [step for step, _ in left]):
                 return print("The trial's jobs are gone from the pool, and its folders from the machines" if self.list else "No worker was started", flush=True)
         for step, why in left:
             print(f"LEFT: {why}\n  remove it with: {shlex.join([a.name if isinstance(a, Path) else a for a in step])}", flush=True)
-        print("A job that is left ends by itself after 30 minutes without a check, its folder goes 72 hours after the last use", flush=True)
+        print("A job that is left ends by itself after 30 minutes without a check, which count from when it begins: one still in line can do so much later. "
+              "Its folder goes 72 hours after the last use", flush=True)
 
 
 def trial_run(args, limit=120):
