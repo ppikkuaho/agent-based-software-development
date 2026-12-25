@@ -1,8 +1,9 @@
-"""Tries compare.py on a made-up practice project: python3 trials/compare_test.py. Needs macOS and Go; one to three
-minutes, no model.
+"""Tries compare.py on a made-up practice project: python3 trials/compare_test.py. Needs macOS, Go, python3.14
+and GUI 2's inputs; two to five minutes, no model.
 
 Protects: what nobody reads is good. A comparison that says "pass" to a mistake, or "fail" to another name, would not be
-noticed, because a hundred results are looked through by it alone."""
+noticed, because a hundred results are looked through by it alone. The same holds in a project of several folders, where in
+addition one folder must not be taken for the other, and copies not for cases."""
 import json
 import os
 import re
@@ -62,8 +63,8 @@ try:
     (folder / "list.json").write_text(json.dumps({"Base": base, "Tickets": [
         {"Ticket": n, "Merged": c, "Kind": "repair" if n.startswith("first") else "part", "Lines": 60 if n.startswith("list") else 9, "Meets": []} for n, c in TICKETS.items()]}))
 
-    def compare(*more):
-        done = subprocess.run([sys.executable, REPO / "trials/compare.py", folder / "list.json", folder / "authority.git", folder / "work.sqlite", *more], capture_output=True, text=True)
+    def compare(*more, where=folder):
+        done = subprocess.run([sys.executable, REPO / "trials/compare.py", *(where / f for f in ("list.json", "authority.git", "work.sqlite")), *more], capture_output=True, text=True)
         assert done.returncode == 0, done.stderr
         print(done.stdout, flush=True)
         return done.stdout
@@ -82,6 +83,36 @@ try:
     assert "NotCompared" in lost, lost
     shown = compare("--table")
     assert "| 1: 1 fail |" in shown and "| 1: 1 does not fit |" in shown, shown
+
+    # The same task in two folders. Only the second result has the mistake, and its agent looked into the first folder.
+    two, name = folder / "two", "first-model-counts"
+    git("checkout", "-q", "--detach", base)
+    git("cherry-pick", "-m1", "--no-commit", TICKETS[name])
+    right = git("write-tree")
+    git("checkout", base, "--", *CORRECTION)
+    wrong, commit = git("write-tree"), base
+    for subject, *trees in ("Practice", f"{base}^{{tree}}", f"{base}^{{tree}}"), (f"Merge {name}-1", right, f"{base}^{{tree}}"), (f"Merge {name}-2", right, wrong):
+        git("read-tree", "--empty")
+        for k, tree in enumerate(trees, 1):
+            git("read-tree", f"--prefix=c{k}/", tree)
+        commit = git("commit-tree", git("write-tree"), "-p", commit, "-m", subject)
+    git("update-ref", "refs/heads/main", commit)
+    subprocess.run(["git", "clone", "-q", "--bare", work, two / "authority.git"], check=True)
+    (two / "list.json").write_text(json.dumps({"Base": base, "Tickets": [{"Ticket": name, "Merged": TICKETS[name], "Kind": "repair", "Lines": 9, "Meets": []}]}))
+    shutil.copy(folder / "work.sqlite", two)
+    with sqlite3.connect(two / "work.sqlite") as db:
+        for k, command, said in (1, "cd c1 && go test ./... && git status", "\tmodified:   c2/go.mod\n"), (2, "grep -rn Lines .", "./c2/go.mod:1:x\n./c1/go.mod:1:x\n"):
+            db.execute("INSERT INTO targets VALUES (?, 1, ?, ?)", (f"{name}-{k}", str(two), f"s{k}"))
+            log = two / f"sessions/s{k}/log"
+            (log / "outputs").mkdir(parents=True)
+            (log / "outputs/o.txt").write_text(said)
+            (log / "journal.jsonl").write_text("".join(json.dumps({"turn": 1} | e) + "\n" for e in (
+                {"kind": "tool_call", "args": json.dumps({"command": command})}, {"kind": "tool_result", "output": "/gone/o.txt"})))
+    first, second = map(json.loads, compare(where=two).splitlines())
+    assert first["Tests"]["Outcome"] == "pass" and first["OnlyOurs"] == first["OnlyResult"] == first["Outside"] == [] and "Opened" not in first, first
+    assert second["Tests"]["Outcome"] == "fail" and second["OnlyOurs"] == CORRECTION and "./c1/go.mod:1:x" in second["Opened"], second
+    shown = compare("--table", where=two)
+    assert "| 2 of 1 task: 1 pass, 1 fail |" in shown and f"{name}-2: its agent opened another folder" in shown and "built 2 times" in shown, shown
     print("pass")
 finally:
     shutil.rmtree(folder)
