@@ -21,7 +21,9 @@ import (
 
 // Parts are the doors that a command can call. Of Store only the act is used.
 type Parts struct {
-	Store        *storage.Store
+	Store interface {
+		Act(func(*storage.Act) error) error
+	}
 	Machines     machines.Door
 	Documents    documents.Door
 	Agents       agents.Door
