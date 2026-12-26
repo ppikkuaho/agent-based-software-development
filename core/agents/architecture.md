@@ -12,6 +12,7 @@ It hides Freehand (which carries out what a model asks for); each role's model, 
 |---|---|
 | Go and Python share only a command line and the files in the conversation's folder. A turn never asks `core`, so it survives its exchange. | `test_messages_and_work_survive_a_kill` |
 | Those files keep their names and meaning: turns of the version before go on beside the new one. | One side changed: `TestMessageThatATurnMissedBeginsTheNext`, `test_messages_and_work_survive_a_kill`. Both: the regular look |
+| Only commands and the files an order names go through the box, never the login. | `test_only_the_commands_are_in_the_box`, `TestTurnAndWindowGetTheBox` |
 | A message is heard only once the conversation is saved with it. | `test_goes_on_with_a_conversation_of_another_maker` |
 | Every agent is told the text `every role`, also in a role the project wrote. | `TestOneArchitectButADesignerForEachOrder` |
 | A lasting agent hears a new text of its role once; not one that changed during a way back, which drops the mark. | `TestLastingAgentHearsANewTextOfItsRoleOnce` |
@@ -23,10 +24,10 @@ It hides Freehand (which carries out what a model asks for); each role's model, 
 | What `internal/turn/freehand/claude.py` does not know of the Claude program is never an answer. | `test_unknown_behaviour_fails_and_names_the_version` |
 
 ## Why it is so
-- **Files between Go and Python, and Freehand unchanged.** The old GUI 2 needed 835 lines of patches.
-- **The window takes over the work from the turn.** A mere view has no live text and is deaf while `core` is down.
-- **The agent writes its own summary,** not a separate call: 95 to 98 percent then come from the cache. Lasting roles do so from 400,000 tokens, the others near the model's limit; earlier costs more than it saves.
-- **The model stands in `internal/turn/roles.go`,** not in the role's text, where an edit could change it unnoticed. Its name says the maker; only `internal/turn/freehand/makers.py` knows what differs.
+- **Files between Go and Python, and Freehand unchanged.**
+- **The window takes over the work from the turn.** A mere view is deaf while `core` is down.
+- **The agent writes its own summary,** no separate call: 95 percent then come from the cache. Lasting roles do so from 400,000 tokens, the others near the model's limit; earlier costs more than it saves.
+- **The model stands in `internal/turn/roles.go`,** not in the role's text, where an edit could change it unnoticed. Only `internal/turn/freehand/makers.py` knows how makers differ.
 - **Builders keep their cache for five minutes, not an hour:** a fifth cheaper on real work. Below a tenth in use, the hour comes back.
 
 ## What was left out

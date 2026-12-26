@@ -21,7 +21,10 @@ func use(p Parts, r way.Request) way.Answer {
 	words := r.Words[1:]
 	switch {
 	case len(words) == 0:
-		return inOneAct(standing)(p, r)
+		box := p.Machines.BoxStands() // before the act, because it starts a program
+		return inOneAct(func(a *storage.Act, p Parts, _ caller, _ []string, _ string) (string, error) {
+			return inFull(p.Housekeeping.Look(a), p.Machines.Free(a), box), nil
+		})(p, r)
 	case len(words) == 1 && words[0] != "":
 		return exchange(p, r, words[0])
 	case len(words) == 2 && words[0] == "wait":
@@ -56,19 +59,15 @@ func exchanged(p Parts, r way.Request, folder string) way.Answer {
 	case now.Failed == folder:
 		return refused(r, fmt.Errorf("%s did not come into use: %s\nThe one before goes on. %s", folder, now.Reason, this(now)))
 	}
-	return way.Answer{Text: folder + " is in use. " + this(now) + "\n"}
+	return way.Answer{Text: folder + " is in use. " + this(now) + "\n" + p.Machines.BoxStands() + "\n"}
 }
 
-func standing(a *storage.Act, p Parts, _ caller, _ []string, _ string) (string, error) {
-	return inFull(p.Housekeeping.Look(a), p.Machines.Free(a)), nil
-}
-
-func inFull(r housekeeping.Report, free machines.Free) string {
+func inFull(r housekeeping.Report, free machines.Free, box string) string {
 	said := []string{this(r)}
 	for _, pause := range r.Pauses {
 		said = append(said, paused(pause)+pause.Why)
 	}
-	said = append(said, staysFree(free))
+	said = append(said, staysFree(free), box)
 	if r.Coming != "" {
 		said = append(said, r.Coming+" is coming into use")
 	}

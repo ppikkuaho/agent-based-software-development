@@ -36,13 +36,17 @@ func New(folder string) *Folders { return &Folders{root: filepath.Join(folder, "
 func (f *Folders) Make(project, name, commit string) (string, error) {
 	f.making.Lock()
 	defer f.making.Unlock()
-	ours := filepath.Join(f.root, fmt.Sprintf("%.8x", sha256.Sum256([]byte(project))))
-	path := filepath.Join(ours, url.PathEscape(name))
+	path := f.Path(project, name)
 	_, err := os.Stat(path)
 	if errors.Is(err, fs.ErrNotExist) {
-		err = lay(project, commit, ours, path)
+		err = lay(project, commit, filepath.Dir(path), path)
 	}
 	return path, err
+}
+
+// Path is where Make has the folder, also before it is there.
+func (f *Folders) Path(project, name string) string {
+	return filepath.Join(f.root, fmt.Sprintf("%.8x", sha256.Sum256([]byte(project))), url.PathEscape(name))
 }
 
 // Repository is the one of the folder at path, for Git's --git-dir.

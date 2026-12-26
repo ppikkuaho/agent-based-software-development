@@ -175,9 +175,14 @@ func (c *Crew) Talk(a *storage.Act, project, role string) (attach []string, ok b
 		agents.Put(a, x.Name, x)
 		a.After(c.look)
 	}
-	begin, attach := c.turns.Window(x.Name, turn.RoleOf(role))
+	begin, attach := c.turns.Window(x.Name, turn.RoleOf(role), c.box(a, x))
 	c.machines.Run(a, x.Folder, begin, machines.InIt, 0)
 	return attach, true
+}
+
+// box has the words that go before each command of x.
+func (c *Crew) box(a *storage.Act, x agent) []string {
+	return c.machines.Box(a, x.Folder, c.turns.Own(x.Name))
 }
 
 func (c *Crew) Changed(a *storage.Act, n number.N) {
@@ -325,7 +330,7 @@ func (c *Crew) begin(there map[number.N]bool) (paused bool) {
 				paused = true
 				continue
 			}
-			x.Run = c.machines.Run(a, x.Folder, c.turns.Command(x.Name, turn.RoleOf(x.Role)), machines.InIt, 0)
+			x.Run = c.machines.Run(a, x.Folder, c.turns.Command(x.Name, turn.RoleOf(x.Role), c.box(a, x)), machines.InIt, 0)
 			x.Due, x.Since = false, time.Now()
 			agents.Put(a, x.Name, x)
 		}

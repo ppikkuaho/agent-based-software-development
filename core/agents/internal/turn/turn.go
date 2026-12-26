@@ -4,6 +4,7 @@
 package turn
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -27,12 +28,16 @@ func New(home string, env []string) Turns { return Turns{home, env} }
 
 // Command is the line for a turn, run in the agent's folder. The same line begins
 // a conversation, continues it, and goes on after a break.
-func (t Turns) Command(agent string, role Role) string {
-	return t.begin(agent, role) + quoted("core-freehand", role.Model, role.Effort)
+func (t Turns) Command(agent string, role Role, box []string) string {
+	return t.begin(agent, role, box) + quoted("core-freehand", role.Model, role.Effort)
 }
 
-// begin is how the line of a turn and that of a window begin.
-func (t Turns) begin(agent string, role Role) string {
+// Own is the place of the agent's conversation.
+func (t Turns) Own(agent string) string { return filepath.Join(t.home, "sessions", agent) }
+
+// begin is how the line of a turn and that of a window begin. turn.py puts the words of
+// box before each command of the agent, and before nothing else: the login is not in it.
+func (t Turns) begin(agent string, role Role, box []string) string {
 	words := []string{"HOME=" + os.Getenv("HOME"), "USER=local", "LOGNAME=local"}
 	words = append(words, t.env...)
 	words = append(words, "CORE_AGENT="+agent, "FREEHAND_HOME="+t.home, "CLAUDE_CODE_PROMPT_CACHE_TTL="+role.Cache)
@@ -41,6 +46,10 @@ func (t Turns) begin(agent string, role Role) string {
 	}
 	if role.Window { // in every turn: with other tools the whole conversation would be read anew
 		words = append(words, "CORE_WINDOW=1")
+	}
+	if box != nil {
+		list, _ := json.Marshal(box) // Strings always go.
+		words = append(words, "CORE_BOX="+string(list))
 	}
 	return "env -i" + quoted(words...)
 }
@@ -81,13 +90,13 @@ func (t Turns) Front(agent, front string, files []string) {
 	place(t.front(agent), front) // last: where it is, files is there too
 }
 
-func (t Turns) front(agent string) string { return filepath.Join(t.home, "sessions", agent, "front") }
+func (t Turns) front(agent string) string { return filepath.Join(t.Own(agent), "front") }
 
 // Heard says whether the conversation has the message.
 func (t Turns) Heard(agent string, n number.N) bool { return exists(t.file(agent, n) + ".heard") }
 
 func (t Turns) file(agent string, n number.N) string {
-	return filepath.Join(t.home, "sessions", agent, "inbox", fmt.Sprint(n))
+	return filepath.Join(t.Own(agent), "inbox", fmt.Sprint(n))
 }
 
 // logins has for each login the file that turn.py renews about once a minute while the

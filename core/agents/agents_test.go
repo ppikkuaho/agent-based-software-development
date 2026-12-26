@@ -33,6 +33,7 @@ type world struct {
 	rested []string
 	paused []string // the projects
 	alarms []string
+	boxed  bool                      // the user has switched the box on
 	texts  map[string]documents.Text // the charter, the current work and roles of the project
 }
 
@@ -70,6 +71,13 @@ func (m itsMachines) Run(a *storage.Act, f machines.Folder, line string, _ machi
 	n := a.Number()
 	m.w.runs = append(m.w.runs, run{n: n, folder: f, line: line})
 	return n
+}
+
+func (m itsMachines) Box(_ *storage.Act, f machines.Folder, own ...string) []string {
+	if m.w.boxed {
+		return append([]string{"in the box of", string(f)}, own...)
+	}
+	return nil
 }
 
 func (m itsMachines) Look(_ *storage.Act, n number.N) (machines.Report, bool) {
@@ -277,6 +285,25 @@ func TestTurnThatBrokeOffIsBegunAgainOnce(t *testing.T) {
 		w.end(number.Bad, false)
 		w.stands(builder, 6, 1)
 		w.hear(builder, "second", "third")
+	})
+}
+
+// Protects the user's files: an agent, or the manager in the user's window, would work
+// outside the box while it is on.
+func TestTurnAndWindowGetTheBox(t *testing.T) {
+	inWorld(t, func(w *world) {
+		w.boxed = true
+		manager := w.tell("manager", "a message")
+		w.act(func(a *storage.Act) { w.door.Talk(a, project, "manager") })
+		if len(w.runs) != 2 {
+			t.Fatalf("%d runs", len(w.runs))
+		}
+		for _, r := range w.runs {
+			box := `CORE_BOX=["in the box of","` + project + " " + manager + `","` + w.home + "/agents/sessions/" + manager + `"]`
+			if strings.Count(r.line, box) != 1 {
+				t.Errorf("not in the box %s:\n%s", box, r.line)
+			}
+		}
 	})
 }
 

@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"time"
 
+	"core/machines/internal/box"
 	"core/machines/internal/folders"
 	"core/machines/internal/holder"
 	"core/machines/internal/places"
@@ -87,6 +88,7 @@ type Runs struct {
 	changed func(a *storage.Act, n number.N)
 	folders *folders.Folders
 	places  *places.Places
+	box     *box.Box
 	outputs string
 	waits   chan waiting
 }
@@ -99,14 +101,14 @@ type waiting struct {
 	over  chan bool
 }
 
-func New(s *storage.Store, changed func(a *storage.Act, n number.N)) (*Runs, error) {
+func New(s *storage.Store, projects box.Projects, changed func(a *storage.Act, n number.N)) (*Runs, error) {
 	own := s.Folder("machines")
 	p, err := places.New(own)
 	if err != nil {
 		return nil, err
 	}
 	outputs := filepath.Join(own, "output")
-	r := &Runs{s, changed, folders.New(own), p, outputs, make(chan waiting)}
+	r := &Runs{s, changed, folders.New(own), p, box.New(own, projects), outputs, make(chan waiting)}
 	go r.serve()
 	return r, os.MkdirAll(outputs, 0700)
 }
@@ -129,6 +131,13 @@ func (r *Runs) Run(a *storage.Act, f Folder, command string, how How, limit time
 	a.After(func() { r.forward(x.N) })
 	return x.N
 }
+
+func (r *Runs) Box(a *storage.Act, f Folder, own ...string) []string {
+	from, _ := named.Get(a, f)
+	return r.box.Words(from.Project, append(own, r.folders.Path(from.Project, from.Name))...)
+}
+
+func (r *Runs) BoxStands() string { return r.box.Stands() }
 
 func (r *Runs) Look(a *storage.Act, n number.N) (Report, bool) {
 	x, ok := all.Get(a, n)

@@ -17,8 +17,8 @@ This page says how the parts fit together. What one part promises stands in its 
 | **Tracker** | What is open, who has it, and what it waits for | When a review comes due, who is reminded and when, how many orders are under way at once |
 | **Agents** | Which program and model an agent is, and how its conversation goes on | Another model or maker, how a long conversation is shortened |
 | **Merge queue** | How changes are joined, ordered and checked together | How many are checked at once, which checks a change needs |
-| **Machines** | On which machine something runs, and where a folder lies | Another machine or pool, how much of the Mac stays free |
-| **Projects** | Which projects there are, where the folder of each one is, and how a folder becomes one | Where the list is kept, what a folder needs to begin |
+| **Machines** | On which machine something runs, where a folder lies, and what an agent's command can reach on the Mac | Another machine or pool, how much of the Mac stays free, how a command is shut in |
+| **Projects** | Which projects there are, where the folder and the pages of each one are, and how a folder becomes one | Where the list is kept, what a folder needs to begin |
 | **Documents** | Every version of every text | How texts are kept and searched |
 | **Interface** (`commands`) | Who is calling, for which project, and what the commands are called | The commands, and one day a window in place of the terminal |
 | **Housekeeping** | What is paused, one project or all; the version in use; the backup | How a new version comes in, and goes back if it does not start |
@@ -31,7 +31,7 @@ This page says how the parts fit together. What one part promises stands in its 
 - Merge queue: Machines, Housekeeping.
 - Everybody: Storage. The others call nobody.
 
-A lower part says "number 44 has news" without knowing who listens. `main.go` is the only place where the parts are put together and where such news is passed on. Through it the Tracker also asks how anything with a number stands, and of a change which files it touched and whether main is red; two parts get the folder of a project; and Projects gets the number of orders from the Tracker, for the versions before that read it in a file.
+A lower part says "number 44 has news" without knowing who listens. `main.go` is the only place where the parts are put together and where such news is passed on. Through it the Tracker also asks how anything with a number stands, and of a change which files it touched and whether main is red; three parts get the folder of a project, and Machines also the names and pages of all; and Projects gets the number of orders from the Tracker, for the versions before that read it in a file.
 
 ## Three ideas that carry the rest
 **Whatever takes time has a number:** an item, a run on a machine, a change that was handed in. It is open, good or bad, and says why. An item can wait for any number. So a new thing to wait for needs nothing new in the Tracker.

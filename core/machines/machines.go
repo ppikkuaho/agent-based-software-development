@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"time"
 
+	"core/machines/internal/box"
 	"core/machines/internal/holder"
 	"core/machines/internal/runs"
 	"core/number"
@@ -33,6 +34,9 @@ type Used = holder.Used
 // Free is how much of this Mac stays free, and who has set that.
 type Free = runs.Free
 
+// Projects is what Machines asks about them, through main.go.
+type Projects = box.Projects
+
 // Door is all that the other parts know of Machines.
 type Door interface {
 	// Folder gives a folder of the project to work in, from commit, or from the
@@ -50,6 +54,15 @@ type Door interface {
 	// the fewest copies under way is next. A run InIt has no limit. Before it the newest main is there as origin/main, and f
 	// goes on to it, unless Git refuses because of commits or changes in f.
 	Run(a *storage.Act, f Folder, command string, how How, limit time.Duration) number.N
+
+	// Box gives the words that go before a command in f, so that it, and all that it starts,
+	// reaches only f, the places own, and what is open to its project or to all. It asks
+	// anew each time what the user has set. None: they have set nothing, or this is no Mac.
+	Box(a *storage.Act, f Folder, own ...string) []string
+
+	// BoxStands says in one line whether the box is on and holds, or what is wrong with its
+	// setting. It starts a program to see that, so nobody calls it in an act.
+	BoxStands() string
 
 	// Look says of a run which project it is of, whether it waits and for what, where
 	// it runs and since when, or how it ended, with its output. False: n is no run.
@@ -77,9 +90,9 @@ type Door interface {
 type door struct{ *runs.Runs }
 
 // New makes the part. It calls changed when a run has ended, inside the act that
-// records it. A setting that cannot be read ends the program.
-func New(s *storage.Store, changed func(a *storage.Act, n number.N)) Door {
-	r, err := runs.New(s, changed)
+// records it. A setting of the machines that cannot be read ends the program.
+func New(s *storage.Store, projects Projects, changed func(a *storage.Act, n number.N)) Door {
+	r, err := runs.New(s, projects, changed)
 	if err != nil {
 		panic(fmt.Sprint("machines: ", err))
 	}
