@@ -299,7 +299,7 @@ func TestAWakeDoesNotExcuseAFinding(t *testing.T) {
 }
 
 // An agent that asks and stops keeps its item until the answer can be there, and
-// no longer.
+// no longer. If it asks again and again, it keeps the item but hears of it.
 func TestAnAgentThatAsksKeepsItsItemForAWhile(t *testing.T) {
 	defer func() { waiting.Now = time.Now }()
 	bothWays(t, func(w *world) {
@@ -334,6 +334,27 @@ func TestAnAgentThatAsksKeepsItsItemForAWhile(t *testing.T) {
 		}
 		later(1, reminder)
 		later(15)
+		w.rested("builder-1",
+			fmt.Sprintf("coordinator-1 hears: The agent on %d stopped again before it was finished. Nobody else has been started.", item),
+			fmt.Sprintf("coordinator-1 hears: %d from builder-1, opened by planner-1\n\nbuild it", item))
+
+		w.pass(item, "coordinator-1", "builder-1", "", nil,
+			fmt.Sprintf("builder-1 hears: %d from coordinator-1, opened by planner-1\n\nbuild it", item))
+		asks()
+		later(10)
+		asks()
+		w.rested("builder-1")
+		later(5, reminder)
+		w.rested("builder-1")
+		later(5)
+		asks()
+		w.atWork = true
+		later(5)
+		w.atWork = false
+		w.rested("builder-1", reminder)
+		later(9)
+		w.rested("builder-1")
+		later(1, reminder)
 		w.rested("builder-1",
 			fmt.Sprintf("coordinator-1 hears: The agent on %d stopped again before it was finished. Nobody else has been started.", item),
 			fmt.Sprintf("coordinator-1 hears: %d from builder-1, opened by planner-1\n\nbuild it", item))
