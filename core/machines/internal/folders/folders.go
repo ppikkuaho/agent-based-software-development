@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"log"
 	"net/url"
 	"os"
 	"os/exec"
@@ -17,8 +18,9 @@ import (
 	"sync"
 )
 
-// Folders are Git worktrees of the projects. A project is the path of the
-// repository that holds its main.
+// Folders are clones of the projects, each with a repository of its own that takes
+// from the project's what it has not itself. So nothing that Git does in a folder
+// moves main. A project is the path of the repository that holds its main.
 type Folders struct {
 	root   string
 	making sync.Mutex // Two runs can ask for the same new folder at once.
@@ -39,20 +41,29 @@ func (f *Folders) Make(project, name, commit string) (string, error) {
 	if errors.Is(err, fs.ErrNotExist) {
 		err = lay(project, commit, ours, path)
 	}
-	if err != nil {
-		return "", err
-	}
-	// Git still knows a new folder by the place where it was made, and would forget
-	// it in time. If the program ended before this, the next Make does it.
-	_, err = git(nil, "", "--git-dir", project, "worktree", "repair", path)
 	return path, err
+}
+
+// Repository is the one of the folder at path, for Git's --git-dir.
+func Repository(path string) string { return filepath.Join(path, ".git") }
+
+// Forward brings the newest main into the folder at path, as origin/main, and the
+// folder on to it. If Git refuses, because of commits or changes there, the folder
+// stays as it is. Whatever else is in the way, an agent can work without it.
+func Forward(project, path string) {
+	if _, err := git(nil, "", "-C", path, "fetch", "--quiet", "--no-write-fetch-head", project, "+refs/heads/main:refs/remotes/origin/main"); err != nil {
+		log.Printf("the newest main for %s: %v", path, err)
+		return
+	}
+	// By itself Git overwrites ignored files, and may be set to stash.
+	git(nil, "", "-C", path, "merge", "--quiet", "--ff-only", "--no-autostash", "--no-overwrite-ignore", "refs/remotes/origin/main")
 }
 
 // lay makes the folder beside its place and moves it there in one step. So a
 // folder in its place is whole, and none ever has to be made again over work.
 func lay(project, commit, ours, path string) error {
 	if commit == "" {
-		commit = "refs/heads/main"
+		commit = "main"
 	}
 	if err := os.MkdirAll(ours, 0o700); err != nil {
 		return err
@@ -62,11 +73,17 @@ func lay(project, commit, ours, path string) error {
 		return err
 	}
 	defer os.RemoveAll(beside)
-	made := filepath.Join(beside, filepath.Base(path)) // Git names the worktree after it.
-	if _, err := git(nil, "", "--git-dir", project, "worktree", "add", "--quiet", "--detach", made, commit); err != nil {
-		return err
+	for _, args := range [][]string{
+		{"clone", "--quiet", "--shared", "--no-checkout", "--branch", "main", project, "."},
+		{"checkout", "--quiet", "--detach", commit},
+		{"branch", "--quiet", "-D", "main"},
+		{"remote", "remove", "origin"},
+	} {
+		if _, err := git(nil, "", append([]string{"-C", beside}, args...)...); err != nil {
+			return err
+		}
 	}
-	return os.Rename(made, path)
+	return os.Rename(beside, path)
 }
 
 // AsItIs gives a commit, on no branch, of the folder as it is now, also what is

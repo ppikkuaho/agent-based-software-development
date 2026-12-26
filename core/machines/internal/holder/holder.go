@@ -27,6 +27,7 @@ var Program []byte
 type Job struct {
 	N                  number.N
 	Folder             string // of a turn. What it leaves running in other process groups goes on
+	Project            string // of a copy. Those of one project share a HOME
 	Repository, Commit string // of a copy, with the repository's path on that machine. All that it starts ends with it
 	Prepare            string // before the command, only for a copy
 	Command            string

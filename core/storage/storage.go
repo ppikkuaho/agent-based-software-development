@@ -127,7 +127,7 @@ func (s *Store) Folder(part string) string {
 }
 
 // Copy makes a complete home in the new folder to, while work goes on: everything
-// but sockets and what lies in a folder cache directly in a part's folder. There to
+// but sockets, the locks of Git in folders and what lies in a folder cache directly in a part's folder. There to
 // may lie, or outside the home. After an error what is in to is no copy.
 func (s *Store) Copy(to string) error {
 	if err := os.Mkdir(to, 0700); err != nil {
@@ -138,14 +138,31 @@ func (s *Store) Copy(to string) error {
 		return err
 	}
 	objects, err := s.copyFolder(".", to)
-	// Last, or a branch in the copy could name a commit that is not in it.
-	for _, path := range objects {
+	// Last, or a branch in the copy could name a commit that is not in it. And those of
+	// the projects after those of the folders, which are clones that need them: backward,
+	// because the last name came first.
+	for _, path := range slices.Backward(objects) {
 		err = errors.Join(err, s.copyFiles(path, to))
 	}
 	if err != nil {
 		return fmt.Errorf("storage: copy the files: %w", err)
 	}
 	return nil
+}
+
+// objectsOf is where the objects lie: of the repositories in the folders that
+// Machines makes, and of the projects.
+var objectsOf = []string{"machines/folders/*/*/.git/objects", "projects/*/objects"}
+
+// towards says whether path leads to objects, and whether it is there.
+func towards(path string) (on, there bool) {
+	for _, place := range objectsOf {
+		parts, deep := strings.Split(place, "/"), strings.Count(path, "/")+1
+		if is, _ := filepath.Match(strings.Join(parts[:min(deep, len(parts))], "/"), path); is {
+			return true, deep == len(parts)
+		}
+	}
+	return false, false
 }
 
 // copyFolder copies what is in folder, a path in the home, but gives back the
@@ -159,12 +176,14 @@ func (s *Store) copyFolder(folder, to string) (objects []string, err error) {
 	}
 	for _, e := range slices.Backward(entries) {
 		path, err := filepath.Join(folder, e.Name()), error(nil)
+		on, there := towards(path)
 		switch parent := filepath.Dir(folder); {
 		case slices.Contains([]string{"records.db", "records.db-wal", "records.db-shm", "lock"}, path):
 		case folder != "." && parent == "." && e.Name() == "cache" && e.IsDir():
-		case parent == "projects" && e.Name() == "objects":
+		case filepath.Base(folder) == ".git" && strings.HasSuffix(path, ".lock"): // No Git is at work in the copy.
+		case there:
 			objects = append(objects, path)
-		case e.IsDir() && (folder == "." || folder == "projects"):
+		case e.IsDir() && (folder == "." || on):
 			if err = os.Mkdir(filepath.Join(to, path), 0700); err == nil {
 				var more []string
 				more, err = s.copyFolder(path, to)

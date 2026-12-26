@@ -74,7 +74,7 @@ func (t notedTracker) Pass(a *storage.Act, n number.N, by, to, text string, afte
 // where the next hand-in sends it.
 func handInParts(home string) commands.Parts {
 	file := filepath.Join(home, "called")
-	p := commands.Parts{Agents: anyAgent{}, Queue: queueOfTest{called: file},
+	p := commands.Parts{Agents: anyAgent{project: filepath.Join(home, "project.git")}, Queue: queueOfTest{called: file},
 		Documents: documents.New(nil, func(string) string { return "" })}
 	p.Tracker = notedTracker{called: file, Door: tracker.New(nil, p.Agents, p.Documents,
 		func(a *storage.Act, n number.N) (number.State, bool) {
@@ -93,9 +93,8 @@ func handInParts(home string) commands.Parts {
 // nobody waits. A second commit does not end a finding without its reviewer, also
 // if the first one came back and another builder hands in.
 func TestHandInTiesTheItemToTheCommit(t *testing.T) {
-	const project = "/some/project.git"
 	p := newProgram(t, handInParts)
-	folder := t.TempDir()
+	folder, project := t.TempDir(), filepath.Join(p.home, "project.git")
 	git := func(words ...string) string {
 		t.Helper()
 		cmd := exec.Command("git", append([]string{"-c", "user.name=test", "-c", "user.email=test@localhost"}, words...)...)
@@ -125,6 +124,7 @@ func TestHandInTiesTheItemToTheCommit(t *testing.T) {
 			t.Fatalf("core %v answered %+v, not %+v", words, got, want)
 		}
 	}
+	git("init", "-q", "--bare", project)
 	git("init", "-q")
 	first := commit("one")
 	p.start(t)
@@ -193,6 +193,7 @@ func TestHandInTiesTheItemToTheCommit(t *testing.T) {
 		if got := testChanges.All(a); !reflect.DeepEqual(got, want) {
 			t.Errorf("handed in: %+v, not %+v", got, want)
 		}
+		git("--git-dir", project, "cat-file", "-e", third) // or the queue could not find it
 		i, _ := tracker.Look(a, 1)
 		if i.With != "done" || !strings.HasSuffix(i.Text, "second report\n") || !reflect.DeepEqual(i.After.Numbers, []number.N{4}) {
 			t.Errorf("the item is %+v", i)

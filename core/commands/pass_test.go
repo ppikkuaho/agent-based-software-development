@@ -14,10 +14,13 @@ import (
 )
 
 // anyAgent knows every agent and lets each hear all.
-type anyAgent struct{ agents.Door }
+type anyAgent struct {
+	agents.Door
+	project string
+}
 
-func (anyAgent) Look(*storage.Act, string) (agents.Report, bool) {
-	return agents.Report{Project: "/some/project.git"}, true
+func (x anyAgent) Look(*storage.Act, string) (agents.Report, bool) {
+	return agents.Report{Project: x.project}, true
 }
 
 func (anyAgent) Tell(_ *storage.Act, _, who, _ string) string { return who }
@@ -40,7 +43,7 @@ func (badRun) Look(_ *storage.Act, n number.N) (machines.Report, bool) {
 // same holds for open and wake, and for a number that does not exist.
 func TestPassAfterABadNumberDoesNothing(t *testing.T) {
 	p := newProgram(t, func(string) commands.Parts {
-		p := commands.Parts{Agents: anyAgent{}, Queue: noChanges{}, Machines: badRun{},
+		p := commands.Parts{Agents: anyAgent{project: "/some/project.git"}, Queue: noChanges{}, Machines: badRun{},
 			Documents: documents.New(nil, func(string) string { return "" })}
 		p.Tracker = tracker.New(nil, p.Agents, p.Documents,
 			func(a *storage.Act, n number.N) (number.State, bool) {

@@ -59,7 +59,8 @@ func (form) Error() string {
 	for _, name := range slices.Sorted(maps.Keys(table)) {
 		said += table[name].help + "\n"
 	}
-	return said + "WHO is an agent, person, or one of the roles " + strings.Join(agents.Roles, ", ") + "."
+	return said + "WHO is an agent, person, or one of the roles " + strings.Join(agents.Roles, ", ") + ".\n" +
+		"Before each turn your folder goes on to the newest main, called origin/main there, unless commits or changes of your own are in the way."
 }
 
 // Do carries out one command. With --help as its only word it gives the list.

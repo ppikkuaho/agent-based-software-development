@@ -90,10 +90,10 @@ func (p *Places) connect(place Place, name string) error {
 
 // push brings the commit into the project's repository on the machine and makes that
 // if there is none. Its branch there keeps the commit until this place gets another.
-func (p *Place) push(project, commit string) error {
+func (p *Place) push(project, from, commit string) error {
 	p.Repository = path.Join(p.folder, fmt.Sprintf("%.6x.git", sha256.Sum256([]byte(project))))
 	name := path.Base(path.Dir(p.ID)) // machine/name/token
-	out, err := exec.Command("git", "-c", "core.hooksPath=/dev/null", "--git-dir", project, "push", "--quiet", "--force",
+	out, err := exec.Command("git", "-c", "core.hooksPath=/dev/null", "--git-dir", from, "push", "--quiet", "--force",
 		"--receive-pack=git init --quiet --bare "+p.Repository+" && git-receive-pack",
 		p.Machine+":"+p.Repository, commit+":refs/heads/place-"+name).CombinedOutput()
 	if err != nil {

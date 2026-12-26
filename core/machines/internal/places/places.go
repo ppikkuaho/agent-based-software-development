@@ -31,7 +31,7 @@ import (
 type Place struct {
 	ID, Machine, Socket string
 	Kind                string  // of the machine, "linux" or "mac"
-	Repository          string  // on that machine, of the project that Bring was last called for
+	Repository          string  // on that machine, with the commit that Bring was last called for
 	folder              string  // what our places on that machine share
 	free                float64 // GB of disk there
 }
@@ -211,13 +211,13 @@ func (p *Places) Find(id string) (Place, bool) {
 	}
 }
 
-// Bring sees to it that the place has the commit of the project, and sets
-// Repository to where. Here the project's own repository has it.
-func (p *Place) Bring(project, commit string) error {
+// Bring sees to it that the place has the commit of the project, which is in the
+// repository from, and sets Repository to where. Here that is from itself.
+func (p *Place) Bring(project, from, commit string) error {
 	if p.Machine != here {
-		return p.push(project, commit)
+		return p.push(project, from, commit)
 	}
-	p.Repository = project
+	p.Repository = from
 	return nil
 }
 
