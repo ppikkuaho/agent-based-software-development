@@ -29,7 +29,7 @@ It hides Freehand (which carries out what a model asks for), the Claude program 
 ## What was left out
 | Left out | Time for it |
 |---|---|
-| Models of other makers; their conversations can be read already | When the user has signed in there and said what that maker may see. After that, no version without this reading can come back |
+| Models of other makers; their conversations can be read | When this reading is in use; real work once the user sees how it differs from Opus. Then no version without it can come back |
 | Renewing the five-minute cache with small questions | When a trial shows that it holds for nearly an hour |
 | Waiting until the plan's own time, not asking every minute | Before a hundred orders at once |
 | A window that only shows the conversation | When the user designs the window |
