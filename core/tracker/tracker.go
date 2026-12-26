@@ -29,6 +29,10 @@ type Automation = automations.Automation
 // When is what an automation looks out for: main is red, or so many changes.
 type When = automations.When
 
+// MainIsRed is the name of the automation that comes with the program, the only one
+// that is to have When.Red.
+const MainIsRed = automations.MainIsRed
+
 // Change is what the Tracker has to know of a change in the merge queue.
 type Change = automations.Change
 

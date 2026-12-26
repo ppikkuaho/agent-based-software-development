@@ -14,6 +14,7 @@ import (
 var _ = textCommand("whenever", func(words []string) bool { return len(words) > 0 && !drops(words) }, `core whenever                                  what runs by itself in the project
 core whenever NAME N changes [in FOLDER] [latest 24h] to WHO
                                                the text on stdin; "core/*" is each folder in core; quote it, and a NAME of several words
+core whenever "main is red" to WHO             the text on stdin
 core whenever drop NAME`, inOneAct(whenever))
 
 // drops says if words are `drop NAME`.
@@ -57,8 +58,15 @@ func allAutomations(list []tracker.Automation) (string, error) {
 	return strings.Join(all, "\n\n"), nil
 }
 
-// parseAutomation reads `NAME N changes [in FOLDER] [latest 24h] to WHO`.
+// parseAutomation reads `NAME N changes [in FOLDER] [latest 24h] to WHO`, or
+// `"main is red" to WHO`.
 func parseAutomation(words []string) (w tracker.Automation, err error) {
+	if words[0] == tracker.MainIsRed { // counting changes, it would look at main no more
+		if len(words) != 3 || words[1] != "to" {
+			return w, fmt.Errorf(`"%[1]s" looks at main and counts no changes: core whenever "%[1]s" to WHO. Nothing was done.`, words[0])
+		}
+		return tracker.Automation{Name: words[0], When: tracker.When{Red: true}, To: words[2]}, nil
+	}
 	if len(words) < 5 || parseNumber(words[1]) == 0 || words[2] != "changes" {
 		return w, errForm
 	}
