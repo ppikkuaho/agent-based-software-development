@@ -4,6 +4,7 @@ import contextlib
 import fcntl
 import json
 import os
+import signal
 import subprocess
 import sys
 import time
@@ -60,6 +61,50 @@ def shell(argv, **how):
 
 
 freehand.subprocess = types.SimpleNamespace(**{**vars(subprocess), "Popen": shell})
+
+
+def lend_ssh(h):
+    """Has commands reach the pool's machines with a key that they cannot read: an ssh-agent holds it, bound to these
+    machines. In a folder in h, which commands can read, are its socket and all that ssh has to know, and no secret."""
+    own = h / f"ssh-{Path(sys.argv[0]).stem}"           # the window's is another: it can be open beside a turn
+    sock, config, known = own / "sock", own / "config", own / "known_hosts"
+    own.mkdir(exist_ok=True)
+    sock.unlink(missing_ok=True)                        # of a turn that is over; nobody else clears it away
+    told, hosts, keys = [f'IdentityAgent "{sock}"', "IdentityFile none", f'UserKnownHostsFile "{known}"',
+                         "StrictHostKeyChecking yes"], "", {}
+    for name in freehand.read_json(Path(os.environ["CORE_HOME"], "machines/machines.json"), {}):
+        if name == "here":                              # this Mac
+            continue
+        says = {}
+        for line in outside("ssh", "-TG", name).splitlines():
+            word, _, value = line.partition(" ")
+            says.setdefault(word, []).append(value)
+        if not says:                                    # the person's settings have a slip, and ssh has said where
+            continue
+        told += [f"Host {name}", *(f"{word} {says[word][0]}" for word in
+                                   ("hostname", "port", "user", "hostkeyalias", "proxycommand") if word in says)]
+        alias = says.get("hostkeyalias", says["hostname"])[0]
+        for file in says["userknownhostsfile"][0].split():
+            hosts += outside("ssh-keygen", "-F", alias, "-f", file, stderr=subprocess.DEVNULL)      # not each is there
+        for key in map(os.path.expanduser, says["identityfile"]):
+            if os.path.exists(key):
+                keys.setdefault(key, []).extend(["-h", f"{says["user"][0]}@{alias}"])
+    known.write_text(hosts, encoding="utf-8")
+    config.write_text("\n".join(told) + "\n", encoding="utf-8")
+    # In the group of the turn or the window, so it ends with that, however that ends. Ctrl-C in the window is not for it.
+    agent = subprocess.Popen(["ssh-agent", "-D", "-a", sock, "-P", "none"], stdin=subprocess.DEVNULL,
+                             stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                             preexec_fn=lambda: signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGINT}))
+    agent.stdout.readline()                             # it speaks once it listens, or ends
+    for key, where in keys.items():                     # once for each: a second time would undo the first
+        outside("ssh-add", "-q", "-H", known, *where, key, env={**os.environ, "SSH_AUTH_SOCK": str(sock)})
+    LOGIN["CORE_SSH_CONFIG"] = str(config)              # for in-box/ssh
+
+
+def outside(*argv, stderr=None, **how):
+    """What a program says that runs outside the box. It has no terminal, so none asks the person for a passphrase."""
+    return subprocess.run(argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=stderr, text=True,
+                          start_new_session=True, **how).stdout
 
 
 def nobody_answers(exc):
@@ -223,6 +268,8 @@ def prepare(model, effort):
     setting = shorten.setting(h, model, effort)
     freehand.write_json(h / "config.json", {
         **makers.of(setting["model"]).prepare(), "workdir": os.getcwd(), "bash_timeout_s": 660, **setting})
+    if BOX and subprocess.run([*BOX, "ls", Path.home() / ".ssh"], capture_output=True).returncode:      # reading is shut
+        lend_ssh(h)
     return h
 
 
