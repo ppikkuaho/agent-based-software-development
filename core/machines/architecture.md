@@ -15,12 +15,12 @@ On each machine our program `internal/holder/holder.py`, the *holder*, keeps a *
 | Copies that may last over five minutes leave checks a place on each kind of machine, unless the setting has only one. After five minutes a check takes the place of such a copy, once it begins there. | `TestMachinesAreAskedAsTheSettingSays` |
 | Holders outlive the program's version. So each version and the one before understand each other's holders, or turns under way never end. | `core/trial.py`, only if given the code of the version in use |
 | Only words in the log of the pool's `offload` tell that a copy used up its memory. If they change, it is made anew forever. | The regular look |
-| The box opens only what `internal/box/box.go` lists and the user's box.json adds, nothing if that has a slip. Where reading is shut, so are the caches of core's parts and box.json's `shut`, except a command's own places. Copies here are in it. | `TestBoxOpensOnlyWhatTheUserHasAllowed`, `TestOnlyACopyOnThisMacIsInTheBox`; on the Mac, `core use` |
+| The box opens only what `internal/box/box.go` lists and the user's box.json adds; with a slip in that, only what a command needs to begin. Where reading is shut, so are the caches of core's parts and box.json's `shut`, except a command's own places. Copies here are in it. | `TestBoxOpensOnlyWhatTheUserHasAllowed`, `TestOnlyACopyOnThisMacIsInTheBox`; on the Mac, `core use` |
 | Agents reads the names in machines.json. | `test_commands_use_a_key_that_they_cannot_read` |
-| 10 GB of disk stay free on each machine, and of this Mac what `LeaveFree` says. Tests never ask `internal/places/room_darwin.go`. | The regular look, tried on this Mac |
+| 10 GB of disk stay free on each machine, and of this Mac what `LeaveFree` says. Tests never ask `internal/places/room_darwin.go`. | The regular look, on this Mac |
 
 ## Why it is so
-- **No place is kept free for checks.** It saves a change 3 seconds and costs builders 187.
+- **Only long copies leave checks a place.** Kept free from all, it saves a change 3 seconds and costs builders 187.
 - **Each folder is a clone.** Worktrees share main and the stash.
 - **What a turn leaves running in a process group of its own goes on; a copy ends whole.** Agents do that on purpose.
 - **The holder is Python,** which all machines have. Any change asks for new places everywhere.
@@ -30,7 +30,7 @@ On each machine our program `internal/holder/holder.py`, the *holder*, keeps a *
 ## What was left out
 | Left out | Time for it |
 |---|---|
-| The holder reads a copy's .profile outside the box, and a test can write it | The next change to the holder |
-| Clearing old folders, about 2 MB for each agent | When they take 5 GB |
+| The holder reads a copy's .profile outside the box, and a test can write it | The holder's next change |
+| Clearing old folders, 2 MB for each agent | When they take 5 GB |
 | `on`, the kind of machine in project.json, for builders' tests | The first project that needs a Mac |
 | A holder for each turn; now all turns break off if theirs dies | Before a hundred orders at once |
