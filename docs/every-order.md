@@ -1,6 +1,6 @@
 # What holds for every order
 
-Never run a build of yours on the real home, `~/.local/share/gui2/core`, not even to read: it changes the records there. Use a home of its own (`CORE_HOME`) or a copy of the records. Whatever ends a process names that home.
+Never run a build of yours on the real home, `~/.local/share/gui2/core`, not even to read: it changes the records there. Use a home of its own (`CORE_HOME`). Whatever ends a process names that home.
 
 Never call the real `tell`: it writes to the user's phone. Never ask a real model unless the order says so. Never open a window on this Mac, and install nothing on it.
 
