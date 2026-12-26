@@ -7,8 +7,9 @@ import (
 	"core/storage"
 )
 
-// talkWord is what the person types. The owner has not chosen it yet; it stands
-// only here.
+// talkWord opens the window with the manager. The user has seen this word but not
+// chosen it; they type nothing themselves, an AI opens the window for them. It
+// stands only here.
 const talkWord = "talk"
 
 var _ = command(talkWord, "core "+talkWord+"                                      with the manager, in the project's folder", talk)

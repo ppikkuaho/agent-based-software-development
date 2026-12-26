@@ -11,7 +11,7 @@ import (
 	"testing"
 )
 
-// mayKnow is the table "Who may know whom", section 5 of whole.md. Storage and
+// mayKnow is the list "Who may call whom" in core/architecture.md. Storage and
 // number are the ground that every part stands on.
 var mayKnow = map[string][]string{
 	"commands":   {"tracker", "agents", "mergequeue", "machines", "documents", "housekeeping"},

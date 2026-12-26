@@ -94,7 +94,6 @@ func (p *Places) Serves(machine string, need Need) bool {
 // no other has a place.
 func New(folder string) (*Places, error) {
 	p := &Places{folder: filepath.Join(folder, "cache"), machines: map[string]machine{
-		// Not the laptop: whether a check of ours ends there in time has never been measured.
 		"srv1": {Places: 2, Processors: 2},
 		here:   {Places: 3, Processors: 2},
 	}, order: []string{"srv1", here}}
