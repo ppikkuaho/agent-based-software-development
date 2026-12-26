@@ -1,0 +1,10 @@
+#!/bin/sh
+# tell TEXT: a word to the person when no agent can bring it. Only this file knows how it is shown, and how often:
+# the same text at most once an hour, so whoever has a reason may call it again and again.
+# `keep.sh install` puts it beside itself in the real home. A trial, or a copy of that home elsewhere, tells nobody.
+cd "$(dirname "$0")" && test "$PWD" = "$HOME/.local/share/gui2/core/housekeeping" || exit 0
+last=told/$(printf %s "$1" | cksum | cut -d ' ' -f 1)
+test -z "$(find "$last" -mmin -60 2> /dev/null)" || exit 0
+mkdir -p told; touch "$last"
+osascript -e 'on run {t}' -e 'display notification t with title "GUI 2"' -e 'end run' "$1"
+"$HOME/.claude/skills/telegram/scripts/tg" notify 'GUI 2' "$1" # the person's own program: without it only the Mac shows it
