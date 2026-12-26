@@ -11,6 +11,7 @@ import uuid
 
 LIMIT = 429, "subscription_sharing_usage_limit_exceeded", "The plan is used up."
 REFUSED = 401, "invalid_token", "The sign-in has ended."
+INVALID_USER = 401, "subscription_sharing_invalid_user", "The user is not valid."
 
 
 def think(text, *commands, **usage):
@@ -105,10 +106,11 @@ class Service:
                         f"makers.OpenAI.address, makers.AGAIN_S = {address + '/v1'!r}, 0.2\nsys.exit(turn.main(*sys.argv[1:]))\n")
         file.chmod(0o700)
 
-    def sign_in(self, folder):
-        """What Freehand's sign-in leaves there. The secret has run out, so it has to be renewed first."""
+    def sign_in(self, folder, plan=True):
+        """What Freehand's sign-in leaves there, also if the user did not allow the use of the *plan*. The secret has
+        run out, so it has to be renewed first."""
         folder.mkdir(exist_ok=True)
         (folder / "new").write_text(json.dumps({"active": "me", "accounts": {"me": {
             "client_id": "client", "access_token": "old", "refresh_token": f"refresh-{self.signed}", "expires_at": 0,
-            "scopes": ["chatgpt.tokens.use.direct"], "plan_usage": True}}}))
+            "scopes": ["chatgpt.tokens.use.direct"] if plan else [], "plan_usage": plan}}}))
         (folder / "new").rename(folder / "auth.json")

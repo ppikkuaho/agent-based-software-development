@@ -46,8 +46,15 @@ class Claude:
 class OpenAI:
     """Only with the ChatGPT sign-in, in a folder of its own: a key would be paid for beside the plan."""
     address, folder = providers.Responses.api_base, GUI2 / "chatgpt"
-    sign_in = (f"Sign in with: FREEHAND_HOME={shlex.quote(str(folder))} PYTHONPATH="
-               f"{shlex.quote(str(Path(session.__file__).parents[1]))} {shlex.quote(sys.executable)} -P -m freehand login")
+
+    @property
+    def sign_in(self):
+        """The command that helps now. OpenAI may not ask a client that it knows for the plan again: then a new one signs in."""
+        account = auth.Store(self.folder).active() or {}
+        anew = " --new-account" if account.get("refresh_token") and not account.get("plan_usage") else ""
+        return (f"Sign in with: FREEHAND_HOME={shlex.quote(str(self.folder))} PYTHONPATH="
+                f"{shlex.quote(str(Path(session.__file__).parents[1]))} PYTHONUNBUFFERED=1 "    # or the link comes too late
+                f"{shlex.quote(sys.executable)} -P -m freehand login{anew}")
 
     def prepare(self):
         return {"provider": providers.RESPONSES, "api_base": self.address, "auth": "chatgpt"}
