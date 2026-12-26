@@ -117,20 +117,17 @@ class Worker(shorten.Agent):
         self.taken = messages(self.h, ".quiet")
         texts = [f.read_text(encoding="utf-8") for f in self.taken]
         if not self.items:
-            if (self.h / "front").exists():             # not for an agent that a version without it has begun
-                texts.insert(0, self.front())
-            if texts:
-                texts[0] = session.context_block(Path.cwd(), project=False) + texts[0]
+            texts.insert(0, self.front())
         self.added = len(texts)
         return [(t, []) for t in texts]
 
     def front(self):
-        """What begins the conversation. crew has written it, and files before it."""
+        """What begins the conversation: Freehand's context, then front and files, which crew has written, files first."""
         text, files = (self.h / "front").read_text(encoding="utf-8"), self.h / "files"
         names = files.read_text(encoding="utf-8").splitlines() if files.exists() else []
         if names:
             text += shorten.FILES
-        return text + "".join(map(in_full, names))
+        return session.context_block(Path.cwd(), project=False) + text + "".join(map(in_full, names))
 
     def hear(self):
         self.meta["status"] = "running"

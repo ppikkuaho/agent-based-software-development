@@ -34,7 +34,10 @@ type Door interface {
 	// has the message. If who is neither a role nor an agent, it gives "" and
 	// records nothing. An agent's conversation begins with the text of its role, also
 	// one that the project has written, and in it, before its "## Files", the text
-	// "every role".
+	// "every role". Behind them a new agent has in full the files that its role and its
+	// order name below "## Files"; a text of Documents goes before a file of that name.
+	// The manager's conversation begins also with the charter and the current work, and
+	// it hears of every edit there that is not its own, without being woken for it.
 	// by is who says it: an agent or Person; anything else, such as "", is the program
 	// itself. In a pause no turn begins, but for one: what the person says to the agent
 	// with whom he can Talk begins its turn, and that brings it all that waits for it.
@@ -45,7 +48,8 @@ type Door interface {
 
 	// Talk lets the person talk with the agent of that role, which is made if there
 	// is none. attach is the command line that takes over the person's terminal; it
-	// waits until the conversation is there. False: there is no such role.
+	// waits until the conversation is there. False: the person cannot talk with that
+	// role; today that is every role but the manager.
 	Talk(a *storage.Act, project, role string) (attach []string, ok bool)
 
 	// Changed is called by main.go when something that has a number has news. A

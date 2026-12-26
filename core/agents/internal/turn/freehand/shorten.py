@@ -2,11 +2,9 @@
 all it reads for it comes from the cache. Where it cannot be asked, Freehand's own separate call writes one."""
 import os
 import sys
-from pathlib import Path
 from types import SimpleNamespace
 
 import makers
-from freehand import session
 from freehand.runtime import agent as freehand, auth, compaction, imagefiles, providers
 
 # The owner has approved these words, letter by letter.
@@ -108,12 +106,11 @@ class Agent(freehand.Agent):
             return False
         self.hear()                                     # before: while the summary is written, only an edit changes the file
         before, saved = self.items, self.transcript_sha
-        stays = (self.h / "front").exists()             # not for an agent that a version without it has begun
-        cut = compaction.prepare(before[stays:], opts["keep_recent_tokens"])
+        cut = compaction.prepare(before[1:], opts["keep_recent_tokens"])
         if cut is None:
             return False
         try:
-            made = said = None if force else self.ask(stays)
+            made = said = None if force else self.ask()
             if said is None:
                 self.unfinished = True
                 made = super().compact_context(force=force)
@@ -132,8 +129,7 @@ class Agent(freehand.Agent):
         else:
             summary, kept = compaction.text(self.items[0]["content"]), self.items[1:]
         where = LEFT_OUT.replace("FILE", str(self.log_dir / "journal.jsonl"))
-        first = [self.first(before[0])] if stays else []
-        self.items = [*first, self.message(summary + "\n\n" + where), *kept]
+        self.items = [self.first(before[0]), self.message(summary + "\n\n" + where), *kept]
         self.request_ends = []
         self.meta.pop("compaction_usage", None)
         self.context_est = compaction.context_tokens(self)
@@ -163,13 +159,12 @@ class Agent(freehand.Agent):
         front = (self.h / "front").read_text(encoding="utf-8")
         if f"</context>\n\n{front}{FILES}" in compaction.text(old["content"]) + FILES:
             return old
-        return self.message(session.context_block(Path.cwd(), project=False) + self.front())
+        return self.message(self.front())
 
-    def ask(self, stays):
+    def ask(self):
         """The agent's own summary. "" if it wrote none, None if there is no room for the question or no session fits."""
         request = Request(self)
-        words = [OWN, *([STAYS] if stays else []), OWN_FORMAT]
-        request.items = [*self.items, self.message("\n\n".join(words))]
+        request.items = [*self.items, self.message("\n\n".join([OWN, STAYS, OWN_FORMAT]))]
         request.prompt, request.tools = self.prompt, self.tools
         if not self.maker.can_ask_itself(request):
             return None
