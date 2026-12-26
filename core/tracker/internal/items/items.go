@@ -114,7 +114,7 @@ type record struct {
 	// An order is an item for the role builder. Place: it is one of those that are
 	// under way, from its start until its change is on main, whoever has it
 	// meanwhile; the item of a red main is one from the time it is opened. Queued:
-	// it waits only for a place, or for fill to begin it.
+	// it waits only for a place, or for Fill to begin it.
 	Place, Queued bool
 
 	// Next is whom the item was going to, or done or dropped, when a number turned
@@ -135,8 +135,8 @@ type record struct {
 
 var records = storage.Of[record]("tracker", "item")
 
-// Open makes an item. With place it has one from the start, so for a builder it
-// begins at once, also if all places are taken.
+// Open makes an item. With place it has one from the start, so for a builder
+// Fill begins it also if all places are taken.
 func (t Items) Open(a *storage.Act, project, by, to, text string, after After, place bool) number.N {
 	r := record{N: a.Number(), Project: project, Opener: by, Place: place}
 	t.write(a, r, by, text)
@@ -281,7 +281,6 @@ func (t Items) Met(a *storage.Act, id number.N, bad string) bool {
 			r.Place = false // its change is on main
 		}
 		t.hand(a, r, from)
-		t.fill(a, r.Project)
 		return true
 	}
 	r.Since = time.Now()
@@ -289,7 +288,6 @@ func (t Items) Met(a *storage.Act, id number.N, bad string) bool {
 	if r.State.Is != number.Open {
 		t.waiting.Changed(a, id)
 	}
-	t.fill(a, r.Project)
 	return true
 }
 
@@ -307,16 +305,24 @@ func (t Items) hand(a *storage.Act, r record, from string) {
 	}
 }
 
-// fill begins the orders of the project that may begin. Nothing else begins one.
+// Fill begins the orders that may begin, in every project. Nothing else begins one.
 // It reads all anew for each, because Tell may lead back here.
-func (t Items) fill(a *storage.Act, project string) {
-	for {
-		taken, next, ok := t.places(a, project)
-		if !ok || !next.Place && taken >= t.orders(project) {
-			return
+func (t Items) Fill(a *storage.Act) {
+	var projects []string
+	for _, r := range records.All(a) {
+		if r.Queued && !slices.Contains(projects, r.Project) {
+			projects = append(projects, r.Project)
 		}
-		next.Place, next.Queued = true, false
-		t.hand(a, next, sender(next))
+	}
+	for _, project := range projects {
+		for {
+			taken, next, ok := t.places(a, project)
+			if !ok || !next.Place && taken >= t.orders(project) {
+				break
+			}
+			next.Place, next.Queued = true, false
+			t.hand(a, next, sender(next))
+		}
 	}
 }
 
@@ -395,7 +401,6 @@ func (t Items) move(a *storage.Act, r record, by, to, reason string, after After
 	}
 	records.Put(a, r.N, r)
 	t.waiting.Until(a, r.N, after.Numbers, after.Time)
-	t.fill(a, r.Project) // Met may not have come
 }
 
 // movable gives the item if by may pass or change it. The error says how the item
