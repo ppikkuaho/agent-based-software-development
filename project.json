@@ -4,16 +4,12 @@
   "on": "linux",
   "checks": [
     {
-      "run": "cd core && go vet ./... && go test ./...",
+      "run": "sh core/check.sh",
       "uses": ["core"]
     },
     {
       "run": "cmp docs/principles.md core/commands/internal/words/principles.md",
       "uses": ["docs/principles.md", "core/commands/internal/words/principles.md"]
-    },
-    {
-      "run": "python3 core/trial.py",
-      "uses": ["core"]
     },
     {
       "run": "go vet ./... && go test -count=1 ./...",

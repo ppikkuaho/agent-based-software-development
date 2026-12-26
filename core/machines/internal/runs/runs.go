@@ -152,7 +152,7 @@ func (r *Runs) Stop(a *storage.Act, n number.N) {
 			if !there || holder.Stop(place.Socket, n) == nil {
 				return
 			}
-			time.Sleep(time.Second)
+			time.Sleep(places.Beat)
 		}
 	})
 }
@@ -181,7 +181,7 @@ func (r *Runs) forward(n number.N) {
 			if err.Error() != x.State.Why {
 				r.record(n, func(x *run) { x.State.Why = err.Error() })
 			}
-			time.Sleep(time.Second)
+			time.Sleep(places.Beat)
 		}
 	}
 }
@@ -260,14 +260,14 @@ func (r *Runs) await(x run) {
 	<-w.over
 }
 
-// serve gives places to all copies that wait: when another comes, and once a second.
+// serve gives places to all copies that wait: when another comes, and with each Beat.
 func (r *Runs) serve() {
 	here := map[number.N]waiting{}
 	for {
 		select {
 		case w := <-r.waits:
 			here[w.n] = w
-		case <-time.After(time.Second):
+		case <-time.After(places.Beat):
 		}
 		if len(here) > 0 {
 			r.round(here)
