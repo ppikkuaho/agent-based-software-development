@@ -40,6 +40,7 @@ type Waiting struct {
 	clock *clock
 	look  func(a *storage.Act, n number.N) (number.State, bool)
 	met   func(a *storage.Act, id number.N, bad string)
+	start func(a *storage.Act)
 }
 
 // clock is the one timer. It changes only once an act is recorded, so one that was
@@ -53,10 +54,11 @@ type clock struct {
 // New needs look, which gives the state of a number, false if there is no such
 // number, and met, which gets the answer: id no longer waits. bad is empty if all
 // its numbers are good and its time has come. Otherwise it is the first bad one,
-// ": " and its Why.
+// ": " and its Why. The clock calls start in an act of its own when a time has come;
+// start calls Due.
 func New(s *storage.Store, look func(a *storage.Act, n number.N) (number.State, bool),
-	met func(a *storage.Act, id number.N, bad string)) Waiting {
-	return Waiting{s, &clock{}, look, met}
+	met func(a *storage.Act, id number.N, bad string), start func(a *storage.Act)) Waiting {
+	return Waiting{s, &clock{}, look, met, start}
 }
 
 // Refuse gives an error if one of the numbers is bad or does not exist: what waits
@@ -112,7 +114,7 @@ func (w Waiting) End(a *storage.Act, id number.N, bad string) {
 }
 
 // Due answers all that waited only for a time that has come, and has the clock call
-// it again as long as a time is still to come. It is also the start: what came due
+// start as long as a time is still to come. It is also the start: what came due
 // while the program was away is met then.
 func (w Waiting) Due(a *storage.Act) {
 	now := wall()
@@ -132,7 +134,7 @@ func (w Waiting) Due(a *storage.Act) {
 	}
 }
 
-// wake has the clock call Due at the time at, or earlier. It waits a minute at
+// wake has the clock call start at the time at, or earlier. It waits a minute at
 // most, because timers stand still while the Mac sleeps. The clock ends before Due
 // looks, so whatever is recorded after that look sets it again.
 func (w Waiting) wake(a *storage.Act, now, at time.Time) {
@@ -153,7 +155,7 @@ func (w Waiting) wake(a *storage.Act, now, at time.Time) {
 			c.Lock()
 			c.at = time.Time{}
 			c.Unlock()
-			w.store.Act(func(a *storage.Act) error { w.Due(a); return nil })
+			w.store.Act(func(a *storage.Act) error { w.start(a); return nil })
 		})
 	})
 }

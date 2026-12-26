@@ -255,8 +255,8 @@ func TestAnAgentThatStopsIsRemindedOnce(t *testing.T) {
 		})
 
 		w.pass(item, "coordinator-1", "builder", "", nil,
-			fmt.Sprintf("builder-2 hears: %d from coordinator-1, opened by planner-1\n\n%s", item, text),
-			fmt.Sprintf("manager-1 hears: Ticket %d was taken from you: “”. Nothing more is needed on it.", item))
+			fmt.Sprintf("manager-1 hears: Ticket %d was taken from you: “”. Nothing more is needed on it.", item),
+			fmt.Sprintf("builder-2 hears: %d from coordinator-1, opened by planner-1\n\n%s", item, text))
 	})
 }
 
@@ -425,7 +425,7 @@ func TestTheOldestOrderBeginsWhenAPlaceIsFree(t *testing.T) {
 		w.pass(first, "builder-1", "done", "", []number.N{right})
 		w.end(right, number.Good, "", fmt.Sprintf("builder-3 hears: %d from planner-1\n\nnew four", fourth))
 
-		w.order("planner-1", "builder", "six", nil)
+		sixth := w.order("planner-1", "builder", "six", nil)
 		seventh := w.order("planner-1", "builder", "seven", nil)
 		w.pass(second, "builder-2", "builder-2", "", []number.N{seventh},
 			fmt.Sprintf("builder-4 hears: %d from planner-1\n\nseven", seventh))
@@ -433,6 +433,16 @@ func TestTheOldestOrderBeginsWhenAPlaceIsFree(t *testing.T) {
 		ninth := w.order("planner-1", "builder", "nine", []number.N{eighth})
 		w.pass(seventh, "builder-4", "builder-4", "", []number.N{ninth},
 			fmt.Sprintf("builder-5 hears: %d from planner-1\n\neight", eighth))
+
+		// An order begins to wait for its finding by news, not by a pass.
+		w.pass(fourth, "builder-3", "reviewer", "", nil,
+			fmt.Sprintf("reviewer-1 hears: %d from builder-3, opened by planner-1\n\nnew four", fourth))
+		finding, run := w.order("reviewer-1", "builder", "a fault", nil), w.change()
+		w.pass(fourth, "reviewer-1", "done", "", []number.N{run})
+		w.end(run, number.Good, "", fmt.Sprintf("builder-6 hears: %d from reviewer-1\n\na fault", finding))
+
+		w.orders = 6 // projects.json was changed
+		w.step(func(a *storage.Act) { w.tracker.Start(a) }, fmt.Sprintf("builder-7 hears: %d from planner-1\n\nsix", sixth))
 	})
 }
 
@@ -528,8 +538,9 @@ func hears(text string) []string {
 }
 
 // A promise for a time is kept once, not while a number is still open, and also
-// when the time passes while the program is closed. The clock itself never comes
-// due here, because all times are an hour or more away: Start does the same.
+// when the time passes while the program is closed. The clock itself comes due only
+// for the order at the beginning. All other times are an hour or more away: Start
+// does the same.
 func TestAPromiseForATimeIsKeptOnce(t *testing.T) {
 	defer func() { waiting.Now = time.Now }()
 	bothWays(t, func(w *world) {
@@ -551,6 +562,19 @@ func TestAPromiseForATimeIsKeptOnce(t *testing.T) {
 			if after := w.item(item).After; !after.Time.Equal(at) || !slices.Equal(after.Numbers, numbers) {
 				t.Errorf("%d waits for %v, not for %v and %v", item, after, numbers, at)
 			}
+		}
+
+		waiting.Now = time.Now
+		var order number.N
+		w.step(func(a *storage.Act) {
+			order, _ = w.tracker.Open(a, project, "planner-1", "builder", "soon", tracker.After{Time: time.Now().Add(50 * time.Millisecond)})
+		})
+		var told []string
+		for end := time.Now().Add(10 * time.Second); len(told) == 0 && time.Now().Before(end); time.Sleep(5 * time.Millisecond) {
+			w.store.Act(func(a *storage.Act) error { told = w.told; return nil })
+		}
+		if want := []string{fmt.Sprintf("builder-1 hears: %d from planner-1\n\nsoon", order)}; !slices.Equal(told, want) {
+			w.Fatalf("the clock told %q, not %q", told, want)
 		}
 
 		clock(nine.Add(-12 * time.Hour))

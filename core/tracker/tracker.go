@@ -114,6 +114,8 @@ type Door interface {
 	Start(a *storage.Act)
 }
 
+// door has the operations. Each one that may queue an order or free a place ends
+// with Fill, before its caller asks who has the item.
 type door struct {
 	waiting     waiting.Waiting
 	items       items.Items
@@ -131,7 +133,7 @@ func New(s *storage.Store, x agents.Door, d documents.Door,
 	orders func(project string) int,
 	change func(a *storage.Act, n number.N) (Change, bool)) Door {
 	t := &door{}
-	t.waiting = waiting.New(s, look, t.met)
+	t.waiting = waiting.New(s, look, t.met, t.Start)
 	t.items = items.New(x, d, t.waiting, look, orders)
 	t.reminders = reminders.Reminders{Agents: x, Items: t.items}
 	t.automations = automations.Automations{Items: t.items, Waiting: t.waiting, Change: change}
@@ -150,14 +152,20 @@ func (t *door) Open(a *storage.Act, project, by, to, text string, after After) (
 	if err := t.waiting.Refuse(a, after.Numbers); err != nil {
 		return 0, err
 	}
-	return t.items.Open(a, project, by, to, text, after, false), nil
+	n := t.items.Open(a, project, by, to, text, after, false)
+	t.items.Fill(a)
+	return n, nil
 }
 
 func (t *door) Pass(a *storage.Act, item number.N, by, to, text string, after After) error {
 	if err := t.waiting.Refuse(a, after.Numbers); err != nil {
 		return err
 	}
-	return t.items.Pass(a, item, by, to, text, after)
+	if err := t.items.Pass(a, item, by, to, text, after); err != nil {
+		return err
+	}
+	t.items.Fill(a)
+	return nil
 }
 
 func (t *door) Change(a *storage.Act, item number.N, by, text string) error {
@@ -169,10 +177,14 @@ func (t *door) Wake(a *storage.Act, who, text string, after After) error {
 		return err
 	}
 	t.waiting.Until(a, t.reminders.Wake(a, who, text, after.Time), after.Numbers, after.Time)
+	t.items.Fill(a)
 	return nil
 }
 
-func (t *door) Whenever(a *storage.Act, w Automation) { t.automations.Whenever(a, w) }
+func (t *door) Whenever(a *storage.Act, w Automation) {
+	t.automations.Whenever(a, w)
+	t.items.Fill(a)
+}
 
 func (t *door) Look(a *storage.Act, item number.N) (Item, bool) { return t.items.Look(a, item) }
 
@@ -196,8 +208,15 @@ func (t *door) List(a *storage.Act, project string) []Item {
 func (t *door) Changed(a *storage.Act, n number.N) {
 	t.waiting.Changed(a, n)
 	t.automations.Changed(a, n)
+	t.items.Fill(a)
 }
 
-func (t *door) Rested(a *storage.Act, agent string) { t.reminders.Rested(a, agent) }
+func (t *door) Rested(a *storage.Act, agent string) {
+	t.reminders.Rested(a, agent)
+	t.items.Fill(a)
+}
 
-func (t *door) Start(a *storage.Act) { t.waiting.Due(a) }
+func (t *door) Start(a *storage.Act) {
+	t.waiting.Due(a)
+	t.items.Fill(a)
+}
