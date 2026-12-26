@@ -59,7 +59,10 @@ func exchanged(p Parts, folder string) way.Answer {
 }
 
 func standing(a *storage.Act, p Parts, _ caller, _ []string, _ string) (string, error) {
-	r := p.Housekeeping.Look(a)
+	return inFull(p.Housekeeping.Look(a)), nil
+}
+
+func inFull(r housekeeping.Report) string {
 	said := []string{this(r)}
 	if r.Paused {
 		said = append(said, paused(r)+r.Why)
@@ -75,7 +78,7 @@ func standing(a *storage.Act, p Parts, _ caller, _ []string, _ string) (string, 
 	if r.Failed != "" { // last, because the reason can be long
 		said = append(said, r.Failed+" did not come into use: "+r.Reason)
 	}
-	return strings.Join(said, "\n"), nil
+	return strings.Join(said, "\n")
 }
 
 // this is the program that answers.

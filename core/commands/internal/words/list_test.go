@@ -6,22 +6,8 @@ import (
 
 	"core/housekeeping"
 	"core/number"
-	"core/storage"
 	"core/tracker"
 )
-
-// listed stands in for the Tracker: these items are open.
-type listed struct {
-	tracker.Door
-	items []tracker.Item
-}
-
-func (l listed) List(*storage.Act, string) []tracker.Item { return l.items }
-
-// noPause has nothing to say but that there is no pause.
-type noPause struct{ housekeeping.Door }
-
-func (noPause) Look(*storage.Act) housekeeping.Report { return housekeeping.Report{} }
 
 // Whoever looks at the list sees that an agent waits to be woken, and does not
 // take its numbers for those that the item waits for.
@@ -44,9 +30,8 @@ func TestListShowsWhatAnAgentWaitsFor(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			i := c.item
 			i.N, i.With, i.Since, i.Text = 43, "builder-43", since, "the order\nand more"
-			got, err := list(nil, Parts{Tracker: listed{items: []tracker.Item{i}}, Housekeeping: noPause{}}, caller{}, nil, "")
-			if err != nil || got != c.want {
-				t.Errorf("list says %q, %v, not %q", got, err, c.want)
+			if got := listed(housekeeping.Report{}, []tracker.Item{i}); got != c.want {
+				t.Errorf("list says %q, not %q", got, c.want)
 			}
 		})
 	}
