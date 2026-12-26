@@ -41,6 +41,7 @@ type Door interface {
 	// by is who says it: an agent or Person; anything else, such as "", is the program
 	// itself. In a pause no turn begins, but for one: what the person says to the agent
 	// with whom he can Talk begins its turn, and that brings it all that waits for it.
+	// Tell only records. It calls nobody back within the act.
 	Tell(a *storage.Act, project, by, who, text string) (agent string)
 
 	// Look says how an agent stands. False: there is no such agent.

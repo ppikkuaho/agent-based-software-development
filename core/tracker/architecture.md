@@ -11,7 +11,7 @@ It hides how waiting works, also across a restart; who may move an item; where i
 | Fixed | Who checks it |
 |---|---|
 | The program may end between any two steps, and the same messages follow. Only the running clock is in memory. | `core/tracker/rule_test.go`: every test runs again with restarts |
-| Record first, then tell, then read the record again: both telling and ending a wait can lead back to the same item within the call. | `core/tracker/rule_test.go` for ending a wait; for telling, the regular look |
+| Record first, then read the record again after ending a wait: that can lead back to the same item within the call. | `core/tracker/rule_test.go` |
 | If what an item waits for fails, it goes back only through `Met` in `internal/items`. A second way would lose why, and whom it was going to. | `TestARepairOfMainBeginsAndComesBackUntilMainIsGreen` for a failing main; otherwise the regular look |
 | An item's text keeps what was said about the task, and why it came back. What is true only now, as "the agent stopped again", is a message of its own. | `TestAnAgentThatStopsIsRemindedOnce` |
 | Whether an item still waits is asked of `Waits`, never worked out from `After`, which is empty while an order waits for a place. | The regular look |

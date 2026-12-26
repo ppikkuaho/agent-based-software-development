@@ -116,7 +116,7 @@ func (r Reminders) Rested(a *storage.Act, agent string) {
 			list[i].End, asked = w.Time, true
 		}
 	}
-	wakes.Put(a, all, list) // before anybody is told, as below
+	wakes.Put(a, all, list)
 	report, _ := r.Agents.Look(a, agent)
 	var remind, again []number.N
 	for _, item := range r.Items.Held(a, agent) {
@@ -126,7 +126,7 @@ func (r Reminders) Rested(a *storage.Act, agent string) {
 		}
 		remind = append(remind, item.N)
 		if !asked {
-			reminded.Put(a, item.N, item.Since) // before anybody is told: Tell may end in another Rested
+			reminded.Put(a, item.N, item.Since)
 		}
 	}
 	next := items.Coordinator
