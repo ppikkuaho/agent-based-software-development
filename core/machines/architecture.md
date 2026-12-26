@@ -25,7 +25,7 @@ On each machine our program `internal/holder/holder.py`, the *holder*, keeps a *
 - **Each folder is a clone.** Worktrees share main and the stash.
 - **What a turn leaves running in a process group of its own goes on; a copy ends whole.** Agents had left 360 such jobs running on purpose.
 - **The holder is Python,** which all machines have. Any change asks for new places everywhere.
-- **The box leaves open** what programs were begun with, command line and environment (logins too), temporary folders, and ports on this Mac, which our tests need.
+- **The box leaves open** command lines (`pgrep`), temporary folders, and ports on this Mac, which our tests need.
 
 ## What was left out
 | Left out | Time for it |

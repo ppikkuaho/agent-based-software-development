@@ -45,10 +45,13 @@ func TestBoxOpensOnlyWhatTheUserHasAllowed(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	// In place of the box of macOS: "shuts" has what it refuses, of "written" and "read".
+	// In place of the box of macOS: "shuts" has what it refuses, of "written" and "read". Only
+	// the home of the account may be tried, and home stands for it: the test can be in a box itself.
 	write(home+"/sandbox-exec", `#!/bin/bash
 while [ "$1" != -p ]; do shift; done; shift 2
 [ -e "$HOME/broken" ] && exit 65
+[ "$5" = "`+who.HomeDir+`" ] || exit 64
+set -- "${@:1:4}" "$HOME"
 grep -q written "$HOME/shuts" && set -- "${@:1:3}" /nowhere/x "$5"
 grep -q read "$HOME/shuts" && set -- "${@:1:4}" /nowhere
 exec "$@"
@@ -171,8 +174,10 @@ exec "$@"
 	check("a", "deny file-read*", "~", account, "/Volumes")
 	check("a", "allow file-read*", append(append(base[:3:3], "~/work/a/.gui2"), always("a")...)...)
 	check("b", "allow file-read*", append(append(base[:3:3], always("b")...), "~/not/there")...)
-	if got := words("/r/a.git"); !strings.Contains(got[len(got)-1], `)) (deny file-read* (subpath "/Library/Keychains")) (deny network`) {
-		t.Errorf("the system's keychain is open: %s", got)
+	if got := words("/r/a.git"); !strings.Contains(got[len(got)-1], `)) (deny file-read* (subpath "/Library/Keychains"))`+
+		` (deny process-info-pidinfo) (allow process-info-pidinfo (target same-sandbox))`+
+		` (deny sysctl-read (sysctl-name-prefix "kern.procargs")) (deny mach-priv-task-port) (deny network`) {
+		t.Errorf("the system's keychain or what other programs have in them is open: %s", got)
 	}
 	stands("written read", both)
 	stands("written", not)

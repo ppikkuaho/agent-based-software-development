@@ -121,7 +121,13 @@ func (b *Box) words(project string, own []string, opened lists, shut shut) []str
 		users := places(b.home, b.account, "/Volumes")
 		profile += " (deny file-read*" + users + ") (allow file-read-metadata" + users + ")" +
 			" (allow file-read*" + places(append(append(read, write...), opened.Read...)...) + ")" +
-			` (deny file-read* (subpath "/Library/Keychains"))` // Behind what is open, so that no entry opens it.
+			` (deny file-read* (subpath "/Library/Keychains"))` + // Behind what is open, so that no entry opens it.
+			// Logins stand in the environment of the user's programs. The first two and the third
+			// shut it only together. The last shuts their memory. With all of process-info shut
+			// lsof finds nothing.
+			" (deny process-info-pidinfo) (allow process-info-pidinfo (target same-sandbox))" +
+			` (deny sysctl-read (sysctl-name-prefix "kern.procargs"))` +
+			" (deny mach-priv-task-port)"
 	}
 	// Whoever was started outside the box carries out there what it is asked for: a tmux, the
 	// user's ssh-agent, this Mac by ssh, and macOS itself, which starts what launchctl names.
