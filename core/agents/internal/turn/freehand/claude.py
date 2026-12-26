@@ -6,8 +6,8 @@ session, the hook allows the call, and the tool server in this file returns Free
 can wait like this. The hook denies the others, and their results come with that of the first.
 
 Freehand's transcript is the truth and Claude's saved session a copy of it. meta["claude"] says which session holds how
-much of the transcript, and at which entry. A session that does not match is not repaired: a new one starts with the
-transcript as text.
+much of the transcript, at which entry, and what it has cost. A session that does not match is not repaired: a new one
+starts with the transcript as text.
 
 The first part is what the program starts itself, by file name: the tool server and the hook."""
 from __future__ import annotations
@@ -253,7 +253,7 @@ class Claude(providers.Anthropic):
                 agent.meta["claude"] = None
                 agent.save_meta()
                 agent.meta["claude"] = held
-            run = Run(self, agent, new, session)
+            run = Run(self, agent, new, session, held.get("cost") if held else 0.0)     # an older version kept no cost
             try:
                 out = run.read(argv, folder)
             except Unknown as exc:
@@ -265,7 +265,7 @@ class Claude(providers.Anthropic):
         items = agent.items + self.digest(out, bool(cfg.get("keep_reasoning_items", True)))[0]
         agent.meta["claude"] = None if run.cut else {
             "id": session, "items": len(items), "print": compaction.fingerprint(items), "call": out["call"],
-            "calls": out["calls"], "at": run.at}
+            "calls": out["calls"], "at": run.at, "cost": run.cost}
         if run.window:
             agent.meta["claude_window"] = run.window
             self.apply_window(agent)
@@ -333,8 +333,10 @@ def joined(results: list[str]) -> str:
 class Run:
     """One run of the program, and what its output says."""
 
-    def __init__(self, provider: Claude, agent: Any, new: dict[str, Any], session: str) -> None:
+    def __init__(self, provider: Claude, agent: Any, new: dict[str, Any], session: str, before: float | None) -> None:
         self.provider, self.agent, self.new, self.session = provider, agent, new, session
+        self.before = before                            # what the session had cost until now, None if not known
+        self.cost: float | None = None                  # and with this answer: the program gives only the sum
         self.version, self.window = "(version unknown)", 0
         self.refused: dict[str, str] = {}               # calls the program did not leave pending, and what it said
         self.own: set[str] = set()                      # tools of the program itself that it cannot leave out
@@ -462,7 +464,7 @@ class Run:
                 raise Unknown("it asks Claude without our tool result or without the messages that belong to it")
             agent = self.agent
             agent.meta["claude"] = {"id": self.session, "items": len(agent.items), "call": None, "at": self.at,
-                                    "print": compaction.fingerprint(agent.items)}
+                                    "print": compaction.fingerprint(agent.items), "cost": self.before}
             agent.save_meta()
         self.ready = True
 
@@ -525,15 +527,19 @@ class Run:
         ours = self.settled(final=True, waiting=call) if stop != "refusal" else []
         self.window = next((int(m.get("contextWindow") or 0) for name, m in (r.get("modelUsage") or {}).items()
                             if name.startswith(str(self.agent.cfg["model"]))), 0)
+        self.cost = r.get("total_cost_usd")
         return self.answer(stop, call, ours)
 
     def answer(self, stop: str, call: str | None, ours: list[str]) -> dict[str, Any]:
         apart = self.usage.get("cache_creation")        # they have different prices
+        usage = self.provider.usage({"usage": self.usage})
+        if self.before is not None and self.cost is not None:
+            usage["cost_usd"] = self.cost - self.before
         return {"output": self.items, "call": call, "calls": ours, "model": self.agent.cfg["model"], "stop_reason": stop,
                 "status": "incomplete" if self.cut else "completed",
                 "incomplete_details": {"reason": stop} if self.cut or stop == "refusal" else None,
                 "refusal": {"type": "refusal"} if stop == "refusal" else None,
-                "usage": self.provider.usage({"usage": self.usage}),
+                "usage": usage,
                 "cache_writes": {"cache_write_5m_tokens": apart["ephemeral_5m_input_tokens"],
                                  "cache_write_1h_tokens": apart["ephemeral_1h_input_tokens"]} if apart else {}}
 
