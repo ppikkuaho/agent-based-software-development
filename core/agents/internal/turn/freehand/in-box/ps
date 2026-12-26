@@ -1,0 +1,3 @@
+#!/bin/sh
+echo 'ps does not start in the box. pgrep -fl PATTERN shows what runs.' >&2
+exit 126

@@ -1,0 +1,3 @@
+#!/bin/sh
+# The user's settings share a connection through a socket that is shut in the box, and ssh gives up over that.
+exec /usr/bin/ssh -o ControlPath=none "$@"

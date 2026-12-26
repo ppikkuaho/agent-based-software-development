@@ -14,6 +14,7 @@ cd "$(dirname "$0")"
 for file in agents/internal/turn/freehand/*.py; do
 	case $file in */test_*|*/fake_claude.py) ;; *) cp "$file" "$out/freehand/" ;; esac
 done
+cp -R agents/internal/turn/freehand/in-box "$out/freehand/"
 for program in core-freehand:turn core-window:talk; do
 	cat > "$out/${program%:*}" <<END
 #!/bin/sh
