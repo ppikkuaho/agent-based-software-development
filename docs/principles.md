@@ -20,11 +20,11 @@ Our foundations are Agile development, the practices of Extreme Programming (XP)
 | **Principle of least surprise** | What an operation does, and how it fails, is what its caller expects. | |
 | **Offensive programming** | Rely on our own contracts and let our own errors show at once. Handle failures from outside where they come in. | A review outcome that the code does not know is an error. It must not count as "done". |
 | **Vertical slicing, rolling-wave planning** | Deliver something usable through all the parts it needs. Plan the next work in detail and later work roughly. | |
-| **Continuous refactoring** | Simplify within your task and say what you changed. Larger rebuilding is work of its own. | |
+| **Continuous refactoring** | Simplify the part you work on and say what you changed. Rebuilding beyond it is work of its own. | |
 | **Continuous integration** | Every change is tested together with the current main before it is merged. | |
-| **Behavior-based testing** | Test what users or other parts rely on, through the public interface. Before writing a permanent test, name the requirement it protects. Test a part through its interface, and see its tests as a whole: change what is there before you add one. A permanent test protects data, work, the way to main, or what would go unnoticed for days. Try everything else once and say so in your report. | |
+| **Behavior-based testing** | Test what users or other parts rely on, through the public interface. Test a part through its interface, and see its tests as a whole: change what is there before you add one. A permanent test protects data, work, the way to main, or what would go unnoticed for days. Try everything else once and say so in your report. | |
 
-We do not do speculative generality, and we do not do defensive programming inside our own code. Of XP, we have not adopted test-driven development or pair programming as a rule.
+We do not do speculative generality, and we do not do defensive programming inside our own code. No guard against a case that has not happened here. One exception: work would be lost without anybody noticing, and preventing it costs almost nothing. Of XP, we have not adopted test-driven development or pair programming as a rule.
 
 When time is short, reduce the scope, never the architecture.
 
