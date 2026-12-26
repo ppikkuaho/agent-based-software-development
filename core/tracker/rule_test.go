@@ -232,14 +232,14 @@ func TestAnAgentThatStopsIsRemindedOnce(t *testing.T) {
 		w.rested("builder-1", "builder-1"+reminder)
 		w.ended = "I give up."
 		again := fmt.Sprintf(" hears: The agent on %d stopped again before it was finished. Nobody else has been started.", item)
-		text += "\n\nbuilder-1: I give up."
+		text += "\n\nbuilder-1:\nI give up."
 		w.rested("builder-1", "coordinator-1"+again,
 			fmt.Sprintf("coordinator-1 hears: %d from builder-1, opened by planner-1\n\n%s", item, text))
 		w.rested("builder-1")
 
 		w.rested("coordinator-1", "coordinator-1"+reminder)
 		w.ended = "I do not know."
-		text += "\n\ncoordinator-1: I do not know."
+		text += "\n\ncoordinator-1:\nI do not know."
 		w.rested("coordinator-1", "manager-1"+again,
 			fmt.Sprintf("manager-1 hears: %d from coordinator-1, opened by planner-1\n\n%s", item, text))
 		w.rested("coordinator-1")
@@ -627,10 +627,10 @@ func TestACorrectionGoesToWhoAskedForIt(t *testing.T) {
 		w.pass(order, "builder-1", "reviewer", "", nil,
 			fmt.Sprintf("reviewer-1 hears: %d from builder-1, opened by planner-1\n\nbuild it", order))
 		w.pass(order, "reviewer-1", "builder-1", "a fault", nil,
-			fmt.Sprintf("builder-1 hears: %d from reviewer-1, opened by planner-1\n\nbuild it\n\nreviewer-1: a fault", order))
+			fmt.Sprintf("builder-1 hears: %d from reviewer-1, opened by planner-1\n\nbuild it\n\nreviewer-1:\na fault", order))
 		red, right := w.change(), w.change()
 		w.pass(order, "builder-1", "", "", []number.N{red})
-		text := fmt.Sprintf("build it\n\nreviewer-1: a fault\n\n%d: red: TestX", red)
+		text := fmt.Sprintf("build it\n\nreviewer-1:\na fault\n\n%d: red: TestX", red)
 		w.end(red, number.Bad, "red: TestX", fmt.Sprintf("builder-1 hears: %d from %d, opened by planner-1\n\n%s", order, red, text))
 		w.pass(order, "builder-1", "", "", []number.N{right})
 		w.end(right, number.Good, "",
