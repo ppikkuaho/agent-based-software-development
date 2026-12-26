@@ -223,6 +223,29 @@ class Turn(Conversation):
         self.ends(self.start(), 0, "All is done.\n")
         self.assertEqual(self.asked[3][1].count("/in-box/ssh"), 1)
 
+    def test_only_a_list_of_the_login_shell_goes_into_the_box(self):
+        # Protects a key in the user's profile: in the environment of a command, or in a log because the profile fails, it
+        # gets to the model service, and nobody notices.
+        box, profile = self.dir / "box", self.dir / "home/.profile"
+        box.write_text('#!/bin/sh\necho "$@" >> "$0ed"\nexec "$@"\n')
+        box.chmod(0o700)
+        sets = "echo made-up-key; echo made-up-key >&2\nexport A_KEY=made-up-key LC_TIME=C PATH=/from/profile:$PATH\n"
+        look = 'echo "[$PATH] [$LC_TIME] [$A_KEY] [$CORE_AGENT]"; shopt login_shell; env; command -v ssh'
+        for n, (ends, path, time_, said) in enumerate((
+                ("", "/from/profile:", "C", ""),
+                ("exit 3\n", str(BUILD), "", "The login shell fails, so commands do without what it sets.\n"))):
+            profile.write_text(sets + ends)
+            self.tell(n + 1, "go on.")
+            self.answers = [call(look), say("All is done.")]
+            self.ends(self.start(CORE_BOX=json.dumps([str(box)])), 0, said + "All is done.\n")
+            self.assertRegex(self.asked[-1][1].split("go on.")[-1],
+                             rf"\[[^ ]*/in-box:{path}[^ ]*\] \[{time_}\] \[\] \[builder-43\]\\+nlogin_shell +\\+toff.*/in-box/ssh")
+        self.assertNotIn("/from/profile", (self.dir / "boxed").read_text())     # everybody can see a command line
+        profile.unlink()
+        for file in self.dir.rglob("*"):
+            if file.is_file():
+                self.assertNotIn(b"made-up-key", file.read_bytes(), file)
+
     def test_goes_on_with_a_conversation_of_another_maker(self):
         # Protects the work of an agent whose role gets another maker's model: a text, a call or a result that is lost or
         # doubled on the way to Claude's form or back, also after a break or from a file in two forms, and nobody

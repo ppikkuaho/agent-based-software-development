@@ -20,11 +20,11 @@ On each machine our program `internal/holder/holder.py`, the *holder*, keeps a *
 
 ## Why it is so
 - **No place is kept free for checks,** except from copies that may last over five minutes. It would save a change 3 seconds and cost builders 187.
-- **Whoever starts a long test names its limit.** A list in project.json would need a change on main first.
+- **Whoever starts a long test names its limit.**
 - **Each folder is a clone.** Git's worktrees share main and the stash.
 - **What a turn leaves running in a process group of its own goes on; a copy ends whole.** Agents had left 360 such jobs running on purpose.
 - **The holder is Python,** which all machines have; Go would be built for each system. Any change asks for new places everywhere.
-- **Places are asked for when somebody waits.**
+- **The box leaves open** command lines (`pgrep`), temporary folders, and ports on this Mac, which our tests need.
 
 ## What was left out
 | Left out | Time for it |
