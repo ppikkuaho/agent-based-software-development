@@ -465,8 +465,9 @@ func (r Records[T]) All(a *Act) []T {
 }
 
 // Where is the values of the drawer that fulfil a condition, for a part that wants them
-// again and again: only the first question after the start goes through the whole drawer.
-// It is called once for each condition. fits looks at nothing but the value.
+// again and again: only the first question after the start, or after an act that failed,
+// goes through the whole drawer. It is called once for each condition. fits looks at
+// nothing but the value.
 func (r Records[T]) Where(fits func(value T) bool) *Selection[T] { return &Selection[T]{r, fits} }
 
 // All is every value that fulfils the condition now, the oldest first, as in All of

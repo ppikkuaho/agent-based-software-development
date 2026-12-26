@@ -17,8 +17,9 @@ import trial  # noqa: E402
 
 RUNS = int(sys.argv[1]) if sys.argv[1:] else 10_000
 FOR_EACH_RUN = {"item": 0.65, "agent": 0.19, "change": 0.09}
-START, ANSWER, FIND = 1.0, 0.5, 1.0  # seconds; find reads every text
-AT_REST = 8  # percent of a processor, with 10,000 runs
+# The laptop has two speeds, about 2.5 apart, and a limit has to hold at the slow one.
+START, ANSWER, FIND = 1.0, 0.5, 3.0  # seconds; find reads every text
+AT_REST = 2  # percent of a processor, with 10,000 runs
 
 
 def grow(path):

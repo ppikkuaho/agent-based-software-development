@@ -129,7 +129,10 @@ func (r record) speaker() string {
 	return ""
 }
 
-var records = storage.Of[record]("tracker", "item")
+var (
+	records = storage.Of[record]("tracker", "item")
+	open    = records.Where(func(r record) bool { return r.State.Is == number.Open })
+)
 
 // Open makes an item.
 func (t Items) Open(a *storage.Act, project, by, to, text string, after After) number.N {
@@ -235,8 +238,8 @@ func (t Items) Look(a *storage.Act, item number.N) (Item, bool) {
 func (t Items) List(a *storage.Act, project string) []Item {
 	var list []Item
 	taken, _, _ := t.places(a, project)
-	for _, r := range records.All(a) {
-		if r.State.Is != number.Open || r.Project != project {
+	for _, r := range open.All(a) {
+		if r.Project != project {
 			continue
 		}
 		i := t.item(a, r)
@@ -258,8 +261,8 @@ func (t Items) List(a *storage.Act, project string) []Item {
 // Held gives the open items that the agent has. One that waits is with nobody.
 func (t Items) Held(a *storage.Act, agent string) []Item {
 	var held []Item
-	for _, r := range records.All(a) {
-		if r.State.Is == number.Open && r.With == agent && !t.waits(a, r) {
+	for _, r := range open.All(a) {
+		if r.With == agent && !t.waits(a, r) {
 			held = append(held, t.item(a, r))
 		}
 	}
@@ -331,7 +334,7 @@ func (t Items) hand(a *storage.Act, r record, from string) {
 // Fill begins the orders that may begin, in every project. Nothing else begins one.
 func (t Items) Fill(a *storage.Act) {
 	var projects []string
-	for _, r := range records.All(a) {
+	for _, r := range open.All(a) {
 		if r.Queued && !slices.Contains(projects, r.Project) {
 			projects = append(projects, r.Project)
 		}
@@ -357,15 +360,15 @@ func (t Items) fill(a *storage.Act, project string) {
 // or else the oldest. False: none is queued.
 func (t Items) places(a *storage.Act, project string) (taken int, next record, ok bool) {
 	var first []number.N // all with a place
-	for _, r := range records.All(a) {
-		if r.State.Is == number.Open && r.Project == project && r.Place {
+	for _, r := range open.All(a) {
+		if r.Project == project && r.Place {
 			first = append(first, r.N)
 		}
 	}
 	taken = len(first)
 	first = t.withWaitedFor(a, first)
-	for _, r := range records.All(a) {
-		if r.State.Is != number.Open || r.Project != project {
+	for _, r := range open.All(a) {
+		if r.Project != project {
 			continue
 		}
 		r.Place = slices.Contains(first, r.N)
@@ -393,14 +396,14 @@ func (t Items) withWaitedFor(a *storage.Act, all []number.N) []number.N {
 // items that anybody opened who has checked it. Not one that itself waits for this
 // item: they would wait for each other for ever.
 func (t Items) findings(a *storage.Act, r record) []number.N {
-	var open []number.N
-	for _, f := range records.All(a) {
-		if f.State.Is == number.Open && f.Project == r.Project && slices.Contains(r.Checked, f.Opener) &&
+	var found []number.N
+	for _, f := range open.All(a) {
+		if f.Project == r.Project && slices.Contains(r.Checked, f.Opener) &&
 			!slices.Contains(t.withWaitedFor(a, []number.N{f.N}), r.N) {
-			open = append(open, f.N)
+			found = append(found, f.N)
 		}
 	}
-	return open
+	return found
 }
 
 // judge gives the reviewer or tester to whom the item goes on when by would end it:

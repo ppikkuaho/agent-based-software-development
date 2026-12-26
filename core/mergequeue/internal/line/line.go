@@ -52,6 +52,7 @@ func (r round) check() number.N { return max(r.Run, r.OnMain) } // OnMain is the
 
 var (
 	changes = storage.Of[change]("mergequeue", "change")
+	inLine  = changes.Where(func(c change) bool { return c.State.Is == number.Open })
 	rounds  = storage.Of[round]("mergequeue", "round") // by project
 )
 
@@ -79,8 +80,8 @@ func (l *Line) Take(project, folder string) (commit string, err error) {
 }
 
 func (l *Line) HandIn(a *storage.Act, project, commit string, item number.N) number.N {
-	for _, c := range changes.All(a) {
-		if c.State.Is == number.Open && c.Project == project && c.Commit == commit {
+	for _, c := range inLine.All(a) {
+		if c.Project == project && c.Commit == commit {
 			if !slices.Contains(c.Items, item) {
 				c.Items = append(c.Items, item)
 				changes.Put(a, c.N, c)
@@ -149,8 +150,8 @@ func (l *Line) Look(a *storage.Act, n number.N) (Report, bool) {
 func (l *Line) Main(a *storage.Act, project string) number.State {
 	tried, _ := rounds.Get(a, project)
 	var last change
-	for _, c := range changes.All(a) {
-		if c.State.Is == number.Open && c.Project == project && !slices.Contains(tried.Changes, c.N) && c.Again.After(last.Again) {
+	for _, c := range inLine.All(a) {
+		if c.Project == project && !slices.Contains(tried.Changes, c.N) && c.Again.After(last.Again) {
 			last = c
 		}
 	}
@@ -218,11 +219,9 @@ type turn struct {
 func (l *Line) turns() (turns []turn, open bool) {
 	l.record(func(a *storage.Act) {
 		lines := map[string][]change{}
-		for _, c := range changes.All(a) {
-			if c.State.Is == number.Open {
-				open = true
-				lines[c.Project] = append(lines[c.Project], c)
-			}
+		for _, c := range inLine.All(a) {
+			open = true
+			lines[c.Project] = append(lines[c.Project], c)
 		}
 		for project, line := range lines {
 			if l.house.Paused(a, project) {
@@ -474,8 +473,8 @@ func mainMoved(a *storage.Act, project string) {
 
 // eachOpen does the same to every change of the project that is still in line.
 func eachOpen(a *storage.Act, project string, do func(c *change)) {
-	for _, c := range changes.All(a) {
-		if c.State.Is == number.Open && c.Project == project {
+	for _, c := range inLine.All(a) {
+		if c.Project == project {
 			do(&c)
 			changes.Put(a, c.N, c)
 		}

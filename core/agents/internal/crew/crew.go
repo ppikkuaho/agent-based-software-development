@@ -63,7 +63,14 @@ const Person = "person"
 
 func loud(m message) bool { return m.Quiet == "" }
 
-var agents = storage.Of[agent]("agents", "agent")
+var (
+	agents = storage.Of[agent]("agents", "agent")
+	// active are those with whom something can still happen by itself, and every one that a
+	// project has one of, because it hears of edits and is looked up by its role.
+	active = agents.Where(func(x agent) bool {
+		return turn.One(x.Role) || x.Run != 0 || len(x.Waiting) > 0 || x.Front != "" || x.Due
+	})
+)
 
 // Crew is the door of Agents; what its operations do is described there. They
 // only record and have the loop look again.
@@ -147,7 +154,7 @@ func (c *Crew) anew(a *storage.Act, x *agent) {
 
 // one gives the agent of a role of which a project has one, if it is there yet.
 func one(a *storage.Act, project, role string) (agent, bool) {
-	all := agents.All(a)
+	all := active.All(a)
 	i := slices.IndexFunc(all, func(x agent) bool { return x.Project == project && x.Role == role })
 	if i < 0 {
 		return agent{}, false
@@ -186,7 +193,7 @@ func (c *Crew) box(a *storage.Act, x agent) []string {
 }
 
 func (c *Crew) Changed(a *storage.Act, n number.N) {
-	for _, x := range agents.All(a) {
+	for _, x := range active.All(a) {
 		if x.Run == n {
 			c.follow(a, x)
 			return
@@ -195,13 +202,13 @@ func (c *Crew) Changed(a *storage.Act, n number.N) {
 }
 
 func (c *Crew) Start(a *storage.Act) {
-	for _, x := range agents.All(a) { // this version can have another text of the role
+	for _, x := range active.All(a) { // this version can have another text of the role
 		if turn.One(x.Role) {
 			c.anew(a, &x)
 			agents.Put(a, x.Name, x)
 		}
 	}
-	for _, x := range agents.All(a) {
+	for _, x := range active.All(a) {
 		if x.Run != 0 {
 			c.Changed(a, x.Run) // looks at the record anew: rested may have told x something
 		}
@@ -262,7 +269,7 @@ func (c *Crew) look() {
 // It says whether there is an agent of a role with one agent: only those hear of edits.
 func (c *Crew) steer() (lasting bool) {
 	c.store.Act(func(a *storage.Act) error {
-		for _, x := range agents.All(a) {
+		for _, x := range active.All(a) {
 			if !turn.One(x.Role) {
 				continue
 			}
@@ -292,7 +299,7 @@ func (c *Crew) steer() (lasting bool) {
 // its inbox, and says which those are.
 func (c *Crew) bring() map[number.N]bool {
 	var all []agent
-	c.store.Act(func(a *storage.Act) error { all = agents.All(a); return nil })
+	c.store.Act(func(a *storage.Act) error { all = active.All(a); return nil })
 	there := map[number.N]bool{}
 	for _, x := range all {
 		if x.Front != "" {
@@ -322,7 +329,7 @@ func (c *Crew) bring() map[number.N]bool {
 // project is paused, only for whom the person waits. If somebody has to wait for the end of a pause, it says so.
 func (c *Crew) begin(there map[number.N]bool) (paused bool) {
 	c.store.Act(func(a *storage.Act) error {
-		for _, x := range agents.All(a) {
+		for _, x := range active.All(a) {
 			if !x.Due || x.Front != "" || slices.ContainsFunc(x.Waiting, func(m message) bool { return !there[m.N] }) {
 				continue // what is not there was recorded a moment ago, and that has the loop look again
 			}
