@@ -73,8 +73,9 @@ const length = "length of time, such as 90m or 2h"
 
 // explained has what more than one command has in its lines, and what it means.
 var explained = []struct{ word, means string }{
-	{"WHO", "WHO is an agent, person, or one of the roles " + strings.Join(agents.Roles, ", ") + "."},
-	{"after [N...]", "after N: once N has ended well; N can be a run or a change too. If it ends badly, the item comes back to whoever passed it on."},
+	{"WHO", "WHO is an agent, person, or a ROLE."},
+	{"ROLE", "a ROLE is one of " + strings.Join(agents.Roles, ", ") + "."},
+	{"after [N...]", "after N: once N has ended well; N can be a run or a change too. If it ends badly, an item comes back to whoever passed it on, and a wake comes at once, with the reason."},
 	{"[DATE]", "a DATE is 2026-12-27; a TIME is 09:40, without a DATE the next time the clock shows it"},
 	{"[person]", "person at the end: the user has said so. Only the manager adds it."},
 }
