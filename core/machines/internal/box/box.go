@@ -138,7 +138,9 @@ func (b *Box) words(project string, own []string, opened lists, shut shut) []str
 		` (global-name "com.apple.system.opendirectoryd.membership")` + // the groups: tests on this Mac
 		` (global-name "com.apple.bsd.dirhelper")` + // the temporary folder: cc and swiftc
 		` (global-name "com.apple.sysmond")` + // pgrep
-		` (global-name "com.apple.trustd.agent"))` + // certificates: https from Go
+		` (global-name "com.apple.trustd.agent")` + // certificates: https from Go
+		// No service of macOS: the parts of a headless browser find each other there.
+		` (global-name-prefix "org.chromium.Chromium.MachPortRendezvousServer."))` +
 		// Without the first, defaults write says that it has written. The second is shut by the
 		// list already, and lets macOS be asked about it without an event.
 		" (deny user-preference-write) (deny appleevent-send)"

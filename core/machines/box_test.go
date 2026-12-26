@@ -148,7 +148,8 @@ exec "$@"
 	if last := profile[len(profile)-1]; !strings.HasSuffix(last, ` (remote ip "localhost:22")) (deny process-exec (literal "/bin/launchctl"))`+
 		` (deny mach-lookup) (allow mach-lookup (global-name "com.apple.system.opendirectoryd.libinfo")`+
 		` (global-name "com.apple.system.opendirectoryd.membership") (global-name "com.apple.bsd.dirhelper")`+
-		` (global-name "com.apple.sysmond") (global-name "com.apple.trustd.agent"))`+
+		` (global-name "com.apple.sysmond") (global-name "com.apple.trustd.agent")`+
+		` (global-name-prefix "org.chromium.Chromium.MachPortRendezvousServer."))`+
 		` (deny user-preference-write) (deny appleevent-send)`) {
 		t.Errorf("a way to what runs outside is open: %s", last)
 	}
