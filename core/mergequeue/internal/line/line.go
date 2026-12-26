@@ -73,6 +73,10 @@ func New(s *storage.Store, m machines.Door, h housekeeping.Door, changed func(a 
 	return &Line{s, m, h, changed, folder, make(chan struct{}, 1)}
 }
 
+func (l *Line) Take(project, folder string) (commit string, err error) {
+	return repository.At(project).Take(folder)
+}
+
 func (l *Line) HandIn(a *storage.Act, project, commit string) number.N {
 	for _, c := range changes.All(a) {
 		if c.State.Is == number.Open && c.Project == project && c.Commit == commit {
@@ -387,6 +391,7 @@ func (l *Line) good(round []change, main string) {
 		l.tell(a, round)
 	})
 	l.follow(round[0].Project)
+	l.forget(round[0].Project)
 }
 
 // refuse takes a change out of the line for its own fault. If it was in a red round,
@@ -417,6 +422,22 @@ func (l *Line) follow(project string) {
 	}
 	if err := repository.At(project).Follow(folder); err != nil {
 		log.Printf("the folder %s stays behind main: %v", folder, err)
+	}
+}
+
+// forget removes the names under which commits were kept that main has now. What
+// stays behind, also after a kill, goes the next time. So an error only goes to the log.
+func (l *Line) forget(project string) {
+	var inLine []string
+	l.record(func(a *storage.Act) {
+		for _, c := range changes.All(a) {
+			if c.State.Is == number.Open && c.Project == project {
+				inLine = append(inLine, c.Commit)
+			}
+		}
+	})
+	if err := repository.At(project).Forget(inLine); err != nil {
+		log.Printf("the names of the changes that main has stay in %s: %v", project, err)
 	}
 }
 
