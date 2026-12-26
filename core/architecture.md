@@ -61,7 +61,7 @@ A review goes the same way: it is an item that waits for the change. A finding i
 | A kind of record keeps its name, and the key by which a record is found stays as it is. Otherwise what was recorded is still there, and nobody finds it | `core/bring-in.sh`, for the items and their texts; otherwise the regular look |
 | Only the merge queue moves main | `TestFolderFollowsMainAndNeverMovesIt` |
 | Agents talk to Claude only on the user's Mac. What runs on other machines gets no login, and none lies in the program's own folder, the *home*, which is copied to another machine each night | the regular look |
-| A part keeps its own records and files, and no other reads them | the regular look |
+| A part keeps its own records and files, and no other reads them | `TestPartsKnowOnlyWhomTheyMay`; what `main.go` hands on, the regular look |
 
 The regular look: a new reviewer holds a part against its page after 15 changes to it, and the whole against this one after 150.
 
