@@ -35,4 +35,4 @@ Write while you talk, not at the end.
 4. Agree with the user what is to come again by itself, such as the looks at what is finished. A small project needs little of it.
 5. Being ready starts nothing: the user says that production may begin. Then the architect gets the whole, not a part.
 
-The first order of a new project brings `project.json` with the first check. It goes to the test engineer, and all other orders wait for it.
+The first order of a new project brings `project.json` with the first check. It goes to the test architect, and all other orders wait for it.

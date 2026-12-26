@@ -65,9 +65,12 @@ func (d itsDocuments) Write(_ *storage.Act, _, name, text, by string, seen int) 
 }
 
 func (w *world) Look(_ *storage.Act, agent string) (agents.Report, bool) {
-	role, _, ok := strings.Cut(agent, "-")
+	number := strings.LastIndex(agent, "-") // a role can have a hyphen too
+	if number < 0 {
+		return agents.Report{}, false
+	}
 	told := slices.ContainsFunc(w.told, func(s string) bool { return strings.HasPrefix(s, agent+" hears: ") })
-	return agents.Report{Project: project, Role: role, Ended: w.ended, AtWork: w.atWork || told}, ok
+	return agents.Report{Project: project, Role: agent[:number], Ended: w.ended, AtWork: w.atWork || told}, true
 }
 
 func (w *world) state(a *storage.Act, n number.N) (number.State, bool) {
@@ -447,7 +450,7 @@ func TestTheOldestOrderBeginsWhenAPlaceIsFree(t *testing.T) {
 }
 
 // Main does not stay red without somebody who has to mend it, and he has that once.
-func TestTheTestEngineerHasAnItemWhenMainIsRed(t *testing.T) {
+func TestTheTestArchitectHasAnItemWhenMainIsRed(t *testing.T) {
 	const words = "Main does not pass its check. Nothing is merged until a change makes it pass. The output:"
 	bothWays(t, func(w *world) {
 		// news tells of a change in the project while main is red, and gives the item
@@ -473,8 +476,8 @@ func TestTheTestEngineerHasAnItemWhenMainIsRed(t *testing.T) {
 		news(project, "red: TestX", "")
 		news("/projects/b.git", "red: TestY", words+"\n\nred: TestY")
 
-		w.pass(first, "test-engineer", "builder-7", "", nil,
-			fmt.Sprintf("builder-7 hears: %d from test-engineer, opened by main is red\n\n%s\n\nred: TestX", first, words))
+		w.pass(first, "test-architect", "builder-7", "", nil,
+			fmt.Sprintf("builder-7 hears: %d from test-architect, opened by main is red\n\n%s\n\nred: TestX", first, words))
 		news(project, "red: TestX", "")
 		repair := w.change()
 		w.pass(first, "builder-7", "done", "", []number.N{repair})
@@ -511,8 +514,8 @@ func TestARepairOfMainBeginsAndComesBackUntilMainIsGreen(t *testing.T) {
 			w.told = nil // what he hears, the test above shows
 		})
 		text := w.item(item).Text
-		w.pass(item, "test-engineer", "builder", "", nil,
-			fmt.Sprintf("builder-2 hears: %d from test-engineer, opened by main is red\n\n%s", item, text))
+		w.pass(item, "test-architect", "builder", "", nil,
+			fmt.Sprintf("builder-2 hears: %d from test-architect, opened by main is red\n\n%s", item, text))
 		w.order("planner-1", "builder", "two", nil)
 
 		w.pass(item, "builder-2", "reviewer", "", []number.N{repair})
@@ -529,12 +532,12 @@ func TestARepairOfMainBeginsAndComesBackUntilMainIsGreen(t *testing.T) {
 	})
 }
 
-// hears is what test-engineer is to hear of an item with this text; "": nothing.
+// hears is what test-architect is to hear of an item with this text; "": nothing.
 func hears(text string) []string {
 	if text == "" {
 		return nil
 	}
-	return []string{"test-engineer hears: # from main is red\n\n" + text}
+	return []string{"test-architect hears: # from main is red\n\n" + text}
 }
 
 // A promise for a time is kept once, not while a number is still open, and also
@@ -680,7 +683,7 @@ func TestALookComesAfterChanges(t *testing.T) {
 			for _, w := range w.tracker.Automations(a, project) {
 				got += fmt.Sprintf("%s, %d changes, red %t, to %s\n", w.Name, w.When.Changes, w.When.Red, w.To)
 			}
-			if want := "main is red, 0 changes, red true, to test-engineer\nlook, 5 changes, red false, to reviewer\n"; got != want {
+			if want := "main is red, 0 changes, red true, to test-architect\nlook, 5 changes, red false, to reviewer\n"; got != want {
 				t.Errorf("the automations are %q, not %q", got, want)
 			}
 		})
@@ -732,6 +735,11 @@ func TestAReviewEndsWithItsFindings(t *testing.T) {
 		stands("ended by its second reviewer", fourth)
 		w.pass(passed, "coordinator-1", "done", "", nil)
 		stands("ended again by the coordinator", fourth)
+		w.pass(fourth, "qa-lead-1", "done", "", nil,
+			fmt.Sprintf("builder-4 hears: Ticket %d was taken from you: “”. Nothing more is needed on it.", fourth))
+		if is := w.item(passed).State.Is; is != number.Good {
+			t.Errorf("the QA lead has ended the last finding, and the review is %v", is)
+		}
 	})
 }
 
