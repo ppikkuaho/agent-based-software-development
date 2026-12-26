@@ -217,7 +217,7 @@ func (c *Crew) Talk(a *storage.Act, project, role string) (attach []string, ok b
 
 func (c *Crew) Changed(a *storage.Act, n number.N) {
 	for _, x := range agents.All(a) {
-		if x.Run == n && n != 0 {
+		if x.Run == n {
 			c.follow(a, x)
 			return
 		}
@@ -232,7 +232,9 @@ func (c *Crew) Start(a *storage.Act) {
 		}
 	}
 	for _, x := range agents.All(a) {
-		c.Changed(a, x.Run) // looks at the record anew: rested may have told x something
+		if x.Run != 0 {
+			c.Changed(a, x.Run) // looks at the record anew: rested may have told x something
+		}
 	}
 	a.After(c.look)
 }
