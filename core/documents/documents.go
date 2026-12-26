@@ -28,7 +28,9 @@ type Found = texts.Found
 // file's time and by "". So whoever passes on a number from here has to let the act
 // be recorded, also after a Newer: otherwise the number belongs to no text, and a
 // Write with it could go over a further edit that nobody has seen. While the file
-// is missing or cannot be read, the newest recorded version counts.
+// is missing or cannot be read, the newest recorded version counts. Without one, a
+// missing file gives the draft that comes with the program, and one that cannot be
+// read gives no text.
 type Door interface {
 	// Write records text as the newest version and gives the number of that
 	// version. seen is the version that the writer has read, 0 if the project has
@@ -40,8 +42,9 @@ type Door interface {
 
 	// Read gives one version of a text, or the newest if version is 0. Every
 	// version stays. If the project has no text of that name, 0 gives the one that
-	// comes with the program, as version 0: "role builder" and the other files in
-	// internal/texts/roles. False: there is none.
+	// comes with the program, as version 0: "charter", "current work" and "practice",
+	// which are drafts to begin with, and "role builder" and the other files in
+	// internal/texts/roles. Reading it records nothing. False: there is none.
 	Read(a *storage.Act, project, name string, version int) (Text, bool)
 
 	// Look says which version is the newest, since when and by whom, without its
@@ -50,8 +53,8 @@ type Door interface {
 	Look(a *storage.Act, project, name string) (version int, at time.Time, by string, ok bool)
 
 	// Find gives the lines that have all the words, in any order, in large or small
-	// letters. It looks in the newest version of every text of the project and in the
-	// roles' texts that come with the program.
+	// letters. It looks in the newest version of every text of the project and in
+	// those that come with the program, as long as the project has none of its own.
 	Find(a *storage.Act, project, words string) []Found
 }
 
