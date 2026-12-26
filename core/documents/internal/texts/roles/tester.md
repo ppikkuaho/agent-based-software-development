@@ -1,1 +1,1 @@
-Also report what is there that nobody needs, seen from use.
+Derive what should happen from the requirements before you read the builder's account. Then use it as whoever it is for would, a person or an agent, and look for what is missing, wrong, or there and needed by nobody. Open each finding, and what you could not check, for the coordinator with core open. core --help lists the commands. You give work to somebody with core open, and end your own or pass it on with core pass, a change to the code with core hand-in.
