@@ -364,6 +364,7 @@ while [ $# -gt 2 ]; do
 	[ "$1" = -L ] && exec ln -sf "${2#*:}" "${2%%:*}"
 	shift
 done
+[[ "$2" = *git-receive-pack* && -e "${0%/*}/nopush" ]] && exit 1
 exec sh -c "$2"
 `), 0700))
 }
@@ -433,7 +434,8 @@ func TestMachinesAreAskedAsTheSettingSays(t *testing.T) {
 	}
 
 	// That place goes away and does not come back. A check waits for it a while, and then
-	// takes that of the long run, which goes there again once both places answer.
+	// takes that of the long run, which goes there again once both places answer. If the
+	// check is stopped before it begins, the long run goes on.
 	offload := filepath.Join(f.home, "offload")
 	pool, err := os.ReadFile(offload)
 	f.must(err)
@@ -441,6 +443,16 @@ func TestMachinesAreAskedAsTheSettingSays(t *testing.T) {
 	f.must(exec.Command("pkill", "-KILL", "-f", "--", `holder\.py .*`+f.home+"/new 2-").Run())
 	test = run("test", "", f.waiting()) // It has the place on this Mac.
 	f.until(test, "under way", saysWaiting)
+	nopush := filepath.Join(f.home, "nopush")
+	f.must(os.WriteFile(nopush, nil, 0600))
+	check = run("check", string(commit), "true")
+	f.until(check, "about to begin", func(r machines.Report) bool { return strings.HasPrefix(r.Why, "bring ") })
+	f.act(func(a *storage.Act) { f.door.Stop(a, check) })
+	f.ended(check)
+	if r := f.look(long2); r.Is != number.Open || r.Where != "new" || r.Starts != 1 {
+		t.Errorf("the long run should go on when the check never began: %+v", r)
+	}
+	f.must(os.Remove(nopush))
 	check = run("check", string(commit), "true")
 	f.until(check, "waiting for a place", func(r machines.Report) bool { return r.Why == "waits for a place" })
 	if r := f.look(long2); r.Where != "new" {
