@@ -84,9 +84,9 @@ func (p *Places) of(on string) []string {
 // New reads the setting machines.json in folder, which is the part's own.
 func New(folder string) (*Places, error) {
 	p := &Places{folder: filepath.Join(folder, "cache"), machines: map[string]machine{
-		"srv1":   {Places: 2, Processors: 2},
-		"laptop": {Places: 1, Processors: 2}, // It has little memory, and tests write there.
-		here:     {Places: 3, Processors: 2},
+		// Not the laptop: whether a check of ours ends there in time has never been measured.
+		"srv1": {Places: 2, Processors: 2},
+		here:   {Places: 3, Processors: 2},
 	}}
 	measure()
 	setting := filepath.Join(folder, "machines.json")
