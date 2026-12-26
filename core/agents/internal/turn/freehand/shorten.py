@@ -175,7 +175,7 @@ class Agent(freehand.Agent):
             resp = freehand.Agent.call_model(self)      # not Worker's: where nobody answers, the work's own call waits
             self.account(resp)
             _, calls, said = self.provider.digest(resp, False)
-            if resp["status"] == "completed" and not calls and "## Goal" in said and not self.handle_refusal(resp):
+            if resp["status"] == "completed" and not calls and "\n## Goal" in "\n" + said and not self.handle_refusal(resp):
                 return said.strip()
             why = "the answer was no summary"
         except (freehand.ModelError, auth.NeedLogin) as exc:

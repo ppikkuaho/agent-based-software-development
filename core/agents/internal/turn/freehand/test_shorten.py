@@ -95,7 +95,7 @@ class Shorten(Conversation):
         self.tell(2, "message number 2. " + "news " * 18_000)
         secret = call("touch never")
         secret["content"].insert(0, say("## Goal")["content"][0])
-        self.answers = [call("echo one", **LONG), say("I go on."), call("echo two", **LONG), secret,
+        self.answers = [call("echo one", **LONG), say('I go on. "## Goal" comes later.'), call("echo two", **LONG), secret,
                         call(self.put(3, "message number 3."), **LONG),
                         lambda: os.killpg(turn.pid, signal.SIGKILL) or say("## Goal\nToo late."),
                         edit, say("Done.")]
