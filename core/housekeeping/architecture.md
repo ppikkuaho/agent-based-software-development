@@ -23,7 +23,7 @@ It hides how a version is tried and turned back, how macOS keeps the program run
 ## Why it is so
 - **A script turns a version back, not `core`:** one that cannot start cannot do it. Nor does macOS start `core`: its permission to read the user's folders hangs on the helper that runs the script, which must not end with each version.
 - **A version counts as up after ten seconds, not at once.** One that cannot read the records ends in its first seconds.
-- **At night the whole home is copied, not a list of what matters,** which somebody would have to keep.
+- **At night the whole home is copied, not a list of what matters,** which somebody would have to keep. Of the versions only the one in use goes along.
 - **Before a new version only the records are copied.** Going back needs nothing else. With each new version, versions and copies older than a day go. The five newest stay, and versions from which a process runs: a turn needs its `core`.
 - **One loop for copies and versions,** so they never meet. The price: a version waits for a copy under way.
 - **`tell` alone knows how often the user is told.** At first `core` and `keep.sh` each had a rule for it.

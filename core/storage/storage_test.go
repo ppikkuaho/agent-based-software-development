@@ -2,11 +2,14 @@ package storage_test
 
 import (
 	"errors"
+	"fmt"
+	"maps"
 	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -152,7 +155,16 @@ func TestCopyMadeWhileActsGoOn(t *testing.T) {
 	}
 	work := t.TempDir()
 	git("init", "-q", "-b", "main", work)
-	git("-C", work, "commit", "-q", "--allow-empty", "-m", "one")
+	for _, name := range []string{"same", "gone", "edited", "dir/s p\n\"q\"", "moved/in", "unseen", "crlf"} {
+		write(t, filepath.Join(work, name), name+"\n")
+	}
+	write(t, filepath.Join(work, ".gitignore"), "ignored\n")
+	write(t, filepath.Join(work, ".gitattributes"), "crlf text\n")
+	if err := errors.Join(os.Symlink("same", filepath.Join(work, "link")), os.Chmod(filepath.Join(work, "same"), 0755)); err != nil {
+		t.Fatal(err)
+	}
+	git("-C", work, "add", ".")
+	git("-C", work, "commit", "-q", "-m", "one")
 	git("clone", "-q", "--bare", work, filepath.Join(home, "projects/p.git"))
 
 	// The work goes on in the copy's worst moments: the cp of the test commits before each real one, in a clone
@@ -161,12 +173,15 @@ func TestCopyMadeWhileActsGoOn(t *testing.T) {
 	lender, clone := filepath.Join(home, "projects/p.git"), filepath.Join(home, "machines/folders/p/one")
 	git("clone", "-q", "--shared", lender, clone)
 	git("-C", clone, "branch", "early")
+	agentsWork(t, home, lender, git)
+	folders := listing(t, filepath.Join(home, "machines/folders"))
 	tools := t.TempDir()
 	real, err := exec.LookPath("cp")
 	if err != nil {
 		t.Fatal(err)
 	}
 	script := `#!/bin/sh
+case $* in */folders/q/*) exec "` + real + `" "$@";; esac # nobody works there meanwhile
 export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@localhost GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@localhost
 L="` + lender + `" C="` + clone + `" T="` + filepath.Join(home, "housekeeping/cache/copy") + `/machines/folders/p/one/.git"
 work() { (
@@ -246,8 +261,124 @@ exit $exit
 	if err := os.WriteFile(borrows, []byte(filepath.Join(to, "projects/p.git/objects")+"\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
+	comesBack(t, home, to, folders)
 	for repository, branch := range map[string]string{"machines/folders/p/one": "early", "projects/p.git": "main"} {
 		git("-C", filepath.Join(to, repository), "fsck", "--connectivity-only")
 		git("-C", filepath.Join(to, repository), "rev-parse", "--verify", branch+"^{commit}")
+	}
+}
+
+func write(t *testing.T, path, text string) {
+	t.Helper()
+	if err := errors.Join(os.MkdirAll(filepath.Dir(path), 0700), os.WriteFile(path, []byte(text), 0600)); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// agentsWork makes the folders q/work, with every kind of change, q/set, where a
+// setting names a program, and q/broken, which Git does not understand. Links lead
+// out of q/work and to it.
+func agentsWork(t *testing.T, home, lender string, git func(...string)) {
+	t.Helper()
+	of := func(name string) string { return filepath.Join(home, "machines/folders/q", name) }
+	for _, name := range []string{"work", "set", "broken"} {
+		git("clone", "-q", "--shared", lender, of(name))
+	}
+	write(t, of("work/edited"), "EDITED\n") // as long as before
+	write(t, of("work/crlf"), "crlf\r\n")   // to Git unchanged
+	write(t, of("work/new"), "new")
+	write(t, of("work/ignored"), "ignored")
+	write(t, of("work/only here"), "only here")
+	git("-C", of("work"), "add", "only here")
+	git("-C", of("work"), "commit", "-q", "-m", "only here")
+	git("-C", of("work"), "update-index", "--assume-unchanged", "unseen")
+	git("init", "-q", of("work/inner"))
+	write(t, of("work/inner/file"), "inner")
+	git("-C", of("work/inner"), "add", ".")
+	git("-C", of("work/inner"), "commit", "-q", "-m", "inner")
+	write(t, of("set/.git/ran.sh"), "#!/bin/sh\ntouch '"+of("set/.git/ran")+"'\n")
+	git("-C", of("set"), "config", "core.fsmonitor", "sh '"+of("set/.git/ran.sh")+"'")
+	write(t, of("broken/.git/index"), "no index")
+	outside := filepath.Join(home, "agents/outside")
+	write(t, filepath.Join(outside, "in"), "moved/in\n") // the same as Git has at moved/in
+	if err := errors.Join(os.Remove(of("work/gone")), os.RemoveAll(of("work/moved")), os.Symlink(outside, of("work/moved")),
+		os.Symlink(of(""), filepath.Join(home, "machines/folders/linked"))); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// listing is every file and link below folder, but those of Git, and what is in it.
+func listing(t *testing.T, folder string) map[string]string {
+	t.Helper()
+	all := map[string]string{}
+	err := filepath.WalkDir(folder, func(path string, d os.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			if d != nil && d.Name() == ".git" {
+				return filepath.SkipDir
+			}
+			return err
+		}
+		info, err := d.Info()
+		if err != nil {
+			return err
+		}
+		text, err := os.Readlink(path)
+		if info.Mode().IsRegular() {
+			var bytes []byte
+			bytes, err = os.ReadFile(path)
+			text = string(bytes)
+		}
+		name, _ := filepath.Rel(folder, path)
+		all[name] = info.Mode().Type().String() + fmt.Sprint(info.Mode()&0100) + text
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return all
+}
+
+// comesBack sees that the copy in to lacks what Git can lay out again and nothing
+// else, that the home has all of it still, and that the command at the head of
+// keep.sh brings it back.
+func comesBack(t *testing.T, home, to string, before map[string]string) {
+	t.Helper()
+	folders := filepath.Join(to, "machines/folders")
+	if now := listing(t, filepath.Join(home, "machines/folders")); !maps.Equal(now, before) {
+		t.Errorf("the home itself has changed: %q, and before %q", now, before)
+	}
+	want := maps.Clone(before)
+	for _, name := range []string{"same", "link", "dir/s p\n\"q\"", ".gitignore", ".gitattributes"} {
+		delete(want, "q/work/"+name)
+	}
+	for name := range before {
+		if strings.HasPrefix(name, "p/one/") {
+			delete(want, name)
+		}
+	}
+	if got := listing(t, folders); !maps.Equal(got, want) {
+		t.Errorf("the copy has %q, not %q", got, want)
+	}
+	if _, err := os.Stat(filepath.Join(home, "machines/folders/q/set/.git/ran")); err == nil {
+		t.Error("a program that a folder names was started")
+	}
+	script, err := os.ReadFile("../housekeeping/keep.sh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, command, _ := strings.Cut(string(script), "\n#     for f in ")
+	command, _, _ = strings.Cut(command, "\n")
+	put := exec.Command("sh", "-c", "for f in "+command)
+	put.Dir = to
+	// The copy lies elsewhere, so the project is named to Git.
+	put.Env = append(os.Environ(), "GIT_ALTERNATE_OBJECT_DIRECTORIES="+filepath.Join(to, "projects/p.git/objects"))
+	if out, err := put.CombinedOutput(); err != nil {
+		t.Errorf("putting the files back: %v: %s", err, out)
+	}
+	if got := listing(t, folders); !maps.Equal(got, before) {
+		t.Errorf("put back there is %q, and before %q", got, before)
+	}
+	if left, _ := filepath.Glob(filepath.Join(folders, "*/*/.git/left-out")); len(left) != 0 {
+		t.Errorf("lists stay behind: %q", left)
 	}
 }

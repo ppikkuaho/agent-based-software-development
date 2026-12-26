@@ -111,6 +111,9 @@ func (c *Copies) send(to, day string) error {
 	if err := c.store.Copy(home); err != nil {
 		return err
 	}
+	if err := onlyInUse(home); err != nil { // A copy that is too large is better than none.
+		log.Printf("the copy takes old versions along: %v", err)
+	}
 	// Git may tidy up while it is copied, and then something can be missing.
 	repositories, err := filepath.Glob(filepath.Join(home, "projects", "*.git"))
 	if err != nil {
@@ -130,6 +133,31 @@ func (c *Copies) send(to, day string) error {
 		return err
 	}
 	_, err = run(whole, append(shell, folder, day, part)...)
+	return err
+}
+
+// onlyInUse removes from the copy in home all versions but the one that current
+// names. The others can be built again.
+func onlyInUse(home string) error {
+	root, err := os.OpenRoot(filepath.Join(home, "housekeeping")) // and nothing outside it is removed
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	current, err := root.ReadFile("current")
+	if err != nil {
+		return err
+	}
+	used := filepath.Base(strings.TrimSpace(string(current)))
+	if _, err := root.Stat("versions/" + used); err != nil {
+		return err
+	}
+	versions, err := fs.ReadDir(root.FS(), "versions")
+	for _, v := range versions {
+		if v.Name() != used {
+			err = errors.Join(err, root.RemoveAll("versions/"+v.Name()))
+		}
+	}
 	return err
 }
 
