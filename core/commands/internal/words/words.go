@@ -148,10 +148,10 @@ func (by caller) leads() bool {
 // projectHere is the project whose folder the caller is in, or below.
 func projectHere(p Parts, r way.Request) (string, error) {
 	project, err := p.Projects.Of(r.Dir)
-	if project == "" && err == nil {
-		err = fmt.Errorf("%s belongs to no project. Go to the project's folder and say core %s there.", r.Dir, r.Words[0])
+	if err != nil {
+		return "", fmt.Errorf("%w Go to the project's folder and say core %s there.", err, r.Words[0])
 	}
-	return project, err
+	return project, nil
 }
 
 // whoCalls takes the project of an agent from Agents. Whoever names neither himself

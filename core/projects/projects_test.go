@@ -488,7 +488,16 @@ func TestPlaceAndMarkTogetherAreTheProject(t *testing.T) {
 		t.Parallel()
 		w, _, folder, project := shop(t)
 		moved := filepath.Join(t.TempDir(), "shop")
+		lost := func(want string) {
+			t.Helper()
+			if of, err := w.Of(moved); of != "" || err == nil || err.Error() != want {
+				t.Errorf("%s belongs to %q, %v, not: %s", moved, of, err, want)
+			}
+		}
+		lost(moved + " belongs to no project.")
 		w.move(folder, moved)
+		lost(moved + " belongs to no project.\nThe project " + project + " has no folder now: " + folder + " is not there now. " +
+			"If this is it, moved, which the user knows: core projects move '" + project + "' '" + moved + "'\nIf not, it belongs to none.")
 		if err := w.begin(moved, nothing); err == nil || !strings.Contains(err.Error(), "core projects move") || !strings.Contains(err.Error(), "Give the new folder another name") {
 			t.Errorf("Begin gave %v", err)
 		}

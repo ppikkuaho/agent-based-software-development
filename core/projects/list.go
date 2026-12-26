@@ -1,6 +1,7 @@
 package projects
 
 import (
+	"errors"
 	"fmt"
 	"path/filepath"
 	"strings"
@@ -67,11 +68,31 @@ func (l *list) Of(folder string) (string, error) {
 				return p.Name, nil
 			}
 		}
-		if none != nil || at == filepath.Dir(at) {
+		if none != nil {
 			return "", none
+		}
+		if at == filepath.Dir(at) {
+			return "", noProject(folder, all)
 		}
 	}
 }
 
+// noProject is the error for a folder that lies in none of all. It names each one that has
+// no folder now, because a folder that has moved is noticed here. Each command ends its
+// line, so that it can be copied whatever the caller adds behind the error.
+func noProject(folder string, all []project) error {
+	said, moved := folder+" belongs to no project.", ""
+	for _, p := range all {
+		if why := p.away(); why != "" {
+			moved += fmt.Sprintf("\nThe project %s has no folder now: %s %s. If this is it, moved, which the user knows: core projects move %s %s",
+				p.Name, p.Folder, why, quote(p.Name), quote(folder))
+		}
+	}
+	if moved != "" {
+		said += moved + "\nIf not, it belongs to none."
+	}
+	return errors.New(said)
+}
+
 // quote makes a path one word of a command.
-func quote(path string) string { return "'" + strings.ReplaceAll(path, "'", `'\\''`) + "'" }
+func quote(path string) string { return "'" + strings.ReplaceAll(path, "'", `'\''`) + "'" }
