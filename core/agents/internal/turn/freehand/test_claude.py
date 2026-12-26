@@ -459,12 +459,21 @@ class ClaudeProgram(unittest.TestCase):
                 self.assertNotIn("'paid'", str(agent.items))
 
     def test_no_login_waits_for_the_owner(self):
-        # Protects the agents' work while the login is gone, and the owner's own login: without a folder of its own the
-        # program would take that, and nobody would notice.
-        login, told = self.config / ".credentials.json", io.StringIO()
+        # Protects the agents' work while the login is gone, and the word to the owner, which comes only as long as each
+        # refusal renews the file. And the owner's own login: without a folder of its own the program would take that,
+        # and nobody would notice.
+        login, told, file, reasons = self.config / ".credentials.json", io.StringIO(), self.dir / "agents/no-login", []
         login.unlink()
-        with patch.object(freehand.Agent, "_sleep", lambda *_: login.touch()), contextlib.redirect_stdout(told):
+
+        def sleep(*_):
+            reasons.append(file.read_text())
+            file.unlink()
+            if len(reasons) == 2:
+                login.touch()
+        with patch.object(freehand.Agent, "_sleep", sleep), contextlib.redirect_stdout(told):
             self.assertEqual(self.turn(self.agent(), "go"), ("done", "ok"))
+        self.assertEqual(reasons, [told.getvalue()] * 2)            # said once, written each time
+        self.assertFalse(file.exists())
         self.assertIn("Claude is not signed in (Not logged in", told.getvalue())
         self.assertIn(f"CLAUDE_CONFIG_DIR={self.config} {self.program} auth login", told.getvalue())
         runs = len(self.runs())

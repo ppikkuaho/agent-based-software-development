@@ -2,6 +2,9 @@
 package housekeeping
 
 import (
+	"log"
+	"os"
+	"os/exec"
 	"time"
 
 	"core/housekeeping/internal/copies"
@@ -43,6 +46,10 @@ type Door interface {
 	// while another version is still coming, which the error names.
 	Use(a *storage.Act, folder string) error
 
+	// Alarm has the script tell bring the person a word, and does not wait for it. Call it
+	// as long as there is reason: tell knows how often to show it. Without tell it is silent.
+	Alarm(text string)
+
 	// Start goes on with what is still open, after the program has started. It is
 	// the last in the first act: all other parts have started.
 	Start(a *storage.Act)
@@ -51,13 +58,14 @@ type Door interface {
 type door struct {
 	copies   *copies.Copies
 	versions *versions.Versions
+	tell     string        // the path of the script
 	news     chan struct{} // has room for one, so nobody waits to wake the loop
 }
 
 // New makes the part. end ends the program in good order; it does not wait for
 // that, and may be called more than once.
 func New(s *storage.Store, end func()) Door {
-	return &door{copies.New(s), versions.New(s, end), make(chan struct{}, 1)}
+	return &door{copies.New(s), versions.New(s, end), s.Folder("housekeeping") + "/tell", make(chan struct{}, 1)}
 }
 
 func (d *door) Paused(a *storage.Act) bool {
@@ -83,6 +91,17 @@ func (d *door) Use(a *storage.Act, folder string) error {
 	}
 	a.After(d.wake)
 	return nil
+}
+
+func (d *door) Alarm(text string) {
+	if _, err := os.Stat(d.tell); err != nil {
+		return
+	}
+	go func() {
+		if said, err := exec.Command("sh", d.tell, text).CombinedOutput(); err != nil {
+			log.Printf("housekeeping: tell failed: %v: %s", err, said)
+		}
+	}()
 }
 
 func (d *door) Start(a *storage.Act) { a.After(d.loop) }
