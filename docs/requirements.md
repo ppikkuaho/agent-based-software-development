@@ -8,7 +8,7 @@ The first usable result is a project the user can start in a Freehand terminal f
 
 ## Conceptual design
 
-A conversation can become a project. The project has an agreed purpose, a record of decisions, a charter and a current work list. The original conversation continues with the project manager. A separate production coordinator runs daily operations. The two share project information, not a conversation. The manager can consult any project agent directly.
+The user tells an AI that they want a project. It hands their words over with `core new`, and the project manager begins with them. The project has an agreed purpose, a record of decisions, a charter and a current work list. A separate production coordinator runs daily operations. The two share project information, not a conversation. The manager can consult any project agent directly.
 
 The user decides what to build and what authority to delegate. The manager checks that the project delivers the intended outcome. The coordinator handles routine issues within the agreed design. The runner starts eligible work. The professional decisions stay with the assigned role. A stage is a capability with acceptance criteria. A ticket is a checkable part of it. One ticket can deliver a whole stage.
 
@@ -19,13 +19,13 @@ Keep setup and resume together in the first stage. In parallel, check that the e
 | Action | Observable result |
 |---|---|
 | Ask Claude Code to start GUI 2. | An interactive Freehand session opens in a terminal window. No project setup form is required. |
-| Explore an idea, then decide to start a project. | The agent handles identity, workspace, records and session association. The same Freehand conversation continues as the manager. Neither exploration nor setup starts production. |
+| Explore an idea, then tell the AI to start a project. | The AI hands the user's words over with `core new`, which handles identity, workspace and records. The manager begins with these words. Neither exploration nor setup starts production. |
 | Adapt the steering defaults together. | The user approves the charter and current work document for this project. The manager can distinguish an idea from a decision and explain which decisions the user kept. |
 | Close the terminal, change a document and resume the project. Also exercise context compaction. | The manager receives both current documents in full on resume and after compaction. Verify contents in the requests, not only the agent's account of them. |
 
 Check that the manager does not overwrite an unseen edit whenever it can save to a shared file. Test live updates separately: save twice during a tool call and check which revision the manager uses. The proposed first delivery does not depend on live updates.
 
-Claude Code is the launch point. The project is established in the Freehand conversation, which goes on as its manager’s. That does not require importing Claude Code transcripts into Freehand.
+Claude Code is the launch point. The user tells it, or another AI, that they want a project; it hands their words over with `core new`, and the manager begins with them in a conversation of its own. That does not require importing Claude Code transcripts into Freehand.
 
 ## Constraints and sources
 

@@ -21,7 +21,12 @@ Whatever a person looks at or uses is the user's to design: what it shows, in wh
 Every new rule goes to the user for approval, with its reader and its place, before anybody gets it.
 
 ## When a ticket may go in without a design
-Only if it changes how something works inside, and not what a person or an agent sees or can rely on, how the parts work together or which part owns a rule, or what is stored. If one of these applies, or in doubt, the architect decides. Each such ticket gets a code review after its merge.
+Of every change, however small, the architect is asked: What would the part look like if it had always done this, and in which part does it belong? The answer stands in the order. Only what the user themselves calls small and in no need of a design goes in without this question, after they have seen the change and said OK.
+- What other parts rely on stays as it is: it may go in without a design.
+- Something that other parts rely on changes: the architect changes the drawing first and tells the manager.
+- It has no home in the parts there are, or tasks move between them: that area is designed anew. The user sees what it has to do before anybody draws it, and decides on the result.
+
+What is the user's goes to the user. Each ticket without a design gets a code review after its merge; only for what the user themselves called small does their own look take its place.
 
 ## At the end of each assignment
 - The whole core is reviewed for what can go or become simpler. Only what costs something becomes work, and the user hears the result.
