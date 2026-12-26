@@ -207,7 +207,7 @@ func TestChangesInLineGetInTogether(t *testing.T) {
 	if !slices.Equal(one.Files, []string{"a"}) || !slices.Equal(two.Files, []string{"b"}) {
 		t.Errorf("the files of each are %v and %v", one.Files, two.Files)
 	}
-	if three.Is != number.Bad || three.Files != nil || three.Why != "Conflicts with main. In your folder, git merge "+two.Main[:12]+" shows them: a" || three.Main != "" {
+	if three.Is != number.Bad || three.Files != nil || three.Why != "Conflicts: a" || three.Main != "" {
 		t.Errorf("the change in conflict: %+v", three)
 	}
 	none := f.next(f.handIn(f.commit(first, "project.json", `{"limit": 1}`))[0])

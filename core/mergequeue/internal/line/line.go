@@ -4,7 +4,6 @@ package line
 
 import (
 	"errors"
-	"fmt"
 	"log"
 	"slices"
 	"strings"
@@ -282,7 +281,7 @@ func (l *Line) begin(due []change) {
 			joined, conflicts, err = git.Join(top, c.Commit)
 		}
 		if err == nil && conflicts != nil {
-			err = fmt.Errorf("Conflicts with main. In your folder, git merge %.12s shows them: %s", main, strings.Join(conflicts, ", "))
+			err = errors.New("Conflicts: " + strings.Join(conflicts, ", "))
 		}
 		if err == nil {
 			c.Touched, err = git.Touched(joined)
