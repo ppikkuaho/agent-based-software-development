@@ -16,6 +16,7 @@ On each machine our program `internal/holder/holder.py`, the *holder*, keeps a *
 | Holders outlive the program's version. So each version and the one before understand each other's holders, or turns under way never end. | `core/trial.py`, only if given the code of the version in use |
 | Only words in the log of `offload`, which asks the pool for places, tell that a copy used up its memory. If they change, it is made anew for ever. | The regular look; the test has words of its own |
 | The box opens only what `internal/box/box.go` lists and the user's box.json adds, nothing if that has a slip. Copies here are in it. | `TestBoxOpensOnlyWhatTheUserHasAllowed`, `TestOnlyACopyOnThisMacIsInTheBox`; on the Mac, `core use` |
+| The names in `machines.json`, with `here` for this Mac, are also read by Agents' `turn.py`, for the key of the pool. | `test_commands_use_a_key_that_they_cannot_read` in Agents |
 | 10 GB of disk stay free on each machine, and of this Mac what `LeaveFree` says. Tests never ask `internal/places/room_darwin.go`. | The regular look, with a try on this Mac |
 
 ## Why it is so

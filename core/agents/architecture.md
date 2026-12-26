@@ -10,9 +10,10 @@ It hides Freehand (which carries out what a model asks for); each role's model, 
 
 | Fixed | Who checks it |
 |---|---|
-| Go and Python share only a command line and the files in the conversation's folder. A turn never asks `core`, so it survives its exchange. | `test_messages_and_work_survive_a_kill` |
+| Go and Python share only a command line, the files in the conversation's folder and, to read, `machines.json`. A turn never asks `core`, so it survives its exchange. | `test_messages_and_work_survive_a_kill` |
 | Those files keep their names and meaning: turns of the version before go on beside the new one. | One side changed: `TestMessageThatATurnMissedBeginsTheNext`, `test_messages_and_work_survive_a_kill`. Both: the regular look |
 | Commands (their tools: `internal/turn/freehand/in-box`) and the files of an order go through the box, the login never. Of the user's profile commands there get only `FROM_LOGIN`, no functions or limits. | `test_only_the_commands_are_in_the_box`, `test_only_a_list_of_the_login_shell_goes_into_the_box`, `TestTurnAndWindowGetTheBox` |
+| Where reading is shut, `ssh`, and what calls it by name, reaches the pool's machines with a key that no command can read: an `ssh-agent` outside the box holds it, bound to them. It ends with the turn or window. Their names come from Machines' `machines.json`. `/usr/bin/ssh` by its path goes past this and fails. | `test_commands_use_a_key_that_they_cannot_read` |
 | A message is heard only once the conversation is saved with it. | `test_goes_on_with_a_conversation_of_another_maker` |
 | Every agent is told the text `every role`, also in a role the project wrote. | `TestOneArchitectButADesignerForEachOrder` |
 | A lasting agent hears a new text of its role once; not one that changed during a way back, which drops the mark. | `TestLastingAgentHearsANewTextOfItsRoleOnce` |

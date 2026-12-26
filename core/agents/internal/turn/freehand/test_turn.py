@@ -1,8 +1,10 @@
 """core-freehand as core/build.sh makes it, with a scripted Claude: test_turn.py BUILD. Each test has a HOME of its own."""
+import contextlib
 import http.server
 import json
 import os
 import signal
+import socket
 import subprocess
 import sys
 import tempfile
@@ -245,6 +247,76 @@ class Turn(Conversation):
         for file in self.dir.rglob("*"):
             if file.is_file():
                 self.assertNotIn(b"made-up-key", file.read_bytes(), file)
+
+    def test_commands_use_a_key_that_they_cannot_read(self):
+        # Protects the user's key to the pool: a way for it into the conversation, or to another machine that takes it, and
+        # an ssh-agent that stays when its turn is over, show themselves to nobody.
+        there, me = self.dir / "there", subprocess.run(["id", "-un"], capture_output=True, text=True).stdout.strip()
+        shut = self.dir / "home/.ssh"
+        there.mkdir()
+        shut.mkdir()
+        key, settings, ports = shut / "key", "", {}
+        for file in (key, there / "one", there / "two"):
+            subprocess.run(["ssh-keygen", "-qt", "ed25519", "-N", "", "-C", file.name, "-f", file], check=True)
+        for name in ("one", "two"):                                 # both take the key; only one is of the pool
+            with socket.create_server(("127.0.0.1", 0)) as free:
+                ports[name] = free.getsockname()[1]
+            (there / f"{name}.conf").write_text(
+                f"Port {ports[name]}\nListenAddress 127.0.0.1\nHostKey {there / name}\nPidFile {there / name}.pid\n"
+                f"AuthorizedKeysFile {key}.pub\nStrictModes no\nPasswordAuthentication no\n"
+                "KbdInteractiveAuthentication no\nSubsystem sftp internal-sftp\n")
+            server = subprocess.Popen(["/usr/sbin/sshd", "-D", "-f", there / f"{name}.conf"], stderr=subprocess.DEVNULL)
+            self.addCleanup(server.wait)
+            self.addCleanup(server.terminate)
+            self.comes(there / f"{name}.pid")
+            with (shut / "known").open("a") as known:
+                known.write(f"{name} {(there / name).with_suffix(".pub").read_text()}")
+            settings += (f"Host {name}\nHostName 127.0.0.1\nPort {ports[name]}\nUser {me}\nHostKeyAlias {name}\n"
+                         f"IdentityFile {key}\nIdentityAgent none\nUserKnownHostsFile {shut / "known"}\n")
+        (shut / "config").write_text(settings)
+        users, box = self.dir / "bin/ssh", self.dir / "box"         # ssh goes by the real home, whatever HOME says
+        users.parent.mkdir()
+        users.write_text(f'#!/bin/sh\nexec /usr/bin/ssh -F {shut / "config"} "$@"\n')
+        box.write_text('#!/bin/sh\ncase $* in */.ssh) exit 1;; esac\nexec "$@"\n')
+        users.chmod(0o700)
+        box.chmod(0o700)
+        self.assertEqual(subprocess.run([users, "two", "echo", "yes"], capture_output=True, text=True).stdout, "yes\n")
+        (self.dir / "core/machines").mkdir()
+        (self.dir / "core/machines/machines.json").write_text('{"one": {}, "here": {}}')
+        subprocess.run(["git", "init", "-q", "--bare", there / "repository"], check=True)
+        ways = [f"ssh one echo by-ssh > {there}/a; cat {there}/a", f"scp -q {there}/a one:{there}/b && echo by-scp",
+                f"rsync {there}/a one:{there}/c && echo by-rsync", f"git ls-remote one:{there}/repository && echo by-git"]
+        other = (f"ssh -o HostName=127.0.0.1 -o Port={ports["two"]} -o HostKeyAlias=two -o StrictHostKeyChecking=no "
+                 "two echo by-another; echo ended $?")
+        sock = self.talk / "ssh-turn/sock"
+
+        def nobody_listens():
+            end = time.time() + 5
+            with contextlib.suppress(ConnectionRefusedError):       # the socket itself stays until the next turn
+                while True:
+                    self.assertLess(time.time(), end, "the ssh-agent outlives its turn")
+                    with socket.socket(socket.AF_UNIX) as asks:
+                        asks.connect(str(sock))
+                    time.sleep(0.02)
+        more = {"CORE_BOX": json.dumps([str(box)]), "PATH": f"{BUILD}:{users.parent}:{os.environ['PATH']}"}
+        self.answers = [call("touch began; sleep 30"), call("; ".join(ways)), call(other), say("All is done.")]
+        turn = self.start(**more)
+        self.comes(self.work / "began")
+        os.killpg(turn.pid, signal.SIGKILL)
+        self.ends(turn, -signal.SIGKILL, "")
+        nobody_listens()
+        turn = self.start(**more)
+        self.ends(turn, 0, "All is done.\n")
+        for way in ("by-ssh", "by-scp", "by-rsync", "by-git"):
+            self.assertIn(f"{way}\\n", self.asked[2][1])
+        self.assertIn("Permission denied (publickey)", self.asked[3][1])
+        self.assertIn("ended 255", self.asked[3][1])
+        os.killpg(turn.pid, signal.SIGKILL)                         # as the holder does when a turn has ended
+        nobody_listens()
+        secret = key.read_text().splitlines()[-3].encode()           # the first lines are the same in every key
+        for file in self.dir.rglob("*"):
+            if file.is_file() and file != key:
+                self.assertNotIn(secret, file.read_bytes(), file)
 
     def test_goes_on_with_a_conversation_of_another_maker(self):
         # Protects the work of an agent whose role gets another maker's model: a text, a call or a result that is lost or
