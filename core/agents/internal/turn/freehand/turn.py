@@ -65,11 +65,13 @@ freehand.subprocess = types.SimpleNamespace(**{**vars(subprocess), "Popen": shel
 
 def lend_ssh(h):
     """Has commands reach the pool's machines with a key that they cannot read: an ssh-agent holds it, bound to these
-    machines. In a folder in h, which commands can read, are its socket and all that ssh has to know, and no secret."""
-    own = h / f"ssh-{Path(sys.argv[0]).stem}"           # the window's is another: it can be open beside a turn
-    sock, config, known = own / "sock", own / "config", own / "known_hosts"
-    own.mkdir(exist_ok=True)
-    sock.unlink(missing_ok=True)                        # of a turn that is over; nobody else clears it away
+    machines. What ssh has to know, and no secret, lies where commands can read and not write: it decides what the key may
+    do. Only the socket is in h, because the box opens none elsewhere."""
+    turn = Path(sys.argv[0]).stem                       # the window's is another: it can be open beside a turn
+    own, sock = auth.home() / "ssh" / f"{h.name}-{turn}", h / f"ssh-{turn}.sock"
+    first, config, known = own / "sock", own / "config", own / "known_hosts"
+    own.mkdir(parents=True, exist_ok=True)
+    first.unlink(missing_ok=True)                       # of a turn that was killed before it moved it
     told, hosts, keys = [f'IdentityAgent "{sock}"', "IdentityFile none", f'UserKnownHostsFile "{known}"',
                          "StrictHostKeyChecking yes"], "", {}
     for name in freehand.read_json(Path(os.environ["CORE_HOME"], "machines/machines.json"), {}):
@@ -82,7 +84,8 @@ def lend_ssh(h):
         if not says:                                    # the person's settings have a slip, and ssh has said where
             continue
         told += [f"Host {name}", *(f"{word} {says[word][0]}" for word in
-                                   ("hostname", "port", "user", "hostkeyalias", "proxycommand") if word in says)]
+                                   ("hostname", "port", "user", "hostkeyalias", "proxycommand", "connecttimeout",
+                                    "serveraliveinterval", "batchmode") if word in says)]
         alias = says.get("hostkeyalias", says["hostname"])[0]
         for file in says["userknownhostsfile"][0].split():
             hosts += outside("ssh-keygen", "-F", alias, "-f", file, stderr=subprocess.DEVNULL)      # not each is there
@@ -92,12 +95,14 @@ def lend_ssh(h):
     known.write_text(hosts, encoding="utf-8")
     config.write_text("\n".join(told) + "\n", encoding="utf-8")
     # In the group of the turn or the window, so it ends with that, however that ends. Ctrl-C in the window is not for it.
-    agent = subprocess.Popen(["ssh-agent", "-D", "-a", sock, "-P", "none"], stdin=subprocess.DEVNULL,
+    agent = subprocess.Popen(["ssh-agent", "-D", "-a", first, "-P", "none"], stdin=subprocess.DEVNULL,
                              stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
                              preexec_fn=lambda: signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGINT}))
     agent.stdout.readline()                             # it speaks once it listens, or ends
     for key, where in keys.items():                     # once for each: a second time would undo the first
-        outside("ssh-add", "-q", "-H", known, *where, key, env={**os.environ, "SSH_AUTH_SOCK": str(sock)})
+        outside("ssh-add", "-q", "-H", known, *where, key, env={**os.environ, "SSH_AUTH_SOCK": str(first)})
+    with contextlib.suppress(OSError):                  # it did not start, and ssh-add has said so
+        first.replace(sock)                             # only now: whoever listens there before would be given the key
     LOGIN["CORE_SSH_CONFIG"] = str(config)              # for in-box/ssh
 
 
