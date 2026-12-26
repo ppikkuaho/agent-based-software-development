@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log"
 	"os"
+	"os/user"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -26,7 +27,15 @@ func TestBoxOpensOnlyWhatTheUserHasAllowed(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Setenv("HOME", home)
+	t.Setenv("HOME", home) // a stand-in, as in a trial: the user's files lie in the home of the account
+	who, err := user.Current()
+	if err != nil {
+		t.Fatal(err)
+	}
+	account, err := filepath.EvalSymlinks(who.HomeDir)
+	if err != nil {
+		t.Fatal(err)
+	}
 	defer func(before string) { box.Program = before }(box.Program)
 	box.Program = home + "/sandbox-exec"
 	core := home + "/share/core"
@@ -125,7 +134,7 @@ exec "$@"
 	write(file, fmt.Sprintf(`{"write": [%q, "%s"], "a": {"write": [%q]}}`, home+"/link", quoted, core+"/housekeeping/brought-in"))
 	check("a", "allow file-write*", append(always("a"), "~/real", odd, "CORE/housekeeping/brought-in")...)
 	check("b", "allow file-write*", append(always("b"), "~/real", odd)...)
-	if got := words("/r/a.git"); strings.Contains(got[len(got)-1], "file-read") || strings.Contains(got[len(got)-1], "mach-lookup") {
+	if got := words("/r/a.git"); strings.Contains(got[len(got)-1], "file-read") {
 		t.Errorf("without read in it reading is shut: %s", got)
 	}
 	for _, word := range words("/r/a.git") {
@@ -136,7 +145,11 @@ exec "$@"
 	check("a", "deny network-outbound (remote unix-socket)) (allow network-outbound",
 		append(always("a"), "~/real", odd, "CORE/housekeeping/brought-in", "CORE/core.sock", "/private/var/run/mDNSResponder")...)
 	profile := words("/r/a.git")
-	if last := profile[len(profile)-1]; !strings.HasSuffix(last, ` (remote ip "localhost:22")) (deny process-exec (literal "/bin/launchctl")) (deny lsopen)`) {
+	if last := profile[len(profile)-1]; !strings.HasSuffix(last, ` (remote ip "localhost:22")) (deny process-exec (literal "/bin/launchctl"))`+
+		` (deny mach-lookup) (allow mach-lookup (global-name "com.apple.system.opendirectoryd.libinfo")`+
+		` (global-name "com.apple.system.opendirectoryd.membership") (global-name "com.apple.bsd.dirhelper")`+
+		` (global-name "com.apple.sysmond") (global-name "com.apple.trustd.agent"))`+
+		` (deny user-preference-write) (deny appleevent-send)`) {
 		t.Errorf("a way to what runs outside is open: %s", last)
 	}
 	stands("written", writing)
@@ -154,25 +167,24 @@ exec "$@"
 
 	write(file, fmt.Sprintf(`{"read": [], "b": {"read": [%q], "write": []}}`, home+"/not/there"))
 	base := []string{"CORE", "~/.gitconfig", "~/.config/git"}
-	check("a", "deny file-read*", "~", "/Volumes")
+	check("a", "deny file-read*", "~", account, "/Volumes")
 	check("a", "allow file-read*", append(append(base[:3:3], "~/work/a/.gui2"), always("a")...)...)
 	check("b", "allow file-read*", append(append(base[:3:3], always("b")...), "~/not/there")...)
-	if got := words("/r/a.git"); !strings.Contains(got[len(got)-1], `)) (deny file-read* (subpath "/Library/Keychains"))`+
-		` (deny mach-lookup (global-name "com.apple.cfprefsd.agent") (global-name "com.apple.cfprefsd.daemon") (global-name "com.apple.pasteboard.1")) (deny network`) {
-		t.Errorf("the system's keychain or a program that answers for shut files is open: %s", got)
+	if got := words("/r/a.git"); !strings.Contains(got[len(got)-1], `)) (deny file-read* (subpath "/Library/Keychains")) (deny network`) {
+		t.Errorf("the system's keychain is open: %s", got)
 	}
 	stands("written read", both)
 	stands("written", not)
 
 	for _, slip := range []string{
 		`{"write": [`, `[]`, `{"write": "x"}`, `{"reed": []}`, `{"c": {"write": []}}`, `{"a": {"reed": []}}`,
-		`{"write": ["/"]}`, `{"read": ["/"]}`, `{"read": ["HOME"]}`, `{"write": ["HOME/share"]}`, `{"write": ["HOME/share/core/machines/box.json"]}`,
+		`{"write": ["/"]}`, `{"read": ["/"]}`, `{"read": ["HOME"]}`, `{"read": ["ACCOUNT"]}`, `{"write": ["HOME/share"]}`, `{"write": ["HOME/share/core/machines/box.json"]}`,
 		`{"write": ["HOME/toHome"]}`, `{"a": {"read": [""]}}`, `{"write": ["real"]}`,
 	} {
 		os.Symlink(filepath.Dir(home), home+"/toHome")
-		write(file, strings.ReplaceAll(slip, "HOME", home))
+		write(file, strings.NewReplacer("HOME", home, "ACCOUNT", account).Replace(slip))
 		check("a", "allow file-write*", always("a")...)
-		check("a", "deny file-read*", "~", "/Volumes")
+		check("a", "deny file-read*", "~", account, "/Volumes")
 		if !strings.Contains(said.String(), "opens nothing") {
 			t.Errorf("%s: the log says %q", slip, said.String())
 		}
