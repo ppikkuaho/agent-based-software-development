@@ -4,6 +4,7 @@
 package box
 
 import (
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -11,6 +12,7 @@ import (
 	"log"
 	"os"
 	"os/exec"
+	"os/user"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -32,8 +34,10 @@ type Projects struct {
 
 // Box has the setting box.json in own, the folder of Machines. Without it there is no box.
 type Box struct {
-	own, core, home string
-	projects        Projects
+	own, core string
+	home      string // where commands have their caches and settings, by HOME: in a trial a stand-in
+	account   string // where the user's files lie, whatever HOME says
+	projects  Projects
 }
 
 func New(own string, projects Projects) *Box {
@@ -41,7 +45,11 @@ func New(own string, projects Projects) *Box {
 	if err != nil {
 		panic(err)
 	}
-	return &Box{own, filepath.Dir(own), home, projects}
+	who, err := user.Current()
+	if err != nil {
+		panic(err)
+	}
+	return &Box{own, filepath.Dir(own), home, who.HomeDir, projects}
 }
 
 func (b *Box) file() string { return filepath.Join(b.own, "box.json") }
@@ -110,22 +118,30 @@ func (b *Box) words(project string, own []string, opened lists, shut shut) []str
 	write = append(write, opened.Write...)
 	profile := "(version 1) (allow default) (deny file-write*) (allow file-write*" + places(write...) + ")"
 	if shut == reading {
-		users := places(b.home, "/Volumes")
+		users := places(b.home, b.account, "/Volumes")
 		profile += " (deny file-read*" + users + ") (allow file-read-metadata" + users + ")" +
 			" (allow file-read*" + places(append(append(read, write...), opened.Read...)...) + ")" +
-			// Behind what is open, so that no entry opens it. The programs named here answer for
-			// files that are shut: cfprefsd for the settings of all programs, and the clipboard.
-			` (deny file-read* (subpath "/Library/Keychains"))` +
-			` (deny mach-lookup (global-name "com.apple.cfprefsd.agent") (global-name "com.apple.cfprefsd.daemon") (global-name "com.apple.pasteboard.1"))`
+			` (deny file-read* (subpath "/Library/Keychains"))` // Behind what is open, so that no entry opens it.
 	}
 	// Whoever was started outside the box carries out there what it is asked for: a tmux, the
-	// user's ssh-agent, this Mac by ssh, and macOS itself, which starts what launchctl and
-	// open name. mDNSResponder knows the names in the network.
+	// user's ssh-agent, this Mac by ssh, and macOS itself, which starts what launchctl names.
+	// mDNSResponder knows the names in the network.
 	profile += " (deny network-outbound (remote unix-socket))" +
 		" (allow network-outbound" + sockets(append(write, filepath.Join(b.core, "core.sock"), "/private/var/run/mDNSResponder")...) + ")" +
 		" (deny network-outbound" + sockets(fmt.Sprint("/private/tmp/tmux-", os.Getuid()), filepath.Join(b.core, "tmux.sock")) +
 		` (remote unix-socket (regex #"^/private/tmp/com\.apple\.launchd\.")) (remote ip "localhost:22"))` +
-		" (deny process-exec (literal \"/bin/launchctl\")) (deny lsopen)"
+		" (deny process-exec (literal \"/bin/launchctl\"))"
+	// The services of macOS do the same: they write settings, erase disks, open programs, and
+	// read the clipboard. Whoever changes this list runs trial.py in the box on a Mac.
+	profile += " (deny mach-lookup) (allow mach-lookup" +
+		` (global-name "com.apple.system.opendirectoryd.libinfo")` + // who a user number is: ssh
+		` (global-name "com.apple.system.opendirectoryd.membership")` + // the groups: tests on this Mac
+		` (global-name "com.apple.bsd.dirhelper")` + // the temporary folder: cc and swiftc
+		` (global-name "com.apple.sysmond")` + // pgrep
+		` (global-name "com.apple.trustd.agent"))` + // certificates: https from Go
+		// Without the first, defaults write says that it has written. The second is shut by the
+		// list already, and lets macOS be asked about it without an event.
+		" (deny user-preference-write) (deny appleevent-send)"
 	return append(words, "-p", profile)
 }
 
@@ -191,10 +207,8 @@ func (b *Box) understand(text []byte) (map[string]lists, error) {
 	}
 	said[""] = all
 	for _, l := range said {
-		if err := narrow(append(l.Read, l.Write...), b.home); err != nil {
-			return nil, err
-		}
-		if err := narrow(l.Write, b.file()); err != nil {
+		all := append(l.Read, l.Write...)
+		if err := cmp.Or(narrow(all, b.home), narrow(all, b.account), narrow(l.Write, b.file())); err != nil {
 			return nil, err
 		}
 	}
@@ -240,10 +254,10 @@ func (b *Box) Stands() string {
 	if shut == nothing {
 		return "The box is off"
 	}
-	// Machines' own folder is never open, and the home only while reading is.
+	// Machines' own folder is never open, and the user's home only while reading is.
 	tried := filepath.Join(b.own, "box-tried")
 	try := append(b.words("", nil, opened, shut), "/bin/sh", "-c",
-		`touch "$0" && echo written; ls "$1" > /dev/null && echo read; echo ran`, tried, b.home)
+		`touch "$0" && echo written; ls "$1" > /dev/null && echo read; echo ran`, tried, b.account)
 	out, err := exec.Command(try[0], try[1:]...).Output()
 	os.Remove(tried)
 	said := "The box holds for writing"
