@@ -122,8 +122,7 @@ func leaveFree(a *storage.Act, p Parts, by caller, words []string, _ string) (st
 	if len(words) != 1 || !slices.Contains([]string{"75", "50", "25", "0"}, words[0]) {
 		return "", errForm
 	}
-	// With 0 the user has ended their share, so nothing of theirs is left to protect.
-	if is := p.Machines.Free(a); is.ByUser && is.Percent > 0 && !by.isUser {
+	if is := p.Machines.Free(a); is.ByUser && !by.isUser {
 		return "", onlyTheirs(is.Since, fmt.Sprintf("%d percent of this Mac stay free.", is.Percent), by.ifSaid("leave-free", words))
 	}
 	percent, _ := strconv.Atoi(words[0]) // it is one of the four
