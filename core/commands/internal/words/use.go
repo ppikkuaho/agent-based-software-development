@@ -1,24 +1,66 @@
 package words
 
 import (
+	"fmt"
+	"path/filepath"
 	"strings"
 	"time"
 
+	"core/commands/internal/way"
 	"core/housekeeping"
 	"core/storage"
 )
 
-var _ = command("use", "core use                                       how the program stands: its version, a pause, the last copy", inOneAct(use))
+var _ = command("use", "core use                                       how the program stands: its version, a pause, the last copy\n"+
+	"core use FOLDER                                brings the build in FOLDER into use, and waits until it is up or turned back", use)
 
-func use(a *storage.Act, p Parts, _ caller, words []string, _ string) (string, error) {
-	if len(words) != 0 {
-		return "", errForm
+// use is `core use` and `core use FOLDER`. While that one waits, it asks with `use
+// wait FOLDER`, because the program that began the exchange does not see its end.
+func use(p Parts, r way.Request) way.Answer {
+	words := r.Words[1:]
+	switch {
+	case len(words) == 0:
+		return inOneAct(standing)(p, r)
+	case len(words) == 1 && words[0] != "":
+		return exchange(p, r, words[0])
+	case len(words) == 2 && words[0] == "wait":
+		return exchanged(p, words[1])
 	}
+	return refused(errForm)
+}
+
+func exchange(p Parts, r way.Request, folder string) way.Answer {
+	if !filepath.IsAbs(folder) {
+		folder = filepath.Join(r.Dir, folder)
+	}
+	answer := inOneAct(func(a *storage.Act, p Parts, _ caller, _ []string, _ string) (string, error) {
+		return folder + " is coming into use", p.Housekeeping.Use(a, folder)
+	})(p, r)
+	if answer.Exit == 0 {
+		answer.Ask = []string{"use", "wait", folder}
+	}
+	return answer
+}
+
+// exchanged looks once. The program that answers is the one before, the new one on
+// trial, or the one that stays.
+func exchanged(p Parts, folder string) way.Answer {
+	var r housekeeping.Report
+	p.Store.Act(func(a *storage.Act) error { r = p.Housekeeping.Look(a); return nil })
+	switch {
+	case r.Coming == folder:
+		return way.Answer{Ask: []string{"use", "wait", folder}}
+	case r.Coming != "": // somebody was faster than this question, and Failed is gone
+		return refused(fmt.Errorf("%s is coming into use now, and what became of %s is not known any more.", r.Coming, folder))
+	case r.Failed == folder:
+		return refused(fmt.Errorf("%s did not come into use: %s\nThe one before goes on. %s", folder, r.Reason, this(r)))
+	}
+	return way.Answer{Text: folder + " is in use. " + this(r) + "\n"}
+}
+
+func standing(a *storage.Act, p Parts, _ caller, _ []string, _ string) (string, error) {
 	r := p.Housekeeping.Look(a)
-	said := []string{"This is " + r.Version}
-	if r.Commit != "" {
-		said[0] += ", built from " + r.Commit
-	}
+	said := []string{this(r)}
 	if r.Paused {
 		said = append(said, paused(r)+r.Why)
 	}
@@ -34,6 +76,15 @@ func use(a *storage.Act, p Parts, _ caller, words []string, _ string) (string, e
 		said = append(said, r.Failed+" did not come into use: "+r.Reason)
 	}
 	return strings.Join(said, "\n"), nil
+}
+
+// this is the program that answers.
+func this(r housekeeping.Report) string {
+	said := "This is " + r.Version
+	if r.Commit != "" {
+		said += ", built from " + r.Commit
+	}
+	return said
 }
 
 // paused is what stands before the reason of a pause.
