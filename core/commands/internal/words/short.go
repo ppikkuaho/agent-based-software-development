@@ -147,7 +147,7 @@ func readNumber(a *storage.Act, p Parts, _ caller, words []string, _ string) (st
 		if c.Main != "" {
 			said += ", on main as " + c.Main
 		}
-		if c.Is == number.Good && len(c.Files) > 0 { // Those in conflict are in Why.
+		if len(c.Files) > 0 {
 			said += "\n\nTouched:\n" + strings.Join(c.Files, "\n")
 		}
 		return said + below(c.Why), nil
