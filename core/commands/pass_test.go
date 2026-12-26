@@ -49,7 +49,7 @@ func (badRun) Look(_ *storage.Act, n number.N) (machines.Report, bool) {
 // No work stands still unnoticed: a pass that would wait for a bad number says so
 // and leaves the item as it is, also when it is to go to the caller himself. The
 // same holds for open and wake, and for a number that does not exist. Nor does a
-// test of another project end by a slip, or main
+// test of another project end by a slip, every project stop where one was meant, or main
 // stay red unnoticed: what looks at it cannot be set to count changes instead. And
 // the number of builders, which the user pays for, only he and the manager set.
 func TestASlipIsRefusedAndNothingIsDone(t *testing.T) {
@@ -94,6 +94,11 @@ func TestASlipIsRefusedAndNothingIsDone(t *testing.T) {
 			if a := receive(t, p.call("a text", append(words, "after", n)...)); a != (answer{"Nothing was " + did + ": " + why + "\n", 1}) {
 				t.Errorf("%s after %s gave %+v", words[0], n, a)
 			}
+		}
+	}
+	for _, words := range [][]string{{"pause"}, {"pause", "shop"}, {"resume"}} { // noPause cannot do either
+		if a := receive(t, p.call("a reason", words...)); a.exit != 1 || !strings.Contains(a.text, "core "+words[0]+" all") || !strings.Contains(a.text, "core "+words[0]+" here") {
+			t.Errorf("%q, which does not say what is meant, gave %+v", words, a)
 		}
 	}
 	if after := receive(t, p.call("", "list")); after != list {

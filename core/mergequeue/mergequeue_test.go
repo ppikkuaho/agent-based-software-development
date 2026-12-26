@@ -75,13 +75,13 @@ func (p *pool) Look(_ *storage.Act, n number.N) (machines.Report, bool) {
 // house stands in for Housekeeping, and says what it is told to.
 type house struct {
 	housekeeping.Door
-	paused func() bool
+	paused func(project string) bool
 }
 
-func (h house) Paused(*storage.Act) bool { return h.paused() }
+func (h house) Paused(_ *storage.Act, project string) bool { return h.paused(project) }
 
 // setUp makes a main that has one check.
-func setUp(t *testing.T, paused func() bool) *fixture {
+func setUp(t *testing.T, paused func(project string) bool) *fixture {
 	f := &fixture{T: t, work: t.TempDir(), news: make(chan news, 100)}
 	f.pool = &pool{folders: map[machines.Folder]string{}, runs: map[number.N]machines.Report{}}
 	f.pool.check = func(string) machines.Report { return green }
@@ -104,7 +104,7 @@ func red(output string) machines.Report {
 	return machines.Report{State: number.State{Is: number.Bad, Why: "exit 1"}, Output: output}
 }
 
-func (f *fixture) start(paused func() bool) {
+func (f *fixture) start(paused func(project string) bool) {
 	f.queue = mergequeue.New(f.store, f.pool, house{paused: paused},
 		func(a *storage.Act, n number.N) { f.news <- news{n, f.queue.Main(a, f.project())} },
 		func(string) string { return f.folder })
@@ -216,7 +216,7 @@ func (f *fixture) checkWaits(n number.N, why, begun string, check func(commit st
 	return commit
 }
 
-func never() bool { return false }
+func never(string) bool { return false }
 
 // Only what was checked together with the newest main gets in.
 func TestChangesInLineGetInTogether(t *testing.T) {
@@ -413,7 +413,10 @@ func TestRedRoundCountsAgainstTheOneAtFault(t *testing.T) {
 func TestEndAfterTheMoveGetsInOnce(t *testing.T) {
 	ended := make(chan struct{})
 	var f *fixture
-	f = setUp(t, func() bool { // It is asked just before the move.
+	f = setUp(t, func(string) bool { // It is asked before each step, so also before the move.
+		if len(f.pool.checked) == 0 {
+			return false
+		}
 		f.git("update-ref", "refs/heads/main", f.pool.checked[0])
 		close(ended)
 		runtime.Goexit() // ends the loop, and the act without a record
@@ -550,4 +553,108 @@ func TestTakenCommitIsKeptUntilMainHasIt(t *testing.T) {
 	if kept := f.git("for-each-ref", "--format=%(refname)", names); kept != names+refused {
 		t.Errorf("one change is on main and one was refused, and these are kept: %s", kept)
 	}
+}
+
+// Nobody would notice for months that a paused project still has checks run or main
+// moved, that another one stands still with it, or that it does not go on afterwards.
+func TestInAPauseAProjectTakesNoStepAndAnotherDoes(t *testing.T) {
+	paused := false // read and changed in acts
+	var f *fixture
+	f = setUp(t, func(project string) bool { return paused && project == f.project() })
+	first := f.git("rev-parse", "main")
+	other := filepath.Join(t.TempDir(), "other.git")
+	f.git("clone", "-q", "--bare", f.project(), other)
+	others := 0
+	mine := func() int { return len(f.pool.checked) - others }
+	// inPause has do done in a pause, in which nothing may follow from it. The loop looks
+	// at all projects each time, so once the change of the other one is on main, it has
+	// passed this one over too.
+	inPause := func(what string, do func(a *storage.Act)) {
+		t.Helper()
+		var n number.N
+		before, main := mine(), f.git("rev-parse", "main")
+		others++
+		commit := f.commit(first, what, what) // a file of its own, so there is no conflict
+		f.git("push", "-q", other, commit+":refs/changes/"+commit)
+		f.act(func(a *storage.Act) {
+			paused = true
+			do(a)
+			n = f.queue.HandIn(a, other, commit)
+		})
+		if r, _ := f.nextWithMain(n); r.Is != number.Good {
+			t.Fatalf("%s: the change of the other project: %+v", what, r)
+		}
+		if mine() != before || f.git("rev-parse", "main") != main {
+			t.Fatalf("%s: in the pause %d checks have begun, and main went from %s to %s", what, mine()-before, main, f.git("rev-parse", "main"))
+		}
+	}
+	// goesOn ends the pause. Nobody brings the queue news of that.
+	goesOn := func() { f.act(func(*storage.Act) { paused = false }) }
+	after := func(what string, want int) {
+		t.Helper()
+		if mine() != want {
+			t.Fatalf("%s: %d checks in all, not %d", what, mine(), want)
+		}
+	}
+	// runs hands in a change whose check goes on, and gives that too.
+	runs := func(file string) (n, run number.N) {
+		t.Helper()
+		before := len(f.pool.checked)
+		f.act(func(*storage.Act) { f.pool.check = func(string) machines.Report { return machines.Report{} } })
+		n = f.handIn(f.commit(first, file, file))[0]
+		for end := time.Now().Add(20 * time.Second); run == 0; time.Sleep(5 * time.Millisecond) {
+			if time.Now().After(end) {
+				t.Fatal("no check has begun")
+			}
+			f.act(func(*storage.Act) {
+				if len(f.pool.checked) > before {
+					run = slices.Max(slices.Collect(maps.Keys(f.pool.runs)))
+					f.pool.check = func(string) machines.Report { return green }
+				}
+			})
+		}
+		return n, run
+	}
+	ends := func(run number.N, how machines.Report) func(a *storage.Act) {
+		return func(a *storage.Act) { f.pool.runs[run] = how; f.queue.Changed(a, run) }
+	}
+
+	n, run := runs("a")
+	inPause("a check has come out green", ends(run, green))
+	goesOn()
+	f.good(n)
+	after("the green check counts", 1)
+
+	n, run = runs("b")
+	inPause("a check has come out red", ends(run, red("red")))
+	goesOn()
+	if r := f.next(n); r.Is != number.Bad || r.Why != "red" {
+		t.Errorf("red, and main alone green: %+v", r)
+	}
+	after("main alone is checked once", 3)
+
+	n, run = runs("c")
+	f.act(func(a *storage.Act) {
+		f.pool.check = func(string) machines.Report { return red("main is red") }
+		ends(run, red("red"))(a)
+	})
+	if r, _ := f.nextWithMain(n); r.Is != number.Open {
+		t.Fatalf("main is red, and the change does not wait: %+v", r)
+	}
+	inPause("ten minutes are over for a change that main holds up", func(a *storage.Act) {
+		f.pool.check = func(string) machines.Report { return green }
+		waiting := storage.Of[map[string]any]("mergequeue", "change") // the clock of the queue is the real one
+		c, _ := waiting.Get(a, n)
+		c["Again"] = time.Now()
+		waiting.Put(a, n, c)
+	})
+	after("a change that main holds up", 5)
+	goesOn()
+	f.good(n)
+	after("the change that main held up is checked once", 6)
+
+	inPause("a change is handed in", func(a *storage.Act) { n = f.queue.HandIn(a, f.project(), f.commit(first, "d", "d")) })
+	goesOn()
+	f.good(n)
+	after("the change handed in is checked once", 7)
 }
