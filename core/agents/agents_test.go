@@ -111,6 +111,7 @@ func (h itsHouse) Alarm(text string) { h.w.alarms = append(h.w.alarms, text) }
 func inWorld(t *testing.T, do func(w *world)) {
 	t.Setenv("HOME", "/home/it's me")
 	home := filepath.Join(t.TempDir(), "with a space")
+	t.Setenv("TMPDIR", "/its/tmp/")
 	synctest.Test(t, func(t *testing.T) {
 		w := &world{t: t, home: home, texts: map[string]documents.Text{}}
 		w.open()
@@ -214,7 +215,7 @@ func (w *world) stands(agent string, runs, rested int) {
 	if len(w.runs) != runs || len(w.rested) != rested {
 		w.t.Fatalf("%d turns have begun and rested came %d times, not %d and %d", len(w.runs), len(w.rested), runs, rested)
 	}
-	line := `env -i 'HOME=/home/it'\''s me' 'USER=local' 'LOGNAME=local' 'CORE_HOME=` + w.home +
+	line := `env -i 'HOME=/home/it'\''s me' 'USER=local' 'LOGNAME=local' 'TMPDIR=/its/tmp/' 'CORE_HOME=` + w.home +
 		`' 'PATH=/its folder:/bin' 'CORE_AGENT=` + agent + `' 'FREEHAND_HOME=` + w.home +
 		`/agents' 'CLAUDE_CODE_PROMPT_CACHE_TTL=5m' 'core-freehand' 'claude-opus-5-6' 'medium'`
 	for _, r := range w.runs {

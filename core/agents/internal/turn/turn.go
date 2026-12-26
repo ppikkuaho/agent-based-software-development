@@ -38,7 +38,7 @@ func (t Turns) Own(agent string) string { return filepath.Join(t.home, "sessions
 // begin is how the line of a turn and that of a window begin. turn.py puts the words of
 // box before each command of the agent, and before nothing else: the login is not in it.
 func (t Turns) begin(agent string, role Role, box []string) string {
-	words := []string{"HOME=" + os.Getenv("HOME"), "USER=local", "LOGNAME=local"}
+	words := []string{"HOME=" + os.Getenv("HOME"), "USER=local", "LOGNAME=local", "TMPDIR=" + os.TempDir()}
 	words = append(words, t.env...)
 	words = append(words, "CORE_AGENT="+agent, "FREEHAND_HOME="+t.home, "CLAUDE_CODE_PROMPT_CACHE_TTL="+role.Cache)
 	if role.Limit != 0 {
