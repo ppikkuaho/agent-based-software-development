@@ -30,6 +30,26 @@ type fixture struct {
 	news    chan number.N
 }
 
+// TestMain has df say that 100 GB are free: no test depends on the disk of the
+// machine that it runs on. The program that a test starts and kills has it already.
+func TestMain(m *testing.M) {
+	if os.Getenv("MACHINES_TEST_HOME") != "" {
+		os.Exit(m.Run())
+	}
+	os.Exit(func() int {
+		tools, err := os.MkdirTemp("", "df")
+		if err == nil {
+			defer os.RemoveAll(tools)
+			err = os.WriteFile(filepath.Join(tools, "df"), []byte("#!/bin/sh\necho /dev/x 1 1 104857600 1% /\n"), 0700)
+		}
+		if err != nil {
+			panic(err)
+		}
+		os.Setenv("PATH", tools+":"+os.Getenv("PATH"))
+		return m.Run()
+	}())
+}
+
 func setUp(t *testing.T) *fixture {
 	home, err := os.MkdirTemp("", "m") // A short name, because that of a socket has to be.
 	if err != nil {
@@ -37,8 +57,6 @@ func setUp(t *testing.T) *fixture {
 	}
 	t.Cleanup(func() { os.RemoveAll(home) })
 	f := &fixture{T: t, home: home, news: make(chan number.N, 100)}
-	f.free(100) // No test depends on the disk of the machine that it runs on.
-	t.Setenv("PATH", home+":"+os.Getenv("PATH"))
 	// The holders outlast the program. What they started has the folder in its command.
 	t.Cleanup(func() { exec.Command("pkill", "-KILL", "-f", f.home).Run() })
 	f.project = filepath.Join(f.home, "project.git")
@@ -51,12 +69,6 @@ func setUp(t *testing.T) *fixture {
 		t.Fatalf("%v: %s", err, out)
 	}
 	return f
-}
-
-// free has df say that so many GB are free.
-func (f *fixture) free(gb int) {
-	f.Helper()
-	f.must(os.WriteFile(filepath.Join(f.home, "df"), fmt.Appendf(nil, "#!/bin/sh\necho /dev/x 1 1 %d 1%% /\n", gb<<20), 0700))
 }
 
 func (f *fixture) must(err error) {
@@ -137,6 +149,7 @@ func (f *fixture) letGo() { f.must(os.WriteFile(filepath.Join(f.home, "go"), nil
 
 // Protects the builder's work: his test sees it as it is, and leaves it so.
 func TestCopySeesTheFolderAndLeavesItAlone(t *testing.T) {
+	t.Parallel()
 	f := setUp(t)
 	f.start()
 	f.ended(f.run("echo new > new; echo changed > old", machines.InIt))
@@ -173,6 +186,7 @@ func TestEndArrivesOnceAcrossARestart(t *testing.T) {
 		fmt.Println("runs", turn, onCopy)
 		select {}
 	}
+	t.Parallel()
 	f := setUp(t)
 	program := exec.Command(os.Args[0], "-test.run=^"+t.Name()+"$")
 	program.Env = append(os.Environ(), "MACHINES_TEST_HOME="+f.home)
@@ -200,6 +214,7 @@ func TestEndArrivesOnceAcrossARestart(t *testing.T) {
 // Protects: an order that waits for ever, and a check that is stopped because its
 // waiting for another place counted.
 func TestHolderIsGone(t *testing.T) {
+	t.Parallel()
 	f := setUp(t)
 	f.start()
 	turn, onCopy := f.run(f.waiting(), machines.InIt), f.run("cat old; "+f.waiting(), machines.OnCopy)
@@ -232,6 +247,7 @@ func TestHolderIsGone(t *testing.T) {
 // Protects the way to main from the tests of builders that wait, and them from a
 // place that stands idle.
 func TestCheckGetsAPlaceBeforeBuilders(t *testing.T) {
+	t.Parallel()
 	f := setUp(t)
 	f.must(os.WriteFile(filepath.Join(f.home, "machines/machines.json"), []byte(`{"here": {"places": 2, "processors": 2}}`), 0600))
 	commit, err := exec.Command("git", "--git-dir", f.project, "rev-parse", "main").Output()
@@ -281,6 +297,7 @@ func TestCheckGetsAPlaceBeforeBuilders(t *testing.T) {
 // and an ssh of the test. It takes the first place back; the second goes over its memory.
 func TestCopyThatUsesUpTheMemoryIsBad(t *testing.T) {
 	f := setUp(t)
+	t.Setenv("PATH", f.home+":"+os.Getenv("PATH")) // so it does not run beside the others
 	f.must(os.WriteFile(filepath.Join(f.home, "machines/machines.json"), []byte(`{"far": {"places": 1, "processors": 2}}`), 0600))
 	f.must(os.Mkdir(filepath.Join(f.home, "far"), 0700))
 	f.must(os.WriteFile(filepath.Join(f.home, "offload"), []byte(`#!/bin/bash
@@ -317,6 +334,7 @@ exec sh -c "$2"
 
 // Protects all builders of a project from one whose test hangs.
 func TestCopyEndsAtItsLimit(t *testing.T) {
+	t.Parallel()
 	f := setUp(t)
 	f.start()
 	f.ended(f.run(`echo '{"limit": 1}' > project.json`, machines.InIt))
@@ -330,6 +348,7 @@ func TestCopyEndsAtItsLimit(t *testing.T) {
 // Protects a builder from a slip in project.json that nobody tells him of: his test
 // would run without prepare and without a limit.
 func TestCopyWithABrokenProjectFileIsBad(t *testing.T) {
+	t.Parallel()
 	f := setUp(t)
 	f.start()
 	f.ended(f.run(`echo '{"limit": 1,}' > project.json`, machines.InIt))
@@ -361,6 +380,7 @@ func TestStopEndsAllThatARunStarted(t *testing.T) {
 	if runtime.GOOS != "linux" {
 		t.Skip("macOS cannot adopt what a run leaves behind")
 	}
+	t.Parallel()
 	f := setUp(t)
 	f.start()
 	n := f.run("setsid sleep 1000 & echo $!; "+f.waiting(), machines.OnCopy)
@@ -390,6 +410,7 @@ func TestRunEndsWhileSomebodyHoldsItsOutput(t *testing.T) {
 	if runtime.GOOS != "linux" {
 		t.Skip("only Linux lets the test open the output of a run")
 	}
+	t.Parallel()
 	f := setUp(t)
 	f.start()
 	n := f.run("echo $$; "+f.waiting(), machines.OnCopy)
