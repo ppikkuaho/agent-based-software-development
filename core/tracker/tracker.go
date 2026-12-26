@@ -55,11 +55,8 @@ type Door interface {
 	// the manager and the QA lead of its project, the person in every project, and
 	// while it waits whoever passed it on; whoever gets it later may not yet. An item for the person stays with the person, and the
 	// manager is told. Whoever hands an item to himself, or as the manager to the
-	// person, is told only if it has waited. The manager ends it with the answer:
-	// done, and what waited for it goes on; dropped, and that comes back with the
-	// reason. An answer with more than yes or no, such as a yes with a condition, he
-	// passes back to whoever asked and does not end it: whoever waits for the item
-	// hears only that it has ended.
+	// person, is told only if it has waited. Once it is
+	// done, what waited for it goes on; if it is dropped, that comes back with the reason.
 	// A reviewer or tester is every agent whose role has that as its last word, such as
 	// security-reviewer.
 	// An item that a reviewer or tester opened or gave back ends only with him, the
@@ -214,7 +211,6 @@ func (t *door) Wake(a *storage.Act, who, text string, after After) error {
 		return err
 	}
 	t.waiting.Until(a, t.reminders.Wake(a, who, text, after.Time), after.Numbers, after.Time)
-	t.items.Fill(a)
 	return nil
 }
 
@@ -278,10 +274,7 @@ func (t *door) Changed(a *storage.Act, n number.N) {
 	t.items.Fill(a)
 }
 
-func (t *door) Rested(a *storage.Act, agent string) {
-	t.reminders.Rested(a, agent)
-	t.items.Fill(a)
-}
+func (t *door) Rested(a *storage.Act, agent string) { t.reminders.Rested(a, agent) }
 
 func (t *door) Start(a *storage.Act) {
 	t.waiting.Due(a)

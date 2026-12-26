@@ -118,10 +118,11 @@ func (r Reminders) Rested(a *storage.Act, agent string) {
 	}
 	wakes.Put(a, all, list)
 	report, _ := r.Agents.Look(a, agent)
-	var remind, again []number.N
+	var remind []number.N
+	var again []items.Item
 	for _, item := range r.Items.Held(a, agent) {
 		if since, ok := reminded.Get(a, item.N); !asked && ok && since.Equal(item.Since) {
-			again = append(again, item.N)
+			again = append(again, item)
 			continue
 		}
 		remind = append(remind, item.N)
@@ -134,9 +135,9 @@ func (r Reminders) Rested(a *storage.Act, agent string) {
 		next = items.Manager
 	}
 	if report.Role != items.Manager {
-		for _, n := range again {
-			r.Agents.Tell(a, report.Project, "", next, stoppedAgain(n)) // not in the item: it is only true now
-			if err := r.Items.Pass(a, n, agent, next, report.Ended, items.After{}); err != nil {
+		for _, item := range again {
+			r.Agents.Tell(a, item.Project, "", next, stoppedAgain(item.N)) // not in the item: it is only true now
+			if err := r.Items.Pass(a, item.N, agent, next, report.Ended, items.After{}); err != nil {
 				panic("tracker: pass on what the agent has: " + err.Error())
 			}
 		}
