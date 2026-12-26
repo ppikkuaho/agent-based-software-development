@@ -3,6 +3,7 @@ package documents_test
 import (
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"testing"
@@ -14,7 +15,8 @@ import (
 
 // Nobody overwrites words that he has not seen, and every version stays, also
 // after the program has ended and started again. And a project's own text that was the
-// same as the program's does not hide the program's later changes: nobody would notice.
+// same as the program's does not hide the program's later changes, nor is it hidden by the
+// text that it was written over, after a way back: nobody would notice either.
 func TestNoWordsAreLost(t *testing.T) {
 	folder := t.TempDir()
 	const project, name = "/projects/a.git", "item 1"
@@ -73,10 +75,34 @@ func TestNoWordsAreLost(t *testing.T) {
 		newest(a, d, 0, program)
 	})
 	inAct(func(a *storage.Act, d documents.Door) {
-		// The program's text cannot change in a test. So version 2 gets other words, as if
-		// the program's had changed since the two were the same.
-		storage.Of[documents.Text]("documents", "version").Put(a, fmt.Sprintf("%q %q 2", project, both),
-			documents.Text{Text: "program's before", By: "person", Version: 2})
+		// The program's text cannot change in a test. So the records do: version 2 gets other
+		// words, and another text of the program that it was written over.
+		last := storage.Of[map[string]any]("documents", "newest")
+		lay := func(words string, change map[string]any) {
+			storage.Of[documents.Text]("documents", "version").Put(a, fmt.Sprintf("%q %q 2", project, both),
+				documents.Text{Text: words, By: "person", Version: 2})
+			record, _ := last.Get(a, fmt.Sprintf("%q %q", project, both))
+			maps.Copy(record, change)
+			last.Put(a, fmt.Sprintf("%q %q", project, both), record)
+		}
+		// Agents looks every second. A look that changes nothing records nothing: a field that
+		// Documents does not know would be gone.
+		lay(program, map[string]any{"unknown": "stays"})
+		newest(a, d, 0, program)
+		if record, _ := last.Get(a, fmt.Sprintf("%q %q", project, both)); record["unknown"] != "stays" {
+			t.Errorf("a look that changes nothing has recorded %v", record)
+		}
+		lay("rule", nil) // the program had the rule too, and somebody has gone back
+		newest(a, d, 2, "rule")
+		lay(program, map[string]any{"Over": "another"}) // forward again
+		newest(a, d, 0, program)
+		lay("rule", nil) // a later program
+		newest(a, d, 0, program)
+		lay("rule", map[string]any{"Over": ""}) // from a version that kept no mark
+		newest(a, d, 0, program)
+		lay(program, map[string]any{"Over": "another", "Shipped": false}) // forward for the first time
+		newest(a, d, 0, program)
+		lay("program's before", nil)
 		newest(a, d, 0, program)
 		if n, err := d.Write(a, project, both, "own again", "person", 0); n != 3 || err != nil {
 			t.Errorf("Write over the program's text gave %d, %v, not version 3", n, err)
