@@ -50,7 +50,8 @@ func newProgram(t *testing.T, parts func(home string) commands.Parts) *program {
 		p := parts(home)
 		p.Store = store
 		if p.Projects == nil {
-			p.Projects = projects.New(store)
+			p.Projects = projects.New(store, func() projects.Orders { return p.Tracker })
+			store.Act(func(a *storage.Act) error { p.Projects.Start(a); return nil })
 		}
 		ctx, _ := signal.NotifyContext(context.Background(), syscall.SIGTERM)
 		if err := commands.Serve(ctx, filepath.Join(home, "core.sock"), p); err != nil {

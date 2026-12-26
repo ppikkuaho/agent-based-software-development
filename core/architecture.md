@@ -31,7 +31,7 @@ This page says how the parts fit together. What one part promises stands in its 
 - Merge queue: Machines, Housekeeping.
 - Everybody: Storage. The others call nobody.
 
-A lower part says "number 44 has news" without knowing who listens. `main.go` is the only place where the parts are put together and where such news is passed on. Through it the Tracker also asks how anything with a number stands, and of a change which files it touched and whether main is red; and three parts get the folder of a project, or its number of orders.
+A lower part says "number 44 has news" without knowing who listens. `main.go` is the only place where the parts are put together and where such news is passed on. Through it the Tracker also asks how anything with a number stands, and of a change which files it touched and whether main is red; two parts get the folder of a project; and Projects gets the number of orders from the Tracker, for the versions before that read it in a file.
 
 ## Three ideas that carry the rest
 **Whatever takes time has a number:** an item, a run on a machine, a change that was handed in. It is open, good or bad, and says why. An item can wait for any number. So a new thing to wait for needs nothing new in the Tracker.

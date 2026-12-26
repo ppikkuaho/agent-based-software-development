@@ -31,9 +31,11 @@ func (f firstItem) Open(a *storage.Act, project, by, to, text string, _ tracker.
 	return a.Number(), os.WriteFile(filepath.Join(f.home, "first"), []byte(said), 0600)
 }
 
+func (firstItem) Orders(*storage.Act, string) int { return 8 }
+
 // The person's work is safe when a folder becomes a project: what is not committed
-// is named, and the folder stays as it was. A try that was cut off, here before the
-// entry, is finished by the same command, with the same commit in the folder and
+// is named, and the folder stays as it was. A try that was cut off, here before
+// anything is recorded, is finished by the same command, with the same commit in the folder and
 // in the repository, and nothing is committed twice.
 func TestNewProjectKeepsThePersonsWork(t *testing.T) {
 	p := newProgram(t, func(home string) commands.Parts {

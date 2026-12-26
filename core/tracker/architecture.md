@@ -3,7 +3,7 @@
 ## What it is for
 The Tracker knows what is open and who is next. Whatever somebody owes is an *item*: an order, a review, a finding, a question. Once its wait is over, the Tracker hands it on.
 
-It hides how waiting works, also across a restart; who may move an item; where it goes if something fails; when an order gets a *place*, one of the few for orders under way; who is reminded when. What it promises the other parts stands in the comments of its `Door`, in `tracker.go`.
+It hides how waiting works, also across a restart; who may move an item; where it goes if something fails; when an order gets a *place*, one of the few for orders under way, whose number `core builders` sets; who is reminded when. What it promises the other parts stands in the comments of its `Door`, in `tracker.go`.
 
 ## What is fixed
 "The regular look" is the review of this part after every 15 changes; no test checks those lines.
