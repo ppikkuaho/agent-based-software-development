@@ -39,6 +39,7 @@ Imports go one way: work → project; sessions → project; development → proj
 - An agent gives the command that runs a trial a limit of ten minutes (`timeout_s` 600): at its limit, 120 seconds by default, the command is killed and the trial cannot clean up. If it was cut off all the same, end the processes that belong to the trial's folder, which its first line names, and remove that folder by its exact path.
 - A trial shows nothing on the person's screen. Use `trials/kit.py`, which refuses windows; start a manager with its `window()`.
 - In such a trial, end only processes that you started, by their number or by the path of your trial folder. Never by name alone (`pkill -x dev`, `killall`): that ends the work of others.
+- `core/`, the new version, has its checks in `project.json`; core runs them before each change gets to main, those whose `uses` the change has touched. `core/trial.py` among them tries the whole program with scripted agents. Two more are started by hand, before a version comes into use and in a look at everything together: `core run 'python3 core/trial.py BEFORE'`, the exchange from an older version and back, and `core run 'python3 core/grown.py'`, how quick core is with 10,000 runs in its records. Their heads say more.
 - Disk space is short.
 - A trial against the real pool asks it at most one question every few seconds, and never in a loop without a pause. Every `offload` command is such a question. The pool's machines also do other work, and a trial has overloaded one until it refused connections (2026-12-24).
 
