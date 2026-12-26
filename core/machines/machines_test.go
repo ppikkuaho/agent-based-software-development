@@ -327,6 +327,23 @@ func TestCopyEndsAtItsLimit(t *testing.T) {
 	}
 }
 
+// Protects a builder from a slip in project.json that nobody tells him of: his test
+// would run without prepare and without a limit.
+func TestCopyWithABrokenProjectFileIsBad(t *testing.T) {
+	f := setUp(t)
+	f.start()
+	f.ended(f.run(`echo '{"limit": 1,}' > project.json`, machines.InIt))
+	ran := filepath.Join(f.home, "ran")
+	n := f.run("touch "+ran, machines.OnCopy)
+	f.ended(n)
+	if r := f.look(n); r.Is != number.Bad || !strings.Contains(r.Why, "project.json") || !strings.Contains(r.Why, "invalid character") {
+		t.Errorf("%+v", r)
+	}
+	if _, err := os.Stat(ran); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("its command has run: %v", err)
+	}
+}
+
 // folder is where the file `old` lies in the folder of the runs.
 func (f *fixture) folder() string {
 	f.Helper()

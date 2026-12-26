@@ -232,7 +232,12 @@ func (r *Runs) path(x run) (string, error) {
 func (r *Runs) choose(me run) error {
 	on := ""
 	if me.Check {
-		on = r.folders.Settings(me.Project, me.Commit).On
+		says, err := r.folders.Settings(me.Project, me.Commit)
+		if err != nil {
+			r.end(me.N, err.Error())
+			return nil
+		}
+		on = says.On
 	}
 	ready, why := r.places.Ready(on)
 	found, last := false, false
@@ -284,8 +289,8 @@ func (r *Runs) choose(me run) error {
 	return errors.New(waits)
 }
 
-// begin has the place begin the run. What Git says against its folder ends it,
-// because it would say so each time.
+// begin has the place begin the run. What Git says against its folder, or
+// a project.json that cannot be read, ends it, because it would be so each time.
 func (r *Runs) begin(x run, place places.Place) error {
 	job := holder.Job{N: x.N, Command: x.Command}
 	if x.How == InIt {
@@ -300,7 +305,11 @@ func (r *Runs) begin(x run, place places.Place) error {
 			return err
 		}
 		job.Repository, job.Commit = place.Repository, x.Commit
-		says := r.folders.Settings(x.Project, x.Commit)
+		says, err := r.folders.Settings(x.Project, x.Commit)
+		if err != nil {
+			r.end(x.N, err.Error())
+			return nil
+		}
 		job.Prepare, job.Limit = says.Prepare, says.Limit
 	}
 	// Follow goes on behind what is in the file, and that may be of an earlier try.
