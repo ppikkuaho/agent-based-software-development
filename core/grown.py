@@ -92,9 +92,7 @@ def grown(_):
     trial.until("four orders are on main", lambda: {"a", "b", "c", "r"} <= set(trial.main_has()))
     trial.until("nothing is open", lambda: trial.core("list") == "Nothing is open.")
     trial.until("no turn is at work", lambda: not at_work())
-    trial.sh("pkill -f 'housekeeping/keep.sh$'")
-    trial.sh(f"pkill -f '^{trial.home}/housekeeping/versions/[^/]*/core serve$'")
-    trial.until("core has ended", lambda: not trial.serving())
+    trial.stop()
     grow(trial.home / "records.db")
 
     began = time.time()

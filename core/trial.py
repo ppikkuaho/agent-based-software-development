@@ -158,6 +158,13 @@ def start():
     until("core answers", lambda: serving() and core("list"))
 
 
+def stop():
+    """Ends core and what keeps it running. Each pattern names this home: on a Mac the core in use has the same names."""
+    for own in (f"^sh {home}/housekeeping/keep.sh$", f"^{home}/housekeeping/versions/[^/]*/core serve$"):
+        sh(f"pkill -f '{own}'")
+    until("core has ended", lambda: not serving())
+
+
 def trial(before):
     start()
     command = exchange("new")
