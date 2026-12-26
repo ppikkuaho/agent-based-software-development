@@ -1,7 +1,7 @@
 """trial.py [BEFORE]: the whole program at work, in a home of its own that it removes again. Builders bring changes to main
 while there is a new version, a conflict, a red check, a pause and a kill. BEFORE is a folder with the code of core of the
-version in use, which has to know core use: the trial begins with it, goes on with the one from here, back, and there again.
-Without it both are from here.
+version in use, with the keep.sh of its home. It has to know core use: the trial begins with it, goes on with the one from
+here, back, and there again, all under that keep.sh. Without BEFORE everything is from here.
 Everything is real but the agents: in place of core-freehand a script does the steps that stand in its order, one for each
 turn. What an agent of Claude does with a message is not tried here; the check of core/agents/internal/turn/freehand has it."""
 import json
@@ -136,7 +136,7 @@ def prepare(before):
     for file in (top / "tools/df", builds / "new/core-freehand", builds / "old/core-freehand"):
         file.chmod(0o755)
     shutil.copytree(builds / "old", home / "housekeeping/versions/first")
-    shutil.copy(here / "housekeeping/keep.sh", home / "housekeeping")
+    shutil.copy(Path(before or here) / "housekeeping/keep.sh", home / "housekeeping")
     (home / "housekeeping/current").write_text(f"{home}/housekeeping/versions/first\n")
     (home / "machines/machines.json").write_text('{"here": {"places": 3, "processors": 1}}')
     (home / "projects.json").write_text(json.dumps({str(project): {"folder": str(top / "mine"), "orders": 8}}))
