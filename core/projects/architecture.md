@@ -1,7 +1,7 @@
 # Projects
 
 ## What it is for
-Projects knows which projects there are, where the folder of each one is, and how a folder becomes a project.
+Projects knows which projects there are, where the folder and the pages of each one are, and how a folder becomes a project.
 
 It hides where that is kept and how a folder is known again. To everybody else a project is a name. Its promises stand in the comments of its door, `projects.go`.
 
@@ -23,7 +23,7 @@ It hides where that is kept and how a folder is known again. To everybody else a
 
 ## Why it is so
 - **A part of its own,** not of `main.go` or Housekeeping. There it would change for unrelated reasons.
-- **The caller says what the first item is.** Projects runs that in its act and knows nothing of items. So it calls nobody but Storage.
+- **The caller says what the first item is.** Projects runs that in its act and knows nothing of items.
 - **It refuses uncommitted work**: later that takes an order.
 - **The records have the list, and projects.json is a copy** for the versions before. At the start only entries the records lack are taken in.
 - **A shared history only makes `core new` ask:** all projects from one template have it. Only what is checked out counts, as versions before have fetched main into whatever lay there.

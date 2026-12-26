@@ -227,6 +227,7 @@ func (b *Box) Stands() string {
 	default:
 		said = "The box DOES NOT HOLD: tell the manager"
 	}
+	said += ". Tests on this Mac run outside it"
 	if slip != nil {
 		said += ". " + slip.Error()
 	}

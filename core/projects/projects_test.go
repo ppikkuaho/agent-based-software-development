@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -161,6 +162,9 @@ func TestBeginKeepsAllOtherProjects(t *testing.T) {
 	if project := w.of(filepath.Join(folder, "below")); project != w.repository("new") {
 		t.Errorf("the new folder belongs to %q", project)
 	}
+	if names := w.Names(); !slices.Equal(names, []string{w.repository("old"), w.repository("new")}) {
+		t.Errorf("the names are %q", names)
+	}
 
 	// refused does one Begin that has to fail and to leave the file alone.
 	refused := func(why, folder string, first func(*storage.Act, string) error) {
@@ -297,6 +301,25 @@ func TestStartBringsRecordsAndFileTogether(t *testing.T) {
 	w.start()
 	step("a folder by hand", "the folder /moved for /b.git does not count, but /away in the records; core projects move", a, b, c)
 	w.has(`{` + first + all)
+}
+
+// Protects the user's pages: the box opens them for writing, and a trial must not get them.
+func TestPagesOfATrialStayInItsHome(t *testing.T) {
+	user := t.TempDir()
+	t.Setenv("HOME", user)
+	for home, want := range map[string]string{
+		filepath.Join(user, ".local/share/gui2/core"): filepath.Join(user, "Documents/artifacts/shop"),
+		filepath.Join(user, "trial"):                  filepath.Join(user, "trial/projects/pages/shop"),
+	} {
+		store, err := storage.Open(home)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := projects.New(store, nil).Pages(filepath.Join(home, "projects/shop.git")); got != want {
+			t.Errorf("in the home %s the pages lie in %s, not %s", home, got, want)
+		}
+		store.Close()
+	}
 }
 
 // Two that begin at the same time lose no entry and do not wait for each other for ever.
