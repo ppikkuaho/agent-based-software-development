@@ -3,6 +3,7 @@
 package agents
 
 import (
+	"core/agents/internal/beginning"
 	"core/agents/internal/crew"
 	"core/agents/internal/turn"
 	"core/documents"
@@ -17,7 +18,7 @@ import (
 type Report = crew.Report
 
 // EndOfMessage is the line that ends a message from one agent to another.
-const EndOfMessage = crew.EndOfMessage
+const EndOfMessage = beginning.EndOfMessage
 
 // Person is the name of the person, as by of Tell and wherever else an agent can stand.
 const Person = crew.Person

@@ -50,8 +50,8 @@ var Names = slices.Sorted(maps.Keys(roles))
 // One says whether there is one agent of that role in a project.
 func One(role string) bool { return roles[role].One }
 
-// Role gives what holds for a turn that begins now.
-func (Turns) Role(name string) Role {
+// RoleOf gives what holds for a turn that begins now.
+func RoleOf(name string) Role {
 	if r, ok := roles[name]; ok {
 		return r
 	}
