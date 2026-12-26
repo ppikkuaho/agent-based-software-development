@@ -76,7 +76,7 @@ func New(s *storage.Store, m machines.Door, h housekeeping.Door, changed func(a 
 }
 
 func (l *Line) Take(project, folder string) (commit string, err error) {
-	return repository.At(project).Take(folder)
+	return repository.At(project).Take(folder, l.machines.BoxAt(project, folder))
 }
 
 func (l *Line) HandIn(a *storage.Act, project, commit string, item number.N) number.N {

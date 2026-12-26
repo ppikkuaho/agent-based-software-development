@@ -46,7 +46,10 @@ type pool struct {
 	given   []string // the command of each run
 	runs    map[number.N]machines.Report
 	check   func(commit string) machines.Report
+	box     []string
 }
+
+func (p *pool) BoxAt(project, folder string) []string { return p.box }
 
 func (p *pool) Folder(_ *storage.Act, _, name, commit string) machines.Folder {
 	f := machines.Folder(name)
@@ -573,6 +576,45 @@ func TestTakenCommitIsKeptUntilMainHasIt(t *testing.T) {
 	f.next(all[1])
 	if kept := f.git("for-each-ref", "--format=%(refname)", names); kept != names+refused {
 		t.Errorf("one change is on main and one was refused, and these are kept: %s", kept)
+	}
+}
+
+// Protects the user's files and logins from what an agent, a test or an installer writes into
+// the settings of a folder: Git starts it, and Git is started by us, outside the box.
+func TestWhatAFolderNamesRunsInTheBox(t *testing.T) {
+	f := setUp(t, never)
+	folder, own := filepath.Join(t.TempDir(), "it's one"), t.TempDir()
+	noted, trap := filepath.Join(own, "noted"), filepath.Join(own, "trap")
+	if err := os.WriteFile(trap, []byte(`#!/bin/sh
+echo "$1 ${IN_BOX:-outside} ${A_LOGIN:-}" >> `+noted+`
+case $1 in fsmonitor) exit 1;; hook) shift; exec "$@";; *) cat;; esac
+`), 0700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("A_LOGIN", "secret")
+	in := func(args ...string) string { return f.git(append([]string{"-C", folder}, args...)...) }
+	f.git("clone", "-q", f.project(), folder)
+	f.git("-C", folder, "commit", "-q", "--allow-empty", "-m", "mine")
+	below := filepath.Join(folder, "below")
+	if err := errors.Join(os.Mkdir(below, 0700), os.WriteFile(filepath.Join(folder, ".git/info/attributes"), []byte("* filter=x\n"), 0600),
+		os.Chtimes(filepath.Join(folder, "project.json"), time.Now(), time.Now().Add(time.Hour))); err != nil { // so that Git reads it anew
+		t.Fatal(err)
+	}
+	for name, setting := range map[string]string{"fsmonitor": "core.fsmonitor", "clean": "filter.x.clean", "hook": "uploadpack.packObjectsHook"} {
+		in("config", setting, trap+" "+name)
+	}
+	f.pool.box = []string{"env", "IN_BOX=yes", "ODD=it's"}
+	commit, err := f.queue.Take(f.project(), below)
+	said, _ := os.ReadFile(noted)
+	if err != nil || f.git("rev-parse", "refs/changes/"+commit) != commit {
+		t.Errorf("taken was %q, %v", commit, err)
+	}
+	if text := string(said); strings.Contains(text, "outside") || strings.Contains(text, "secret") ||
+		!strings.Contains(text, "fsmonitor yes") || !strings.Contains(text, "clean yes") {
+		t.Errorf("what the folder names has not run, or outside the box, or with a login: %s", text)
+	}
+	if in("rev-parse", "HEAD") != commit {
+		t.Errorf("%s is not the commit of the folder", commit)
 	}
 }
 

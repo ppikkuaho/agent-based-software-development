@@ -17,6 +17,7 @@ It hides how changes are joined; who is next; which checks a change needs; whom 
 | Main alone is checked by main's project.json. Otherwise a change with a check that main cannot pass waits for ever. | `TestRedCountsAgainstWhoeverCausedIt` |
 | The checks needed are one command, and the first red one ends it. A later green one would hide it. | `core/trial.py` |
 | What the loop writes over, it reads anew in the same act: a change can be taken back meanwhile. One no longer open stays as it is, a round no longer the same is not written. Only "good" is: main has it. | `TestTakenBackStaysOffMain` |
+| Git starts what a folder's settings name. So `Take` reads it only in the box. | `TestWhatAFolderNamesRunsInTheBox` |
 | The name of a commit not on main never goes, thanks to `--merged`. | `TestTakenCommitIsKeptUntilMainHasIt` |
 | In a pause the project takes no step: no check begins, main stands still, results wait. | `TestInAPauseAProjectTakesNoStepAndAnotherDoes` |
 | No file in the user's folder is overwritten that the user has changed or Git ignores. | `TestFolderFollowsMainAndKeepsThePersonsWork` |
@@ -33,4 +34,3 @@ It hides how changes are joined; who is next; which checks a change needs; whom 
 | Running the checks of one change separately; about 25 seconds less for one change in nine | When a project needs both Linux and a Mac for them |
 | Documents going past a round under way | When somebody has to wait for one; reckoned at seven times a day, a minute each |
 | Noticing that a check reads files not listed for it (`uses`) | When main turns red because of it |
-| Telling somebody that the user's folder stays behind | When the user has worked with old files unnoticed |

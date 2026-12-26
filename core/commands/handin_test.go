@@ -13,6 +13,7 @@ import (
 
 	"core/commands"
 	"core/documents"
+	"core/machines"
 	"core/mergequeue"
 	"core/number"
 	"core/projects"
@@ -110,7 +111,7 @@ func noFolder(string) (string, error) { return "", errors.New("no folder") }
 // where the next hand-in sends it.
 func handInParts(home string) commands.Parts {
 	file := filepath.Join(home, "called")
-	p := commands.Parts{Agents: anyAgent{project: filepath.Join(home, "project.git"), heard: filepath.Join(home, "heard")}, Queue: queueOfTest{mergequeue.New(nil, nil, nil, nil, nil), file},
+	p := commands.Parts{Agents: anyAgent{project: filepath.Join(home, "project.git"), heard: filepath.Join(home, "heard")}, Queue: queueOfTest{mergequeue.New(nil, noBox{}, nil, nil, nil), file},
 		Documents: documents.New(noFolder),
 		Projects:  oneProject{project: filepath.Join(home, "project.git")}}
 	p.Tracker = notedTracker{called: file, Door: tracker.New(nil, p.Agents, p.Documents,
@@ -124,6 +125,11 @@ func handInParts(home string) commands.Parts {
 		func(*storage.Act, number.N) (tracker.Change, bool) { return tracker.Change{}, false })}
 	return p
 }
+
+// noBox stands in for Machines, which the queue asks for a box when it takes a commit.
+type noBox struct{ machines.Door }
+
+func (noBox) BoxAt(string, string) []string { return nil }
 
 // No work is lost at a hand-in: what is not committed is named, an item waits for
 // exactly the commit that was handed in last, and no change is in line for which

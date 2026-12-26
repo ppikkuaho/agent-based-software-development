@@ -77,12 +77,17 @@ func Line(words []string, command string) string {
 	if len(words) == 0 || command == "" {
 		return command
 	}
-	line := "exec"
 	// The holder has a line of its own before a command, so Bash counts from the second one.
-	for _, word := range append(words[:len(words):len(words)], "/bin/bash", "-c", "\n"+command) {
-		line += " '" + strings.ReplaceAll(word, "'", `'\''`) + "'"
+	return "exec " + Quoted(append(words[:len(words):len(words)], "/bin/bash", "-c", "\n"+command)...)
+}
+
+// Quoted gives the words as a shell reads them.
+func Quoted(words ...string) string {
+	var quoted []string
+	for _, word := range words {
+		quoted = append(quoted, "'"+strings.ReplaceAll(word, "'", `'\''`)+"'")
 	}
-	return line
+	return strings.Join(quoted, " ")
 }
 
 // shut is what the box keeps from a command.

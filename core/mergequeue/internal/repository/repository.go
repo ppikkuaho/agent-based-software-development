@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
 	"os/exec"
 	"path"
 	"slices"
@@ -161,19 +162,26 @@ func (r Repository) git(args ...string) (string, error) {
 // git runs one command in the repository that place, an option of Git, names. It
 // gives what the command printed, also beside an error.
 func git(place []string, args ...string) (string, error) {
-	out, words, err := run("", "", slices.Concat(place, args)...)
+	out, words, err := run(nil, "", "", slices.Concat(place, args)...)
 	if err != nil {
 		err = fmt.Errorf("git %s: %w: %s", args[0], err, strings.TrimSpace(words))
 	}
 	return out, err
 }
 
-// run runs Git in folder with stdin, and without the hooks there. It gives what Git
-// printed, also beside an error, and its words on stderr. A worker has no name for
-// Git, so it comes along.
-func run(folder, stdin string, args ...string) (out, words string, err error) {
-	cmd := exec.Command("git", append([]string{"-c", "core.hooksPath=/dev/null",
-		"-c", "user.name=GUI 2", "-c", "user.email=gui2@localhost"}, args...)...)
+// run runs Git behind the words of box, in folder with stdin, and without the hooks there.
+// It gives what Git printed, also beside an error, and its words on stderr. A worker has no
+// name for Git, so it comes along. A program that a folder's settings name gets the
+// environment too, and in that of core can be logins of the user.
+func run(box []string, folder, stdin string, args ...string) (out, words string, err error) {
+	line := slices.Concat(box, []string{"git", "-c", "core.hooksPath=/dev/null",
+		"-c", "user.name=GUI 2", "-c", "user.email=gui2@localhost"}, args)
+	cmd := exec.Command(line[0], line[1:]...)
+	for _, name := range []string{"HOME", "PATH", "TMPDIR"} {
+		if value, set := os.LookupEnv(name); set {
+			cmd.Env = append(cmd.Env, name+"="+value)
+		}
+	}
 	cmd.Dir = folder
 	cmd.Stdin = strings.NewReader(stdin)
 	var stderr strings.Builder
