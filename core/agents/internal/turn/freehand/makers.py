@@ -11,10 +11,12 @@ from freehand.runtime import agent as freehand, auth, providers
 
 GUI2 = Path.home() / ".local/share/gui2"                # not in the home of core, which the nightly copy takes along
 AGAIN_S = 60
-providers.PROVIDERS["claude"] = claude.Claude
+providers.PROVIDERS |= {"claude": claude.Claude, "claude-astra": claude.Astra}
 
 
 class Claude:
+    ends_the_turn = frozenset()                         # its used-up plan has the code of OpenAI's, and the turn waits for it
+
     def prepare(self):
         """What config.json has for this maker."""
         claude.used_up().parent.mkdir(parents=True, exist_ok=True)  # or the time could not be written, and each answer paid
@@ -43,9 +45,25 @@ class Claude:
         return request.provider.branches(request)
 
 
+class Astra(Claude):
+    """Through the same program, but each refusal of the router ends the turn. Only where nobody answers it waits."""
+    ends_the_turn = frozenset({claude.ROUTER_REFUSED})
+
+    def prepare(self):
+        return {**super().prepare(), "provider": "claude-astra", "api_base": claude.Astra.api_base,
+                "context_window": 272_000,              # with which OpenAI's own Codex works with it; the program says 1,000,000
+                "request_max_retries": 0, "stream_max_retries": 0}
+
+    def until_the_plan_is_back(self):
+        return AGAIN_S
+
+
 class OpenAI:
     """Only with the ChatGPT sign-in, in a folder of its own: a key would be paid for beside the plan."""
     address, folder = providers.Responses.api_base, GUI2 / "chatgpt"
+    # The codes with which neither waiting nor signing in helps, whatever the status. At the limit OpenAI wants no more requests.
+    ends_the_turn = {"subscription_sharing_user_not_eligible", "subscription_sharing_unsupported_capability",
+                     "subscription_sharing_route_not_supported", freehand.USAGE_LIMIT_CODE}
 
     @property
     def sign_in(self):
@@ -75,7 +93,7 @@ class OpenAI:
         return f"ChatGPT refused the sign-in ({said}). {self.sign_in}" if refused else said
 
     def until_the_plan_is_back(self):
-        return AGAIN_S                                  # OpenAI names no time
+        return AGAIN_S                                  # only for the sign-in or the service: a used-up plan ends the turn
 
     def apply_window(self, agent):
         agent.cfg["context_window"] = session.context_window(agent.cfg["model"])    # None if Freehand does not know it
@@ -85,9 +103,12 @@ class OpenAI:
 
 
 MAKERS = {"claude-": Claude(), "gpt-": OpenAI()}
+ASTRA = Astra()
 
 
 def of(model):
+    if model == claude.ASTRA:                           # the whole name: it begins as Claude's do
+        return ASTRA
     for beginning, maker in MAKERS.items():
         if model.startswith(beginning):
             return maker

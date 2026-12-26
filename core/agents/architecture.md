@@ -15,10 +15,11 @@ It hides Freehand (which carries out what a model asks for); each role's model, 
 | Commands (their tools: `internal/turn/freehand/in-box`) and the files of an order go through the box, the login never. Of the user's profile they get only `FROM_LOGIN`. | `test_only_the_commands_are_in_the_box`, `test_only_a_list_of_the_login_shell_goes_into_the_box`, `TestTurnAndWindowGetTheBox` |
 | With reading shut, `ssh` (not `/usr/bin/ssh`) reaches only the pool, its key held by an `ssh-agent` outside until the turn ends. | `test_commands_use_a_key_that_they_cannot_read` |
 | A message is heard only once the conversation is saved with it. | `test_goes_on_with_a_conversation_of_another_maker` |
-| Every agent is told the text `every role`, also in a role the project wrote. | `TestOneArchitectButADesignerForEachOrder` |
-| A lasting agent hears a new text of its role once; not one that changed during a way back, which drops the mark. | `TestLastingAgentHearsANewTextOfItsRoleOnce` |
-| While no maker answers (plan used up, login gone, service down), the turn waits, however long. Else the manager gets every order. | `test_failures_are_told_apart`, `test_works_with_a_model_of_openai` |
-| Tools are the same in window and turns; model, maker and effort change only with a summary. Otherwise all is paid again. | `test_a_turn_gives_way_and_takes_over_again`, `test_goes_on_with_its_own_summary`, for the manager `TestManagerHearsOfEachEditOnce` |
+| Every agent is told the text `every role`. | `TestOneArchitectButADesignerForEachOrder` |
+| A lasting agent hears a new text of its role once, but none from during a way back. | `TestLastingAgentHearsANewTextOfItsRoleOnce` |
+| While no maker answers (Claude's plan used up, login gone, service down), the turn waits, however long. Else the manager gets every order. OpenAI's limit and a refusal of Astra's router end it. | `test_failures_are_told_apart`, `test_works_with_a_model_of_openai` |
+| Only Astra's exact name goes through the user's router, and no other address gets Claude's login. | `test_works_with_astra_through_the_router` |
+| Tools are the same in window and turns; model, maker and effort change only with a summary. Else all is paid again. | `test_a_turn_gives_way_and_takes_over_again`, `test_goes_on_with_its_own_summary`, for the manager `TestManagerHearsOfEachEditOnce` |
 | Only the user's plan pays: no maker gets a key, and Claude is not asked while an answer would use paid credits. | `test_a_used_up_plan_costs_nothing`, `test_works_with_a_model_of_openai` |
 | The ChatGPT sign-in lies outside `core`'s home, which is copied to another machine. | `test_works_with_a_model_of_openai` |
 | Once another maker's model has written, no version before 15ac0a5 comes back: it loses the conversation. | Whoever goes back |
@@ -26,10 +27,10 @@ It hides Freehand (which carries out what a model asks for); each role's model, 
 
 ## Why it is so
 - **Files between Go and Python, and Freehand unchanged.**
-- **The window takes over the work from the turn.** A view would be deaf while `core` is down.
-- **The agent writes its own summary:** 95 percent then come from the cache. Lasting roles do so from 400,000 tokens, the others near the model's limit; earlier costs more than it saves.
-- **The model stands in `internal/turn/roles.go`,** not in the role's text, where an edit goes unnoticed. Only `internal/turn/freehand/makers.py` knows how makers differ.
-- **Builders keep their cache for five minutes, not an hour:** a fifth cheaper on real work. Below a tenth in use, the hour comes back.
+- **The window takes over the work.** A view would be deaf while `core` is down.
+- **The agent writes its own summary:** 95 percent then come from the cache. Lasting roles do so from 400,000 tokens; earlier costs more.
+- **The model stands in `internal/turn/roles.go`,** not in the role's text. Only `internal/turn/freehand/makers.py` knows how makers differ.
+- **Builders keep their cache for five minutes, not an hour:** a fifth cheaper. Below a tenth in use, the hour comes back.
 
 ## What was left out
 | Left out | Time for it |

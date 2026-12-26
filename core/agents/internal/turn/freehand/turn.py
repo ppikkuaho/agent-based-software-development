@@ -22,9 +22,6 @@ DONE = "done", "idle"                                   # how a turn ends well, 
 # A failure with status 200 has only a code. These say that the request itself was refused, or that the Claude program
 # did what claude.py does not know. Both would happen again.
 REFUSED = {"invalid_request_error", "validation_error", "content_policy_violation", "model_not_found", "unknown_behavior"}
-# With these neither waiting nor signing in helps, whatever the status.
-NOT_SHARED = {"subscription_sharing_user_not_eligible", "subscription_sharing_unsupported_capability",
-              "subscription_sharing_route_not_supported"}
 
 # What stands before each command of the agent, so that it reaches only its own places. Nothing: no box. The Claude program
 # and its login stay outside. In Freehand's agent only the shell is started with Popen.
@@ -112,11 +109,11 @@ def outside(*argv, stderr=None, **how):
                           start_new_session=True, **how).stdout
 
 
-def nobody_answers(exc):
+def nobody_answers(exc, maker):
     """The plan is used up, the login is gone or the service fails, whatever the conversation says."""
     if isinstance(exc, auth.NeedLogin):
         return True
-    if compaction.overflow(exc) or exc.code in NOT_SHARED:
+    if compaction.overflow(exc) or exc.code in maker.ends_the_turn:
         return False
     if exc.status == 200:
         return exc.code not in REFUSED
@@ -251,7 +248,9 @@ class Worker(shorten.Agent):
                 self.answered = True
                 return out
             except (freehand.ModelError, auth.NeedLogin) as exc:
-                if not nobody_answers(exc):
+                if not nobody_answers(exc, self.maker):
+                    if exc.code in self.maker.ends_the_turn:    # by its code Freehand would put words of its own there
+                        raise freehand.ModelError(exc.status, self.maker.why(exc)) from None
                     raise
                 self.tell(self.maker.why(exc))
                 self._sleep(wait)
