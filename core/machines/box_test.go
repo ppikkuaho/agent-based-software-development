@@ -135,7 +135,7 @@ exec "$@"
 	check("a", "deny network-outbound (remote unix-socket)) (allow network-outbound",
 		append(always("a"), "~/real", odd, "CORE/housekeeping/brought-in", "CORE/core.sock", "/private/var/run/mDNSResponder")...)
 	profile := words("/r/a.git")
-	if last := profile[len(profile)-1]; !strings.HasSuffix(last, ` (remote ip "localhost:22")) (deny job-creation) (deny lsopen)`) {
+	if last := profile[len(profile)-1]; !strings.HasSuffix(last, ` (remote ip "localhost:22")) (deny process-exec (literal "/bin/launchctl")) (deny lsopen)`) {
 		t.Errorf("a way to what runs outside is open: %s", last)
 	}
 	stands("written", writing)

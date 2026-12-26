@@ -103,7 +103,7 @@ func (b *Box) words(project string, own []string, opened lists, shut shut) []str
 		" (allow network-outbound" + sockets(append(write, filepath.Join(b.core, "core.sock"), "/private/var/run/mDNSResponder")...) + ")" +
 		" (deny network-outbound" + sockets(fmt.Sprint("/private/tmp/tmux-", os.Getuid()), filepath.Join(b.core, "tmux.sock")) +
 		` (remote unix-socket (regex #"^/private/tmp/com\.apple\.launchd\.")) (remote ip "localhost:22"))` +
-		" (deny job-creation) (deny lsopen)"
+		" (deny process-exec (literal \"/bin/launchctl\")) (deny lsopen)"
 	return append(words, "-p", profile)
 }
 
