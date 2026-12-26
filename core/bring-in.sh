@@ -7,11 +7,13 @@ set -eu
 cd "$(git rev-parse --show-toplevel)"
 new=$(git rev-parse --verify "$1^{commit}")
 old=$(core use | sed -n '1s/.*, built from //p')
-git cat-file -e "${old:-none}^{commit}" # or there is nothing to try the new one with
-work=$(mktemp -d); trial=bring-in.tmp # in this folder, because core run takes a copy of it
+git merge-base --is-ancestor "${old:-none}" "$new" || { echo "$new does not come after $old, which is in use. Nothing was done."; exit 1; }
+trial=bring-in.tmp # in this folder, because core run takes a copy of it
+mkdir "$trial" # there already: somebody is bringing in a version from here
+work=$(mktemp -d)
 trap 'rm -rf "$work" "$trial"' EXIT
 trap 'exit 1' HUP INT TERM
-mkdir "$trial" "$trial/new" "$trial/old"
+mkdir "$trial/new" "$trial/old"
 git archive "$new" core | tar -x -C "$trial/new"
 git archive "$old" core | tar -x -C "$trial/old"
 echo "The trial: from $old, in use, to $new, back, and there again"
