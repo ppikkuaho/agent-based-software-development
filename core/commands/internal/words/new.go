@@ -47,7 +47,7 @@ func newProject(p Parts, r way.Request) way.Answer {
 		folder = filepath.Join(r.Dir, folder)
 	}
 	if project := p.Project(folder); project != "" {
-		return refused(fmt.Errorf("%s belongs to the project %s. Nothing was done, and your text was not handed over. To bring it to the manager, run core tell manager in that folder.", folder, project))
+		return refused(fmt.Errorf("%s belongs to the project %s. Nothing was done, and your text was not handed over. To bring it to the manager, run core open manager in that folder.", folder, project))
 	}
 	var project string
 	err := p.Enter(filepath.Base(folder), folder, func(repository string) error {

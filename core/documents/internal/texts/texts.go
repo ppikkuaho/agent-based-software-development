@@ -66,13 +66,14 @@ var files embed.FS
 var everyRole string
 
 // others has the texts that a new project begins with, all of steering among them,
-// and the one that says how it begins.
+// the one that says how it begins, and the one that says what project.json looks like.
 var others = map[string]string{
 	"charter":           "drafts/charter.md",
 	"current work":      "drafts/current-work.md",
 	"practice":          "drafts/practice.md",
 	"practice examples": "drafts/practice-examples.md",
 	"new project":       "drafts/new-project.md",
+	"checks":            "drafts/checks.md",
 }
 
 // Texts is the door of Documents; what it does is described there.

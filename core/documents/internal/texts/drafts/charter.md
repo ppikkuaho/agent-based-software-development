@@ -30,4 +30,3 @@ What is the user's goes to the user. Each ticket without a design gets a code re
 
 ## At the end of each assignment
 - The whole core is reviewed for what can go or become simpler. Only what costs something becomes work, and the user hears the result.
-- The manager looks at what each kind of review has found, and proposes to drop what finds nothing that matters.
