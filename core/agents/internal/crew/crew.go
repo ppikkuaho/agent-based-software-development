@@ -5,7 +5,6 @@ package crew
 import (
 	"fmt"
 	"maps"
-	"os"
 	"slices"
 	"strings"
 	"sync"
@@ -23,7 +22,7 @@ import (
 // how its last turn ended. At work, it has a turn or is about to have one.
 type Report struct {
 	Project string
-	Role    string // the role with which the agent was started, for example "coordinator" or "builder"
+	Role    string // the role with which the agent was started
 	AtWork  bool
 	Waiting bool // a message is there that the agent has not heard yet; one about a steering text does not count
 	Since   time.Time
@@ -56,9 +55,6 @@ type message struct {
 const Person = "person"
 
 func loud(m message) bool { return m.Quiet == "" }
-
-// steering has the texts that the manager works by, and what a notice calls them.
-var steering = []struct{ Name, Called string }{{"charter", "charter"}, {"current work", "current work list"}}
 
 var agents = storage.Of[agent]("agents", "agent")
 
@@ -137,7 +133,7 @@ func (c *Crew) anew(a *storage.Act, x *agent) {
 }
 
 // front puts together what begins x's conversation: the texts, behind them those of
-// Documents that they name, and for the manager the steering texts, whose versions it
+// Documents that they name, and last the steering texts of x's role, whose versions it
 // gives. Every other name is a path in Files.
 func (c *Crew) front(a *storage.Act, x *agent, texts ...string) (versions map[string]int) {
 	var names []string
@@ -156,12 +152,10 @@ func (c *Crew) front(a *storage.Act, x *agent, texts ...string) (versions map[st
 		}
 	}
 	versions = map[string]int{}
-	if x.Role == "manager" {
-		for _, s := range steering {
-			if text, ok := c.documents.Read(a, x.Project, s.Name, 0); ok {
-				front += fmt.Sprintf("\n\n%s, version %d\n%s", s.Name, text.Version, text.Text)
-				versions[s.Name] = text.Version
-			}
+	for _, s := range c.turns.Role(x.Role).Steering {
+		if text, ok := c.documents.Read(a, x.Project, s.Name, 0); ok {
+			front += fmt.Sprintf("\n\n%s, version %d\n%s", s.Name, text.Version, text.Text)
+			versions[s.Name] = text.Version
 		}
 	}
 	x.Front, x.Files = front, files
@@ -254,12 +248,10 @@ func (c *Crew) Start(a *storage.Act) {
 	a.After(c.login)
 }
 
-// login looks once a minute whether Claude refuses the login: turn.py then renews the
-// file about as often. Nobody clears it away, it gets old. The user approved the words.
+// login tells the person once a minute of each login that is gone.
 func (c *Crew) login() {
-	file, err := os.Stat(c.store.Folder("agents") + "/no-login")
-	if err == nil && time.Since(file.ModTime()) < 2*time.Minute {
-		c.house.Alarm("GUI 2's Claude login has run out, and its agents are waiting. Tell Claude Code to sign GUI 2 in again.")
+	for _, words := range c.turns.LoginsGone() {
+		c.house.Alarm(words)
 	}
 	time.AfterFunc(time.Minute, c.login)
 }
@@ -296,22 +288,24 @@ func (c *Crew) look() {
 	if c.later != nil {
 		c.later.Stop()
 	}
-	manager := c.steer()
-	if c.begin(c.bring()) || manager {
+	steered := c.steer()
+	if c.begin(c.bring()) || steered {
 		c.later = time.AfterFunc(time.Second, c.look)
 	}
 }
 
-// steer looks whether a steering text has a version that its manager does not know.
-// The manager gets a quiet message, unless it wrote that version itself or has not
-// heard the last one about the text. It says whether there is a manager.
-func (c *Crew) steer() (manager bool) {
+// steer looks whether a steering text has a version that an agent whose role has the
+// text does not know. The agent gets a quiet message, unless it wrote that version
+// itself or has not heard the last one about the text. It says whether there is such
+// an agent.
+func (c *Crew) steer() (steered bool) {
 	c.store.Act(func(a *storage.Act) error {
 		for _, x := range agents.All(a) {
-			if x.Role != "manager" {
+			steering := c.turns.Role(x.Role).Steering
+			if len(steering) == 0 {
 				continue
 			}
-			manager = true
+			steered = true
 			known := map[string]int{}
 			for _, s := range steering {
 				version, at, by, ok := c.documents.Look(a, x.Project, s.Name)
@@ -335,7 +329,7 @@ func (c *Crew) steer() (manager bool) {
 		}
 		return nil
 	})
-	return manager
+	return steered
 }
 
 // notice has the owner's words, as SteeringEdited of today's version.
@@ -360,7 +354,11 @@ func (c *Crew) bring() map[number.N]bool {
 			})
 		}
 		for _, m := range x.Waiting {
-			c.turns.Put(x.Name, m.N, m.Text, !loud(m))
+			if loud(m) {
+				c.turns.Put(x.Name, m.N, m.Text)
+			} else {
+				c.turns.PutQuiet(x.Name, m.N, m.Text)
+			}
 			there[m.N] = true
 		}
 	}
