@@ -6,8 +6,10 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"math"
 	"os"
 	"path/filepath"
+	"slices"
 	"time"
 
 	"core/machines/internal/folders"
@@ -57,6 +59,7 @@ type run struct {
 	Commit       string // of a copy, the same each time that it is made again
 	Place, Where string // the ID and the machine
 	Since        time.Time
+	Limit        time.Duration // of its own; 0 is that of the project
 	Starts       int
 	Stopped      bool
 	State        number.State // while it is open, Why is what it waits for
@@ -107,9 +110,9 @@ func (r *Runs) Folder(a *storage.Act, project, name, commit string) Folder {
 	return f
 }
 
-func (r *Runs) Run(a *storage.Act, f Folder, command string, how How) number.N {
+func (r *Runs) Run(a *storage.Act, f Folder, command string, how How, limit time.Duration) number.N {
 	from, _ := named.Get(a, f)
-	x := run{N: a.Number(), Project: from.Project, Folder: f, Command: command, How: how}
+	x := run{N: a.Number(), Project: from.Project, Folder: f, Command: command, How: how, Limit: limit}
 	if how == InIt {
 		from.Worked = true
 		named.Put(a, f, from)
@@ -238,7 +241,7 @@ func (r *Runs) path(x run) (string, error) {
 // await returns when serve has given the copy a place, or when it is stopped. A check
 // can use only what its project says, all others any place.
 func (r *Runs) await(x run) {
-	w := waiting{n: x.N, need: places.Need{Check: x.Check}, over: make(chan bool)}
+	w := waiting{n: x.N, need: places.Need{Check: x.Check, Long: x.Limit != 0}, over: make(chan bool)}
 	if x.Check {
 		says, err := r.folders.Settings(x.Project, x.Commit)
 		if err != nil {
@@ -266,10 +269,11 @@ func (r *Runs) serve() {
 	}
 }
 
-// round goes once through the copies that wait, checks before all others, and among
-// each the lower number first. Whoever need not wait any longer leaves here.
+// round goes once through the copies that wait, checks before all others, those with
+// a limit of their own last, and among each the lower number first. Whoever need not
+// wait any longer leaves here.
 func (r *Runs) round(here map[number.N]waiting) {
-	var checks, others []run
+	var checks, others, long []run
 	taken, percent := map[string]bool{}, 0
 	r.act(func(a *storage.Act) {
 		percent, _ = free.Get(a, "") // 0 until somebody has said it
@@ -277,7 +281,9 @@ func (r *Runs) round(here map[number.N]waiting) {
 			switch {
 			case x.State.Is != number.Open || x.How != OnCopy:
 			case x.Place != "":
-				taken[x.Place] = true
+				taken[x.Place] = x.Limit != 0
+			case x.Limit != 0:
+				long = append(long, x)
 			case x.Check:
 				checks = append(checks, x)
 			default:
@@ -286,7 +292,7 @@ func (r *Runs) round(here map[number.N]waiting) {
 		}
 	})
 	nothing := map[places.Need]string{} // for each need that has given nothing: what waits for it says so
-	for _, x := range append(checks, others...) {
+	for _, x := range slices.Concat(checks, others, long) {
 		w, ok := here[x.N]
 		if !ok {
 			return // It is on its way here, or to its end, and no later one goes before it.
@@ -299,7 +305,7 @@ func (r *Runs) round(here map[number.N]waiting) {
 				held = held || r.places.Serves(place.Machine, refused)
 			}
 			if place.ID != "" && !held {
-				taken[place.ID], x.Place = true, place.ID
+				taken[place.ID], x.Place = w.need.Long, place.ID
 				r.record(x.N, func(x *run) { x.Place = place.ID })
 			} else {
 				nothing[w.need] = "waits for a place"
@@ -346,6 +352,9 @@ func (r *Runs) begin(x run, place places.Place) error {
 			return nil
 		}
 		job.Prepare, job.Limit = says.Prepare, says.Limit
+		if x.Limit != 0 {
+			job.Limit = int(math.Ceil(x.Limit.Seconds())) // To the holder 0 is no limit.
+		}
 	}
 	// Follow goes on behind what is in the file, and that may be of an earlier try.
 	if err := os.Remove(r.output(x.N)); err != nil && !errors.Is(err, fs.ErrNotExist) {

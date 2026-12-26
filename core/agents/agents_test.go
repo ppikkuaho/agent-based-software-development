@@ -62,7 +62,7 @@ func (m itsMachines) Folder(_ *storage.Act, project, name, commit string) machin
 	return machines.Folder(project + " " + name + commit)
 }
 
-func (m itsMachines) Run(a *storage.Act, f machines.Folder, line string, _ machines.How) number.N {
+func (m itsMachines) Run(a *storage.Act, f machines.Folder, line string, _ machines.How, _ time.Duration) number.N {
 	if agent := strings.Fields(string(f))[1]; m.w.front(agent) == "" {
 		m.w.t.Errorf("a turn of %s begins, and what it begins with is not there", agent)
 	}

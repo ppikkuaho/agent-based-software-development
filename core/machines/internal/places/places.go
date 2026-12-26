@@ -55,6 +55,7 @@ const tests = "tests"
 type Need struct {
 	On    string // the kind of machine, "linux" or "mac", or any if it is empty
 	Check bool
+	Long  bool // it has a limit of its own: it never runs here, and leaves checks a place
 }
 
 const (
@@ -84,7 +85,8 @@ func kind(machine string) string {
 
 // Serves says whether a copy with this need can run on the machine.
 func (p *Places) Serves(machine string, need Need) bool {
-	return (need.On == "" || need.On == kind(machine)) && !(need.Check && p.machines[machine].For == tests)
+	return (need.On == "" || need.On == kind(machine)) && !(need.Check && p.machines[machine].For == tests) &&
+		!(need.Long && machine == here)
 }
 
 // New reads the setting machines.json in folder, which is the part's own. Machines are
@@ -140,7 +142,9 @@ func keys(object []byte) (names []string) {
 func (p *Places) Here() (Place, error) { return p.hold(ours(turns), 0) }
 
 // Free gives a place where a copy with this need can begin now. percent of this Mac
-// is to stay free, and the places with the IDs in taken are given away. If there is
+// is to stay free, and the places with the IDs in taken are given away, true to a
+// long run. A long run gets one that a check can use only if another such place answers
+// that no long run has: a check never waits for the end of a long one. If there is
 // none, its ID is empty, and why says what is in the way, or nothing if all are taken.
 // Then, and also if the place is here, or no other machine would be asked while this
 // Mac has room, each machine that serves the need is asked for one more, if the setting
@@ -157,6 +161,8 @@ func (p *Places) Free(need Need, percent int, taken map[string]bool) (found Plac
 	}
 	ready, more := false, map[string]string{} // whether any has room on its disk; the name of the next on each machine
 	var reasons, silent []string
+	var spare Place // for a long run, once forChecks is more than one
+	forChecks := 0  // the places that a check can use and no long run has
 	for _, machine := range p.order {
 		if !p.Serves(machine, need) {
 			continue
@@ -175,7 +181,20 @@ func (p *Places) Free(need Need, percent int, taken map[string]bool) (found Plac
 				continue
 			}
 			ready = true
-			if taken[place.ID] || found.ID != "" {
+			long, isTaken := taken[place.ID]
+			if need.Long && p.machines[machine].For != tests {
+				if !long {
+					forChecks++
+				}
+				if !isTaken && spare.ID == "" {
+					spare = place
+				}
+				if spare.ID != "" && forChecks > 1 {
+					return spare, ""
+				}
+				continue
+			}
+			if isTaken || found.ID != "" {
 				continue
 			}
 			if machine != here {

@@ -173,6 +173,9 @@ func readNumber(a *storage.Act, p Parts, _ caller, words []string, _ string) (st
 				said += fmt.Sprintf(", exit %d, %s%s", r.Exit, r.Used.Took.Round(time.Second), cost(r.Used))
 			}
 		}
+		if r.Starts > 1 {
+			said += fmt.Sprintf(", begun %d times", r.Starts)
+		}
 		return said + below(r.Output), nil
 	}
 	return "", fmt.Errorf("There is no %d.", n)

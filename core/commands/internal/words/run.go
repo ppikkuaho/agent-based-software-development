@@ -21,15 +21,22 @@ const (
 	goesOn = 75
 )
 
-var _ = command("run", "core run 'COMMAND'\ncore run stop N", forAgents(run))
+var _ = command("run", `core run 'COMMAND' [limit 2h]
+                                               on a copy of your folder; it ends after the limit in project.json, or 300 seconds.
+                                               A longer test names its own limit, and never runs on this Mac
+core run stop N`, forAgents(run))
 
-// run is `core run 'COMMAND'` and `core run stop N`. While the command waits, it
+// run is `core run 'COMMAND' [limit 2h]` and `core run stop N`. While the command waits, it
 // asks with `run wait N SINCE COMMAND`, so the program keeps nothing about it.
 func run(p Parts, r way.Request) way.Answer {
 	words := r.Words[1:]
 	switch {
 	case len(words) == 1 && words[0] != "":
-		return begin(p, r, words[0])
+		return begin(p, r, words[0], 0)
+	case len(words) == 3 && words[0] != "" && words[1] == "limit":
+		if limit, err := time.ParseDuration(words[2]); err == nil && limit > 0 {
+			return begin(p, r, words[0], limit)
+		}
 	case len(words) == 2 && words[0] == "stop":
 		return inOneAct(stop)(p, r)
 	case len(words) == 4 && words[0] == "wait":
@@ -41,7 +48,7 @@ func run(p Parts, r way.Request) way.Answer {
 	return refused(errForm)
 }
 
-func begin(p Parts, r way.Request, command string) way.Answer {
+func begin(p Parts, r way.Request, command string, limit time.Duration) way.Answer {
 	var n number.N
 	err := p.Store.Act(func(a *storage.Act) error {
 		by, err := whoCalls(a, p, r)
@@ -52,7 +59,7 @@ func begin(p Parts, r way.Request, command string) way.Answer {
 		if agent.Folder == "" {
 			return fmt.Errorf("%s has no folder here to run it in. Nothing was done.", by.name)
 		}
-		n = p.Machines.Run(a, agent.Folder, command, machines.OnCopy)
+		n = p.Machines.Run(a, agent.Folder, command, machines.OnCopy, limit)
 		return nil
 	})
 	if err != nil {

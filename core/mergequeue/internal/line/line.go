@@ -460,7 +460,7 @@ func (l *Line) tell(a *storage.Act, round []change) {
 // commit, because Machines gives the same folder for the same name.
 func (l *Line) run(a *storage.Act, project, commit string, check repository.Check) number.N {
 	folder := l.machines.Folder(a, project, "check-"+commit, commit)
-	return l.machines.Run(a, folder, check.Run, machines.OnCopy)
+	return l.machines.Run(a, folder, check.Run, machines.OnCopy, 0)
 }
 
 func (l *Line) record(do func(a *storage.Act)) {

@@ -36,9 +36,9 @@ type oneRun struct {
 	signs
 }
 
-func (m oneRun) Run(a *storage.Act, f machines.Folder, command string, how machines.How) number.N {
-	if f != "its folder" || command != "go test" || how != machines.OnCopy {
-		panic(fmt.Sprint("a wrong run: ", f, command, how))
+func (m oneRun) Run(a *storage.Act, f machines.Folder, command string, how machines.How, limit time.Duration) number.N {
+	if f != "its folder" || command != "go test" || how != machines.OnCopy || limit != 0 {
+		panic(fmt.Sprint("a wrong run: ", f, command, how, limit))
 	}
 	return a.Number()
 }

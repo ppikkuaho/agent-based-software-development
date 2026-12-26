@@ -56,7 +56,7 @@ func (p *pool) Folder(_ *storage.Act, _, name, commit string) machines.Folder {
 	return f
 }
 
-func (p *pool) Run(a *storage.Act, f machines.Folder, command string, _ machines.How) number.N {
+func (p *pool) Run(a *storage.Act, f machines.Folder, command string, _ machines.How, _ time.Duration) number.N {
 	n := a.Number()
 	p.given = append(p.given, command)
 	p.checked = append(p.checked, p.folders[f])

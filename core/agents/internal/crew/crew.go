@@ -211,7 +211,7 @@ func (c *Crew) Talk(a *storage.Act, project, role string) (attach []string, ok b
 		a.After(c.look)
 	}
 	begin, attach := c.turns.Window(x.Name, c.turns.Role(role))
-	c.machines.Run(a, x.Folder, begin, machines.InIt)
+	c.machines.Run(a, x.Folder, begin, machines.InIt, 0)
 	return attach, true
 }
 
@@ -354,7 +354,7 @@ func (c *Crew) begin(there map[number.N]bool) (paused bool) {
 				paused = true
 				return nil
 			}
-			x.Run = c.machines.Run(a, x.Folder, c.turns.Command(x.Name, c.turns.Role(x.Role)), machines.InIt)
+			x.Run = c.machines.Run(a, x.Folder, c.turns.Command(x.Name, c.turns.Role(x.Role)), machines.InIt, 0)
 			x.Due, x.Since = false, time.Now()
 			agents.Put(a, x.Name, x)
 		}

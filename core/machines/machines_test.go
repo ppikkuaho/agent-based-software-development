@@ -92,7 +92,7 @@ func (f *fixture) act(do func(a *storage.Act)) {
 }
 
 func (f *fixture) run(command string, how machines.How) (n number.N) {
-	f.act(func(a *storage.Act) { n = f.door.Run(a, f.door.Folder(a, f.project, "work", ""), command, how) })
+	f.act(func(a *storage.Act) { n = f.door.Run(a, f.door.Folder(a, f.project, "work", ""), command, how, 0) })
 	return n
 }
 
@@ -184,7 +184,7 @@ func TestFolderFollowsMainAndNeverMovesIt(t *testing.T) {
 	f.start()
 	begin := func(name, command string) (n number.N) {
 		f.act(func(a *storage.Act) {
-			n = f.door.Run(a, f.door.Folder(a, f.project, name, ""), "export GIT_AUTHOR_NAME=a GIT_AUTHOR_EMAIL=a@localhost GIT_COMMITTER_NAME=a GIT_COMMITTER_EMAIL=a@localhost\n"+command, machines.InIt)
+			n = f.door.Run(a, f.door.Folder(a, f.project, name, ""), "export GIT_AUTHOR_NAME=a GIT_AUTHOR_EMAIL=a@localhost GIT_COMMITTER_NAME=a GIT_COMMITTER_EMAIL=a@localhost\n"+command, machines.InIt, 0)
 		})
 		return n
 	}
@@ -312,7 +312,7 @@ func TestCheckGetsAPlaceBeforeBuilders(t *testing.T) {
 	run := func(name, commit string) (n number.N) { // until there is a file with its name
 		command := fmt.Sprintf("echo waiting; until [ -e %s/%s ]; do sleep 0.02; done", f.home, name)
 		f.act(func(a *storage.Act) {
-			n = f.door.Run(a, f.door.Folder(a, f.project, name, strings.TrimSpace(commit)), command, machines.OnCopy)
+			n = f.door.Run(a, f.door.Folder(a, f.project, name, strings.TrimSpace(commit)), command, machines.OnCopy, 0)
 		})
 		return n
 	}
@@ -367,33 +367,35 @@ exec sh -c "$2"
 `), 0700))
 }
 
-// Protects the way to main from a machine that is too slow for a check, and builders
-// from waiting for a check that cannot use the place.
+// Protects the way to main from a machine that is too slow for a check and from long
+// runs, builders from waiting for a check that cannot use the place, and this Mac from
+// long runs.
 func TestMachinesAreAskedAsTheSettingSays(t *testing.T) {
 	f := setUp(t)
 	f.pool(`{"here": {"places": 1, "processors": 2}, "old": {"places": 1, "processors": 2, "for": "tests"},
-		"new": {"places": 1, "processors": 2}}`, "")
+		"new": {"places": 2, "processors": 2}}`, "")
 	commit, err := exec.Command("git", "--git-dir", f.project, "rev-parse", "main").Output()
 	f.must(err)
 	f.start()
 	run := func(name, commit, command string) (n number.N) {
 		f.act(func(a *storage.Act) {
-			n = f.door.Run(a, f.door.Folder(a, f.project, name, strings.TrimSpace(commit)), command, machines.OnCopy)
+			n = f.door.Run(a, f.door.Folder(a, f.project, name, strings.TrimSpace(commit)), command, machines.OnCopy, 0)
 		})
 		return n
 	}
-	check1, check2 := run("check1", string(commit), f.waiting()), run("check2", string(commit), f.waiting())
-	f.until(check1, "under way", saysWaiting)
-	f.until(check2, "under way", saysWaiting)
-	check3 := run("check3", string(commit), "true")
-	f.until(check3, "waiting for a place", func(r machines.Report) bool { return r.Why == "waits for a place" })
+	check1, check2, check3 := run("check1", string(commit), f.waiting()), run("check2", string(commit), f.waiting()), run("check3", string(commit), f.waiting())
+	for _, n := range []number.N{check1, check2, check3} {
+		f.until(n, "under way", saysWaiting)
+	}
+	check4 := run("check4", string(commit), "true")
+	f.until(check4, "waiting for a place", func(r machines.Report) bool { return r.Why == "waits for a place" })
 	if _, err := os.Stat(filepath.Join(f.home, "old")); !errors.Is(err, os.ErrNotExist) {
 		t.Errorf("a check has asked for a place on the machine for tests: %v", err)
 	}
 	test := run("test", "", "true")
-	f.ended(test) // check3 still waits.
+	f.ended(test) // check4 still waits.
 	f.letGo()
-	f.ended(check1, check2, check3)
+	f.ended(check1, check2, check3, check4)
 
 	// Now each machine has a free place, before each of these.
 	check := run("check", string(commit), "true")
@@ -404,6 +406,45 @@ func TestMachinesAreAskedAsTheSettingSays(t *testing.T) {
 		if r := f.look(n); r.Is != number.Good || r.Where != where {
 			t.Errorf("run %d should be on %s: %+v", n, where, r)
 		}
+	}
+
+	// Long runs have the machine for tests and all places of the other but one.
+	f.must(os.Remove(filepath.Join(f.home, "go")))
+	long := func() (n number.N) {
+		f.act(func(a *storage.Act) {
+			n = f.door.Run(a, f.door.Folder(a, f.project, "long", ""), f.waiting(), machines.OnCopy, time.Hour)
+		})
+		return n
+	}
+	long1, long2, long3 := long(), long(), long()
+	for n, where := range map[number.N]string{long1: "old", long2: "new"} {
+		if r := f.until(n, "under way", saysWaiting); r.Where != where {
+			t.Errorf("the long run %d should be on %s: %+v", n, where, r)
+		}
+	}
+	f.until(long3, "waiting for a place", func(r machines.Report) bool { return r.Why == "waits for a place" })
+	check = run("check", string(commit), "true")
+	f.ended(check) // long3 still waits.
+	if r := f.look(check); r.Where != "new" {
+		t.Errorf("the check should be on the place that no long run gets: %+v", r)
+	}
+	f.letGo()
+	f.ended(long1, long2, long3)
+
+	// None begins here, also when no other machine answers.
+	f.must(os.WriteFile(filepath.Join(f.home, "offload"), []byte("#!/bin/sh\n"), 0700))
+	f.must(exec.Command("pkill", "-KILL", "-f", "--", `holder\.py .*`+f.home+"/(old|new)").Run())
+	long4 := long()
+	f.until(long4, "without a machine", func(r machines.Report) bool { return r.Why == "waits for a place: old and new do not answer" })
+	test = run("test", "", "true")
+	f.ended(test) // long4 still waits.
+	if r := f.look(test); r.Where != "here" {
+		t.Errorf("a test should be here when no other machine answers: %+v", r)
+	}
+	f.act(func(a *storage.Act) { f.door.Stop(a, long4) })
+	f.ended(long4)
+	if r := f.look(long4); r.Starts != 0 {
+		t.Errorf("the long run has begun: %+v", r)
 	}
 }
 
@@ -433,16 +474,22 @@ echo "offload: removed x"
 	}
 }
 
-// Protects all builders of a project from one whose test hangs.
+// Protects all builders of a project from one whose test hangs, and a longer test
+// from the limit of the project.
 func TestCopyEndsAtItsLimit(t *testing.T) {
-	t.Parallel()
 	f := setUp(t)
+	f.pool(`{"far": {"places": 2, "processors": 2}}`, "")
 	f.start()
 	f.ended(f.run(`echo '{"limit": 1}' > project.json`, machines.InIt))
-	n := f.run("echo begun; sleep 1000", machines.OnCopy)
-	f.ended(n)
-	if r := f.look(n); r.Is != number.Bad || r.Output != "begun\n\nThe check did not end within 1 seconds.\n" {
-		t.Errorf("%+v", r)
+	for limit, seconds := range map[time.Duration]int{0: 1, 1500 * time.Millisecond: 2} {
+		var n number.N
+		f.act(func(a *storage.Act) {
+			n = f.door.Run(a, f.door.Folder(a, f.project, "work", ""), "echo begun; sleep 1000", machines.OnCopy, limit)
+		})
+		f.ended(n)
+		if r := f.look(n); r.Is != number.Bad || r.Output != fmt.Sprintf("begun\n\nThe check did not end within %d seconds.\n", seconds) {
+			t.Errorf("limit %v: %+v", limit, r)
+		}
 	}
 }
 
