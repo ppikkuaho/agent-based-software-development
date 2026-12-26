@@ -167,9 +167,10 @@ func TestCopyMadeWhileActsGoOn(t *testing.T) {
 	git("-C", work, "commit", "-q", "-m", "one")
 	git("clone", "-q", "--bare", work, filepath.Join(home, "projects/p.git"))
 
-	// The work goes on in the copy's worst moments: the cp of the test commits before each real one, in a clone
-	// that borrows objects and in what it borrows from. If one cp takes the clone whole, its branches come last.
-	// After packed-refs it packs the branches, and after the lender's objects the clone gives its own away.
+	// The work goes on in the copy's worst moments, in a clone that borrows objects and in what it borrows from:
+	// the cp of the test commits before each real one of a repository's branches or objects. If one cp takes the
+	// clone whole, its branches come last. After packed-refs it packs the branches, and after the lender's objects
+	// the clone gives its own away.
 	lender, clone := filepath.Join(home, "projects/p.git"), filepath.Join(home, "machines/folders/p/one")
 	git("clone", "-q", "--shared", lender, clone)
 	git("-C", clone, "branch", "early")
@@ -188,7 +189,7 @@ work() { (
 	c=$(git -C "$L" commit-tree "main^{tree}" -p main -m more) && git -C "$L" update-ref refs/heads/main $c &&
 	git -C "$C" fetch -q && git -C "$C" update-ref refs/heads/theirs origin/main && git -C "$C" commit -q --allow-empty -m mine
 ) > "` + tools + `/words" 2>&1 || { cat "` + tools + `/words" >&2; exit 9; }; }
-work
+case $2 in "$C"/.git/HEAD | "$C"/.git/*refs | "$C"/.git/objects | "$L"/HEAD | "$L"/*refs | "$L"/objects) work;; esac
 test -e "$T"; new=$?
 "` + real + `" "$@"; exit=$?
 if test $new = 1 && test -e "$T/refs"; then work; "` + real + `" -Rp "$C/.git/refs/." "$T/refs"; fi
@@ -208,7 +209,7 @@ exit $exit
 		before = a.Number()
 		items.Put(a, before, item{"before"})
 	})
-	stop, stopped := make(chan bool), make(chan bool)
+	stop, stopped, meanwhile := make(chan bool), make(chan bool), number.N(0)
 	go func() {
 		defer close(stopped)
 		for {
@@ -217,6 +218,8 @@ exit $exit
 				return
 			default:
 				s.Act(func(a *storage.Act) error { runs.Put(a, a.Number(), "meanwhile"); return nil })
+				meanwhile++
+				time.Sleep(time.Millisecond) // the copy needs the disk too
 			}
 		}
 	}()
@@ -241,8 +244,8 @@ exit $exit
 		c.Close()
 	}
 	act(t, s, func(a *storage.Act) {
-		if n := a.Number(); n >= 100000 {
-			t.Errorf("the home itself counts on at %d", n)
+		if n := a.Number(); n != before+meanwhile+1 {
+			t.Errorf("the home itself counts on at %d, after %d and %d more", n, before, meanwhile)
 		}
 	})
 	for _, name := range copied {
