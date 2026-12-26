@@ -3,6 +3,7 @@ package words
 import (
 	"fmt"
 	"path/filepath"
+	"strings"
 
 	"core/commands/internal/way"
 	"core/documents"
@@ -22,10 +23,11 @@ func newProject(p Parts, r way.Request) way.Answer {
 		return way.Answer{Text: how.Text}
 	}
 	if len(r.Words) > 2 {
-		return refused(errForm)
+		return refused(r, errForm)
 	}
-	if err := needText(string(r.In)); err != nil {
-		return refused(err)
+	text := strings.TrimRight(string(r.In), "\r\n")
+	if err := needText(text); err != nil {
+		return refused(r, err)
 	}
 	folder := filepath.Clean(r.Words[1])
 	if !filepath.IsAbs(folder) {
@@ -33,11 +35,11 @@ func newProject(p Parts, r way.Request) way.Answer {
 	}
 	var n number.N
 	err := p.Projects.Begin(folder, func(a *storage.Act, project string) (err error) { // whoever calls speaks for the person
-		n, err = p.Tracker.Open(a, project, tracker.Person, "manager", string(r.In), tracker.After{})
+		n, err = p.Tracker.Open(a, project, tracker.Person, "manager", text, tracker.After{})
 		return err
 	})
 	if err != nil {
-		return refused(err)
+		return refused(r, err)
 	}
 	return way.Answer{Text: fmt.Sprintf("%d: manager\n", n)}
 }

@@ -12,6 +12,7 @@ func TestATimeIsTheNextOne(t *testing.T) {
 		{"2026-12-26 09:39", "after 09:40", "2026-12-26 09:40"},
 		{"2026-12-26 09:41", "after 09:40", "2026-12-27 09:40"},
 		{"2026-12-26 09:41", "after 41 42 2026-12-28 09:40", "2026-12-28 09:40"},
+		{"2026-12-26 09:41", "after 41 9.40", "Nothing was done: 9.40 is no number and no [DATE] TIME"},
 	} {
 		now, _ := time.ParseInLocation("2006-01-02 15:04", c.now, time.Local)
 		after, err := parseAfter(strings.Fields(c.words), now)

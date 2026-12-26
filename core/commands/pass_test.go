@@ -17,24 +17,36 @@ import (
 	"core/tracker"
 )
 
-// anyAgent knows every agent and lets each hear all.
+// anyAgent knows every agent, stranger of another project, and lets each hear all.
+// All that was heard is in the file heard.
 type anyAgent struct {
 	agents.Door
-	project string
+	project, heard string
 }
 
 func (x anyAgent) Look(_ *storage.Act, name string) (agents.Report, bool) {
 	role, _, _ := strings.Cut(name, "-")
+	if name == "stranger" {
+		return agents.Report{Project: "/another/project.git"}, true
+	}
 	return agents.Report{Project: x.project, Role: role}, name != "bilder"
 }
 
-func (anyAgent) Tell(_ *storage.Act, _, _, who, _ string) string { return who }
+func (x anyAgent) Tell(_ *storage.Act, _, _, who, text string) string {
+	before, _ := os.ReadFile(x.heard)
+	if err := os.WriteFile(x.heard, append(before, who+" hears: "+text+"\n"...), 0600); err != nil {
+		panic(err)
+	}
+	return who
+}
 
 type noChanges struct{ mergequeue.Door }
 
 func (noChanges) Look(*storage.Act, number.N) (mergequeue.Report, bool) {
 	return mergequeue.Report{}, false
 }
+
+func (noChanges) Withdraw(*storage.Act, number.N) (number.N, bool) { return 0, false }
 
 // badRun has the run 41, which is bad, and 43 of another project, which goes on. It cannot stop one.
 type badRun struct{ machines.Door }
@@ -52,9 +64,11 @@ func (badRun) Look(_ *storage.Act, n number.N) (machines.Report, bool) {
 // test of another project end by a slip, every project stop where one was meant, or main
 // stay red unnoticed: what looks at it cannot be set to count changes instead. And
 // the number of builders, which the user pays for, only he and the manager set.
+// Whoever slips in the form of any command reads how that one goes, and not the
+// whole list. Whoever opened an item reads why it was dropped.
 func TestASlipIsRefusedAndNothingIsDone(t *testing.T) {
-	p := newProgram(t, func(string) commands.Parts {
-		p := commands.Parts{Agents: anyAgent{project: "/some/project.git"}, Queue: noChanges{}, Machines: badRun{},
+	p := newProgram(t, func(home string) commands.Parts {
+		p := commands.Parts{Agents: anyAgent{project: "/some/project.git", heard: filepath.Join(home, "heard")}, Queue: noChanges{}, Machines: badRun{},
 			Housekeeping: noPause{}, Documents: documents.New(func(string) string { return "" })}
 		p.Tracker = tracker.New(nil, p.Agents, p.Documents,
 			func(a *storage.Act, n number.N) (number.State, bool) {
@@ -86,6 +100,33 @@ func TestASlipIsRefusedAndNothingIsDone(t *testing.T) {
 		}
 	}
 	list := receive(t, p.call("", "list"))
+	names := map[string]bool{}
+	for _, line := range strings.Split(receive(t, p.call("", "--help")).text, "\n") {
+		if words := strings.Fields(line); len(words) > 1 && words[0] == "core" {
+			names[words[1]] = true
+		}
+	}
+	if len(names) < 15 {
+		t.Errorf("the whole list has only %v", names)
+	}
+	for name := range names {
+		how := receive(t, p.call("", name, "--help"))
+		if how.exit != 1 || len(how.text) > 1000 || !strings.HasPrefix(how.text, "Nothing was done. This is how it goes:\ncore "+name) {
+			t.Errorf("%s --help gave %+v", name, how)
+		}
+		slip := []string{name, "version", "x", "y"}
+		switch name {
+		case "find": // it takes any words
+			slip = slip[:1]
+		case "read", "write": // stdout is for the text, and this goes to stderr
+			how.text = ""
+		}
+		a := receive(t, p.call("a text", slip...))
+		first, lines, _ := strings.Cut(a.text, "\n") // the first one can name the word
+		if _, want, _ := strings.Cut(how.text, "\n"); a.exit != 1 || lines != want || how.text != "" && !strings.HasPrefix(first, "Nothing was done") {
+			t.Errorf("%q gave %+v, not %+v", slip, a, how)
+		}
+	}
 	if a := receive(t, p.call("an order", "open", "bilder")); a != (answer{"Nobody is called bilder here. Nothing was done.\n", 1}) {
 		t.Errorf("an order for nobody gave %+v", a)
 	}
@@ -97,7 +138,7 @@ func TestASlipIsRefusedAndNothingIsDone(t *testing.T) {
 		}
 	}
 	for _, words := range [][]string{{"pause"}, {"pause", "shop"}, {"resume"}} { // noPause cannot do either
-		if a := receive(t, p.call("a reason", words...)); a.exit != 1 || !strings.Contains(a.text, "core "+words[0]+" all") || !strings.Contains(a.text, "core "+words[0]+" here") {
+		if a := receive(t, p.call("a reason", words...)); a.exit != 1 || !strings.Contains(a.text, "\ncore "+words[0]+" all|here") {
 			t.Errorf("%q, which does not say what is meant, gave %+v", words, a)
 		}
 	}
@@ -115,6 +156,7 @@ func TestASlipIsRefusedAndNothingIsDone(t *testing.T) {
 		t.Errorf("the stop of a run of another project gave %+v", a)
 	}
 	// Whoever is only woken still owes his item: the answer has the command that lets it wait.
+	t.Setenv("CORE_AGENT", "person")
 	second := strings.TrimSpace(receive(t, p.call("another order", "open", "builder-2")).text)
 	t.Setenv("CORE_AGENT", "builder-1")
 	woken := receive(t, p.call("a text", "wake", "after", second, "2099-12-27", "09:40"))
@@ -122,9 +164,10 @@ func TestASlipIsRefusedAndNothingIsDone(t *testing.T) {
 	if a := receive(t, p.call("", strings.Fields(command)...)); a != (answer{"1: builder-1 after " + second + ", 27 Dec 2099 09:40\n", 0}) {
 		t.Errorf("wake gave %+v, and its command %+v", woken, a)
 	}
+	_, howBuilders, _ := strings.Cut(receive(t, p.call("", "builders", "--help")).text, "\n")
 	for _, try := range []struct{ who, n, said string }{
 		{"builder-1", "3", "Only the user and the manager set the number of builders. Tell the manager. Nothing was done.\n"},
-		{"manager-1", "three", "\"three\" is no number of builders. Nothing was done.\n"},
+		{"manager-1", "three", "Nothing was done: three is no number. This is how it goes:\n" + howBuilders},
 		{"manager-1", "-1", "A project has from 0 to 1000 builders at once, not -1. Nothing was done.\n"},
 		{"manager-1", "0", ""},
 	} {
@@ -142,6 +185,13 @@ func TestASlipIsRefusedAndNothingIsDone(t *testing.T) {
 	}
 	if text, err := os.ReadFile(filepath.Join(p.home, "projects.json")); !strings.Contains(string(text), `"orders": 0`) {
 		t.Errorf("a version before finds %s (%v)", text, err)
+	}
+	t.Setenv("CORE_AGENT", "builder-2")
+	if a := receive(t, p.call("a slip\n", "pass", second, "dropped")); a.exit != 0 {
+		t.Errorf("the drop gave %+v", a)
+	}
+	if heard, _ := os.ReadFile(filepath.Join(p.home, "heard")); !strings.Contains(string(heard), "dropped by builder-2: “a slip”.") {
+		t.Errorf("after the drop %q", heard)
 	}
 	automations := receive(t, p.call("", "whenever"))
 	if a := receive(t, p.call("a text", "whenever", "main is red", "1", "changes", "to", "tester")); a.exit != 1 {

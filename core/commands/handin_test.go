@@ -106,7 +106,7 @@ func (o oneProject) Of(folder string) string {
 // where the next hand-in sends it.
 func handInParts(home string) commands.Parts {
 	file := filepath.Join(home, "called")
-	p := commands.Parts{Agents: anyAgent{project: filepath.Join(home, "project.git")}, Queue: queueOfTest{mergequeue.New(nil, nil, nil, nil, nil), file},
+	p := commands.Parts{Agents: anyAgent{project: filepath.Join(home, "project.git"), heard: filepath.Join(home, "heard")}, Queue: queueOfTest{mergequeue.New(nil, nil, nil, nil, nil), file},
 		Documents: documents.New(func(string) string { return "" }),
 		Projects:  oneProject{project: filepath.Join(home, "project.git")}}
 	p.Tracker = notedTracker{called: file, Door: tracker.New(nil, p.Agents, p.Documents,
@@ -250,7 +250,7 @@ func TestHandInTiesTheItemToTheCommit(t *testing.T) {
 		}
 		git("--git-dir", project, "cat-file", "-e", third) // or the queue could not find it
 		i, _ := tracker.Look(a, 1)
-		if i.Opener != "person" || i.With != "done" || !strings.HasSuffix(i.Text, "second report\n") || !reflect.DeepEqual(i.After.Numbers, []number.N{4}) {
+		if i.Opener != "person" || i.With != "done" || !strings.HasSuffix(i.Text, "second report") || !reflect.DeepEqual(i.After.Numbers, []number.N{4}) {
 			t.Errorf("the item is %+v", i)
 		}
 		testChanges.Put(a, 8, handedIn{8, project, third, number.State{Is: number.Good}, 5})
@@ -260,8 +260,13 @@ func TestHandInTiesTheItemToTheCommit(t *testing.T) {
 		}
 	})
 
+	p.start(t) // whoever typed the number of another project's item sees it
+	t.Setenv("CORE_AGENT", "stranger")
+	expect(answer{"11\n", 0}, "an order", "open", "builder-9")
+	t.Setenv("CORE_AGENT", "builder-9")
+	expect(answer{"11: done after 12, in the project /another/project.git\n", 0}, "report", "hand-in", "11")
+
 	// Whoever drops an item reads what becomes of its change.
-	p.start(t)
 	t.Setenv("CORE_AGENT", "coordinator-1")
 	expect(answer{"5: dropped; its change 8 is on main already\n", 0}, "not needed", "pass", "5", "dropped")
 	drop := func(want string, handIn bool, words ...string) {

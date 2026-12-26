@@ -13,11 +13,11 @@ var _ = command("talk", "core talk                                      with the
 // the folder says which project.
 func talk(p Parts, r way.Request) way.Answer {
 	if len(r.Words) != 1 {
-		return refused(errForm)
+		return refused(r, errForm)
 	}
 	project, err := projectHere(p, r)
 	if err != nil {
-		return refused(err)
+		return refused(r, err)
 	}
 	var attach []string
 	err = p.Store.Act(func(a *storage.Act) error {
@@ -28,7 +28,7 @@ func talk(p Parts, r way.Request) way.Answer {
 		return nil
 	})
 	if err != nil {
-		return refused(err)
+		return refused(r, err)
 	}
 	return way.Answer{Become: attach}
 }

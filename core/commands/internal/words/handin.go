@@ -18,21 +18,24 @@ var _ = textCommand("hand-in", always, "core hand-in [N] [WHO]                  
 // to whom it already waits to go to, or was going to when it came back. Otherwise it
 // is done then, or goes to the reviewer or tester who opened it or gave it back.
 func handIn(p Parts, r way.Request) way.Answer {
-	if len(r.Words) > 3 || len(r.Words) == 3 && parseNumber(r.Words[1]) == 0 {
-		return refused(errForm)
+	if len(r.Words) > 3 {
+		return refused(r, errForm)
+	}
+	if len(r.Words) == 3 && parseNumber(r.Words[1]) == 0 {
+		return refused(r, isNo("number", r.Words[1]))
 	}
 	var by caller
 	err := p.Store.Act(func(a *storage.Act) (err error) { by, err = whoCalls(a, p, r); return err })
 	if err != nil {
-		return refused(err)
+		return refused(r, err)
 	}
 	commit, err := p.Queue.Take(by.project, r.Dir)
 	var open mergequeue.Uncommitted
 	if errors.As(err, &open) {
-		return refused(errors.New("Not committed, nothing was handed in:\n" + string(open)))
+		return refused(r, errors.New("Not committed, nothing was handed in:\n"+string(open)))
 	}
 	if err != nil {
-		return refused(fmt.Errorf("Nothing was handed in: %w", err))
+		return refused(r, fmt.Errorf("Nothing was handed in: %w", err))
 	}
 	return inOneAct(func(a *storage.Act, p Parts, by caller, words []string, report string) (string, error) {
 		var item number.N
@@ -56,7 +59,7 @@ func handIn(p Parts, r way.Request) way.Answer {
 			return "", fmt.Errorf("Nothing was handed in: %w", err) // the act takes the change back too
 		}
 		i, _ := p.Tracker.Look(a, item)
-		return fmt.Sprintf("%d: %s%s", item, i.With, waits(" after ", after)), nil
+		return fmt.Sprintf("%d: %s%s%s", item, i.With, waits(" after ", after), by.elsewhere(i.Project)), nil
 	})(p, r)
 }
 

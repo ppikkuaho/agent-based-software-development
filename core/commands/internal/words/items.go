@@ -47,7 +47,7 @@ func pass(a *storage.Act, p Parts, by caller, words []string, text string) (stri
 	item, to := parseNumber(words[0]), words[1]
 	after, err := parseAfter(words[2:], time.Now())
 	if item == 0 {
-		return "", errForm
+		return "", isNo("number", words[0])
 	}
 	if err != nil {
 		return "", err
@@ -92,13 +92,16 @@ func withdrawn(a *storage.Act, p Parts, i tracker.Item) string {
 var _ = textCommand("change", always, "core change N                                  the new text on stdin", inOneAct(change))
 
 func change(a *storage.Act, p Parts, by caller, words []string, text string) (string, error) {
-	if len(words) != 1 || parseNumber(words[0]) == 0 {
+	if len(words) != 1 {
 		return "", errForm
+	}
+	n := parseNumber(words[0])
+	if n == 0 {
+		return "", isNo("number", words[0])
 	}
 	if err := needText(text); err != nil {
 		return "", err
 	}
-	n := parseNumber(words[0])
 	if err := p.Tracker.Change(a, n, by.name, text); err != nil {
 		return "", fmt.Errorf("Nothing was changed: %w", err)
 	}
