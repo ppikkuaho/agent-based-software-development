@@ -114,6 +114,7 @@ class Turn(Conversation):
         self.assertIn("this tool call has no result", self.asked[2][1])
         self.tell(13, words[13])
         self.ends(self.start(), 0, "And more.\n")
+        self.ends(self.start(), 0, "And more.\n")                   # nothing is left, so Claude is not asked
         heard = self.asked[3][1]                                    # the whole conversation, as Claude has it
         self.assertEqual([heard.count(w) for w in words.values()], [1] * 5)
         self.assertEqual(sorted(words.values(), key=heard.index), list(words.values()))

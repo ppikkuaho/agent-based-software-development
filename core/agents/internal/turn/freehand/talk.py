@@ -48,6 +48,8 @@ class Window(turn.Worker):
                 text = session.context_block(Path.cwd(), project=False) + self.front()
                 self.items.append(self.provider.user([{"type": "input_text", "text": text}]))
                 self.journal("user", text=text, queued=True)
+        if changed:
+            self.redraw()
         return changed
 
     def take_pending(self, limit=None):
@@ -55,6 +57,10 @@ class Window(turn.Worker):
         both = super().take_pending() + typed
         self.added = len(both)
         return both
+
+    def take_inbox(self):
+        """What the person typed and Freehand has not sent. The words of other agents must never come back as theirs."""
+        return [text for text, _ in freehand.Agent.take_pending(self)]
 
     def interrupted(self):
         super().interrupted()
@@ -79,10 +85,10 @@ class Window(turn.Worker):
         """submit() without a word of the person."""
         with self._session_lock():
             (self.h / "wanted").unlink(missing_ok=True)
+            self.sync()
             if turn.ended(self.h) in turn.DONE and not turn.messages(self.h):
                 return "replied", ""
             try:
-                self.sync()
                 status, said = self.run_turn(interactive=True)
             except (freehand.Cancelled, KeyboardInterrupt):
                 on_cancel()
@@ -108,6 +114,17 @@ class Terminal(ui.Interactive):
     def open(self, session_dir):
         super().open(session_dir)
         self.agent.show = lambda why: self.renderer.notice(why, "warn")
+        self.agent.redraw = self.redraw
+
+    def send(self, text, images=None):
+        self.sending = text
+        return super().send(text, images)
+
+    def redraw(self):
+        """With what a turn beside the window wrote. The word being sent is on the screen, but not yet saved."""
+        self.redraw_conversation()
+        if self.sending != GO_ON:
+            self.renderer.user(self.sending)
 
     def credentials(self):
         return [PLAN]                                   # for /status, which else says "none: /login"
