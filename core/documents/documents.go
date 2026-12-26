@@ -65,4 +65,4 @@ type Door interface {
 // New makes the part. folder gives the person's own folder of a project, where the
 // charter and the current work lie as files; "": there is none, and only the
 // records count.
-func New(s *storage.Store, folder func(project string) string) Door { return texts.New(folder) }
+func New(folder func(project string) string) Door { return texts.New(folder) }

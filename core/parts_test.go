@@ -14,7 +14,7 @@ import (
 // mayKnow is the list "Who may call whom" in core/architecture.md. Storage and
 // number are the ground that every part stands on.
 var mayKnow = map[string][]string{
-	"commands":   {"tracker", "agents", "mergequeue", "machines", "documents", "housekeeping"},
+	"commands":   {"tracker", "agents", "mergequeue", "machines", "documents", "housekeeping", "projects"},
 	"tracker":    {"agents", "documents"},
 	"agents":     {"machines", "documents", "housekeeping"},
 	"mergequeue": {"machines", "housekeeping"},

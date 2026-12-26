@@ -50,7 +50,7 @@ func (badRun) Look(_ *storage.Act, n number.N) (machines.Report, bool) {
 func TestASlipIsRefusedAndNothingIsDone(t *testing.T) {
 	p := newProgram(t, func(string) commands.Parts {
 		p := commands.Parts{Agents: anyAgent{project: "/some/project.git"}, Queue: noChanges{}, Machines: badRun{},
-			Housekeeping: noPause{}, Documents: documents.New(nil, func(string) string { return "" })}
+			Housekeeping: noPause{}, Documents: documents.New(func(string) string { return "" })}
 		p.Tracker = tracker.New(nil, p.Agents, p.Documents,
 			func(a *storage.Act, n number.N) (number.State, bool) {
 				if item, ok := p.Tracker.Look(a, n); ok {

@@ -14,6 +14,7 @@ import (
 	"core/housekeeping"
 	"core/machines"
 	"core/mergequeue"
+	"core/projects"
 	"core/storage"
 	"core/tracker"
 )
@@ -27,15 +28,7 @@ type Parts struct {
 	Queue        mergequeue.Door
 	Tracker      tracker.Door
 	Housekeeping housekeeping.Door
-
-	// Project gives the project whose folder of the person is folder or lies above
-	// it. folder is absolute. "": there is none.
-	Project func(folder string) string
-
-	// Enter makes folder a project: fill gets the path for its repository, and after
-	// it the entry is written. Before fill it returns an error if name is a project
-	// already, or if the entries cannot be understood. If fill returns one, nothing is written.
-	Enter func(name, folder string, fill func(repository string) error) error
+	Projects     projects.Door
 }
 
 // table has every command. Each enters itself, with command above its function.
@@ -113,7 +106,7 @@ func (by caller) elsewhere(project string) string {
 
 // projectHere is the project whose folder the caller is in, or below.
 func projectHere(p Parts, r way.Request) (string, error) {
-	if project := p.Project(r.Dir); project != "" {
+	if project := p.Projects.Of(r.Dir); project != "" {
 		return project, nil
 	}
 	return "", fmt.Errorf("%s belongs to no project. Go to the project's folder and say core %s there.", r.Dir, r.Words[0])

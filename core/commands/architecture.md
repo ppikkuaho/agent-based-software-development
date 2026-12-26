@@ -14,6 +14,7 @@ The Interface (`core/commands`) is how agents, and an AI that speaks for the use
 | Every command that takes a WHO first looks whether there is one. The Tracker does not, and an item for a misspelled name would lie unnoticed. | `TestASlipIsRefusedAndNothingIsDone` for `core open`; for the other commands the regular look |
 | `core hand-in` without a number never guesses: it takes no item that was passed on, and asks if several can be meant. Otherwise the wrong order ends with this report. | `TestHandInTiesTheItemToTheCommit` |
 | Who may do something with an item, only the Tracker decides. A command passes on its refusal. | The regular look |
+| Whoever renames a command also changes the messages of the Tracker and the merge queue, and the roles' texts. | The regular look |
 | `barrier.py` works as an installed copy. A change on main does nothing until it is installed again. | The regular look |
 
 ## Why it is so
@@ -21,7 +22,6 @@ The Interface (`core/commands`) is how agents, and an AI that speaks for the use
 - **Plain JSON over a socket, not Go's web server,** which would catch a crash inside a command and go on. Our own errors have to show at once.
 - **Each command enters itself, with its line of help.** In one common list, orders built side by side would meet.
 - **The barrier decides alone.** It keeps the AI that speaks for the user from having things built outside GUI 2. If it asked `core`, it would be open whenever `core` is down.
-- **`core new` refuses a folder with uncommitted work** and does not just warn: later, making folder and main the same takes an order.
 - **The user types nothing;** an AI calls `core` for them. `outside.md` tells it when; the steps come from `core new`, and so change with the program.
 
 ## What was left out

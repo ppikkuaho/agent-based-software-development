@@ -13,6 +13,7 @@ import (
 	"core/documents"
 	"core/mergequeue"
 	"core/number"
+	"core/projects"
 	"core/storage"
 	"core/tracker"
 )
@@ -70,18 +71,26 @@ func (t notedTracker) Pass(a *storage.Act, n number.N, by, to, text string, afte
 	return t.Door.Pass(a, n, by, to, text, after)
 }
 
+// oneProject has every folder that is called below.
+type oneProject struct {
+	projects.Door
+	project string
+}
+
+func (o oneProject) Of(folder string) string {
+	if filepath.Base(folder) != "below" {
+		return ""
+	}
+	return o.project
+}
+
 // handInParts has the real Tracker: what it keeps of an item that came back decides
 // where the next hand-in sends it.
 func handInParts(home string) commands.Parts {
 	file := filepath.Join(home, "called")
 	p := commands.Parts{Agents: anyAgent{project: filepath.Join(home, "project.git")}, Queue: queueOfTest{called: file},
-		Documents: documents.New(nil, func(string) string { return "" }),
-		Project: func(folder string) string {
-			if filepath.Base(folder) != "below" {
-				return ""
-			}
-			return filepath.Join(home, "project.git")
-		}}
+		Documents: documents.New(func(string) string { return "" }),
+		Projects:  oneProject{project: filepath.Join(home, "project.git")}}
 	p.Tracker = notedTracker{called: file, Door: tracker.New(nil, p.Agents, p.Documents,
 		func(a *storage.Act, n number.N) (number.State, bool) {
 			if item, ok := p.Tracker.Look(a, n); ok {
