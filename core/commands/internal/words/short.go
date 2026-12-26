@@ -70,7 +70,7 @@ func pass(a *storage.Act, p Parts, by caller, words []string, text string) (stri
 		return "", fmt.Errorf("Nothing was passed: %w", err)
 	}
 	i, _ := p.Tracker.Look(a, item) // it may go on to a reviewer, or wait for his findings
-	return fmt.Sprintf("%d: %s%s", item, i.With, waits(" after ", i.After)), nil
+	return fmt.Sprintf("%d: %s%s%s", item, i.With, waits(" after ", i.After), by.elsewhere(i.Project)), nil
 }
 
 var _ = textCommand("change", always, "core change N                                  the new text on stdin", inOneAct(change))
@@ -86,9 +86,10 @@ func change(a *storage.Act, p Parts, by caller, words []string, text string) (st
 	if err := p.Tracker.Change(a, n, by.name, text); err != nil {
 		return "", fmt.Errorf("Nothing was changed: %w", err)
 	}
-	said := fmt.Sprintf("%d changed", n)
+	item, _ := p.Tracker.Look(a, n)
+	said := fmt.Sprintf("%d changed%s", n, by.elsewhere(item.Project))
 	// Handed in: nobody hears of the new text unless the item comes back.
-	if item, _ := p.Tracker.Look(a, n); item.With == tracker.Done {
+	if item.With == tracker.Done {
 		said += waits("\nit already waits for ", item.After)
 	}
 	return said, nil

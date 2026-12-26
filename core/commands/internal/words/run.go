@@ -9,6 +9,7 @@ import (
 	"core/machines"
 	"core/number"
 	"core/storage"
+	"core/tracker"
 )
 
 const (
@@ -23,11 +24,20 @@ const (
 var _ = command("run", `core run 'COMMAND' [limit 2h]
                                                on a copy of your folder; it ends after the limit in project.json, or 300 seconds.
                                                A longer test names its own limit, and never runs on this Mac
-core run stop N`, forAgents(run))
+core run stop N`, run)
 
-// run is `core run 'COMMAND' [limit 2h]` and `core run stop N`. While the command waits, it
-// asks with `run wait N SINCE COMMAND`, so the program keeps nothing about it.
+// run is `core run 'COMMAND' [limit 2h]`, which needs the folder of an agent, and
+// `core run stop N`, which the person can say too.
 func run(p Parts, r way.Request) way.Answer {
+	if len(r.Words) == 3 && r.Words[1] == "stop" {
+		return inOneAct(stop)(p, r)
+	}
+	return forAgents(runCommand)(p, r)
+}
+
+// runCommand begins a run. While the command waits, it asks with
+// `run wait N SINCE COMMAND`, so the program keeps nothing about it.
+func runCommand(p Parts, r way.Request) way.Answer {
 	words := r.Words[1:]
 	switch {
 	case len(words) == 1 && words[0] != "":
@@ -36,8 +46,6 @@ func run(p Parts, r way.Request) way.Answer {
 		if limit, err := time.ParseDuration(words[2]); err == nil && limit > 0 {
 			return begin(p, r, words[0], limit)
 		}
-	case len(words) == 2 && words[0] == "stop":
-		return inOneAct(stop)(p, r)
 	case len(words) == 4 && words[0] == "wait":
 		since, err := strconv.ParseInt(words[2], 10, 64)
 		if n := parseNumber(words[1]); n != 0 && err == nil {
@@ -118,7 +126,8 @@ func ended(n number.N, report machines.Report) way.Answer {
 	return way.Answer{Text: said, Exit: exit}
 }
 
-func stop(a *storage.Act, p Parts, _ caller, words []string, _ string) (string, error) {
+// stop is for the agents of the run's project, and for the person in every project.
+func stop(a *storage.Act, p Parts, by caller, words []string, _ string) (string, error) {
 	n := parseNumber(words[1])
 	if n == 0 {
 		return "", errForm
@@ -130,8 +139,11 @@ func stop(a *storage.Act, p Parts, _ caller, words []string, _ string) (string, 
 	if report.Is != number.Open {
 		return "", fmt.Errorf("%d has already ended.", n)
 	}
+	if by.name != tracker.Person && by.project != report.Project {
+		return "", fmt.Errorf("Nothing was stopped: %d is of the project %s", n, report.Project)
+	}
 	p.Machines.Stop(a, n)
-	return fmt.Sprint(n, " stopped"), nil
+	return fmt.Sprintf("%d stopped%s", n, by.elsewhere(report.Project)), nil
 }
 
 func noRun(n number.N) error { return fmt.Errorf("There is no run %d.", n) }

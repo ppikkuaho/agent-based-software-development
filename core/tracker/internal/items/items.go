@@ -172,7 +172,7 @@ func (t Items) Pass(a *storage.Act, item number.N, by, to, text string, after Af
 		}
 	case t.checks(a, by) && to != by:
 		r.GaveBack, r.Next = by, ""
-	case t.directs(a, by) && t.checks(a, to):
+	case t.directs(a, r.Project, by) && t.checks(a, to):
 		r.GaveBack = ""
 	}
 	if text != "" {
@@ -382,7 +382,7 @@ func (t Items) findings(a *storage.Act, r record) []number.N {
 // who gave it back, then who opened it. "": by may end it.
 func (t Items) judge(a *storage.Act, r record, by string) string {
 	switch {
-	case by == r.Opener || t.directs(a, by):
+	case by == r.Opener || t.directs(a, r.Project, by):
 		return ""
 	case r.GaveBack != "" && by != r.GaveBack:
 		return r.GaveBack
@@ -426,13 +426,14 @@ func (t Items) movable(a *storage.Act, item number.N, by string) (record, error)
 	if t.waits(a, r) {
 		has = r.From
 	}
-	if by == has || by == r.Opener {
+	if by == has || by == r.Opener || t.directs(a, r.Project, by) {
 		return r, nil
 	}
-	if t.directs(a, by) {
-		return r, nil
+	how := "with " + has
+	if agent, ok := t.agents.Look(a, by); ok && agent.Project != r.Project {
+		how += ", in the project " + r.Project // the number was a slip
 	}
-	return r, errors.New(stands(item, "with "+has))
+	return r, errors.New(stands(item, how))
 }
 
 // tell gives the agent that has the message. What is for the person the manager
@@ -479,11 +480,13 @@ func (t Items) checks(a *storage.Act, who string) bool {
 	return who == Reviewer || who == Tester || role == Reviewer || role == Tester
 }
 
-// directs says whether who is the coordinator, the manager or the QA lead, who may
-// move and end every item. A review waits for its findings also if one of them ends it.
-func (t Items) directs(a *storage.Act, who string) bool {
-	role := t.role(a, who)
-	return role == Coordinator || role == Manager || role == QALead
+// directs says whether who may move and end every item of the project: its coordinator,
+// manager and QA lead, and the person in every project. A review waits for its findings
+// also if one of them ends it.
+func (t Items) directs(a *storage.Act, project, who string) bool {
+	agent, ok := t.agents.Look(a, who)
+	return who == Person || ok && agent.Project == project &&
+		(agent.Role == Coordinator || agent.Role == Manager || agent.Role == QALead)
 }
 
 // waits says whether nobody has the item yet: it waits for numbers, for a time or

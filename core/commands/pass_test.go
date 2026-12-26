@@ -32,16 +32,20 @@ func (noChanges) Look(*storage.Act, number.N) (mergequeue.Report, bool) {
 	return mergequeue.Report{}, false
 }
 
-// badRun has one run, 41, and it is bad.
+// badRun has the run 41, which is bad, and 43 of another project, which goes on. It cannot stop one.
 type badRun struct{ machines.Door }
 
 func (badRun) Look(_ *storage.Act, n number.N) (machines.Report, bool) {
+	if n == 43 {
+		return machines.Report{Project: "/another/project.git"}, true
+	}
 	return machines.Report{State: number.State{Is: number.Bad, Why: "exit 1"}}, n == 41
 }
 
 // No work stands still unnoticed: a pass that would wait for a bad number says so
 // and leaves the item as it is, also when it is to go to the caller himself. The
-// same holds for open and wake, and for a number that does not exist. Nor does main
+// same holds for open and wake, and for a number that does not exist. Nor does a
+// test of another project end by a slip, or main
 // stay red unnoticed: what looks at it cannot be set to count changes instead.
 func TestASlipIsRefusedAndNothingIsDone(t *testing.T) {
 	p := newProgram(t, func(string) commands.Parts {
@@ -92,6 +96,9 @@ func TestASlipIsRefusedAndNothingIsDone(t *testing.T) {
 	}
 	if a := receive(t, p.call("new text", "change", "1")); a != (answer{"Nothing was changed: 1 is with builder-1\n", 1}) {
 		t.Errorf("the change by somebody else gave %+v", a)
+	}
+	if a := receive(t, p.call("", "run", "stop", "43")); a != (answer{"Nothing was stopped: 43 is of the project /another/project.git\n", 1}) {
+		t.Errorf("the stop of a run of another project gave %+v", a)
 	}
 	// Whoever is only woken still owes his item: the answer has the command that lets it wait.
 	second := strings.TrimSpace(receive(t, p.call("another order", "open", "builder-2")).text)

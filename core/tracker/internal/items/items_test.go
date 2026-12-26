@@ -38,8 +38,15 @@ func (w *world) Tell(_ *storage.Act, _, who, text string) string {
 }
 
 func (w *world) Look(_ *storage.Act, agent string) (agents.Report, bool) {
-	role, _, ok := strings.Cut(agent, "-")
-	return agents.Report{Role: role}, ok
+	hyphen := strings.LastIndex(agent, "-") // a role can have one too
+	if hyphen < 0 {
+		return agents.Report{}, false
+	}
+	x := agents.Report{Project: project, Role: agent[:hyphen]}
+	if agent[hyphen:] == "-elsewhere" {
+		x.Project = "/projects/b.git"
+	}
+	return x, true
 }
 
 func (w *world) state(a *storage.Act, n number.N) (number.State, bool) {
@@ -99,8 +106,8 @@ func inAct(t *testing.T, do func(a *storage.Act, w *world)) {
 	s.Act(func(a *storage.Act) error { do(a, w); return nil })
 }
 
-// An order that was taken back does not get to main: only those who may move an
-// item can, and a refusal changes nothing.
+// An order that was taken back does not get to main, and none is lost to a slip in
+// another project: only those who may move an item can, and a refusal changes nothing.
 func TestOnlyWhoMayMovesAnItem(t *testing.T) {
 	inAct(t, func(a *storage.Act, w *world) {
 		refused := func(item number.N, by, want string) {
@@ -136,6 +143,11 @@ func TestOnlyWhoMayMovesAnItem(t *testing.T) {
 		pass(item, "coordinator-1", "builder-2", "go on")
 		refused(item, "builder-1", fmt.Sprintf("%d is with builder-2", item))
 		refused(item, "manager", fmt.Sprintf("%d is with builder-2", item))
+		for _, role := range []string{Coordinator, Manager, QALead} {
+			refused(item, role+"-elsewhere", fmt.Sprintf("%d is with builder-2, in the project %s", item, project))
+		}
+		pass(item, Person, "builder-elsewhere", "by the person")
+		pass(item, "builder-elsewhere", "builder-2", "back") // whoever has it, wherever he belongs
 
 		first, second := a.Number(), a.Number()
 		w.end(a, first, number.Open, "")

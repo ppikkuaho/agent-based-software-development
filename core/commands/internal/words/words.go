@@ -102,6 +102,15 @@ func called(words []string) (c entry, ok bool) {
 // caller is who calls, and for which project.
 type caller struct{ name, project string }
 
+// elsewhere ends the answer to a command that did something in project: it names the
+// project if it is not that of the caller, so that whoever typed a wrong number sees it.
+func (by caller) elsewhere(project string) string {
+	if project == by.project {
+		return ""
+	}
+	return ", in the project " + project
+}
+
 // projectHere is the project whose folder the caller is in, or below.
 func projectHere(p Parts, r way.Request) (string, error) {
 	if project := p.Project(r.Dir); project != "" {
