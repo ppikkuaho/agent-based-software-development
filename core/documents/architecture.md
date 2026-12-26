@@ -1,0 +1,27 @@
+# Documents
+
+## What it is for
+Documents keeps every text of a project in all its versions: the charter, the list of current work, the roles' instructions, the text of each order and finding. Nobody overwrites words that he has not read.
+
+It hides where a text lies: in the records, in a file of the user's, or in the program itself, which brings the texts that a project begins with. What it promises the other parts stands in the comments of its `Door`, in `documents.go`.
+
+## What is fixed
+No test checks these lines. "The regular look" does, the review of this part after every 15 changes.
+
+| Fixed | Who checks it |
+|---|---|
+| A text is found only by its project and its name. So a name stays for good, and so does the way `key` in `internal/texts` puts the two together. Otherwise the texts written so far are still in the records, but nobody finds them. | The regular look |
+| Other parts ask by name for texts that come with the program, as `new project` or `role designer`. Whoever renames one looks for the name in all of `core`, also in the texts. | The regular look |
+| `internal/texts/every-role.md`, with the rules on security, is added only to the roles that come with the program. If it changes, somebody brings the change into each role that a project has written itself. | The regular look |
+| The charter and the current work are read inside an act, while everybody else waits, and at least once a second. So they stay few and small, and the project's folder is on this Mac's own disk. | The regular look |
+
+## Why it is so
+- **For the charter and the current work the file is the text, and the records are its earlier versions.** The other way round, the file would be a copy, and what the user changes in it with their own editor would not count.
+- **A write by somebody who has not read the newest version is refused, not merged.** The writer then has both texts, and understands them better than a program does.
+- **The texts that come with the program are not copied into each project.** So a better one goes through review and main like code, and reaches every project with the next version. The price: a project that has written its own no longer gets the changes.
+
+## What was left out
+| Left out | Time for it |
+|---|---|
+| An index for `core find`, which now reads the newest version of every text; 12 MB took 0.05 seconds in a trial | When it takes 0.3 seconds in use |
+| Refusing an agent that writes a role's text; the version has its name | When one has done so without the user's yes |
