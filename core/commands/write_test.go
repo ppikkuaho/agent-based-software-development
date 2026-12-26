@@ -29,7 +29,7 @@ func TestTextStaysTheSameToTheLastLetter(t *testing.T) {
 	const text = "# Charter\n\n\"Yes\", she said, 'no' <&>, and \\n is no new line.\n\tÄpfel, Öl, süß\n\nno new line at the end"
 	expect(answer{"charter, version 1: a new text\n", 0}, text, "write", "charter")
 	expect(answer{text, 0}, "", "read", "charter")
-	expect(answer{"", 1}, text, "write", "chart", "version", "1") // why goes to stderr
+	expect(answer{"", 1}, text, "write", "charter", "1") // why goes to stderr
 	expect(answer{"charter, version 2\n", 0}, text+"\n\n", "write", "charter", "version", "1")
 	expect(answer{text + "\n\n", 0}, "", "read", "charter")
 
