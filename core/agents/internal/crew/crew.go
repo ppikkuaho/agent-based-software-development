@@ -11,6 +11,7 @@ import (
 	"sync"
 	"time"
 
+	"core/agents/internal/beginning"
 	"core/agents/internal/turn"
 	"core/documents"
 	"core/housekeeping"
@@ -85,20 +86,16 @@ func New(s *storage.Store, m machines.Door, d documents.Door, h housekeeping.Doo
 
 func (c *Crew) Tell(a *storage.Act, project, by, who, text string) string {
 	to, there := agents.Get(a, who)
+	if !there && turn.One(who) {
+		to, there = one(a, project, who)
+	}
 	if !there {
-		role, ok := c.role(a, project, who)
-		if !ok {
+		var order []string
+		if !turn.One(who) { // else an order from days ago would stand in front for ever
+			order, text = []string{text}, ""
+		}
+		if to, there = c.fresh(a, project, who, order...); !there {
 			return ""
-		}
-		if turn.One(who) {
-			to, there = one(a, project, who)
-		}
-		if !there {
-			var order []string
-			if !turn.One(who) { // else an order from days ago would stand in front for ever
-				order, text = []string{text}, ""
-			}
-			to = c.fresh(a, project, who, role, order...)
 		}
 	}
 	if text != "" {
@@ -110,29 +107,17 @@ func (c *Crew) Tell(a *storage.Act, project, by, who, text string) string {
 	return to.Name
 }
 
-// role gives what every agent of that role is told: the text of the role, and before
-// its "## Files" the paragraph "every role". Its version grows with each
-// edit of either. False: there is no such role.
-func (c *Crew) role(a *storage.Act, project, name string) (documents.Text, bool) {
-	role, ok := c.documents.Read(a, project, "role "+name, 0)
-	if !ok {
-		return documents.Text{}, false
-	}
-	every, _ := c.documents.Read(a, project, "every role", 0) // it comes with the program
-	end := strings.Index(role.Text+"\n## Files\n", "\n## Files\n")
-	role.Text = role.Text[:end] + "\n" + every.Text + role.Text[end:]
-	role.Version += every.Version
-	return role, true
-}
-
 // fresh is a new agent, whose conversation begins with the text of its role and, if it is
-// there for one, the order.
-func (c *Crew) fresh(a *storage.Act, project, role string, text documents.Text, order ...string) agent {
-	x := agent{Name: fmt.Sprintf("%s-%d", role, a.Number()), Project: project, Role: role, Since: time.Now(), Told: mark(text.Text)}
+// there for one, the order. False: there is no such role.
+func (c *Crew) fresh(a *storage.Act, project, role string, order ...string) (agent, bool) {
+	begins, ok := beginning.Of(a, c.documents, project, role, order...)
+	if !ok {
+		return agent{}, false
+	}
+	x := agent{Name: fmt.Sprintf("%s-%d", role, a.Number()), Project: project, Role: role, Since: time.Now(),
+		Front: begins.Front, Files: begins.Files, Known: begins.Known, Told: mark(begins.Role)}
 	x.Folder = c.machines.Folder(a, project, x.Name, "")
-	x.Known = c.front(a, &x, append([]string{text.Text}, order...)...)
-	x.Known["role "+role] = text.Version
-	return x
+	return x, true
 }
 
 // anew has x's conversation begin with the texts as they are now, from its next
@@ -140,10 +125,10 @@ func (c *Crew) fresh(a *storage.Act, project, role string, text documents.Text, 
 // another one in a quiet message. If it has not heard the last such message, that one gets
 // the newest text. Known stays: of the steering texts this tells x nothing.
 func (c *Crew) anew(a *storage.Act, x *agent) {
-	role, _ := c.role(a, x.Project, x.Role) // of a role with one agent the program has a text
-	c.front(a, x, role.Text)
+	begins, _ := beginning.Of(a, c.documents, x.Project, x.Role) // of a role with one agent the program has a text
+	x.Front, x.Files = begins.Front, begins.Files
 	before := x.Told
-	x.Told = mark(role.Text)
+	x.Told = mark(begins.Role)
 	if before == "" || before == x.Told {
 		return
 	}
@@ -154,59 +139,7 @@ func (c *Crew) anew(a *storage.Act, x *agent) {
 		i = len(x.Waiting)
 		x.Waiting = append(x.Waiting, message{N: a.Number(), Quiet: about})
 	}
-	x.Waiting[i].Text = newRole + role.Text
-}
-
-// front puts together what begins x's conversation: the texts, behind them those of
-// Documents that they name, and last the steering texts of x's role, whose versions it
-// gives. Every other name is a path in Files.
-func (c *Crew) front(a *storage.Act, x *agent, texts ...string) (versions map[string]int) {
-	var names []string
-	for _, text := range texts {
-		names = append(names, named(text)...)
-	}
-	front, files := strings.Join(texts, "\n\n"), []string(nil)
-	for i, name := range names {
-		if slices.Contains(names[:i], name) {
-			continue
-		}
-		if text, ok := c.documents.Read(a, x.Project, name, 0); ok {
-			front += "\n\n<file path=\"" + name + "\">\n" + text.Text + "\n</file>"
-		} else {
-			files = append(files, name)
-		}
-	}
-	versions = map[string]int{}
-	for _, s := range c.turns.Role(x.Role).Steering {
-		if text, ok := c.documents.Read(a, x.Project, s.Name, 0); ok {
-			front += fmt.Sprintf("\n\n%s, version %d\n%s", s.Name, text.Version, text.Text)
-			versions[s.Name] = text.Version
-		}
-	}
-	x.Front, x.Files = front, files
-	return versions
-}
-
-// EndOfMessage is the line that ends a message of core tell.
-const EndOfMessage = "[End of message]"
-
-// named gives the names below every "## Files" in a text, without a bullet or
-// backticks. A section ends at an empty line after its first name, at the next
-// heading, or where core tell ends a message.
-func named(text string) (names []string) {
-	inside, empty := false, false
-	for _, line := range strings.Split(text, "\n") {
-		line = strings.TrimSpace(line)
-		switch {
-		case strings.HasPrefix(line, "## "), line == EndOfMessage:
-			inside, empty = line == "## Files", true
-		case line == "":
-			inside = inside && empty
-		case inside:
-			names, empty = append(names, strings.Trim(strings.TrimPrefix(line, "- "), "`")), false
-		}
-	}
-	return names
+	x.Waiting[i].Text = begins.NewRole()
 }
 
 // one gives the agent of a role of which a project has one, if it is there yet.
@@ -230,20 +163,18 @@ func (c *Crew) unheard(x agent) []message {
 }
 
 func (c *Crew) Talk(a *storage.Act, project, role string) (attach []string, ok bool) {
-	if !c.turns.Role(role).Window {
+	if !turn.RoleOf(role).Window {
 		return nil, false
 	}
 	x, there := one(a, project, role)
 	if !there {
-		text, ok := c.role(a, project, role)
-		if !ok {
+		if x, there = c.fresh(a, project, role); !there {
 			return nil, false
 		}
-		x = c.fresh(a, project, role, text)
 		agents.Put(a, x.Name, x)
 		a.After(c.look)
 	}
-	begin, attach := c.turns.Window(x.Name, c.turns.Role(role))
+	begin, attach := c.turns.Window(x.Name, turn.RoleOf(role))
 	c.machines.Run(a, x.Folder, begin, machines.InIt, 0)
 	return attach, true
 }
@@ -326,26 +257,18 @@ func (c *Crew) look() {
 func (c *Crew) steer() (lasting bool) {
 	c.store.Act(func(a *storage.Act) error {
 		for _, x := range agents.All(a) {
-			role := c.turns.Role(x.Role)
-			if !role.One {
+			if !turn.One(x.Role) {
 				continue
 			}
 			lasting = true
-			own, _, _, _ := c.documents.Look(a, x.Project, "role "+x.Role)
-			every, _, _, _ := c.documents.Look(a, x.Project, "every role")
-			known := map[string]int{"role " + x.Role: own + every} // the version that role gives
-			for _, s := range role.Steering {
-				version, at, by, ok := c.documents.Look(a, x.Project, s.Name)
-				if !ok {
-					continue
-				}
-				known[s.Name] = version
-				if version == x.Known[s.Name] || by == x.Name {
+			known, edits := beginning.Newest(a, c.documents, x.Project, x.Role)
+			for _, e := range edits {
+				if known[e.Name] == x.Known[e.Name] || e.By == x.Name {
 					continue
 				}
 				x.Waiting = c.unheard(x)
-				if !slices.ContainsFunc(x.Waiting, func(m message) bool { return m.Quiet == s.Name }) {
-					x.Waiting = append(x.Waiting, message{N: a.Number(), Text: fmt.Sprintf(notice, s.Called, at.Local().Format("15:04")), Quiet: s.Name})
+				if !slices.ContainsFunc(x.Waiting, func(m message) bool { return m.Quiet == e.Name }) {
+					x.Waiting = append(x.Waiting, message{N: a.Number(), Text: e.Notice, Quiet: e.Name})
 				}
 			}
 			if !maps.Equal(known, x.Known) {
@@ -358,12 +281,6 @@ func (c *Crew) steer() (lasting bool) {
 	})
 	return lasting
 }
-
-// The owner has approved these words. Behind newRole stands the whole text.
-const (
-	notice  = "[Message from GUI 2, not from an agent or the user]\nThe %s was edited at %s. You have not read the latest version."
-	newRole = "[Message from GUI 2, not from an agent or the user]\nThe text of your role has changed. From now on this one counts, in place of the one that you began with:\n"
-)
 
 // bring writes every front that is recorded, puts every message that waits into
 // its inbox, and says which those are.
@@ -407,7 +324,7 @@ func (c *Crew) begin(there map[number.N]bool) (paused bool) {
 				paused = true
 				continue
 			}
-			x.Run = c.machines.Run(a, x.Folder, c.turns.Command(x.Name, c.turns.Role(x.Role)), machines.InIt, 0)
+			x.Run = c.machines.Run(a, x.Folder, c.turns.Command(x.Name, turn.RoleOf(x.Role)), machines.InIt, 0)
 			x.Due, x.Since = false, time.Now()
 			agents.Put(a, x.Name, x)
 		}
@@ -419,5 +336,5 @@ func (c *Crew) begin(there map[number.N]bool) (paused bool) {
 // personWaits says whether the person can talk with x and has said something that x has
 // not heard.
 func (c *Crew) personWaits(x agent) bool {
-	return c.turns.Role(x.Role).Window && slices.ContainsFunc(c.unheard(x), func(m message) bool { return m.Person })
+	return turn.RoleOf(x.Role).Window && slices.ContainsFunc(c.unheard(x), func(m message) bool { return m.Person })
 }
