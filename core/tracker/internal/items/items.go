@@ -78,12 +78,13 @@ type Items struct {
 	documents documents.Door
 	waiting   waiting.Waiting // Until, End and Changed may call Met before they return
 	look      func(a *storage.Act, n number.N) (number.State, bool)
+	isChange  func(a *storage.Act, n number.N) bool
 }
 
 // New makes the part. look gives the state of anything that has a number.
 func New(x agents.Door, d documents.Door, w waiting.Waiting,
-	look func(a *storage.Act, n number.N) (number.State, bool)) Items {
-	return Items{x, d, w, look}
+	look func(a *storage.Act, n number.N) (number.State, bool), isChange func(a *storage.Act, n number.N) bool) Items {
+	return Items{x, d, w, look, isChange}
 }
 
 // record is what is kept of an item. Its text lies in Documents, and what it
@@ -141,7 +142,7 @@ func (t Items) Open(a *storage.Act, project, by, to, text string, after After) n
 }
 
 // OpenWithPlace makes an item that has a place from the start, so for a builder
-// Fill begins it also if all places are taken.
+// Fill begins it also if all places are taken, but not if there are none.
 func (t Items) OpenWithPlace(a *storage.Act, project, by, to, text string) number.N {
 	return t.open(a, record{Project: project, Opener: by, Place: true}, to, text, After{})
 }
@@ -318,7 +319,8 @@ func (t Items) Met(a *storage.Act, id number.N, bad string) bool {
 	case Builder:
 		r.Queued = true
 	default:
-		if bad == "" && len(r.Waited) > 0 && t.builds(a, r.From) && !t.builds(a, r.With) {
+		if bad == "" && t.builds(a, r.From) && !t.builds(a, r.With) &&
+			slices.ContainsFunc(r.Waited, func(n number.N) bool { return t.isChange(a, n) }) {
 			r.Place = false // its change is on main
 		}
 		t.hand(a, r, from)
@@ -359,9 +361,10 @@ func (t Items) Fill(a *storage.Act) {
 }
 
 func (t Items) fill(a *storage.Act, project string) {
+	orders := t.Orders(a, project)
 	for {
 		taken, next, ok := t.places(a, project)
-		if !ok || !next.Place && taken >= t.Orders(a, project) {
+		if !ok || orders == 0 || !next.Place && taken >= orders {
 			return
 		}
 		next.Place, next.Queued = true, false

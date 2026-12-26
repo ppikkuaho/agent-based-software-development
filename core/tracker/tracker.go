@@ -55,11 +55,8 @@ type Door interface {
 	// the manager and the QA lead of its project, the person in every project, and
 	// while it waits whoever passed it on; whoever gets it later may not yet. An item for the person stays with the person, and the
 	// manager is told. Whoever hands an item to himself, or as the manager to the
-	// person, is told only if it has waited. The manager ends it with the answer:
-	// done, and what waited for it goes on; dropped, and that comes back with the
-	// reason. An answer with more than yes or no, such as a yes with a condition, he
-	// passes back to whoever asked and does not end it: whoever waits for the item
-	// hears only that it has ended.
+	// person, is told only if it has waited. Once it is
+	// done, what waited for it goes on; if it is dropped, that comes back with the reason.
 	// A reviewer or tester is every agent whose role has that as its last word, such as
 	// security-reviewer.
 	// An item that a reviewer or tester opened or gave back ends only with him, the
@@ -125,15 +122,17 @@ type Door interface {
 
 	// SetOrders changes that number, which counts at once: if it is higher, the next
 	// orders begin, and if it is lower, no order that is under way loses its place. With 0
-	// none begins. It returns an error if n is below 0 or absurdly large.
+	// none begins, also not the repair of main. It returns an error if n is below 0 or
+	// absurdly large.
 	SetOrders(a *storage.Act, project string, n int) error
 
 	// Changed is called by main.go when something that has a number has news. A
 	// number that nothing waits for is ignored. If it is a change and main is red,
 	// test-architect gets an item with main's output, unless the last one is still
 	// open. That one goes back to whoever passed it on, with the output, if it waits
-	// for n or has waited for half an hour. It needs no place. Nobody has to set
-	// that up. A change that is on main counts for the automations when its news comes.
+	// for n or has waited for half an hour. It needs no place, but with 0 it waits
+	// too. Nobody has to set that up. A change that is on main counts for the
+	// automations when its news comes.
 	Changed(a *storage.Act, n number.N)
 
 	// Rested is called by main.go when an agent's turn has ended. If an item is
@@ -167,7 +166,7 @@ func New(s *storage.Store, x agents.Door, d documents.Door,
 	change func(a *storage.Act, n number.N) (Change, bool)) Door {
 	t := &door{}
 	t.waiting = waiting.New(s, look, t.met, t.Start)
-	t.items = items.New(x, d, t.waiting, look)
+	t.items = items.New(x, d, t.waiting, look, func(a *storage.Act, n number.N) bool { _, ok := change(a, n); return ok })
 	t.reminders = reminders.Reminders{Agents: x, Items: t.items}
 	t.automations = automations.Automations{Items: t.items, Waiting: t.waiting, Change: change}
 	return t
@@ -214,7 +213,6 @@ func (t *door) Wake(a *storage.Act, who, text string, after After) error {
 		return err
 	}
 	t.waiting.Until(a, t.reminders.Wake(a, who, text, after.Time), after.Numbers, after.Time)
-	t.items.Fill(a)
 	return nil
 }
 
@@ -278,10 +276,7 @@ func (t *door) Changed(a *storage.Act, n number.N) {
 	t.items.Fill(a)
 }
 
-func (t *door) Rested(a *storage.Act, agent string) {
-	t.reminders.Rested(a, agent)
-	t.items.Fill(a)
-}
+func (t *door) Rested(a *storage.Act, agent string) { t.reminders.Rested(a, agent) }
 
 func (t *door) Start(a *storage.Act) {
 	t.waiting.Due(a)

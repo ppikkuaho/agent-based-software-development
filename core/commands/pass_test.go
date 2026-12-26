@@ -187,7 +187,7 @@ func TestASlipIsRefusedAndNothingIsDone(t *testing.T) {
 		t.Setenv("CORE_AGENT", try.who)
 		want, n := answer{try.said, 1}, 2
 		if try.said == "" {
-			want, n = answer{"Builders at once from now on: 0.\n", 0}, 0
+			want, n = answer{"Builders at once from now on: 0. None begins, not even to repair main. Whoever is at work goes on.\n", 0}, 0
 		}
 		if a := receive(t, p.call("", "builders", try.n)); a != want {
 			t.Errorf("core builders %s by %s gave %+v", try.n, try.who, a)
