@@ -146,9 +146,8 @@ func (p *Places) Here() (Place, error) { return p.hold(ours(turns), 0) }
 // long run. A long run gets one that a check can use only if another such place answers
 // that no long run has: a check never waits for the end of a long one. If there is
 // none, its ID is empty, and why says what is in the way, or nothing if all are taken.
-// Then, and also if the place is here, or no other machine would be asked while this
-// Mac has room, each machine that serves the need is asked for one more, if the setting
-// allows it and its disk is not nearly full.
+// Whichever machine is asked before the one that gives the place, and lacks one, is asked
+// for one more, unless its disk is nearly full; if none gives a place, that is all of them.
 func (p *Places) Free(need Need, percent int, taken map[string]bool) (found Place, why string) {
 	// Not one that is given away, also when it is gone: a new one in the same place
 	// would empty the log that says why.
@@ -163,6 +162,7 @@ func (p *Places) Free(need Need, percent int, taken map[string]bool) (found Plac
 	var reasons, silent []string
 	var spare Place // for a long run, once forChecks is more than one
 	forChecks := 0  // the places that a check can use and no long run has
+asking:
 	for _, machine := range p.order {
 		if !p.Serves(machine, need) {
 			continue
@@ -190,18 +190,20 @@ func (p *Places) Free(need Need, percent int, taken map[string]bool) (found Plac
 					spare = place
 				}
 				if spare.ID != "" && forChecks > 1 {
-					return spare, ""
+					found = spare
+					break asking
 				}
 				continue
 			}
-			if isTaken || found.ID != "" {
+			if isTaken {
 				continue
 			}
-			if machine != here {
-				return place, ""
+			if machine == here {
+				why = full(percent, used, needs)
 			}
-			if why = full(percent, used, needs); why == "" {
+			if why == "" {
 				found = place
+				break asking
 			}
 		}
 		if free < 0 {
@@ -211,7 +213,14 @@ func (p *Places) Free(need Need, percent int, taken map[string]bool) (found Plac
 			reasons = append(reasons, fmt.Sprintf("%s has %d GB free", machine, int(free)))
 		}
 	}
-	for machine, name := range more {
+	for _, machine := range p.order {
+		if machine == found.Machine {
+			break
+		}
+		name, lacks := more[machine]
+		if !lacks {
+			continue
+		}
 		var err error
 		if processors := p.machines[machine].Processors; machine == here {
 			_, err = p.hold(name, processors)
