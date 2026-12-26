@@ -108,10 +108,11 @@ func (by caller) elsewhere(project string) string {
 
 // projectHere is the project whose folder the caller is in, or below.
 func projectHere(p Parts, r way.Request) (string, error) {
-	if project := p.Projects.Of(r.Dir); project != "" {
-		return project, nil
+	project, err := p.Projects.Of(r.Dir)
+	if project == "" && err == nil {
+		err = fmt.Errorf("%s belongs to no project. Go to the project's folder and say core %s there.", r.Dir, r.Words[0])
 	}
-	return "", fmt.Errorf("%s belongs to no project. Go to the project's folder and say core %s there.", r.Dir, r.Words[0])
+	return project, err
 }
 
 // whoCalls takes the project of an agent from Agents. Whoever names neither himself

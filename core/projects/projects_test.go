@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"reflect"
 	"strings"
@@ -75,10 +76,21 @@ func (w *world) start() {
 	}
 }
 
+// begin is Begin for a folder that is not said to be a project of its own.
+func (w *world) begin(folder string, first func(*storage.Act, string) error) error {
+	_, err := w.Begin(folder, false, first)
+	return err
+}
+
+// of is Of, and at Folder, for whoever does not ask why there is none.
+func (w *world) of(folder string) string { project, _ := w.Of(folder); return project }
+
+func (w *world) at(project string) string { folder, _ := w.Folder(project); return folder }
+
 // stands is what List gives, each with its number.
 func (w *world) stands() (all []string) {
 	for _, p := range w.List() {
-		all = append(all, fmt.Sprintf("%s %s %v %d", p.Name, p.Folder, p.There, w.orders.Orders(nil, p.Name)))
+		all = append(all, fmt.Sprintf("%s %s %d", p.Name, p.Folder, w.orders.Orders(nil, p.Name)))
 	}
 	return all
 }
@@ -142,11 +154,11 @@ func TestBeginKeepsAllOtherProjects(t *testing.T) {
 	w.write(`{` + string(old) + `: ` + entry + `}`)
 	w.start()
 	folder, begun := w.folder("new"), ""
-	if err := w.Begin(folder, func(_ *storage.Act, project string) error { begun = project; return nil }); err != nil || begun != w.repository("new") {
+	if err := w.begin(folder, func(_ *storage.Act, project string) error { begun = project; return nil }); err != nil || begun != w.repository("new") {
 		t.Fatalf("Begin gave %v and began %q", err, begun)
 	}
 	w.has(`{` + string(old) + `: ` + entry + `, "` + w.repository("new") + `": {"folder": "` + folder + `", "orders": 8}}`)
-	if project := w.Of(filepath.Join(folder, "below")); project != w.repository("new") {
+	if project := w.of(filepath.Join(folder, "below")); project != w.repository("new") {
 		t.Errorf("the new folder belongs to %q", project)
 	}
 
@@ -154,7 +166,7 @@ func TestBeginKeepsAllOtherProjects(t *testing.T) {
 	refused := func(why, folder string, first func(*storage.Act, string) error) {
 		t.Helper()
 		before := w.read()
-		if err := w.Begin(folder, first); err == nil {
+		if err := w.begin(folder, first); err == nil {
 			t.Errorf("%s: not refused", why)
 		}
 		if after := w.read(); after != before {
@@ -174,7 +186,7 @@ func TestBeginKeepsAllOtherProjects(t *testing.T) {
 	untouched("the same name on the disk of a Mac", "OLD")
 	third := w.folder("third")
 	refused("what comes first was not recorded", third, func(*storage.Act, string) error { return errors.New("no") })
-	if err := w.Begin(third, func(*storage.Act, string) error { w.write(`{"half`); return nil }); err != nil || w.read() != `{"half` || w.Of(third) == "" {
+	if err := w.begin(third, func(*storage.Act, string) error { w.write(`{"half`); return nil }); err != nil || w.read() != `{"half` || w.of(third) == "" {
 		t.Errorf("the file broke while first ran: Begin gave %v, and the file became %s", err, w.read())
 	}
 	untouched("a file that is cut off", "fourth")
@@ -196,37 +208,37 @@ func TestBeginIsWholeOrNotAtAll(t *testing.T) {
 	folder, project := w.folder("mine"), w.repository("mine")
 	byHand := `{"/another.git": {"folder": "/another", "orders": 2}}`
 	first := func(a *storage.Act, got string) error {
-		if of, at := w.Of(folder), w.Folder(got); got != project || of != project || at != folder {
+		if of, at := w.of(folder), w.at(got); got != project || of != project || at != folder {
 			t.Errorf("while first runs for %q, the folder belongs to %q and the project has %q", got, of, at)
 		}
 		words.Put(a, got, "wanted")
 		return nil
 	}
-	err := w.Begin(folder, func(a *storage.Act, project string) error {
+	err := w.begin(folder, func(a *storage.Act, project string) error {
 		w.write(byHand)
 		return errors.Join(first(a, project), errors.New("no"))
 	})
 	if err == nil || w.read() != byHand {
 		t.Errorf("Begin gave %v, and the file became %s", err, w.read())
 	}
-	if of, all := w.Of(folder), recorded(); of != "" || len(all) > 0 {
+	if of, all := w.of(folder), recorded(); of != "" || len(all) > 0 {
 		t.Errorf("after an error the folder belongs to %q, and recorded is %q", of, all)
 	}
-	if err := w.Begin(folder, first); err != nil {
+	if err := w.begin(folder, first); err != nil {
 		t.Fatal(err)
 	}
-	if of, all := w.Of(folder), recorded(); of != project || !reflect.DeepEqual(all, []string{"wanted"}) {
+	if of, all := w.of(folder), recorded(); of != project || !reflect.DeepEqual(all, []string{"wanted"}) {
 		t.Errorf("in the end the folder belongs to %q, and recorded is %q", of, all)
 	}
-	if err := w.Begin(folder, nothing); err == nil || !strings.Contains(err.Error(), "belongs to the project "+project) {
+	if err := w.begin(folder, nothing); err == nil || !strings.Contains(err.Error(), "belongs to the project "+project) {
 		t.Errorf("the same folder once more: %v", err)
 	}
 }
 
 // No project is lost between this version and one that reads only the file, there and
 // back, nor by a slip in the file: the log says so. What the file has and the records do
-// not counts, and what it lacks is written there, as after a kill between the two. The
-// folder can be changed there by hand, the number no more.
+// not counts, and what it lacks is written there, as after a kill between the two. What
+// is changed there by hand for a known project does not count.
 func TestStartBringsRecordsAndFileTogether(t *testing.T) {
 	var said bytes.Buffer
 	log.SetOutput(&said)
@@ -234,7 +246,7 @@ func TestStartBringsRecordsAndFileTogether(t *testing.T) {
 	here := t.TempDir()
 	first := `"/a.git": {"folder": "` + here + `", "orders": 0, "later": 12345678901234567890}`
 	w := newWorld(t, `{`+first+`, "/b.git": {"folder": "/away"}, "/none.git": {"orders": 5}, "/empty.git": null}`)
-	a, b := "/a.git "+here+" true 0", "/b.git /away false 8"
+	a, b := "/a.git "+here+" 0", "/b.git /away 8"
 	step := func(why, log string, want ...string) {
 		t.Helper()
 		if got := w.stands(); !reflect.DeepEqual(got, want) {
@@ -245,7 +257,7 @@ func TestStartBringsRecordsAndFileTogether(t *testing.T) {
 		}
 		said.Reset()
 	}
-	step("the first start", "", a, b)
+	step("the first start", "/b.git has no folder now: /away is not there now", a, b)
 	rest := `, "/none.git": {"orders": 5}, "/empty.git": null}`
 	w.has(`{` + first + `, "/b.git": {"folder": "/away", "orders": 8}` + rest)
 
@@ -258,8 +270,8 @@ func TestStartBringsRecordsAndFileTogether(t *testing.T) {
 
 	w.write(`{` + first + `, "/c.git": {"folder": "/c", "orders": 3}` + rest)
 	w.start()
-	c := "/c.git /c false 3"
-	step("the version before began one, and one is missing", "", a, b, c)
+	c := "/c.git /c 3"
+	step("the version before began one, and one is missing", "/c.git has no folder now", a, b, c)
 	all := `, "/b.git": {"folder": "/away", "orders": 8}, "/c.git": {"folder": "/c", "orders": 3}` + rest
 	w.has(`{` + first + all)
 
@@ -269,7 +281,7 @@ func TestStartBringsRecordsAndFileTogether(t *testing.T) {
 	step("a brace too many", "cannot be understood", a, b, c)
 	w.UpdateFile()
 	step("a brace too many, and a number is set", "cannot be understood", a, b, c)
-	if err := w.Begin(w.folder("d"), nothing); err == nil {
+	if err := w.begin(w.folder("d"), nothing); err == nil {
 		t.Error("a project was begun although the file has a brace too many")
 	}
 	if text := w.read(); text != broken {
@@ -283,7 +295,8 @@ func TestStartBringsRecordsAndFileTogether(t *testing.T) {
 
 	w.write(`{` + first + strings.Replace(all, "/away", "/moved", 1))
 	w.start()
-	step("a folder by hand", "/b.git is /moved from now on", a, "/b.git /moved false 8", c)
+	step("a folder by hand", "the folder /moved for /b.git does not count, but /away in the records; core projects move", a, b, c)
+	w.has(`{` + first + all)
 }
 
 // Two that begin at the same time lose no entry and do not wait for each other for ever.
@@ -293,8 +306,8 @@ func TestTwoBeginAtTheSameTime(t *testing.T) {
 	done := make(chan error, len(folders))
 	for _, folder := range folders {
 		go func() {
-			done <- w.Begin(folder, func(_ *storage.Act, project string) error {
-				if at := w.Folder(project); at != folder {
+			done <- w.begin(folder, func(_ *storage.Act, project string) error {
+				if at := w.at(project); at != folder {
 					t.Errorf("%s has the folder %q, not %s", project, at, folder)
 				}
 				return nil
@@ -313,8 +326,272 @@ func TestTwoBeginAtTheSameTime(t *testing.T) {
 		}
 	}
 	for _, folder := range folders {
-		if project := w.Of(folder); project != w.repository(filepath.Base(folder)) {
+		if project := w.of(folder); project != w.repository(filepath.Base(folder)) {
 			t.Errorf("%s belongs to %q", folder, project)
 		}
+	}
+}
+
+// git runs one command of Git in folder.
+func (w *world) git(folder string, words ...string) string {
+	w.t.Helper()
+	return w.run(folder, "git", append([]string{"-c", "user.name=t", "-c", "user.email=t@localhost"}, words...)...)
+}
+
+func (w *world) run(folder, program string, words ...string) string {
+	w.t.Helper()
+	cmd := exec.Command(program, words...)
+	cmd.Dir = folder
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		w.t.Fatalf("%s %v in %s: %v\n%s", program, words, folder, err, out)
+	}
+	return string(out)
+}
+
+// commit puts a new file into folder, which gets its Git if it has none.
+func (w *world) commit(folder, file string) {
+	w.t.Helper()
+	w.git(folder, "init", "-q", "-b", "main")
+	if err := os.WriteFile(filepath.Join(folder, file), []byte(folder), 0600); err != nil {
+		w.t.Fatal(err)
+	}
+	w.git(folder, "add", file)
+	w.git(folder, "commit", "-qm", file)
+}
+
+// clone makes one of folder, of that name.
+func (w *world) clone(folder, name string) string {
+	w.t.Helper()
+	to := w.folder(name)
+	w.git(to, "clone", "-q", folder, ".")
+	return to
+}
+
+func (w *world) move(from, to string) {
+	w.t.Helper()
+	if err := os.Rename(from, to); err != nil {
+		w.t.Fatal(err)
+	}
+}
+
+// files is every file of folder, those of its Git too.
+func (w *world) files(folder string) map[string]string {
+	w.t.Helper()
+	all := map[string]string{}
+	err := filepath.WalkDir(folder, func(path string, e os.DirEntry, err error) error {
+		if err != nil || e.IsDir() {
+			return err
+		}
+		text, err := os.ReadFile(path)
+		all[path] = string(text)
+		return err
+	})
+	if err != nil {
+		w.t.Fatal(err)
+	}
+	return all
+}
+
+// shop is a world with a project of that name, begun from a template.
+func shop(t *testing.T) (w *world, template, folder, project string) {
+	w = newWorld(t, "")
+	template = w.folder("template")
+	w.commit(template, "template")
+	folder = w.clone(template, "shop")
+	w.commit(folder, "shop")
+	if akin, err := w.Begin(folder, false, nothing); err != nil || len(akin) > 0 {
+		t.Fatalf("Begin gave %v, %v", akin, err)
+	}
+	return w, template, folder, w.repository("shop")
+}
+
+// Nobody writes into the wrong project: only the recorded place and the mark together are
+// one. What has its history is a project of its own while the project's folder is there.
+// While that is away nothing is decided until somebody says which it is, and both ways
+// then lead on.
+func TestPlaceAndMarkTogetherAreTheProject(t *testing.T) {
+	copied := func(w *world, folder string) string {
+		to := filepath.Join(w.t.TempDir(), "copy")
+		w.run("/", "cp", "-Rp", folder, to)
+		return to
+	}
+	for kind, make := range map[string]func(w *world, template, folder string) string{
+		"a clone": func(w *world, _, folder string) string { return w.clone(folder, "clone") },
+		"a copy":  func(w *world, _, folder string) string { return copied(w, folder) },
+		"a fork": func(w *world, _, folder string) string {
+			fork := w.clone(folder, "fork")
+			w.commit(fork, "own")
+			return fork
+		},
+		"the same template": func(w *world, template, _ string) string {
+			other := w.clone(template, "other")
+			w.commit(other, "own")
+			return other
+		},
+	} {
+		t.Run(kind+", the own folder there", func(t *testing.T) {
+			t.Parallel()
+			w, template, folder, project := shop(t)
+			other := make(w, template, folder)
+			akin, err := w.Begin(other, false, nothing)
+			if err != nil || len(akin) != 1 || akin[0] != (projects.Project{Name: project, Folder: folder}) {
+				t.Fatalf("Begin gave %v, %v", akin, err)
+			}
+			if own := w.repository(filepath.Base(other)); w.of(other) != own || w.at(own) != other || w.of(folder) != project || w.at(project) != folder {
+				t.Errorf("the folders belong to %q and %q", w.of(other), w.of(folder))
+			}
+			if err := w.Move(project, other); err == nil || !strings.Contains(err.Error(), "is the folder of the project "+w.repository(filepath.Base(other))) {
+				t.Errorf("Move to the folder of another project: %v", err)
+			}
+		})
+		for _, own := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s, the own folder away, own: %v", kind, own), func(t *testing.T) {
+				t.Parallel()
+				w, template, folder, project := shop(t)
+				other := make(w, template, folder)
+				w.move(folder, folder+" away")
+				before := w.files(other)
+				err := w.begin(other, nothing)
+				for _, part := range []string{"Ask the user", "core projects move '" + project + "' '" + other + "'", "core new '" + other + "' own"} {
+					if err == nil || !strings.Contains(err.Error(), part) {
+						t.Errorf("without %q: %v", part, err)
+					}
+				}
+				if after := w.files(other); !reflect.DeepEqual(after, before) || w.of(other) != "" || len(w.List()) != 1 {
+					t.Errorf("after the refusal the folder belongs to %q, and the projects are %v", w.of(other), w.List())
+				}
+				if own {
+					if _, err := w.Begin(other, true, nothing); err != nil {
+						t.Fatal(err)
+					}
+				} else if err := w.Move(project, other); err != nil {
+					t.Fatal(err)
+				}
+				w.start()
+				w.move(folder+" away", folder)
+				want := []string{project, w.repository(filepath.Base(other)), folder}
+				if !own {
+					want = []string{"", project, other}
+				}
+				if got := []string{w.of(folder), w.of(other), w.at(project)}; !reflect.DeepEqual(got, want) {
+					t.Errorf("in the end the old place, the other folder and the project have %q, not %q", got, want)
+				}
+				if !strings.Contains(w.read(), `"folder": "`+want[2]+`"`) {
+					t.Errorf("a version before finds %s", w.read())
+				}
+			})
+		}
+	}
+
+	t.Run("moved", func(t *testing.T) {
+		t.Parallel()
+		w, _, folder, project := shop(t)
+		moved := filepath.Join(t.TempDir(), "shop")
+		w.move(folder, moved)
+		if err := w.begin(moved, nothing); err == nil || !strings.Contains(err.Error(), "core projects move") || !strings.Contains(err.Error(), "Give the new folder another name") {
+			t.Errorf("Begin gave %v", err)
+		}
+		if err := w.Move(project, moved); err != nil || w.at(project) != moved || w.of(folder) != "" {
+			t.Errorf("Move gave %v, and the project has %q", err, w.at(project))
+		}
+	})
+
+	t.Run("another at the place", func(t *testing.T) {
+		t.Parallel()
+		w, _, folder, project := shop(t)
+		clone := w.clone(folder, "clone")
+		w.move(folder, folder+" away")
+		none := func(what string) {
+			t.Helper()
+			for _, at := range []string{folder, filepath.Join(folder, "below")} {
+				if of, err := w.Of(at); of != "" || err == nil || !strings.Contains(err.Error(), "core projects move") {
+					t.Errorf("%s: %s belongs to %q, %v", what, at, of, err)
+				}
+			}
+			if at, err := w.Folder(project); at != "" || err == nil {
+				t.Errorf("%s: the project has the folder %q, %v", what, at, err)
+			}
+		}
+		none("away")
+		if err := os.Mkdir(folder, 0700); err != nil {
+			t.Fatal(err)
+		}
+		none("without Git")
+		w.commit(folder, "theirs")
+		before := w.files(folder)
+		none("another repository")
+		if err := w.Move(project, folder); err == nil || !strings.Contains(err.Error(), "does not have the history") {
+			t.Errorf("Move to another repository: %v", err)
+		}
+		w.start()
+		none("another repository after a start")
+		if after := w.files(folder); !reflect.DeepEqual(after, before) {
+			t.Error("another repository has changed")
+		}
+		w.move(folder, folder+" theirs")
+		w.move(clone, folder)
+		w.start()
+		none("a clone")
+		if err := w.Move(project, folder); err != nil || w.of(folder) != project {
+			t.Errorf("Move to its own place gave %v, and the folder belongs to %q", err, w.of(folder))
+		}
+	})
+}
+
+// The first start after a version without marks takes no folder for the project's that
+// cannot be it, and decides once: what comes to the place later needs a word of the user.
+func TestFirstStartMarksOnlyWhatCanBeTheProject(t *testing.T) {
+	for name, c := range map[string]struct {
+		lies  func(w *world, own, folder string) // what lies at the place then
+		marks bool
+	}{
+		"its own": {func(w *world, own, folder string) { w.move(own, folder) }, true},
+		"another, into which a version before has fetched main": {func(w *world, own, folder string) {
+			w.run("/", "mkdir", folder)
+			w.commit(folder, "theirs")
+			w.git(folder, "branch", "-m", "theirs")
+			w.git(folder, "fetch", "-q", own, "main:main")
+		}, false},
+		"the mark of another home": {func(w *world, own, folder string) {
+			w.move(own, folder)
+			w.run(folder, "sh", "-c", "echo /another/shop.git > .git/gui2-project")
+		}, false},
+		"nothing": {func(*world, string, string) {}, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var said bytes.Buffer
+			log.SetOutput(&said)
+			defer log.SetOutput(os.Stderr)
+			w := newWorld(t, "")
+			own, folder, project := w.folder("own"), filepath.Join(t.TempDir(), "shop"), w.repository("shop")
+			w.commit(own, "shop")
+			w.git(own, "clone", "-q", "--bare", own, project)
+			spare := w.clone(own, "spare")
+			c.lies(w, own, folder)
+			before := map[string]string{}
+			if name != "nothing" {
+				before = w.files(folder)
+			}
+			w.write(`{"` + project + `": {"folder": "` + folder + `"}}`)
+			w.start()
+			if marked := w.of(folder) == project; marked != c.marks || marked == strings.Contains(said.String(), project+" has no folder now: "+folder) {
+				t.Fatalf("marked: %v, and the log says %q", marked, said.String())
+			}
+			if c.marks {
+				return
+			}
+			if name != "nothing" {
+				if after := w.files(folder); !reflect.DeepEqual(after, before) {
+					t.Error("the folder has changed")
+				}
+				w.move(folder, folder+" away")
+			}
+			w.move(spare, folder)
+			w.start()
+			if of := w.of(folder); of != "" {
+				t.Errorf("a clone that came later belongs to %q", of)
+			}
+		})
 	}
 }

@@ -59,8 +59,8 @@ type Door interface {
 
 // New makes the part. It calls changed when a change has news, inside the act
 // that records it. folder gives the person's own folder of a project, which
-// follows main; "": there is none, and nothing follows.
+// follows main, or says why there is none now, and nothing follows.
 func New(s *storage.Store, m machines.Door, h housekeeping.Door, changed func(a *storage.Act, n number.N),
-	folder func(project string) string) Door {
+	folder func(project string) (string, error)) Door {
 	return line.New(s, m, h, changed, folder)
 }

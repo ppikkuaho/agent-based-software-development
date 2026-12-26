@@ -66,7 +66,8 @@ func TestTheFileAndTheManagerNeverOverwriteEachOther(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer s.Close()
-	d := documents.New(func(string) string { return folder })
+	var away error
+	d := documents.New(func(string) (string, error) { return folder, away })
 	edited := time.Date(2026, 12, 24, 18, 0, 0, 0, time.UTC)
 	edit := func(text string) {
 		t.Helper()
@@ -128,6 +129,17 @@ func TestTheFileAndTheManagerNeverOverwriteEachOther(t *testing.T) {
 	look(4, "manager")
 	edit("person 5")
 	look(5, "") // the manager hears of an edit only from here
+	// While the folder is away the records count, and nothing gets newer than its file.
+	away = errors.New("the folder is away")
+	edit("another's")
+	look(5, "")
+	if n, err := write("manager 6", 5); n != 0 || !errors.Is(err, away) {
+		t.Errorf("Write without the folder gave %d, %v", n, err)
+	}
+	inFile("another's")
+	edit("person 5")
+	away = nil
+	look(5, "")
 	s.Act(func(a *storage.Act) error {
 		for i, want := range []string{"person 1", "person 2", "person 3", "manager 4", "person 5"} {
 			if got, ok := d.Read(a, project, "charter", i+1); !ok || got.Text != want {

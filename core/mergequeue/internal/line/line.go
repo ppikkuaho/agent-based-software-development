@@ -64,12 +64,12 @@ type Line struct {
 	machines machines.Door
 	house    housekeeping.Door
 	changed  func(a *storage.Act, n number.N)
-	folder   func(project string) string // the person's own, or ""
-	news     chan struct{}               // has room for one, so nobody waits to wake the loop
+	folder   func(project string) (string, error) // the person's own, or why there is none now
+	news     chan struct{}                        // has room for one, so nobody waits to wake the loop
 }
 
 func New(s *storage.Store, m machines.Door, h housekeeping.Door, changed func(a *storage.Act, n number.N),
-	folder func(project string) string) *Line {
+	folder func(project string) (string, error)) *Line {
 	return &Line{s, m, h, changed, folder, make(chan struct{}, 1)}
 }
 
@@ -416,8 +416,9 @@ func explained(a *storage.Act, c change) {
 // main has moved. If that fails the next move tries again, and the change that
 // moved main is good all the same. So the reason only goes to the log.
 func (l *Line) follow(project string) {
-	folder := l.folder(project)
-	if folder == "" {
+	folder, err := l.folder(project)
+	if err != nil {
+		log.Printf("no folder follows main: %v", err)
 		return
 	}
 	if err := repository.At(project).Follow(folder); err != nil {

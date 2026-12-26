@@ -27,7 +27,7 @@ type fixture struct {
 	queue mergequeue.Door
 	news  chan news
 	pool  *pool
-	// folder is the person's own, which follows main; "": there is none.
+	// folder is the person's own, which follows main; "": there is none now.
 	folder string
 }
 
@@ -107,7 +107,12 @@ func red(output string) machines.Report {
 func (f *fixture) start(paused func() bool) {
 	f.queue = mergequeue.New(f.store, f.pool, house{paused: paused},
 		func(a *storage.Act, n number.N) { f.news <- news{n, f.queue.Main(a, f.project())} },
-		func(string) string { return f.folder })
+		func(string) (string, error) {
+			if f.folder == "" {
+				return "", errors.New("no folder now")
+			}
+			return f.folder, nil
+		})
 	f.act(f.queue.Start)
 }
 
@@ -484,6 +489,15 @@ func TestFolderFollowsMainAndKeepsThePersonsWork(t *testing.T) {
 	f.git("-C", f.folder, "checkout", "-q", "--", "a")
 	getsIn("b", "three")
 	three := f.git("rev-parse", "main")
+	is(three, "two", "")
+
+	folder := f.folder
+	f.act(func(*storage.Act) { f.folder = "" })
+	getsIn("c", "without the folder")
+	f.act(func(*storage.Act) { f.folder = folder })
+	is(three, "two", "")
+	getsIn("c", "with it again")
+	three = f.git("rev-parse", "main")
 	is(three, "two", "")
 
 	ignored := filepath.Join(f.folder, "ignored")
