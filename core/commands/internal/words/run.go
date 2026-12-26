@@ -21,7 +21,7 @@ const (
 	goesOn = 75
 )
 
-var _ = command("run", "core run 'COMMAND'\ncore run stop N", run)
+var _ = command("run", "core run 'COMMAND'\ncore run stop N", forAgents(run))
 
 // run is `core run 'COMMAND'` and `core run stop N`. While the command waits, it
 // asks with `run wait N SINCE COMMAND`, so the program keeps nothing about it.

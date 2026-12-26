@@ -97,8 +97,21 @@ func called(words []string) (c entry, ok bool) {
 // caller is who calls, and for which project.
 type caller struct{ name, project string }
 
-// whoCalls takes the project of an agent from Agents. Somebody outside names it.
+// projectHere is the project whose folder the caller is in, or below.
+func projectHere(p Parts, r way.Request) (string, error) {
+	if project := p.Project(r.Dir); project != "" {
+		return project, nil
+	}
+	return "", fmt.Errorf("%s belongs to no project. Go to the project's folder and say core %s there.", r.Dir, r.Words[0])
+}
+
+// whoCalls takes the project of an agent from Agents. Whoever names neither himself
+// nor a project is person, and the folder says which project.
 func whoCalls(a *storage.Act, p Parts, r way.Request) (caller, error) {
+	if r.Agent == "" && r.Project == "" {
+		project, err := projectHere(p, r)
+		return caller{tracker.Person, project}, err
+	}
 	if r.Agent == "" {
 		return caller{}, errors.New("CORE_AGENT is missing: it has the name of who calls.")
 	}
@@ -128,6 +141,16 @@ func inOneAct(do func(a *storage.Act, p Parts, by caller, words []string, text s
 			return refused(err)
 		}
 		return way.Answer{Text: line(said)}
+	}
+}
+
+// forAgents is do for a command that means nothing without an agent who calls.
+func forAgents(do func(Parts, way.Request) way.Answer) func(Parts, way.Request) way.Answer {
+	return func(p Parts, r way.Request) way.Answer {
+		if r.Agent == "" {
+			return refused(fmt.Errorf("Nothing was done: core %s is only for agents, and CORE_AGENT, the name of one, is missing.", r.Words[0]))
+		}
+		return do(p, r)
 	}
 }
 
