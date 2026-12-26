@@ -339,8 +339,8 @@ func listing(t *testing.T, folder string) map[string]string {
 }
 
 // comesBack sees that the copy in to lacks what Git can lay out again and nothing
-// else, that the home has all of it still, and that the command at the head of
-// keep.sh brings it back.
+// else, that the home has all of it still, and that the commands at the head of
+// keep.sh bring it back.
 func comesBack(t *testing.T, home, to string, before map[string]string) {
 	t.Helper()
 	folders := filepath.Join(to, "machines/folders")
@@ -366,9 +366,16 @@ func comesBack(t *testing.T, home, to string, before map[string]string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, command, _ := strings.Cut(string(script), "\n#     for f in ")
-	command, _, _ = strings.Cut(command, "\n")
-	put := exec.Command("sh", "-c", "for f in "+command)
+	var commands []string
+	for line := range strings.Lines(string(script)) {
+		if command, is := strings.CutPrefix(line, "#     find "); is {
+			commands = append(commands, "find "+command)
+		}
+	}
+	if len(commands) != 2 {
+		t.Fatalf("keep.sh has not two commands that put files back, but %q", commands)
+	}
+	put := exec.Command("sh", "-c", strings.Join(commands, ""))
 	put.Dir = to
 	// The copy lies elsewhere, so the project is named to Git.
 	put.Env = append(os.Environ(), "GIT_ALTERNATE_OBJECT_DIRECTORIES="+filepath.Join(to, "projects/p.git/objects"))
