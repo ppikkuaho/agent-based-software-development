@@ -31,7 +31,7 @@ type world struct {
 	door   agents.Door
 	runs   []run
 	rested []string
-	paused bool
+	paused []string // the projects
 	alarms []string
 	texts  map[string]documents.Text // the charter, the current work and roles of the project
 }
@@ -93,7 +93,9 @@ func (d itsDocuments) Look(_ *storage.Act, _, name string) (version int, at time
 	return text.Version, text.At, text.By, ok
 }
 
-func (h itsHouse) Paused(*storage.Act) bool { return h.w.paused }
+func (h itsHouse) Paused(_ *storage.Act, project string) bool {
+	return slices.Contains(h.w.paused, project)
+}
 
 func (h itsHouse) Alarm(text string) { h.w.alarms = append(h.w.alarms, text) }
 
@@ -288,13 +290,13 @@ func TestOneArchitectButADesignerForEachOrder(t *testing.T) {
 			})
 			return first, second
 		}
-		w.paused = true // no turn begins
+		w.paused = []string{project} // no turn begins
 		architect, same := both("architect")
 		later := w.tell("architect", "third")
 		if !w.look(architect).AtWork {
 			t.Error("its turn is still to come, and it counts as at rest")
 		}
-		w.act(func(*storage.Act) { w.paused = false }) // in an act, because the loop reads it in one
+		w.act(func(*storage.Act) { w.paused = nil }) // in an act, because the loop reads it in one
 		time.Sleep(time.Second)
 		synctest.Wait()
 		atWork := w.tell("architect", "fourth")
@@ -323,8 +325,8 @@ func TestOneArchitectButADesignerForEachOrder(t *testing.T) {
 	})
 }
 
-// Without this the person asks something in a pause and gets no answer, or an agent works
-// on in it, and nobody notices.
+// Without this the person asks something in a pause and gets no answer, an agent works
+// on in it, or another project stands still with it, and nobody notices.
 func TestInAPauseOnlyThePersonsWordBeginsATurnOfTheManager(t *testing.T) {
 	inWorld(t, func(w *world) {
 		begun := func(want int, when string) {
@@ -335,7 +337,7 @@ func TestInAPauseOnlyThePersonsWordBeginsATurnOfTheManager(t *testing.T) {
 				t.Fatalf("%s: %d turns have begun, not %d", when, len(w.runs), want)
 			}
 		}
-		w.paused = true
+		w.paused = []string{project}
 		architect := w.say("person", "architect", "the person to another")
 		manager := w.say("coordinator-9", "manager", "an agent")
 		w.tell("manager", "the program")
@@ -356,9 +358,11 @@ func TestInAPauseOnlyThePersonsWordBeginsATurnOfTheManager(t *testing.T) {
 		w.hear(manager, "an agent again", "in the window") // he hears it there, with no turn
 		w.say("coordinator-9", "manager", "the last")
 		begun(3, "what the person said is heard, and an agent's message waits")
+		w.act(func(a *storage.Act) { w.door.Tell(a, "/projects/b.git", "", "architect", "in another project") })
+		begun(4, "an agent of a project that is not paused has come after those that wait")
 
-		w.act(func(*storage.Act) { w.paused = false }) // in an act, because the loop reads it in one
-		begun(5, "after the pause")
+		w.act(func(*storage.Act) { w.paused = nil }) // in an act, because the loop reads it in one
+		begun(6, "after the pause")
 		w.hear(manager, "the last")
 		w.hear(architect, "the person to another")
 	})
@@ -517,7 +521,7 @@ func TestPersonHearsThatTheLoginIsGone(t *testing.T) {
 				t.Errorf("in %d minutes the person is told %q, not %d times the approved words", n, w.alarms, want)
 			}
 		}
-		w.paused = true // and there is no agent
+		w.paused = []string{project} // and there is no agent
 		w.act(w.door.Start)
 		time.Sleep(30 * time.Second)
 		minutes(5, 0)

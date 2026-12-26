@@ -58,27 +58,51 @@ func textCommand(name string, text func(words []string) bool, help string, do fu
 
 func always([]string) bool { return true }
 
-// errForm is the answer to words that are no command. It is put together only when
-// it is read, because the commands enter themselves one after the other.
-var errForm form
+// slip is the error of a command whose words are not in its form. refused adds how
+// the command goes.
+type slip string
 
-type form struct{}
+func (s slip) Error() string { return string(s) }
 
-func (form) Error() string {
-	said := "Nothing was done. The commands are:\n"
-	for _, name := range slices.Sorted(maps.Keys(table)) {
-		said += table[name].help + "\n"
-	}
-	return said + "WHO is an agent, person, or one of the roles " + strings.Join(agents.Roles, ", ") + ".\n" +
-		"Before each turn your folder goes on to the newest main, unless commits or changes of your own are in the way."
+const errForm slip = "Nothing was done"
+
+// isNo is errForm where one word is to blame.
+func isNo(what, word string) error { return errForm + slip(": "+word+" is no "+what) }
+
+const length = "length of time, such as 90m or 2h"
+
+// explained has what more than one command has in its lines, and what it means.
+var explained = []struct{ word, means string }{
+	{"WHO", "WHO is an agent, person, or one of the roles " + strings.Join(agents.Roles, ", ") + "."},
+	{"after [N...]", "after N: once N has ended well; N can be a run or a change too. If it ends badly, the item comes back to whoever passed it on."},
+	{"[DATE]", "a DATE is 2026-12-27; a TIME is 09:40, without a DATE the next time the clock shows it"},
 }
 
-// Do carries out one command. With --help as its only word it gives the list.
+// help gives the lines of these commands, and what the words in them mean.
+func help(names ...string) string {
+	var said string
+	for _, name := range names {
+		said += table[name].help + "\n"
+	}
+	for _, e := range explained {
+		if strings.Contains(said, e.word) {
+			said += e.means + "\n"
+		}
+	}
+	return said
+}
+
+// Do carries out one command. With --help as its only word it gives the lines of that
+// command, and the whole list if there is no such command.
 func Do(p Parts, r way.Request) way.Answer {
 	if c, ok := called(r.Words); ok {
 		return c.do(p, r)
 	}
-	return refused(errForm)
+	if len(r.Words) > 0 && table[r.Words[0]].do != nil {
+		return refused(r, errForm)
+	}
+	return way.Answer{Exit: 1, Text: "Nothing was done. The commands are:\n" + help(slices.Sorted(maps.Keys(table))...) +
+		"Before each turn your folder goes on to the newest main, unless commits or changes of your own are in the way.\n"}
 }
 
 // TakesText says if a text on stdin belongs to words.
@@ -104,6 +128,12 @@ func (by caller) elsewhere(project string) string {
 		return ""
 	}
 	return ", in the project " + project
+}
+
+// leads says if the caller is the person or the manager, who alone may do some things.
+func (by caller) leads(a *storage.Act, p Parts) bool {
+	agent, _ := p.Agents.Look(a, by.name)
+	return by.name == tracker.Person || agent.Role == "manager"
 }
 
 // projectHere is the project whose folder the caller is in, or below.
@@ -135,7 +165,8 @@ func whoCalls(a *storage.Act, p Parts, r way.Request) (caller, error) {
 }
 
 // inOneAct makes a command of do, which gets the words after the first one and
-// the text. If do returns an error, nothing is recorded, and the caller reads it.
+// the text, without the line breaks at its end: what is said behind it stands on
+// the same line. If do returns an error, nothing is recorded, and the caller reads it.
 func inOneAct(do func(a *storage.Act, p Parts, by caller, words []string, text string) (string, error)) func(Parts, way.Request) way.Answer {
 	return func(p Parts, r way.Request) way.Answer {
 		var said string
@@ -144,11 +175,11 @@ func inOneAct(do func(a *storage.Act, p Parts, by caller, words []string, text s
 			if err != nil {
 				return err
 			}
-			said, err = do(a, p, by, r.Words[1:], string(r.In))
+			said, err = do(a, p, by, r.Words[1:], strings.TrimRight(string(r.In), "\r\n"))
 			return err
 		})
 		if err != nil {
-			return refused(err)
+			return refused(r, err)
 		}
 		return way.Answer{Text: line(said)}
 	}
@@ -158,13 +189,19 @@ func inOneAct(do func(a *storage.Act, p Parts, by caller, words []string, text s
 func forAgents(do func(Parts, way.Request) way.Answer) func(Parts, way.Request) way.Answer {
 	return func(p Parts, r way.Request) way.Answer {
 		if r.Agent == "" {
-			return refused(fmt.Errorf("Nothing was done: core %s is only for agents, and CORE_AGENT, the name of one, is missing.", r.Words[0]))
+			return refused(r, fmt.Errorf("Nothing was done: core %s is only for agents, and CORE_AGENT, the name of one, is missing.", r.Words[0]))
 		}
 		return do(p, r)
 	}
 }
 
-func refused(why error) way.Answer { return way.Answer{Text: line(why.Error()), Exit: 1} }
+func refused(r way.Request, why error) way.Answer {
+	said := line(why.Error())
+	if _, ok := why.(slip); ok {
+		said = why.Error() + ". This is how it goes:\n" + help(r.Words[0])
+	}
+	return way.Answer{Text: said, Exit: 1}
+}
 
 // line ends text with a new line, if it does not already.
 func line(text string) string { return strings.TrimSuffix(text, "\n") + "\n" }

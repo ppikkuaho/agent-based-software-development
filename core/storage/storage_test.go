@@ -167,9 +167,10 @@ func TestCopyMadeWhileActsGoOn(t *testing.T) {
 	git("-C", work, "commit", "-q", "-m", "one")
 	git("clone", "-q", "--bare", work, filepath.Join(home, "projects/p.git"))
 
-	// The work goes on in the copy's worst moments: the cp of the test commits before each real one, in a clone
-	// that borrows objects and in what it borrows from. If one cp takes the clone whole, its branches come last.
-	// After packed-refs it packs the branches, and after the lender's objects the clone gives its own away.
+	// The work goes on in the copy's worst moments, in a clone that borrows objects and in what it borrows from:
+	// the cp of the test commits before each real one of a repository's branches or objects. If one cp takes the
+	// clone whole, its branches come last. After packed-refs it packs the branches, and after the lender's objects
+	// the clone gives its own away.
 	lender, clone := filepath.Join(home, "projects/p.git"), filepath.Join(home, "machines/folders/p/one")
 	git("clone", "-q", "--shared", lender, clone)
 	git("-C", clone, "branch", "early")
@@ -188,7 +189,7 @@ work() { (
 	c=$(git -C "$L" commit-tree "main^{tree}" -p main -m more) && git -C "$L" update-ref refs/heads/main $c &&
 	git -C "$C" fetch -q && git -C "$C" update-ref refs/heads/theirs origin/main && git -C "$C" commit -q --allow-empty -m mine
 ) > "` + tools + `/words" 2>&1 || { cat "` + tools + `/words" >&2; exit 9; }; }
-work
+case $2 in "$C"/.git/HEAD | "$C"/.git/*refs | "$C"/.git/objects | "$L"/HEAD | "$L"/*refs | "$L"/objects) work;; esac
 test -e "$T"; new=$?
 "` + real + `" "$@"; exit=$?
 if test $new = 1 && test -e "$T/refs"; then work; "` + real + `" -Rp "$C/.git/refs/." "$T/refs"; fi
@@ -208,7 +209,7 @@ exit $exit
 		before = a.Number()
 		items.Put(a, before, item{"before"})
 	})
-	stop, stopped := make(chan bool), make(chan bool)
+	stop, stopped, meanwhile := make(chan bool), make(chan bool), number.N(0)
 	go func() {
 		defer close(stopped)
 		for {
@@ -217,6 +218,8 @@ exit $exit
 				return
 			default:
 				s.Act(func(a *storage.Act) error { runs.Put(a, a.Number(), "meanwhile"); return nil })
+				meanwhile++
+				time.Sleep(time.Millisecond) // the copy needs the disk too
 			}
 		}
 	}()
@@ -241,8 +244,8 @@ exit $exit
 		c.Close()
 	}
 	act(t, s, func(a *storage.Act) {
-		if n := a.Number(); n >= 100000 {
-			t.Errorf("the home itself counts on at %d", n)
+		if n := a.Number(); n != before+meanwhile+1 {
+			t.Errorf("the home itself counts on at %d, after %d and %d more", n, before, meanwhile)
 		}
 	})
 	for _, name := range copied {
@@ -339,8 +342,8 @@ func listing(t *testing.T, folder string) map[string]string {
 }
 
 // comesBack sees that the copy in to lacks what Git can lay out again and nothing
-// else, that the home has all of it still, and that the command at the head of
-// keep.sh brings it back.
+// else, that the home has all of it still, and that the commands at the head of
+// keep.sh bring it back.
 func comesBack(t *testing.T, home, to string, before map[string]string) {
 	t.Helper()
 	folders := filepath.Join(to, "machines/folders")
@@ -366,9 +369,16 @@ func comesBack(t *testing.T, home, to string, before map[string]string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, command, _ := strings.Cut(string(script), "\n#     for f in ")
-	command, _, _ = strings.Cut(command, "\n")
-	put := exec.Command("sh", "-c", "for f in "+command)
+	var commands []string
+	for line := range strings.Lines(string(script)) {
+		if command, is := strings.CutPrefix(line, "#     find "); is {
+			commands = append(commands, "find "+command)
+		}
+	}
+	if len(commands) != 2 {
+		t.Fatalf("keep.sh has not two commands that put files back, but %q", commands)
+	}
+	put := exec.Command("sh", "-c", strings.Join(commands, ""))
 	put.Dir = to
 	// The copy lies elsewhere, so the project is named to Git.
 	put.Env = append(os.Environ(), "GIT_ALTERNATE_OBJECT_DIRECTORIES="+filepath.Join(to, "projects/p.git/objects"))

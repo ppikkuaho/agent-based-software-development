@@ -4,7 +4,6 @@ import (
 	"testing"
 	"time"
 
-	"core/housekeeping"
 	"core/number"
 	"core/tracker"
 )
@@ -30,7 +29,7 @@ func TestListShowsWhatAnAgentWaitsFor(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			i := c.item
 			i.N, i.With, i.Since, i.Text = 43, "builder-43", since, "the order\nand more"
-			if got := listed(housekeeping.Report{}, []tracker.Item{i}); got != c.want {
+			if got := listed(nil, []tracker.Item{i}); got != c.want {
 				t.Errorf("list says %q, not %q", got, c.want)
 			}
 		})

@@ -21,7 +21,7 @@ This page says how the parts fit together. What one part promises stands in its 
 | **Projects** | Which projects there are, where the folder of each one is, and how a folder becomes one | Where the list is kept, what a folder needs to begin |
 | **Documents** | Every version of every text | How texts are kept and searched |
 | **Interface** (`commands`) | Who is calling, for which project, and what the commands are called | The commands, and one day a window in place of the terminal |
-| **Housekeeping** | The pause, the version in use, the backup | How a new version comes in, and goes back if it does not start |
+| **Housekeeping** | What is paused, one project or all; the version in use; the backup | How a new version comes in, and goes back if it does not start |
 | **Storage** | How records get onto the disk | The database |
 
 **Who may call whom,** only downwards:

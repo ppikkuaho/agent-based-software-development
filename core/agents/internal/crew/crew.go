@@ -312,15 +312,15 @@ func (c *Crew) bring() map[number.N]bool {
 	return there
 }
 
-// begin begins a turn for everyone who is due and whose front and messages are there; in a
-// pause only for whom the person waits. If somebody has to wait for its end, it says so.
+// begin begins a turn for everyone who is due and whose front and messages are there; if the
+// project is paused, only for whom the person waits. If somebody has to wait for the end of a pause, it says so.
 func (c *Crew) begin(there map[number.N]bool) (paused bool) {
 	c.store.Act(func(a *storage.Act) error {
 		for _, x := range agents.All(a) {
 			if !x.Due || x.Front != "" || slices.ContainsFunc(x.Waiting, func(m message) bool { return !there[m.N] }) {
 				continue // what is not there was recorded a moment ago, and that has the loop look again
 			}
-			if c.house.Paused(a) && !c.personWaits(x) {
+			if c.house.Paused(a, x.Project) && !c.personWaits(x) {
 				paused = true
 				continue
 			}

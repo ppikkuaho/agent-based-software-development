@@ -3,6 +3,7 @@ package words
 import (
 	"fmt"
 	"path/filepath"
+	"strings"
 
 	"core/commands/internal/way"
 	"core/documents"
@@ -24,19 +25,20 @@ func newProject(p Parts, r way.Request) way.Answer {
 	}
 	own := len(r.Words) == 3 && r.Words[2] == "own"
 	if len(r.Words) > 2 && !own {
-		return refused(errForm)
+		return refused(r, errForm)
 	}
-	if err := needText(string(r.In)); err != nil {
-		return refused(err)
+	text := strings.TrimRight(string(r.In), "\r\n")
+	if err := needText(text); err != nil {
+		return refused(r, err)
 	}
 	folder := absolute(r, r.Words[1])
 	var n number.N
 	akin, err := p.Projects.Begin(folder, own, func(a *storage.Act, project string) (err error) { // whoever calls speaks for the person
-		n, err = p.Tracker.Open(a, project, tracker.Person, "manager", string(r.In), tracker.After{})
+		n, err = p.Tracker.Open(a, project, tracker.Person, "manager", text, tracker.After{})
 		return err
 	})
 	if err != nil {
-		return refused(err)
+		return refused(r, err)
 	}
 	said := fmt.Sprintf("%d: manager\n", n)
 	for _, other := range akin {

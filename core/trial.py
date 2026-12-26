@@ -33,7 +33,7 @@ if (news or not k) and k < len(steps):
 '''
 here = Path(__file__).resolve().parent
 top = Path(tempfile.mkdtemp(prefix="trial")).resolve()
-home, gates, project = top / "h", top / "gates", top / "p.git"
+home, gates, project, second = top / "h", top / "gates", top / "p.git", top / "q.git"
 builds = top / "builds"
 env = {**os.environ, "CORE_HOME": str(home), "CORE_AGENT": "person", "CORE_PROJECT": str(project), "PAUSE": "0.1",
        "PATH": f"{top / 'tools'}:{os.environ['PATH']}"}
@@ -45,18 +45,18 @@ def sh(line, **more):
     return subprocess.run(["bash", "-ec", line], env=env, cwd=top, text=True, capture_output=True, **more)
 
 
-def core(*words, text=""):
+def core(*words, text="", of=project):
     try:
-        done = subprocess.run([builds / "new/core", *words], env=env, cwd=top, input=text, text=True, capture_output=True, timeout=30)
+        done = subprocess.run([builds / "new/core", *words], env={**env, "CORE_PROJECT": str(of)}, cwd=top, input=text, text=True, capture_output=True, timeout=30)
     except subprocess.TimeoutExpired:
         raise AssertionError(f"core {' '.join(words)}: no answer within 30 s") from None
     assert done.returncode == 0, f"core {' '.join(words)}: {done.stdout}{done.stderr}"
     return done.stdout.strip()
 
 
-def order(*steps, after=()):
+def order(*steps, after=(), of=project):
     text = "A trial" + "".join(f"\nSTEP\n{s}\nEND\n" for s in steps)
-    return core("open", "builder", *(["after", *after] if after else []), text=text).split(":")[0]
+    return core("open", "builder", *(["after", *after] if after else []), text=text, of=of).split(":")[0]
 
 
 def change(line, file=""):
@@ -64,8 +64,8 @@ def change(line, file=""):
     return f"echo {line} >> {file or line}.txt; git add -A; git commit -qm {line}; echo {line} | core hand-in"
 
 
-def main_has():
-    return sh(f"git --git-dir={project} grep -h '' main -- '*.txt'").stdout.split()
+def main_has(of=project):
+    return sh(f"git --git-dir={of} grep -h '' main -- '*.txt'").stdout.split()
 
 
 def until(what, true, limit=60):
@@ -181,7 +181,8 @@ def prepare(before):
     shutil.copy(Path(before or here) / "housekeeping/keep.sh", home / "housekeeping")
     (home / "housekeeping/current").write_text(f"{home}/housekeeping/versions/first\n")
     (home / "machines/machines.json").write_text('{"here": {"places": 3, "processors": 1}}')
-    (home / "projects.json").write_text(json.dumps({str(project): {"folder": str(top / "mine"), "orders": 8}}))
+    (home / "projects.json").write_text(json.dumps({str(p): {"folder": str(top / mine), "orders": 8}
+                                                   for p, mine in ((project, "mine"), (second, "second"))}))
     work = top / "work"
     work.mkdir()
     (work / "both.txt").write_text("first\n")
@@ -191,7 +192,7 @@ for g in $(cat gate 2> /dev/null); do echo x >> {gates}/$g.reached; until test -
     # The second check is always green: a red one before it has to count all the same.
     (work / "project.json").write_text('{"limit": 120, "checks": [{"run": "sh check.sh"}, {"run": "true"}]}')
     made = sh(f"cd work; git init -q -b main; git add .; git -c user.name=t -c user.email=t@localhost commit -qm first;"
-              f"git clone -q --bare . {project}; git clone -q {project} {top}/mine")
+              f"git clone -q --bare . {project}; git clone -q {project} {top}/mine; git clone -q --bare . {second}; git clone -q {second} {top}/second")
     assert made.returncode == 0, made.stderr
 
 
@@ -224,15 +225,17 @@ def trial(before):
     assert "red on purpose" in heard, f"a red check got to main, or its builder did not hear why. He heard: {heard!r}"
 
     in_use(command)  # first, or a core that is killed would count as a version that does not come up
-    # A pause, and in it core is killed: the check goes on, and main stands still.
+    # One project is paused, and in the pause core is killed: the check goes on, main stands still, and the other project works.
     order("echo pause > gate; " + change("p"))
     until("a check is at work", lambda: times("pause"))
-    core("pause", text="a trial")
+    core("pause", "here", text="a trial")
     let("pause")
     killed()
-    time.sleep(1.5)
+    order(change("s"), of=second)
+    until("a change is on main in the second project", lambda: "s" in main_has(second))
     assert "p" not in main_has(), "main has moved in the pause"
-    core("resume")
+    assert "a trial" in core("list") and "a trial" not in core("list", of=second), "core list does not say whose pause it is"
+    core("resume", "here")
     until("the change is on main after the pause", lambda: "p" in main_has())
 
     for version in ("old", "new") if before else ():

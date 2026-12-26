@@ -15,14 +15,15 @@ func listOrMove(p Parts, r way.Request) way.Answer {
 	case len(r.Words) == 1:
 		return listProjects(p)
 	case len(r.Words) == 4 && r.Words[1] == "move":
-		return moveProject(p, r.Words[2], absolute(r, r.Words[3]))
+		return moveProject(p, r)
 	}
-	return refused(errForm)
+	return refused(r, errForm)
 }
 
-func moveProject(p Parts, name, folder string) way.Answer {
+func moveProject(p Parts, r way.Request) way.Answer {
+	name, folder := r.Words[2], absolute(r, r.Words[3])
 	if err := p.Projects.Move(name, folder); err != nil {
-		return refused(err)
+		return refused(r, err)
 	}
 	return way.Answer{Text: fmt.Sprintf("The folder of %s is %s from now on.\n", name, folder)}
 }

@@ -176,10 +176,10 @@ type turn struct {
 	round
 	changes []change     // of the round; without one, those that can begin one
 	result  number.State // of the check that runs
-	paused  bool
 }
 
-// turns gives the turn of each project that has something to do.
+// turns gives the turn of each project that has something to do. One that is paused
+// takes no step; open has the loop look again, so it goes on when the pause ends.
 func (l *Line) turns() (turns []turn, open bool) {
 	l.record(func(a *storage.Act) {
 		lines := map[string][]change{}
@@ -190,6 +190,9 @@ func (l *Line) turns() (turns []turn, open bool) {
 			}
 		}
 		for project, line := range lines {
+			if l.house.Paused(a, project) {
+				continue
+			}
 			var t turn
 			t.round, _ = rounds.Get(a, project)
 			if len(t.Changes) == 0 {
@@ -203,9 +206,6 @@ func (l *Line) turns() (turns []turn, open bool) {
 			if run := t.check(); run != 0 {
 				report, _ := l.machines.Look(a, run)
 				t.result = result(report, t.Command)
-			}
-			if t.OnMain == 0 && t.result.Is == number.Good {
-				t.paused = l.house.Paused(a)
 			}
 			turns = append(turns, t)
 		}
@@ -255,8 +255,6 @@ func (l *Line) step(t turn) bool {
 		l.wait(t.changes, t.result.Why)
 	case t.result.Is == number.Bad:
 		l.tryMain(t)
-	case t.paused:
-		return false
 	default:
 		l.move(t)
 	}

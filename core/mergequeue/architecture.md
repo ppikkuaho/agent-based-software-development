@@ -18,7 +18,7 @@ It hides how changes are joined; who is next; which checks a change needs; whom 
 | A round is checked by its own project.json, which lists the checks. If that file changes, all run. | `TestChangeGetsTheChecksItsFilesNeed` |
 | Main alone is checked by main's project.json. Otherwise a change with a check that main cannot pass waits for ever. | `TestRedCountsAgainstWhoeverCausedIt` |
 | The checks needed are one command, and the first red one ends it. A later green one would hide it. | `core/trial.py` |
-| The pause is asked just before main moves, also if no check was needed. | With a check `core/trial.py`; without, the regular look |
+| In a pause the queue takes no step for the project: no check begins, main stands still, and results wait in Machines. | `TestInAPauseAProjectTakesNoStepAndAnotherDoes` |
 | In the user's folder no file is overwritten that the user has changed, or that Git ignores. | `TestFolderFollowsMainAndKeepsThePersonsWork` |
 
 ## Why it is so

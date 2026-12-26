@@ -1,35 +1,51 @@
 package words
 
 import (
+	"cmp"
 	"slices"
 	"strconv"
-	"strings"
 
 	"core/storage"
 )
 
-var _ = textCommand("pause", always, "core pause                                     why on stdin", inOneAct(pause))
+var _ = textCommand("pause", func(words []string) bool { return len(words) > 0 },
+	"core pause all|here                            why on stdin; here is only this project", inOneAct(pause))
 
 func pause(a *storage.Act, p Parts, by caller, words []string, why string) (string, error) {
-	if len(words) != 0 {
+	project, ok := which(by, words)
+	if !ok {
 		return "", errForm
 	}
 	if err := needText(why); err != nil {
 		return "", err
 	}
-	p.Housekeeping.Pause(a, by.name+": "+strings.TrimSpace(why))
-	return "Paused.", nil
+	p.Housekeeping.Pause(a, project, by.name, why)
+	return "Paused: " + named(project), nil
 }
 
-var _ = command("resume", "core resume", inOneAct(resume))
+var _ = command("resume", "core resume all|here                           each ends only its own pause", inOneAct(resume))
 
-func resume(a *storage.Act, p Parts, _ caller, words []string, _ string) (string, error) {
-	if len(words) != 0 {
+func resume(a *storage.Act, p Parts, by caller, words []string, _ string) (string, error) {
+	project, ok := which(by, words)
+	if !ok {
 		return "", errForm
 	}
-	p.Housekeeping.Resume(a)
-	return "Resumed.", nil
+	p.Housekeeping.Resume(a, project)
+	return "The pause of " + named(project) + " has ended.", nil
 }
+
+// which is the project that a pause is for, "" for all. False: the words do not say it,
+// and whoever meant one project must not stop all.
+func which(by caller, words []string) (project string, ok bool) {
+	here := slices.Equal(words, []string{"here"})
+	if here {
+		project = by.project
+	}
+	return project, here || slices.Equal(words, []string{"all"})
+}
+
+// named is how an answer calls the project of a pause.
+func named(project string) string { return cmp.Or(project, "all projects") }
 
 var _ = command("leave-free", "core leave-free 75|50|25|0                     how many percent of this Mac stay free", inOneAct(leaveFree))
 

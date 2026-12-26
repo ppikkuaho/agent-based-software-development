@@ -87,10 +87,8 @@ func (v *Versions) Use(a *storage.Act, folder string) error {
 	if r, _ := exchanges.Get(a, only); r.Coming != "" {
 		return fmt.Errorf("%s is still coming into use", r.Coming)
 	}
-	for _, program := range []string{"core", "core-freehand"} {
-		if _, err := exec.LookPath(folder + "/" + program); err != nil {
-			return fmt.Errorf("%s is no version that core/build.sh has made: %w", folder, err)
-		}
+	if _, err := exec.LookPath(folder + "/core"); err != nil { // build.sh puts it there last
+		return fmt.Errorf("%s is no version that core/build.sh has made: %w", folder, err)
 	}
 	exchanges.Put(a, only, record{Coming: folder, Folder: filepath.Join(v.folder, "versions", time.Now().Format(moment))})
 	return nil
