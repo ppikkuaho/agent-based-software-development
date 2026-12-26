@@ -127,6 +127,9 @@ type record struct {
 	// one, as after a reviewer that stopped.
 	GaveBack string
 
+	// Checked is every reviewer and tester who has had the item, but for its opener.
+	Checked []string
+
 	Waited []number.N // as in Item
 }
 
@@ -297,6 +300,9 @@ func (t Items) hand(a *storage.Act, r record, from string) {
 	records.Put(a, r.N, r)
 	if agent := t.tell(a, r.Project, r.With, message(r, from, r.From, t.text(a, r))); agent != "" {
 		r.With = agent
+		if t.checks(a, agent) && agent != r.Opener && !slices.Contains(r.Checked, agent) {
+			r.Checked = append(r.Checked, agent)
+		}
 		records.Put(a, r.N, r)
 	}
 }
@@ -351,21 +357,13 @@ func (t Items) withWaitedFor(a *storage.Act, all []number.N) []number.N {
 	return all
 }
 
-// findings gives what the item still has to wait for if a reviewer or tester ended
-// it, or gave it on to whoever did: all open items that he opened.
-// Not one that itself waits for this item, and none if this is a finding of his:
-// they would wait for each other for ever.
+// findings gives what the item still has to wait for, whoever ends it: all open
+// items that anybody opened who has checked it. Not one that itself waits for this
+// item: they would wait for each other for ever.
 func (t Items) findings(a *storage.Act, r record) []number.N {
-	by := r.From
-	if !t.checks(a, by) {
-		by = r.GaveBack
-	}
-	if by == "" || by == r.Opener {
-		return nil
-	}
 	var open []number.N
 	for _, f := range records.All(a) {
-		if f.State.Is == number.Open && f.Project == r.Project && f.Opener == by &&
+		if f.State.Is == number.Open && f.Project == r.Project && slices.Contains(r.Checked, f.Opener) &&
 			!slices.Contains(t.withWaitedFor(a, []number.N{f.N}), r.N) {
 			open = append(open, f.N)
 		}

@@ -663,6 +663,20 @@ func TestAReviewEndsWithItsFindings(t *testing.T) {
 		w.pass(third, "coordinator-1", "dropped", "no fault", nil,
 			fmt.Sprintf("coordinator-1 hears: %d from %d\n\nreview\n\n%[2]d: no fault", passed, third),
 			fmt.Sprintf("builder-3 hears: Ticket %d was taken from you: “no fault”. Nothing more is needed on it.", third))
+
+		stands := func(when string, want number.N) {
+			t.Helper()
+			if now := w.item(passed); now.State.Is != number.Open || !slices.Equal(now.After.Numbers, []number.N{want}) {
+				t.Errorf("%s, the review does not wait for %d: %+v", when, want, now)
+			}
+		}
+		w.pass(passed, "coordinator-1", "reviewer", "", nil, fmt.Sprintf(
+			"reviewer-3 hears: %d from coordinator-1\n\nreview\n\n%d: no fault", passed, third))
+		fourth := w.order("reviewer-2", "builder", "a fourth", nil, "builder-4 hears: # from reviewer-2\n\na fourth")
+		w.pass(passed, "reviewer-3", "done", "", nil)
+		stands("ended by its second reviewer", fourth)
+		w.pass(passed, "coordinator-1", "done", "", nil)
+		stands("ended again by the coordinator", fourth)
 	})
 }
 
