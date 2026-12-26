@@ -56,7 +56,8 @@ type Door interface {
 	// he opened, but for those that wait for it; so it does if he passed it on and the
 	// coordinator or the manager ends it.
 	// It returns an error if by is nobody of these, if there is no such item, if it
-	// has ended, or for a number in after as Open does. That the item is already
+	// has ended, for a number in after as Open does, or if one of them waits for the
+	// item itself, also through others. That the item is already
 	// handed in is no error: the new after takes the place of the old one.
 	Pass(a *storage.Act, item number.N, by, to, text string, after After) error
 

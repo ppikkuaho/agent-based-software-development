@@ -146,6 +146,11 @@ func (t Items) Pass(a *storage.Act, item number.N, by, to, text string, after Af
 	if err != nil {
 		return err
 	}
+	for _, n := range after.Numbers {
+		if slices.Contains(t.withWaitedFor(a, []number.N{n}), item) {
+			return fmt.Errorf("%d waits for %d", n, item) // neither would ever end
+		}
+	}
 	had, waited := r.With, t.waits(a, r)
 	if to == "" {
 		to = r.Next

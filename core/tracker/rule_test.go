@@ -262,6 +262,7 @@ func TestAnAgentThatStopsIsRemindedOnce(t *testing.T) {
 
 // A finding does not stand still unnoticed with a coordinator who waits for its
 // review, and the review does not wait for one that he has put off until after it.
+// Once the review waits for the finding, he cannot put it off: both would wait for ever.
 func TestAWakeDoesNotExcuseAFinding(t *testing.T) {
 	bothWays(t, func(w *world) {
 		review := w.order("coordinator-1", "reviewer", "review", nil, "reviewer-1 hears: # from coordinator-1\n\nreview")
@@ -282,6 +283,18 @@ func TestAWakeDoesNotExcuseAFinding(t *testing.T) {
 		w.pass(review, "reviewer-1", "done", "", nil,
 			"coordinator-1 hears: the review has ended",
 			fmt.Sprintf("coordinator-1 hears: %d from coordinator-1 after %d, opened by reviewer-1\n\na fault", finding, review))
+
+		review = w.order("coordinator-1", "reviewer", "review", nil, "reviewer-2 hears: # from coordinator-1\n\nreview")
+		second := w.order("reviewer-2", "coordinator", "another", nil, "coordinator-1 hears: # from reviewer-2\n\nanother")
+		w.pass(finding, "coordinator-1", "done", "", nil)
+		w.pass(review, "reviewer-2", "done", "", nil)
+		w.step(func(a *storage.Act) {
+			err := w.tracker.Pass(a, second, "coordinator-1", "coordinator-1", "", tracker.After{Numbers: []number.N{review}})
+			if want := fmt.Sprintf("%d waits for %d", review, second); err == nil || err.Error() != want {
+				t.Errorf("the pass gave %v, not %s", err, want)
+			}
+		})
+		w.rested("coordinator-1", "coordinator-1"+strings.Replace(reminder, fmt.Sprint(finding), fmt.Sprint(second), 1))
 	})
 }
 
