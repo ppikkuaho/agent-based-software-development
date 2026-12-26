@@ -4,6 +4,7 @@ package agents
 
 import (
 	"core/agents/internal/crew"
+	"core/agents/internal/turn"
 	"core/documents"
 	"core/housekeeping"
 	"core/machines"
@@ -14,6 +15,12 @@ import (
 // Report is how an agent stands: its role, at work or at rest, since when, and
 // how its last turn ended. At work, it has a turn or is about to have one.
 type Report = crew.Report
+
+// EndOfMessage is the line that ends a message from one agent to another.
+const EndOfMessage = crew.EndOfMessage
+
+// Roles has the names of the roles that come with the program. A project can add others.
+var Roles = turn.Names
 
 // Door is all that the other parts know of Agents.
 type Door interface {

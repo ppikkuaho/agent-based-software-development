@@ -11,8 +11,8 @@ import (
 // which items are for the person. from is what it comes from, by who passed it on;
 // if somebody else opened it, the head names him too.
 func message(r record, from, by, text string) string {
-	if r.With == person {
-		from += " for " + person
+	if r.With == Person {
+		from += " for " + Person
 	}
 	if r.Opener != by {
 		from += ", opened by " + r.Opener

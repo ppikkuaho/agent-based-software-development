@@ -1,5 +1,10 @@
 package turn
 
+import (
+	"maps"
+	"slices"
+)
+
 // Role is what the program knows of a role beside its text.
 type Role struct {
 	One                  bool // there is one agent of it in a project, not a new one for each order
@@ -27,6 +32,9 @@ var (
 	}
 	other = Role{false, false, opus, "high", "1h", 0}
 )
+
+// Names has the names of these roles, in the order of the alphabet.
+var Names = slices.Sorted(maps.Keys(roles))
 
 // One says whether there is one agent of that role in a project.
 func One(role string) bool { return roles[role].One }

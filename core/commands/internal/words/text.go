@@ -20,6 +20,7 @@ func write(a *storage.Act, p Parts, by caller, words []string, text string) (way
 		return way.Answer{}, err
 	}
 	// The word version was forgotten, and this would become a text of its own.
+	// And the text of an item, "item N", is changed only by core change, which tells who has it.
 	if _, err := strconv.Atoi(name[strings.LastIndex(name, " ")+1:]); err == nil {
 		return way.Answer{}, fmt.Errorf("The name %s ends with a number. Nothing was written; the version you have read is given as version N.", name)
 	}

@@ -43,6 +43,9 @@ func parseAutomation(words []string) (w tracker.Automation, err error) {
 	words = words[3:]
 	if len(words) > 2 && words[0] == "in" {
 		w.When.In = path.Clean(words[1]) // the shell completes core to core/
+		if w.When.In == "." {
+			w.When.In = "" // everything
+		}
 		words = words[2:]
 	}
 	if len(words) > 2 && words[0] == "latest" {

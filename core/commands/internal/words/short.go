@@ -7,7 +7,9 @@ import (
 	"strings"
 	"time"
 
+	"core/agents"
 	"core/commands/internal/way"
+	"core/machines"
 	"core/number"
 	"core/storage"
 	"core/tracker"
@@ -56,9 +58,9 @@ func pass(a *storage.Act, p Parts, by caller, words []string, text string) (stri
 	if err != nil {
 		return "", err
 	}
-	if to == "dropped" { // whoever opened it has to hear why
+	if to == tracker.Dropped { // whoever opened it has to hear why
 		err = needText(text)
-	} else if to != "done" {
+	} else if to != tracker.Done {
 		err = exists(a, p, by.project, to)
 	}
 	if err != nil {
@@ -86,7 +88,7 @@ func change(a *storage.Act, p Parts, by caller, words []string, text string) (st
 	}
 	said := fmt.Sprintf("%d changed", n)
 	// Handed in: nobody hears of the new text unless the item comes back.
-	if item, _ := p.Tracker.Look(a, n); item.With == "done" {
+	if item, _ := p.Tracker.Look(a, n); item.With == tracker.Done {
 		said += waits("\nit already waits for ", item.After)
 	}
 	return said, nil
@@ -101,7 +103,7 @@ func tell(a *storage.Act, p Parts, by caller, words []string, text string) (stri
 	if err := needText(text); err != nil {
 		return "", err
 	}
-	message := fmt.Sprintf("[Agent message from %s]\n%s[End of message]", by.name, line(text))
+	message := fmt.Sprintf("[Agent message from %s]\n%s%s", by.name, line(text), agents.EndOfMessage)
 	agent := p.Agents.Tell(a, by.project, words[0], message)
 	if agent == "" {
 		return "", nobody(words[0])
@@ -164,7 +166,7 @@ func readNumber(a *storage.Act, p Parts, _ caller, words []string, _ string) (st
 			if r.Is == number.Open {
 				said += ", since " + when(r.Since)
 			} else {
-				said += fmt.Sprintf(", exit %d, %s", r.Exit, r.Used.Took.Round(time.Second))
+				said += fmt.Sprintf(", exit %d, %s%s", r.Exit, r.Used.Took.Round(time.Second), cost(r.Used))
 			}
 		}
 		return said + below(r.Output), nil
@@ -175,7 +177,7 @@ func readNumber(a *storage.Act, p Parts, _ caller, words []string, _ string) (st
 // exists refuses a slip of the pen at once. An item may start much later, and
 // would then be given to nobody.
 func exists(a *storage.Act, p Parts, project, who string) error {
-	if who == "person" {
+	if who == tracker.Person {
 		return nil
 	}
 	if _, ok := p.Agents.Look(a, who); ok {
@@ -263,6 +265,14 @@ func because(s number.State) string {
 		return ""
 	}
 	return " (" + s.Why + ")"
+}
+
+// cost is empty for a run that was broken off, of which only the time is known.
+func cost(u machines.Used) string {
+	if u.Memory == 0 {
+		return ""
+	}
+	return fmt.Sprintf(", processor %.1f s, memory %.0f MB in its largest process", u.Processor.Seconds(), float64(u.Memory)/1e6)
 }
 
 func below(output string) string {
