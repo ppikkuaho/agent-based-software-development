@@ -16,6 +16,7 @@ trap 'exit 1' HUP INT TERM
 mkdir "$trial/new" "$trial/old"
 git archive "$new" core | tar -x -C "$trial/new"
 git archive "$old" core | tar -x -C "$trial/old"
+cp "$CORE_HOME/housekeeping/keep.sh" "$trial/old/core/housekeeping/" # core use leaves it as it is: the new core meets this one
 echo "The trial: from $old, in use, to $new, back, and there again"
 said=$(core run "python3 $trial/new/core/trial.py $trial/old/core") && end=0 || end=$?
 echo "$said"; n=${said%%[!0-9]*}
