@@ -64,6 +64,7 @@ class Claude:
         self.last = Path(o.system_prompt_file or "/").parent.parent / "scripted-claude.json"
         self.session = o.resume or o.session_id or str(uuid.uuid4())
         self.entries: list[dict[str, Any]] = []
+        self.cost = 0.0                         # of the session until now. Seen on 2026-12-26: a copy begins with it
         self.cut = False
         self.left = False                       # a call that waits in the session, behind the point to resume at
         self.file = self.config / "projects" / re.sub(r"[^a-zA-Z0-9]", "-", os.getcwd()) / f"{self.session}.jsonl"
@@ -73,7 +74,9 @@ class Claude:
                 self.emit("missing", errors=[f"No conversation found with session ID: {o.resume}"])
                 sys.exit(1)
             self.file = found
-            self.entries = [json.loads(line) for line in found.read_text().splitlines()]
+            lines = [json.loads(line) for line in found.read_text().splitlines()]
+            self.cost = next((e["cost"] for e in reversed(lines) if "cost" in e), 0.0)
+            self.entries = [e for e in lines if "cost" not in e]
             for e in [e for e in self.entries if "cut" in e]:                   # an earlier run went on from there
                 self.entries = self.entries[:e["cut"]] + self.entries[self.entries.index(e) + 1:]
             if o.resume_session_at:
@@ -257,7 +260,8 @@ class Claude:
         self.end(result, code=1, **{"result": words, **(ending or {})})
 
     def end(self, shape: Any, code: int = 0, **changes: Any) -> None:
-        self.emit(shape, **changes)
+        self.emit(shape, **{"total_cost_usd": self.cost, **changes})
+        self.save({"uuid": "", "cost": self.cost})
         if not code and not self.cut:
             self.ended()
         sys.exit(code)
@@ -267,6 +271,7 @@ class Claude:
 
         Recorded: a further call is refused as soon as it is complete, which shows before the next part of the same
         answer. The state of the plan comes after the answer."""
+        self.cost += a.get("cost", 0.25)
         calls: list[dict[str, Any]] = []
         waiting: dict[str, Any] | None = None
 

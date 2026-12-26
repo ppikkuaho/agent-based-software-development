@@ -279,9 +279,10 @@ class ClaudeProgram(unittest.TestCase):
 
     def test_several_calls_in_one_answer(self):
         # Protects that no call is lost or made twice: the program leaves one pending and refuses the others, and what the
-        # agent reads at each has to be true, also when Freehand died or was stopped in one of them.
+        # agent reads at each has to be true, also when Freehand died or was stopped in one of them. And what each answer
+        # cost: the program gives the sum of the session, and a day added up from that would be wrong unnoticed.
         agent = self.agent()
-        self.answers = [call("echo first", "echo second", "echo third"), say("done")]
+        self.answers = [call("echo first", "echo second", "echo third", cost=0.25), say("done", cost=0.5)]
         self.assertEqual(self.turn(agent, "go")[1], "done")
         self.assertEqual(agent.provider.open_calls(agent.items), [])
         self.assertEqual([b["type"] for b in agent.items[1]["content"]], ["tool_use"] * 3)
@@ -289,6 +290,7 @@ class ClaudeProgram(unittest.TestCase):
         journal = [json.loads(line) for line in (agent.log_dir / "journal.jsonl").read_text().splitlines()]
         self.assertEqual([json.loads(e["args"])["command"] for e in journal if e["kind"] == "tool_call"],
                          ["echo first", "echo second", "echo third"])
+        self.assertEqual([e["cost_usd"] for e in journal if e["kind"] == "model_call"], [0.25, 0.5])
         self.assertEqual(len(self.asked), 2)
         others = ["PreToolUse:mcp__freehand__bash hook error: This is no error. The call is run together with the first one "
                   "of this answer, and its result stands there. Do not make it again."] * 2
