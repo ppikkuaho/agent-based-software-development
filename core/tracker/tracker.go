@@ -83,6 +83,10 @@ type Door interface {
 	// being counted.
 	Whenever(a *storage.Act, w Automation)
 
+	// Automations gives every automation that is set up in the project, as it now
+	// stands, and "main is red", which comes with the program, but none that is gone.
+	Automations(a *storage.Act, project string) []Automation
+
 	// Look gives one item. False: item is no item.
 	Look(a *storage.Act, item number.N) (Item, bool)
 
@@ -184,6 +188,10 @@ func (t *door) Wake(a *storage.Act, who, text string, after After) error {
 func (t *door) Whenever(a *storage.Act, w Automation) {
 	t.automations.Whenever(a, w)
 	t.items.Fill(a)
+}
+
+func (t *door) Automations(a *storage.Act, project string) []Automation {
+	return automations.Of(a, project)
 }
 
 func (t *door) Look(a *storage.Act, item number.N) (Item, bool) { return t.items.Look(a, item) }
