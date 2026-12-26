@@ -17,7 +17,7 @@ It hides how changes are joined; who is next; which checks a change needs; whom 
 | A red check counts against a change only once main alone has passed. | `TestRedCountsAgainstWhoeverCausedIt` |
 | A round is checked by its own project.json, which lists the checks. If that file changes, all run. | `TestChangeGetsTheChecksItsFilesNeed` |
 | Main alone is checked by main's project.json. Otherwise a change with a check that main cannot pass waits for ever. | The regular look |
-| The checks needed are one command, and the first red one ends it. A later green one would hide it. | The regular look |
+| The checks needed are one command, and the first red one ends it. A later green one would hide it. | `core/trial.py` |
 | The pause is asked just before main moves, also if no check was needed. | With a check `core/trial.py`; without, the regular look |
 | In the user's folder no file is overwritten that the user has changed, or that Git ignores. | `TestFolderFollowsMainAndKeepsThePersonsWork`; for ignored files the regular look |
 
