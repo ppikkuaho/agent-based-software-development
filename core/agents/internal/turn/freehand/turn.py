@@ -4,8 +4,10 @@ import contextlib
 import fcntl
 import json
 import os
+import subprocess
 import sys
 import time
+import types
 from pathlib import Path
 
 here = Path(__file__).resolve().parent                  # the unpacked Freehand, see core/build.sh
@@ -23,6 +25,11 @@ REFUSED = {"invalid_request_error", "validation_error", "content_policy_violatio
 NOT_SHARED = {"subscription_sharing_user_not_eligible", "subscription_sharing_unsupported_capability",
               "subscription_sharing_route_not_supported"}
 
+# What stands before each command of the agent, so that it reaches only its own places. Nothing: no box. The Claude program
+# and its login stay outside. In Freehand's agent only the shell is started with Popen.
+BOX = json.loads(os.environ.pop("CORE_BOX", "[]"))
+freehand.subprocess = types.SimpleNamespace(**{**vars(subprocess), "Popen": lambda argv, **how: subprocess.Popen([*BOX, *argv], **how)})
+
 
 def nobody_answers(exc):
     """The plan is used up, the login is gone or the service fails, whatever the conversation says."""
@@ -36,13 +43,13 @@ def nobody_answers(exc):
 
 
 def in_full(name):
-    """The block for one file that the role or the order names, read in the agent's folder."""
+    """The block for one file that the role or the order names, read in the agent's folder, and where its commands can read."""
     try:
-        text = Path(name).read_bytes().decode("utf-8")
-    except (OSError, ValueError):
+        text = subprocess.run([*BOX, "cat", os.path.abspath(name)], capture_output=True, check=True).stdout.decode("utf-8")
+    except (subprocess.CalledProcessError, ValueError):
         text = "\0"
     if "\0" in text:
-        return f"\n\n{name}: no such file at the start of your worktree."
+        return f"\n\n{name}: no such file{", or it is shut to you," if BOX else ""} at the start of your worktree."
     return f'\n\n<file path="{name}">\n{text}\n</file>'
 
 

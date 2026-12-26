@@ -134,7 +134,7 @@ func (f *fixture) start() {
 	var err error
 	f.store, err = storage.Open(f.home)
 	f.must(err)
-	f.door = machines.New(f.store, func(_ *storage.Act, n number.N) { f.news <- n })
+	f.door = machines.New(f.store, machines.Projects{}, func(_ *storage.Act, n number.N) { f.news <- n })
 	f.act(f.door.Start)
 }
 

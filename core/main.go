@@ -94,7 +94,7 @@ func serve(home, socket string) error {
 	p.Projects = projects.New(store, func() projects.Orders { return p.Tracker })
 	p.Documents = documents.New(p.Projects.Folder)
 	p.Housekeeping = housekeeping.New(store, end)
-	p.Machines = machines.New(store, changed)
+	p.Machines = machines.New(store, machines.Projects{Names: p.Projects.Names, At: p.Projects.Folder, Pages: p.Projects.Pages}, changed)
 	p.Agents = agents.New(store, p.Machines, p.Documents, p.Housekeeping, env, rested)
 	p.Queue = mergequeue.New(store, p.Machines, p.Housekeeping, changed, p.Projects.Folder)
 	p.Tracker = tracker.New(store, p.Agents, p.Documents, look, change)

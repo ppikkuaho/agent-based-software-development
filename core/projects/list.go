@@ -56,6 +56,13 @@ func (l *list) Folder(name string) (string, error) {
 	return p.Folder, nil
 }
 
+func (l *list) Names() (all []string) {
+	for _, p := range l.get() {
+		all = append(all, p.Name)
+	}
+	return all
+}
+
 func (l *list) Of(folder string) (string, error) {
 	all := l.get()
 	// The way upwards from a link leads past the project that its target lies in.

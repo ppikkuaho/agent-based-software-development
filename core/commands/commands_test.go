@@ -57,7 +57,7 @@ func newProgram(t *testing.T, parts func(home string) commands.Parts) *program {
 			p.Housekeeping = housekeeping.New(store, nil)
 		}
 		if p.Machines == nil {
-			p.Machines = machines.New(store, nil)
+			p.Machines = machines.New(store, machines.Projects{}, nil)
 		}
 		ctx, _ := signal.NotifyContext(context.Background(), syscall.SIGTERM)
 		if err := commands.Serve(ctx, filepath.Join(home, "core.sock"), p); err != nil {

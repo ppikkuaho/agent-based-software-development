@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log"
 	"maps"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -55,6 +56,13 @@ type Door interface {
 	// Folder gives the person's own folder of a project. The error says why it has none
 	// now, for whoever can settle that with the user.
 	Folder(project string) (string, error)
+
+	// Pages gives the folder for the pages of a project, whose last part is what the user
+	// calls the project. It need not be there. In a home of its own, as in a trial, it lies there too.
+	Pages(project string) string
+
+	// Names gives every project, the oldest first, and unlike List it asks no disk.
+	Names() []string
 
 	// UpdateFile is called once a project's number of orders is recorded, so that a version
 	// before, which reads projects.json, finds it too. It opens an act, so nobody calls it in one.
@@ -220,6 +228,15 @@ func (d *door) List() []Project {
 		all = append(all, Project{p.Name, p.Folder, p.away()})
 	}
 	return all
+}
+
+func (d *door) Pages(project string) string {
+	name := strings.TrimSuffix(filepath.Base(project), ".git")
+	user, err := os.UserHomeDir()
+	if err == nil && d.repositories == filepath.Join(user, ".local/share/gui2/core/projects") {
+		return filepath.Join(user, "Documents/artifacts", name)
+	}
+	return filepath.Join(d.repositories, "pages", name)
 }
 
 func (d *door) Start(a *storage.Act) {

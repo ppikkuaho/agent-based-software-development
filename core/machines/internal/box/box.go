@@ -1,0 +1,234 @@
+// Package box knows how a program is kept in a box on this Mac, and which places are open
+// there. macOS holds whatever the program starts to it too, and goes by the real place of
+// a file, whatever the command says.
+package box
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io/fs"
+	"log"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"strings"
+)
+
+// Mac says whether this machine has boxes. Only a test sets it.
+var Mac = runtime.GOOS == "darwin"
+
+// Projects is what the box asks about them, also inside an act.
+type Projects struct {
+	Names func() []string
+	At    func(project string) (string, error) // the person's folder; an error: it has none now
+	Pages func(project string) string
+}
+
+// Box has the setting box.json in own, the folder of Machines. Without it there is no box.
+type Box struct {
+	own, core, home string
+	projects        Projects
+}
+
+func New(own string, projects Projects) *Box {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		panic(err)
+	}
+	return &Box{own, filepath.Dir(own), home, projects}
+}
+
+func (b *Box) file() string { return filepath.Join(b.own, "box.json") }
+
+// lists are the places that the setting opens beside those that are always open.
+type lists struct{ Read, Write []string }
+
+// Words go before a command of the project, whose own places these are. None: no box.
+func (b *Box) Words(project string, own ...string) []string {
+	opened, shut, err := b.setting(project)
+	if err != nil {
+		log.Print(err)
+	}
+	return b.words(project, own, opened, shut)
+}
+
+// shut is what the box keeps from a command.
+type shut int
+
+const (
+	nothing shut = iota
+	writing
+	reading // and writing
+)
+
+func (b *Box) words(project string, own []string, opened lists, shut shut) []string {
+	if shut == nothing {
+		return nil
+	}
+	// The paths are parameters, so that no letter in one can mean anything to the profile.
+	words, n := []string{"sandbox-exec"}, 0
+	places := func(paths ...string) (said string) {
+		for _, path := range paths {
+			words = append(words, "-D", fmt.Sprintf("P%d=%s", n, real(path)))
+			said += fmt.Sprintf(` (subpath (param "P%d"))`, n)
+			n++
+		}
+		return said
+	}
+	in := func(path string) string { return filepath.Join(b.home, path) }
+
+	write := append([]string{"/dev", "/private/tmp", "/private/var/folders", in("Library/Caches/go-build"), in("go")}, own...)
+	read := []string{b.core, in(".gitconfig"), in(".config/git")}
+	if project != "" {
+		write = append(write, b.projects.Pages(project))
+		if folder, err := b.projects.At(project); err == nil { // One that is away is simply not open.
+			read = append(read, folder)
+		}
+	}
+	write = append(write, opened.Write...)
+	profile := "(version 1) (allow default) (deny file-write*) (allow file-write*" + places(write...) + ")"
+	if shut == reading {
+		users := places(b.home, "/Volumes")
+		profile += " (deny file-read*" + users + ") (allow file-read-metadata" + users + ")" +
+			" (allow file-read*" + places(append(append(read, write...), opened.Read...)...) + ")"
+	}
+	// A tmux that was started outside the box carries out its commands there.
+	profile += " (deny network-outbound" + places(fmt.Sprint("/private/tmp/tmux-", os.Getuid()), filepath.Join(b.core, "tmux.sock")) + ")"
+	return append(words, "-p", profile)
+}
+
+// setting is read anew each time, so a change holds from the next turn on. With an error
+// it opens nothing and shuts both: that is never more than the user has allowed.
+func (b *Box) setting(project string) (lists, shut, error) {
+	text, err := os.ReadFile(b.file())
+	if !Mac || errors.Is(err, fs.ErrNotExist) {
+		return lists{}, nothing, nil
+	}
+	var said map[string]lists
+	if err == nil {
+		said, err = b.understand(text)
+	}
+	if err != nil {
+		return lists{}, reading, fmt.Errorf("%s cannot be understood and opens nothing: %w", b.file(), err)
+	}
+	shut := writing
+	for _, l := range said {
+		if l.Read != nil {
+			shut = reading
+		}
+	}
+	all, its := said[""], said[b.called(project)]
+	return lists{append(all.Read, its.Read...), append(all.Write, its.Write...)}, shut, nil
+}
+
+// called is the name of a project in the setting, that of its pages. "": no project.
+func (b *Box) called(project string) string {
+	if project == "" {
+		return ""
+	}
+	return filepath.Base(b.projects.Pages(project))
+}
+
+// understand gives the lists of each project that has some, and as "" those for all.
+func (b *Box) understand(text []byte) (map[string]lists, error) {
+	var words map[string]json.RawMessage
+	if err := json.Unmarshal(text, &words); err != nil {
+		return nil, err
+	}
+	known := map[string]bool{}
+	for _, project := range b.projects.Names() {
+		known[b.called(project)] = true
+	}
+	said, all := map[string]lists{}, lists{}
+	for word, value := range words {
+		var err error
+		switch {
+		case word == "read":
+			err = json.Unmarshal(value, &all.Read)
+		case word == "write":
+			err = json.Unmarshal(value, &all.Write)
+		case known[word]:
+			var its lists
+			strict := json.NewDecoder(strings.NewReader(string(value)))
+			strict.DisallowUnknownFields()
+			err = strict.Decode(&its)
+			said[word] = its
+		default:
+			err = errors.New("it is neither read nor write nor a project")
+		}
+		if err != nil {
+			return nil, fmt.Errorf("%q: %w", word, err)
+		}
+	}
+	said[""] = all
+	for _, l := range said {
+		if err := narrow(append(l.Read, l.Write...), b.home); err != nil {
+			return nil, err
+		}
+		if err := narrow(l.Write, b.file()); err != nil {
+			return nil, err
+		}
+	}
+	return said, nil
+}
+
+// narrow is an error if one of the places is no absolute path, or has kept in it or is it.
+func narrow(places []string, kept string) error {
+	for _, place := range places {
+		if !filepath.IsAbs(place) {
+			return fmt.Errorf("%q is no absolute path", place)
+		}
+		there, err := os.Stat(place)
+		for at := real(kept); err == nil; at = filepath.Dir(at) {
+			// Not by the letters: a Mac finds a folder with other capitals too.
+			if above, err := os.Stat(at); err == nil && os.SameFile(there, above) {
+				return fmt.Errorf("%q is too wide: %s lies in it", place, kept)
+			}
+			if at == filepath.Dir(at) {
+				break
+			}
+		}
+	}
+	return nil
+}
+
+// real is where path leads, because macOS goes by that. What is not there yet, it takes
+// as it is.
+func real(path string) string {
+	if at, err := filepath.EvalSymlinks(path); err == nil {
+		return at
+	}
+	if path == filepath.Dir(path) {
+		return path
+	}
+	return filepath.Join(real(filepath.Dir(path)), filepath.Base(path))
+}
+
+// Stands says in one line whether the box holds now. It tries that, because a state that
+// is remembered can be wrong; so nobody calls it in an act.
+func (b *Box) Stands() string {
+	opened, shut, slip := b.setting("")
+	if shut == nothing {
+		return "The box is off"
+	}
+	// Machines' own folder is never open, and the home only while reading is.
+	tried := filepath.Join(b.own, "box-tried")
+	try := append(b.words("", nil, opened, shut), "/bin/sh", "-c",
+		`touch "$0" && echo written; ls "$1" > /dev/null && echo read; echo ran`, tried, b.home)
+	out, err := exec.Command(try[0], try[1:]...).Output()
+	os.Remove(tried)
+	said := "The box holds for writing"
+	switch got := string(out); {
+	case err == nil && got == "ran\n" && shut == reading:
+		said += " and reading"
+	case err == nil && got == "read\nran\n" && shut == writing:
+	default:
+		said = "The box DOES NOT HOLD: tell the manager"
+	}
+	if slip != nil {
+		said += ". " + slip.Error()
+	}
+	return said
+}
