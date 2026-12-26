@@ -187,8 +187,10 @@ def copy(job):
         if os.path.exists(left):
             os.remove(left)
     os.makedirs(home, exist_ok=True)
+    # Git waits for its own tidying: in the background that loses its lock, and piles up.
     env = {"HOME": home, "TMPDIR": memory, "GOMAXPROCS": PROCESSORS,
-           "PATH": "/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"}
+           "PATH": "/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin",
+           "GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": "maintenance.autoDetach", "GIT_CONFIG_VALUE_0": "false"}
 
     def shell(command):
         return step(["/bin/bash", "-c", '[ ! -f "$HOME/.profile" ] || . "$HOME/.profile"\n' + command], files, env)

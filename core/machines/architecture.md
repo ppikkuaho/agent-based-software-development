@@ -6,7 +6,7 @@ Machines runs an agent's *turn* in its folder on this Mac, or a test on a *copy*
 It hides which machine it is, the pool (the user's other machines), where folders lie, who gets a place first, when this Mac is full, and how a *box* keeps a command to certain places. Its promises: `machines.go`.
 
 ## What is fixed
-On each machine our program `internal/holder/holder.py`, the *holder*, keeps a *place* and runs what it is given. "The regular look" is the review after every 15 changes; no test checks those lines.
+On each machine our program `internal/holder/holder.py`, the *holder*, keeps a *place* and runs what it is given. "The regular look" is the review after every 15 changes.
 
 | Fixed | Who checks it |
 |---|---|
@@ -17,13 +17,14 @@ On each machine our program `internal/holder/holder.py`, the *holder*, keeps a *
 | Only words in the log of the pool's `offload` tell that a copy used up its memory. If they change, it is made anew forever. | The regular look |
 | The box opens only what `internal/box/box.go` lists and the user's box.json adds; with a slip in that, only what a command needs to begin. Where reading is shut, so are the caches of core's parts and box.json's `shut`, except a command's own places. Copies here are in it. | `TestBoxOpensOnlyWhatTheUserHasAllowed`, `TestOnlyACopyOnThisMacIsInTheBox`; on the Mac, `core use` |
 | Git starts what a folder's settings name. So our Git there is in the agent's box, and commits leave only by `Kept`. | `TestWhatAFolderNamesRunsInTheBox` |
+| No Git of ours or a copy tidies in the background: that piles up. | `TestGitWaitsForItsTidying` |
 | Agents reads the names in machines.json. | `test_commands_use_a_key_that_they_cannot_read` |
 | 10 GB of disk stay free on each machine, and of this Mac what `LeaveFree` says. Tests never ask `internal/places/room_darwin.go`. | The regular look, on this Mac |
 
 ## Why it is so
 - **Only long copies leave checks a place.** Otherwise it saves a change 3 seconds and costs builders 187.
-- **Each folder is a clone.** Worktrees share main and the stash.
-- **What a turn leaves running in a process group of its own goes on; a copy ends whole.** Agents do that on purpose.
+- **Folders are clones.** Worktrees share main and stash.
+- **What a turn leaves running in a process group of its own goes on; a copy ends whole.**
 - **The holder is Python,** which all machines have. Any change asks for new places everywhere.
 - **`shut` is laid once a version with it has been in use for a day.** Before going back behind that, the user's session takes it out, or the home of core can be read again. The nightly copy on srv1 still has those files.
 - **The box leaves open** command lines (`pgrep`), temporary folders, and ports on this Mac, which our tests need.
@@ -32,5 +33,5 @@ On each machine our program `internal/holder/holder.py`, the *holder*, keeps a *
 | Left out | Time for it |
 |---|---|
 | The holder reads a copy's .profile outside the box, and a test can write it | The holder's next change |
-| Clearing old folders, 2 MB for each agent | When they take 5 GB |
+| Clearing old folders | When they take 5 GB |
 | A holder for each turn; now all turns break off if theirs dies | Before a hundred orders at once |

@@ -170,11 +170,13 @@ func git(place []string, args ...string) (string, error) {
 }
 
 // run runs Git behind the words of box, in folder with stdin, and without the hooks there.
-// It gives what Git printed, also beside an error, and its words on stderr. A worker has no
+// It gives what Git printed, also beside an error, and its words on stderr. Git waits for
+// its own tidying: in the background that loses its lock, and piles up.
+// A worker has no
 // name for Git, so it comes along. A program that a folder's settings name gets the
 // environment too, and in that of core can be logins of the user.
 func run(box []string, folder, stdin string, args ...string) (out, words string, err error) {
-	line := slices.Concat(box, []string{"git", "-c", "core.hooksPath=/dev/null",
+	line := slices.Concat(box, []string{"git", "-c", "core.hooksPath=/dev/null", "-c", "maintenance.autoDetach=false",
 		"-c", "user.name=GUI 2", "-c", "user.email=gui2@localhost"}, args)
 	cmd := exec.Command(line[0], line[1:]...)
 	for _, name := range []string{"HOME", "PATH", "TMPDIR"} {

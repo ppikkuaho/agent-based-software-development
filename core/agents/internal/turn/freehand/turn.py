@@ -47,13 +47,16 @@ def from_login():
 
 
 LOGIN = from_login() if BOX else {}
+# Git waits for its own tidying: in the background that loses its lock, and piles up.
+GIT = {"GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": "maintenance.autoDetach", "GIT_CONFIG_VALUE_0": "false"}
 
 
 def shell(argv, **how):
     """Starts the shell of one command. In the box it is no login shell: that would complain about its files each time."""
+    how["env"] = {**how["env"], **LOGIN, **GIT}
     if BOX:
         program, _, command = argv
-        argv, how["env"] = [*BOX, program, "-c", command], {**how["env"], **LOGIN}
+        argv = [*BOX, program, "-c", command]
     return subprocess.Popen(argv, **how)
 
 
