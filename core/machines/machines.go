@@ -45,8 +45,9 @@ type Door interface {
 	// comes through changed. The pool can take a place back at any moment: a copy
 	// then begins anew elsewhere, with its whole limit. That is limit, or what
 	// the project says if limit is 0. A run with a limit of its own never runs on
-	// this Mac, and keeps no check from a place for longer than others do. A run InIt
-	// has no limit. Before it the newest main is there as origin/main, and f
+	// this Mac. One that may last longer than five minutes, whoever set the limit, keeps
+	// no check from a place for longer than others do. Projects take turns: the one with
+	// the fewest copies under way is next. A run InIt has no limit. Before it the newest main is there as origin/main, and f
 	// goes on to it, unless Git refuses because of commits or changes in f.
 	Run(a *storage.Act, f Folder, command string, how How, limit time.Duration) number.N
 
@@ -56,8 +57,8 @@ type Door interface {
 
 	// Stop ends the run. If it does not end well, its report says "stopped". When a
 	// copy has ended, stopped or not, nothing of it goes on; on this Mac only what it
-	// has put into a session of its own does. What a turn leaves running in a session of
-	// its own goes on, and is meant to.
+	// has put into a process group of its own and that works outside its folder does.
+	// What a turn leaves running in a process group of its own goes on, and is meant to.
 	Stop(a *storage.Act, n number.N)
 
 	// LeaveFree keeps 75, 50, 25 or 0 percent of this Mac free, and records who has set

@@ -57,6 +57,7 @@ type run struct {
 	Place, Where string // the ID and the machine
 	Since        time.Time
 	Limit        time.Duration // of its own; 0 is that of the project
+	Lasts        time.Duration // how long a copy may, whoever set the limit; 0 before await, and in records of the version before
 	Starts       int
 	Stopped      bool
 	State        number.State // while it is open, Why is what it waits for
@@ -92,7 +93,7 @@ type Runs struct {
 // waiting is a copy that waits for a place. over is closed once it has one or is stopped.
 type waiting struct {
 	n     number.N
-	need  places.Need
+	on    string // the kind of machine that it needs; empty: any
 	since time.Time
 	over  chan bool
 }
@@ -257,20 +258,44 @@ func (r *Runs) path(x run) (string, error) {
 	return r.folders.Make(from.Project, from.Name, from.Commit)
 }
 
-// await returns when serve has given the copy a place, or when it is stopped. A check
-// can use only what its project says, all others any place.
+// await returns when serve has given the copy a place, or when it is stopped. The
+// project says on which kind of machine its checks run, and how long a copy may last;
+// that needs Git, so it is asked once, before the round.
 func (r *Runs) await(x run) {
-	w := waiting{n: x.N, need: places.Need{Check: x.Check, Long: x.Limit != 0}, since: time.Now(), over: make(chan bool)}
+	says, err := r.settings(x)
+	if err != nil {
+		r.end(x.N, err.Error())
+		return
+	}
+	r.record(x.N, func(x *run) { x.Lasts = time.Duration(says.Limit) * time.Second })
+	w := waiting{n: x.N, since: time.Now(), over: make(chan bool)}
 	if x.Check {
-		says, err := r.folders.Settings(x.Project, x.Commit)
-		if err != nil {
-			r.end(x.N, err.Error())
-			return
-		}
-		w.need.On = says.On
+		w.on = says.On
 	}
 	r.waits <- w
 	<-w.over
+}
+
+// settings are those of the project for a copy, with the copy's own limit if it has one.
+func (r *Runs) settings(x run) (folders.Settings, error) {
+	from, err := r.repository(x)
+	if err != nil {
+		return folders.Settings{}, err
+	}
+	says, err := r.folders.Settings(from, x.Commit)
+	if x.Limit != 0 {
+		says.Limit = int(math.Ceil(x.Limit.Seconds())) // To the holder 0 is no limit.
+	}
+	return says, err
+}
+
+// repository is the one that has the commit of a copy: for a check no folder is laid out.
+func (r *Runs) repository(x run) (string, error) {
+	if x.Check {
+		return x.Project, nil
+	}
+	path, err := r.path(x)
+	return folders.Repository(path), err
 }
 
 // serve gives places to all copies that wait: when another comes, and with each Beat.
@@ -288,8 +313,9 @@ func (r *Runs) serve() {
 	}
 }
 
-// round asks once who of the copies that wait gets a place, and records each answer as it
-// comes. Whoever need not wait any longer leaves here.
+// round asks once who of the copies that wait gets a place, and records each place as it
+// is given. Whoever need not wait any longer leaves here. What the others wait for is
+// recorded at the end, in one act: it often changes for all of them at once.
 func (r *Runs) round(here map[number.N]waiting) {
 	var copies []places.Copy
 	says, percent := map[number.N]string{}, 0 // why each of them waits, as it is recorded
@@ -299,13 +325,17 @@ func (r *Runs) round(here map[number.N]waiting) {
 			if x.State.Is != number.Open || x.How != OnCopy {
 				continue
 			}
-			c := places.Copy{N: x.N, Need: places.Need{Check: x.Check, Long: x.Limit != 0}, Stopped: x.Stopped, Place: x.Place, Begun: !x.Since.IsZero()}
+			from, _ := named.Get(a, x.Folder)
+			long := x.Lasts > places.Patience || x.Lasts == 0 && x.Limit != 0
+			c := places.Copy{N: x.N, Project: x.Project, Agent: from.Name, Need: places.Need{Check: x.Check, Long: long && !x.Check, Away: x.Limit != 0},
+				Stopped: x.Stopped, Place: x.Place, Begun: x.Since}
 			if w, ok := here[x.N]; ok { // Any other that waits is on its way here, or to its end.
-				c.Need, c.Since = w.need, w.since
+				c.On, c.Since = w.on, w.since
 			}
 			copies, says[x.N] = append(copies, c), x.State.Why
 		}
 	})
+	changed := map[number.N]string{}
 	r.places.Round(copies, percent, func(c places.Copy, why string) {
 		if c.Place != "" {
 			r.record(c.N, func(x *run) { x.Place = c.Place })
@@ -314,7 +344,17 @@ func (r *Runs) round(here map[number.N]waiting) {
 			close(here[c.N].over)
 			delete(here, c.N)
 		} else if says[c.N] != why {
-			r.record(c.N, func(x *run) { x.State.Why = why })
+			changed[c.N] = why
+		}
+	})
+	if len(changed) == 0 {
+		return
+	}
+	r.act(func(a *storage.Act) {
+		for n, why := range changed {
+			x, _ := all.Get(a, n)
+			x.State.Why = why
+			all.Put(a, n, x)
 		}
 	})
 }
@@ -323,31 +363,30 @@ func (r *Runs) round(here map[number.N]waiting) {
 // a project.json with a fault, ends it, because it would be so each time.
 func (r *Runs) begin(x run, place places.Place) error {
 	job := holder.Job{N: x.N, Project: x.Project, Command: x.Command}
-	from := x.Project // It has the commit of a check, for which no folder is laid out.
-	if !x.Check {
+	if x.How == InIt {
 		path, err := r.path(x)
 		if err != nil {
 			r.end(x.N, err.Error())
 			return nil
 		}
-		job.Folder, from = path, folders.Repository(path)
-	}
-	if x.How == InIt {
-		folders.Forward(x.Project, job.Folder)
+		folders.Forward(x.Project, path)
+		job.Folder = path
 	} else {
+		from, err := r.repository(x)
+		if err != nil {
+			r.end(x.N, err.Error())
+			return nil
+		}
 		if err := place.Bring(x.Project, from, x.Commit); err != nil {
 			return err
 		}
 		job.Repository, job.Commit = place.Repository, x.Commit
-		says, err := r.folders.Settings(from, x.Commit)
+		says, err := r.settings(x)
 		if err != nil {
 			r.end(x.N, err.Error())
 			return nil
 		}
 		job.Prepare, job.Limit = says.Prepare, says.Limit
-		if x.Limit != 0 {
-			job.Limit = int(math.Ceil(x.Limit.Seconds())) // To the holder 0 is no limit.
-		}
 	}
 	// Follow goes on behind what is in the file, and that may be of an earlier try.
 	if err := os.Remove(r.output(x.N)); err != nil && !errors.Is(err, fs.ErrNotExist) {
