@@ -146,6 +146,11 @@ func (t Items) Pass(a *storage.Act, item number.N, by, to, text string, after Af
 	if err != nil {
 		return err
 	}
+	for _, n := range after.Numbers {
+		if slices.Contains(t.withWaitedFor(a, []number.N{n}), item) {
+			return fmt.Errorf("%d waits for %d", n, item) // neither would ever end
+		}
+	}
 	had, waited := r.With, t.waits(a, r)
 	if to == "" {
 		to = r.Next
@@ -347,15 +352,20 @@ func (t Items) withWaitedFor(a *storage.Act, all []number.N) []number.N {
 }
 
 // findings gives what the item still has to wait for if a reviewer or tester ended
-// it: all open items that he opened. Not one that itself waits for this item, and
-// none if this is a finding of his: they would wait for each other for ever.
+// it, or gave it on to whoever did: all open items that he opened.
+// Not one that itself waits for this item, and none if this is a finding of his:
+// they would wait for each other for ever.
 func (t Items) findings(a *storage.Act, r record) []number.N {
-	if !t.checks(a, r.From) || r.Opener == r.From {
+	by := r.From
+	if !t.checks(a, by) {
+		by = r.GaveBack
+	}
+	if by == "" || by == r.Opener {
 		return nil
 	}
 	var open []number.N
 	for _, f := range records.All(a) {
-		if f.State.Is == number.Open && f.Project == r.Project && f.Opener == r.From &&
+		if f.State.Is == number.Open && f.Project == r.Project && f.Opener == by &&
 			!slices.Contains(t.withWaitedFor(a, []number.N{f.N}), r.N) {
 			open = append(open, f.N)
 		}
@@ -462,7 +472,7 @@ func (t Items) checks(a *storage.Act, who string) bool {
 }
 
 // directs says whether who is the coordinator or the manager, who may move and end
-// every item.
+// every item. A review waits for its findings also if one of them ends it.
 func (t Items) directs(a *storage.Act, who string) bool {
 	role := t.role(a, who)
 	return role == Coordinator || role == Manager
