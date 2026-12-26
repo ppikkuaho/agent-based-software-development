@@ -58,6 +58,10 @@ func setUp(t *testing.T) *fixture {
 	f.must(os.MkdirAll(filepath.Join(f.home, "housekeeping"), 0700))
 	f.must(os.MkdirAll(filepath.Join(f.home, "part"), 0700))
 	f.must(os.WriteFile(filepath.Join(f.home, "part", "file"), []byte("work"), 0600))
+	for _, version := range []string{"old", "used"} {
+		f.must(os.MkdirAll(filepath.Join(f.home, "housekeeping", "versions", version), 0700))
+	}
+	f.must(os.WriteFile(filepath.Join(f.home, "housekeeping", "current"), []byte(filepath.Join(f.home, "housekeeping", "versions", "used")+"\n"), 0600))
 	return f
 }
 
@@ -88,6 +92,12 @@ func TestOneCopyEachNightAndSevenStay(t *testing.T) {
 	f.nights("2026-01-01")
 	if folder, err := os.Stat(f.to); err != nil || folder.Mode().Perm() != 0700 {
 		t.Errorf("the folder of the copies: %v, %v", folder, err)
+	}
+
+	for folder, want := range map[string]int{filepath.Join(f.to, "2026-01-01"): 1, f.home: 2} { // the copy has only the one in use
+		if all, _ := filepath.Glob(filepath.Join(folder, "housekeeping/versions/*")); len(all) != want || filepath.Base(all[want-1]) != "used" {
+			t.Errorf("the versions in %s: %q", folder, all)
+		}
 	}
 
 	f.must(os.RemoveAll(f.to))

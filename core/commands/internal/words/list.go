@@ -16,13 +16,13 @@ func list(a *storage.Act, p Parts, by caller, words []string, _ string) (string,
 	if len(words) != 0 {
 		return "", errForm
 	}
-	return listed(p.Housekeeping.Look(a), p.Tracker.List(a, by.project)), nil
+	return listed(pausesOf(a, p, by.project), p.Tracker.List(a, by.project)), nil
 }
 
-func listed(r housekeeping.Report, items []tracker.Item) string {
+func listed(pauses []housekeeping.Pause, items []tracker.Item) string {
 	var lines []string
-	if r.Paused {
-		lines = append(lines, paused(r)+firstLine(r.Why))
+	for _, pause := range pauses {
+		lines = append(lines, pausedInOneLine(pause))
 	}
 	for _, i := range items {
 		lines = append(lines, inOneLine(i))

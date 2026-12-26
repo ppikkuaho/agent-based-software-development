@@ -78,15 +78,12 @@ type Items struct {
 	documents documents.Door
 	waiting   waiting.Waiting // Until, End and Changed may call Met before they return
 	look      func(a *storage.Act, n number.N) (number.State, bool)
-	orders    func(project string) int
 }
 
-// New makes the part. look gives the state of anything that has a number, orders
-// how many orders may be under way at once in a project.
+// New makes the part. look gives the state of anything that has a number.
 func New(x agents.Door, d documents.Door, w waiting.Waiting,
-	look func(a *storage.Act, n number.N) (number.State, bool),
-	orders func(project string) int) Items {
-	return Items{x, d, w, look, orders}
+	look func(a *storage.Act, n number.N) (number.State, bool)) Items {
+	return Items{x, d, w, look}
 }
 
 // record is what is kept of an item. Its text lies in Documents, and what it
@@ -236,7 +233,7 @@ func (t Items) List(a *storage.Act, project string) []Item {
 			}
 		}
 		if r.Queued {
-			whys = append(whys, placesTaken(taken, t.orders(project)))
+			whys = append(whys, placesTaken(taken, t.Orders(a, project)))
 		}
 		i.State.Why = strings.Join(whys, "\n")
 		list = append(list, i)
@@ -305,22 +302,19 @@ func (t Items) Met(a *storage.Act, id number.N, bad string) bool {
 	return true
 }
 
-// hand gives the item to r.With and tells him from whom or what it comes. It is recorded before too, because
-// Tell may lead back here.
+// hand gives the item to r.With and tells him from whom or what it comes.
 func (t Items) hand(a *storage.Act, r record, from string) {
 	r.Since = waiting.Now()
-	records.Put(a, r.N, r)
 	if agent := t.tell(a, r.Project, r.speaker(), r.With, message(r, from, r.From, t.text(a, r))); agent != "" {
 		r.With = agent
 		if checks(t.role(a, agent)) && agent != r.Opener && !slices.Contains(r.Checked, agent) {
 			r.Checked = append(r.Checked, agent)
 		}
-		records.Put(a, r.N, r)
 	}
+	records.Put(a, r.N, r)
 }
 
 // Fill begins the orders that may begin, in every project. Nothing else begins one.
-// It reads all anew for each, because Tell may lead back here.
 func (t Items) Fill(a *storage.Act) {
 	var projects []string
 	for _, r := range records.All(a) {
@@ -329,14 +323,18 @@ func (t Items) Fill(a *storage.Act) {
 		}
 	}
 	for _, project := range projects {
-		for {
-			taken, next, ok := t.places(a, project)
-			if !ok || !next.Place && taken >= t.orders(project) {
-				break
-			}
-			next.Place, next.Queued = true, false
-			t.hand(a, next, sender(next))
+		t.fill(a, project)
+	}
+}
+
+func (t Items) fill(a *storage.Act, project string) {
+	for {
+		taken, next, ok := t.places(a, project)
+		if !ok || !next.Place && taken >= t.Orders(a, project) {
+			return
 		}
+		next.Place, next.Queued = true, false
+		t.hand(a, next, sender(next))
 	}
 }
 

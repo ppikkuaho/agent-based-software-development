@@ -5,6 +5,7 @@ import (
 	"log"
 	"os"
 	"os/exec"
+	"slices"
 	"time"
 
 	"core/housekeeping/internal/copies"
@@ -13,11 +14,12 @@ import (
 	"core/storage"
 )
 
+// Pause is one that is on, of one project or of all.
+type Pause = pause.Pause
+
 // Report is how the program stands.
 type Report struct {
-	Paused         bool
-	Why            string // what Pause was given
-	Since          time.Time
+	Pauses         []Pause   // that of all first; none: nothing is paused
 	Version        string    // the folder of the program that answers, also while it is on trial
 	Commit         string    // what it was built from, and whether files were changed; "" if the build does not say
 	Copied         time.Time // the day of the last good nightly copy; zero: there is none
@@ -27,16 +29,23 @@ type Report struct {
 
 // Door is all that the other parts know of Housekeeping.
 type Door interface {
-	// Paused is asked before an agent's turn begins and before main moves. In a
-	// pause neither happens, but that the person's own word still begins a turn of the
-	// manager; tests and checks still start, and their results wait.
-	Paused(a *storage.Act) bool
+	// Paused says if all projects are paused, or this one. It is asked before an agent's
+	// turn begins and before the merge queue takes a step. In a pause neither happens, so
+	// no check begins and main stands still, but the person's own word still begins a turn
+	// of the manager. What runs goes on to its end, tests still start, and results wait.
+	Paused(a *storage.Act, project string) bool
 
-	// Pause begins the pause and records why. In a pause it only replaces the reason.
-	Pause(a *storage.Act, why string)
+	// Pause pauses project, or all if it is "", and records who has set it, whether that
+	// was the user, and why. In that same pause it only replaces these, but one of the user
+	// stays theirs. Who may replace or end it, the caller decides.
+	Pause(a *storage.Act, project, by string, byUser bool, why string)
 
-	// Resume ends the pause.
-	Resume(a *storage.Act)
+	// PauseOf gives the pause of project alone, or that of all if it is "". False: it is not on.
+	PauseOf(a *storage.Act, project string) (Pause, bool)
+
+	// Resume ends the pause of project, or that of all if it is "". Neither ends the other.
+	// said is kept with it: the words of the user that end it, "" if there are none.
+	Resume(a *storage.Act, project, said string)
 
 	// Look says how the program stands.
 	Look(a *storage.Act) Report
@@ -69,17 +78,20 @@ func New(s *storage.Store, end func()) Door {
 	return &door{copies.New(s), versions.New(s, end), s.Folder("housekeeping") + "/tell", make(chan struct{}, 1)}
 }
 
-func (d *door) Paused(a *storage.Act) bool {
-	on, _, _ := pause.Look(a)
-	return on
+func (d *door) Paused(a *storage.Act, project string) bool {
+	return slices.ContainsFunc(pause.Look(a), func(p Pause) bool { return p.Project == "" || p.Project == project })
 }
 
-func (d *door) Pause(a *storage.Act, why string) { pause.Pause(a, why) }
+func (d *door) Pause(a *storage.Act, project, by string, byUser bool, why string) {
+	pause.Begin(a, project, by, byUser, why)
+}
 
-func (d *door) Resume(a *storage.Act) { pause.Resume(a) }
+func (d *door) PauseOf(a *storage.Act, project string) (Pause, bool) { return pause.Of(a, project) }
+
+func (d *door) Resume(a *storage.Act, project, said string) { pause.End(a, project, said) }
 
 func (d *door) Look(a *storage.Act) (r Report) {
-	r.Paused, r.Why, r.Since = pause.Look(a)
+	r.Pauses = pause.Look(a)
 	r.Version, r.Commit = versions.Own()
 	r.Copied = copies.Last(a)
 	r.Coming, r.Failed, r.Reason = versions.Look(a)
@@ -105,7 +117,10 @@ func (d *door) Alarm(text string) {
 	}()
 }
 
-func (d *door) Start(a *storage.Act) { a.After(d.loop) }
+func (d *door) Start(a *storage.Act) {
+	pause.Start(a)
+	a.After(d.loop)
+}
 
 func (d *door) wake() {
 	select {

@@ -31,13 +31,15 @@ func (f firstItem) Open(a *storage.Act, project, by, to, text string, _ tracker.
 	return a.Number(), os.WriteFile(filepath.Join(f.home, "first"), []byte(said), 0600)
 }
 
+func (firstItem) Orders(*storage.Act, string) int { return 8 }
+
 // The person's work is safe when a folder becomes a project: what is not committed
-// is named, and the folder stays as it was. A try that was cut off, here before the
-// entry, is finished by the same command, with the same commit in the folder and
+// is named, and the folder stays as it was. A try that was cut off, here before
+// anything is recorded, is finished by the same command, with the same commit in the folder and
 // in the repository, and nothing is committed twice.
 func TestNewProjectKeepsThePersonsWork(t *testing.T) {
 	p := newProgram(t, func(home string) commands.Parts {
-		return commands.Parts{Documents: documents.New(func(string) string { return "" }), Tracker: firstItem{home: home}}
+		return commands.Parts{Documents: documents.New(noFolder), Tracker: firstItem{home: home}}
 	})
 	folder := filepath.Join(t.TempDir(), "mine")
 	git := func(words ...string) string {
@@ -114,7 +116,7 @@ func TestNewProjectKeepsThePersonsWork(t *testing.T) {
 	p.running.Wait()
 	receive(t, cut)
 	p.start(t)
-	if got := receive(t, p.call("wanted,\nto the letter", "new", folder)); got != (answer{"1: manager\n", 0}) {
+	if got := receive(t, p.call("wanted,\nto the letter\n", "new", folder)); got != (answer{"1: manager\n", 0}) {
 		t.Errorf("the second try gave %+v", got)
 	}
 	if first, err := os.ReadFile(filepath.Join(p.home, "first")); string(first) != "mine.git|person|manager|wanted,\nto the letter" {

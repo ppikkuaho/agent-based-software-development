@@ -8,14 +8,25 @@
 # at each further one until core has run for a minute. install puts tell there; without it nobody is told.
 #
 # Putting it back. All paths are below ~/.local/share/gui2/core/, which has to be the same place as before.
-# The Mac is lost: make anew what is in no copy: the Claude program and its login, Freehand's Python (same path) and
-#   ~/.local/share/gui2/gui2-helper. `rsync -rlpt srv1:backups/gui2-core/DATE/ ~/.local/share/gui2/core/`, then install.
+# The Mac is lost: 1. Make anew what is in no copy: the Claude program and its login, and ~/.local/share/gui2/gui2-helper.
+#   2. `rsync -rlpt srv1:backups/gui2-core/DATE/ ~/.local/share/gui2/core/`. 3. Both in ~/.local/share/gui2/core: the
+#   first unpacks what lies packed in the copy, the second has Git lay out again what the copy left out, wherever it lies.
+#     find . -maxdepth 2 -name '*.packed.txz' -execdir tar -xJpf {} ';' -delete
+#     find . -path '*/.git/left-out' -execdir sh -c 'cd .. && git checkout-index -f -z --stdin < .git/left-out && rm .git/left-out' ';'
+#   4. Freehand's Python is ~/.local/share/gui2/inputs/python. `sh inputs.sh ~/.local/share/gui2/inputs` makes it, in a
+#   clone of ~/.local/share/gui2/core/projects/gui2.git; it needs python3.14 and the network. 5. install.
+#   6. The user's own folder of each project is in no copy; projects.json names it. `git clone
+#   ~/.local/share/gui2/core/projects/NAME.git FOLDER` puts it back, and it follows main again. What lay there and was not
+#   on main is lost.
 # A version has spoilt the records: 1. remove. 2. `pkill -f ~/.local/share/gui2/core/machines/` ends the turns, or they
-#   would go on beside new ones. 3. housekeeping/cache/before/TIME.db in place of records.db; delete records.db-wal and
-#   records.db-shm, or SQLite mixes the two. 4. The path of the version before, from housekeeping/versions/, into
-#   housekeeping/current, and delete housekeeping/next, or the same version starts again. 5. install.
-#   Only the records go back: main and the conversations stay. What was recorded since is gone.
-# A version came up and later ends again and again: only the path as in 4. It is taken at the next start.
+#   would go on beside new ones. 3. records.db and records.db-wal together into a new folder housekeeping/spoilt/DATE: the
+#   second has what was recorded last. They stay there until GUI 2 has looked what is missing. Delete records.db-shm.
+#   4. housekeeping/cache/before/TIME.db becomes records.db. TIME is that of the version that spoilt them, not of the one
+#   you go back to: the copy was made just before that version came into use, so nothing newer is good. 5. The path of the
+#   version before, from housekeeping/versions/, into housekeeping/current, and delete housekeeping/next, or the same
+#   version starts again. 6. install.
+#   Only the records go back: main and the conversations stay. What was recorded since is only in housekeeping/spoilt.
+# A version came up and later ends again and again: only the path as in 5. It is taken at the next start.
 G=$HOME/.local/share/gui2; H=$G/core/housekeeping
 JOB=local.gui2.core; PLIST=$HOME/Library/LaunchAgents/$JOB.plist; DOMAIN=gui/$(id -u)
 CORE='versions/[^/]*/core serve$'

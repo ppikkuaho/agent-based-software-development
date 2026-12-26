@@ -22,7 +22,7 @@ func drops(words []string) bool { return len(words) == 2 && words[0] == "drop" }
 
 func whenever(a *storage.Act, p Parts, by caller, words []string, text string) (string, error) {
 	if len(words) == 0 {
-		return allAutomations(p.Tracker.Automations(a, by.project))
+		return allAutomations(p.Tracker.Automations(a, by.project)), nil
 	}
 	if drops(words) {
 		if !slices.ContainsFunc(p.Tracker.Automations(a, by.project), func(w tracker.Automation) bool { return w.Name == words[1] }) {
@@ -47,15 +47,15 @@ func whenever(a *storage.Act, p Parts, by caller, words []string, text string) (
 }
 
 // allAutomations has an empty line between two.
-func allAutomations(list []tracker.Automation) (string, error) {
+func allAutomations(list []tracker.Automation) string {
 	if len(list) == 0 {
-		return "Nothing runs by itself.", nil
+		return "Nothing runs by itself."
 	}
 	var all []string
 	for _, w := range list {
 		all = append(all, strings.TrimRight(holds(w), "\n"))
 	}
-	return strings.Join(all, "\n\n"), nil
+	return strings.Join(all, "\n\n")
 }
 
 // parseAutomation reads `NAME N changes [in FOLDER] [latest 24h] to WHO`, or
@@ -67,8 +67,11 @@ func parseAutomation(words []string) (w tracker.Automation, err error) {
 		}
 		return tracker.Automation{Name: words[0], When: tracker.When{Red: true}, To: words[2]}, nil
 	}
-	if len(words) < 5 || parseNumber(words[1]) == 0 || words[2] != "changes" {
+	if len(words) < 5 || words[2] != "changes" {
 		return w, errForm
+	}
+	if parseNumber(words[1]) == 0 {
+		return w, isNo("number", words[1])
 	}
 	w.Name, w.When.Changes = words[0], int(parseNumber(words[1]))
 	words = words[3:]
@@ -81,7 +84,7 @@ func parseAutomation(words []string) (w tracker.Automation, err error) {
 	}
 	if len(words) > 2 && words[0] == "latest" {
 		if w.When.Latest, err = time.ParseDuration(words[1]); err != nil || w.When.Latest <= 0 {
-			return w, errForm
+			return w, isNo(length, words[1])
 		}
 		words = words[2:]
 	}

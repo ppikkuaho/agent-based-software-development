@@ -21,7 +21,7 @@ This page says how the parts fit together. What one part promises stands in its 
 | **Projects** | Which projects there are, where the folder of each one is, and how a folder becomes one | Where the list is kept, what a folder needs to begin |
 | **Documents** | Every version of every text | How texts are kept and searched |
 | **Interface** (`commands`) | Who is calling, for which project, and what the commands are called | The commands, and one day a window in place of the terminal |
-| **Housekeeping** | The pause, the version in use, the backup | How a new version comes in, and goes back if it does not start |
+| **Housekeeping** | What is paused, one project or all; the version in use; the backup | How a new version comes in, and goes back if it does not start |
 | **Storage** | How records get onto the disk | The database |
 
 **Who may call whom,** only downwards:
@@ -31,7 +31,7 @@ This page says how the parts fit together. What one part promises stands in its 
 - Merge queue: Machines, Housekeeping.
 - Everybody: Storage. The others call nobody.
 
-A lower part says "number 44 has news" without knowing who listens. `main.go` is the only place where the parts are put together and where such news is passed on. Through it the Tracker also asks how anything with a number stands, and of a change which files it touched and whether main is red; and three parts get the folder of a project, or its number of orders.
+A lower part says "number 44 has news" without knowing who listens. `main.go` is the only place where the parts are put together and where such news is passed on. Through it the Tracker also asks how anything with a number stands, and of a change which files it touched and whether main is red; two parts get the folder of a project; and Projects gets the number of orders from the Tracker, for the versions before that read it in a file.
 
 ## Three ideas that carry the rest
 **Whatever takes time has a number:** an item, a run on a machine, a change that was handed in. It is open, good or bad, and says why. An item can wait for any number. So a new thing to wait for needs nothing new in the Tracker.
@@ -61,7 +61,7 @@ A review goes the same way: it is an item that waits for the change. A finding i
 | A kind of record keeps its name, and the key by which a record is found stays as it is. Otherwise what was recorded is still there, and nobody finds it | `core/bring-in.sh`, for the items and their texts; otherwise the regular look |
 | Only the merge queue moves main | `TestFolderFollowsMainAndNeverMovesIt` |
 | Agents talk to Claude only on the user's Mac. What runs on other machines gets no login, and none lies in the program's own folder, the *home*, which is copied to another machine each night | the regular look |
-| A part keeps its own records and files, and no other reads them | the regular look |
+| A part keeps its own records and files, and no other reads them | `TestPartsKnowOnlyWhomTheyMay`; what `main.go` hands on, the regular look |
 
 The regular look: a new reviewer holds a part against its page after 15 changes to it, and the whole against this one after 150.
 
@@ -79,4 +79,4 @@ The parts were drawn twice, by two agents who did not know of each other, and co
 ## Left out, and when it would be time
 - **Conversations on other machines:** when the memory of the Mac is full; by our figures at about 90 agents at once, with half of it kept free.
 - **Models that work closed in:** when one is approved. Machines then gives a closed folder, and Agents runs each command there.
-- **Choosing a machine, stopping an agent, taking a change back out of the line:** nobody has needed them so far.
+- **Choosing a machine, stopping an agent:** nobody has needed them so far.

@@ -115,6 +115,15 @@ type Door interface {
 	// woken for by Wake or Wait.
 	List(a *storage.Act, project string) []Item
 
+	// Orders says how many orders may be under way at once in the project, 8 if nobody
+	// has said.
+	Orders(a *storage.Act, project string) int
+
+	// SetOrders changes that number, which counts at once: if it is higher, the next
+	// orders begin, and if it is lower, no order that is under way loses its place. With 0
+	// none begins. It returns an error if n is below 0 or absurdly large.
+	SetOrders(a *storage.Act, project string, n int) error
+
 	// Changed is called by main.go when something that has a number has news. A
 	// number that nothing waits for is ignored. If it is a change and main is red,
 	// test-architect gets an item with main's output, unless the last one is still
@@ -148,16 +157,13 @@ type door struct {
 
 // New makes the part. look gives the state of anything that has a number: an
 // item, a run or a change. False: nothing has that number.
-// orders gives how many orders may be under way at once in a project; a new
-// answer counts from the next question. change gives a change, false if n is
-// none.
+// change gives a change, false if n is none.
 func New(s *storage.Store, x agents.Door, d documents.Door,
 	look func(a *storage.Act, n number.N) (number.State, bool),
-	orders func(project string) int,
 	change func(a *storage.Act, n number.N) (Change, bool)) Door {
 	t := &door{}
 	t.waiting = waiting.New(s, look, t.met, t.Start)
-	t.items = items.New(x, d, t.waiting, look, orders)
+	t.items = items.New(x, d, t.waiting, look)
 	t.reminders = reminders.Reminders{Agents: x, Items: t.items}
 	t.automations = automations.Automations{Items: t.items, Waiting: t.waiting, Change: change}
 	return t
@@ -245,6 +251,12 @@ func (t *door) List(a *storage.Act, project string) []Item {
 		}
 	}
 	return list
+}
+
+func (t *door) Orders(a *storage.Act, project string) int { return t.items.Orders(a, project) }
+
+func (t *door) SetOrders(a *storage.Act, project string, n int) error {
+	return t.items.SetOrders(a, project, n)
 }
 
 func (t *door) Changed(a *storage.Act, n number.N) {

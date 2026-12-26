@@ -1,7 +1,8 @@
 """trial.py [BEFORE]: the whole program at work, in a home of its own that it removes again. Builders bring changes to main
-while there is a new version, a conflict, a red check, a pause and a kill. BEFORE is a folder with the code of core of the
-version in use, with the keep.sh of its home. It has to know core use: the trial begins with it, goes on with the one from
-here, back, and there again, all under that keep.sh. Without BEFORE everything is from here.
+while there is a new version, a conflict, a red check, a pause, a kill and another repository in place of the person's
+folder. BEFORE is a folder with the code of core of the version in use, with the keep.sh of its home. It has to know core
+use: the trial begins with it, goes on with the one from here, back, and there again, all under that keep.sh. Without
+BEFORE everything is from here.
 Everything is real but the agents: in place of core-freehand a script does the steps that stand in its order, one for each
 turn. What an agent of Claude does with a message is not tried here; the check of core/agents/internal/turn/freehand has it."""
 import json
@@ -32,7 +33,7 @@ if (news or not k) and k < len(steps):
 '''
 here = Path(__file__).resolve().parent
 top = Path(tempfile.mkdtemp(prefix="trial")).resolve()
-home, gates, project = top / "h", top / "gates", top / "p.git"
+home, gates, project, second = top / "h", top / "gates", top / "p.git", top / "q.git"
 builds = top / "builds"
 env = {**os.environ, "CORE_HOME": str(home), "CORE_AGENT": "person", "CORE_PROJECT": str(project), "PAUSE": "0.1",
        "PATH": f"{top / 'tools'}:{os.environ['PATH']}"}
@@ -44,18 +45,18 @@ def sh(line, **more):
     return subprocess.run(["bash", "-ec", line], env=env, cwd=top, text=True, capture_output=True, **more)
 
 
-def core(*words, text=""):
+def core(*words, text="", of=project):
     try:
-        done = subprocess.run([builds / "new/core", *words], env=env, cwd=top, input=text, text=True, capture_output=True, timeout=30)
+        done = subprocess.run([builds / "new/core", *words], env={**env, "CORE_PROJECT": str(of)}, cwd=top, input=text, text=True, capture_output=True, timeout=30)
     except subprocess.TimeoutExpired:
         raise AssertionError(f"core {' '.join(words)}: no answer within 30 s") from None
     assert done.returncode == 0, f"core {' '.join(words)}: {done.stdout}{done.stderr}"
     return done.stdout.strip()
 
 
-def order(*steps, after=()):
+def order(*steps, after=(), of=project):
     text = "A trial" + "".join(f"\nSTEP\n{s}\nEND\n" for s in steps)
-    return core("open", "builder", *(["after", *after] if after else []), text=text).split(":")[0]
+    return core("open", "builder", *(["after", *after] if after else []), text=text, of=of).split(":")[0]
 
 
 def change(line, file=""):
@@ -63,8 +64,8 @@ def change(line, file=""):
     return f"echo {line} >> {file or line}.txt; git add -A; git commit -qm {line}; echo {line} | core hand-in"
 
 
-def main_has():
-    return sh(f"git --git-dir={project} grep -h '' main -- '*.txt'").stdout.split()
+def main_has(of=project):
+    return sh(f"git --git-dir={of} grep -h '' main -- '*.txt'").stdout.split()
 
 
 def until(what, true, limit=60):
@@ -117,6 +118,47 @@ def exchange(version):
     return command
 
 
+def killed():
+    """core is killed, and up again."""
+    old = serving()
+    os.kill(int(old[0]), signal.SIGKILL)
+    until("core is back after a kill", lambda: serving() not in ([], old) and core("list"))
+
+
+def another_at_its_place():
+    """Another repository lies where the person's folder was. Nothing of the project gets into it, and nothing of it into
+    the project; its own folder follows again once it is back."""
+    mine = top / "mine"
+    core("write", "charter", "version", "0", text="the project's")
+    mine.rename(top / "own")
+    made = sh("git init -q -b main mine; cd mine; mkdir .gui2; echo theirs | tee .gui2/charter.md both.txt staged > open;"
+              "git add .gui2 both.txt; git -c user.name=t -c user.email=t@localhost commit -qm theirs; git branch other; git add staged")
+    assert made.returncode == 0, made.stderr
+    stands = lambda: {f: f.read_bytes() for f in mine.rglob("*") if f.is_file()}  # Git's own files too
+    before = stands()
+    said = "it was written"
+    try:
+        core("write", "charter", "version", "1", text="unseen")
+    except AssertionError as why:
+        said = str(why)
+    order(change("away"))
+    until("a change is on main without the folder", lambda: "away" in main_has())
+    killed()
+    order(change("still"))
+    until("another is, after a new start", lambda: "still" in main_has())
+    until("nothing is open", lambda: core("list") == "Nothing is open.")
+    time.sleep(0.5)  # the folder would follow after that
+    charter, after = core("read", "charter"), stands()
+    changed = [str(f) for f in before.keys() | after.keys() if before.get(f) != after.get(f)]
+    assert not changed, f"another repository at the recorded place was changed: {sorted(changed)[:9]}"
+    assert charter == "the project's", f"the charter has become {charter!r}"
+    assert "core projects move" in said, f"core write of the charter: {said}"
+    shutil.rmtree(mine)
+    (top / "own").rename(mine)
+    order(change("back"))
+    until("the folder that is back has followed", lambda: "back" in sh("cat mine/*.txt").stdout.split())
+
+
 def in_use(command):
     until("core use has ended", lambda: command.poll() is not None)
     said = command.stdout.read()
@@ -139,7 +181,8 @@ def prepare(before):
     shutil.copy(Path(before or here) / "housekeeping/keep.sh", home / "housekeeping")
     (home / "housekeeping/current").write_text(f"{home}/housekeeping/versions/first\n")
     (home / "machines/machines.json").write_text('{"here": {"places": 3, "processors": 1}}')
-    (home / "projects.json").write_text(json.dumps({str(project): {"folder": str(top / "mine"), "orders": 8}}))
+    (home / "projects.json").write_text(json.dumps({str(p): {"folder": str(top / mine), "orders": 8}
+                                                   for p, mine in ((project, "mine"), (second, "second"))}))
     work = top / "work"
     work.mkdir()
     (work / "both.txt").write_text("first\n")
@@ -149,7 +192,7 @@ for g in $(cat gate 2> /dev/null); do echo x >> {gates}/$g.reached; until test -
     # The second check is always green: a red one before it has to count all the same.
     (work / "project.json").write_text('{"limit": 120, "checks": [{"run": "sh check.sh"}, {"run": "true"}]}')
     made = sh(f"cd work; git init -q -b main; git add .; git -c user.name=t -c user.email=t@localhost commit -qm first;"
-              f"git clone -q --bare . {project}; git clone -q {project} {top}/mine")
+              f"git clone -q --bare . {project}; git clone -q {project} {top}/mine; git clone -q --bare . {second}; git clone -q {second} {top}/second")
     assert made.returncode == 0, made.stderr
 
 
@@ -182,17 +225,17 @@ def trial(before):
     assert "red on purpose" in heard, f"a red check got to main, or its builder did not hear why. He heard: {heard!r}"
 
     in_use(command)  # first, or a core that is killed would count as a version that does not come up
-    # A pause, and in it core is killed: the check goes on, and main stands still.
+    # One project is paused, and in the pause core is killed: the check goes on, main stands still, and the other project works.
     order("echo pause > gate; " + change("p"))
     until("a check is at work", lambda: times("pause"))
-    core("pause", text="a trial")
+    core("pause", "here", text="a trial")
     let("pause")
-    old = serving()
-    os.kill(int(old[0]), signal.SIGKILL)
-    until("core is back after a kill", lambda: serving() not in ([], old) and core("list"))
-    time.sleep(1.5)
+    killed()
+    order(change("s"), of=second)
+    until("a change is on main in the second project", lambda: "s" in main_has(second))
     assert "p" not in main_has(), "main has moved in the pause"
-    core("resume")
+    assert "a trial" in core("list") and "a trial" not in core("list", of=second), "core list does not say whose pause it is"
+    core("resume", "here")
     until("the change is on main after the pause", lambda: "p" in main_has())
 
     for version in ("old", "new") if before else ():
@@ -202,6 +245,8 @@ def trial(before):
     assert len(words) == len(set(words)), f"twice on main: {words}"
     until("the person's folder has followed", lambda: sh("cat mine/*.txt").stdout.split() == words)
     assert not (home / "housekeeping/failed").exists(), "a version counts as failed"
+
+    another_at_its_place()
 
     # A version that ends at once: core use says why, and the one before goes on.
     (builds / "broken").mkdir()

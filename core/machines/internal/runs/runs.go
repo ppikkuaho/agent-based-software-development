@@ -68,8 +68,17 @@ type run struct {
 var (
 	named = storage.Of[folder]("machines", "folder")
 	all   = storage.Of[run]("machines", "run")
-	free  = storage.Of[int]("machines", "leave free") // one, with the key "": percent of this Mac
+	free  = storage.Of[int]("machines", "leave free")     // one, with the key "": percent of this Mac
+	freed = storage.Of[Free]("machines", "who left free") // one, with the key "", beside free: an older version knows only that
 )
+
+// Free is how much of this Mac stays free, and who has set that.
+type Free struct {
+	Percent int
+	By      string // "": nobody has set it, or an older version, which does not record it
+	ByUser  bool
+	Since   time.Time
+}
 
 // Runs is the door of Machines; what it does is described there.
 type Runs struct {
@@ -150,7 +159,19 @@ func (r *Runs) Stop(a *storage.Act, n number.N) {
 	})
 }
 
-func (r *Runs) LeaveFree(a *storage.Act, percent int) { free.Put(a, "", percent) }
+func (r *Runs) LeaveFree(a *storage.Act, percent int, by string, byUser bool) {
+	free.Put(a, "", percent)
+	freed.Put(a, "", Free{percent, by, byUser, time.Now()})
+}
+
+func (r *Runs) Free(a *storage.Act) Free {
+	percent, _ := free.Get(a, "") // 0 until somebody has said it
+	is, _ := freed.Get(a, "")
+	if is.Percent != percent { // an older version has changed it since
+		return Free{Percent: percent}
+	}
+	return is
+}
 
 func (r *Runs) Start(a *storage.Act) {
 	for _, x := range all.All(a) {
@@ -298,7 +319,7 @@ func (r *Runs) round(here map[number.N]waiting) {
 	var copies []places.Copy
 	says, percent := map[number.N]string{}, 0 // why each of them waits, as it is recorded
 	r.act(func(a *storage.Act) {
-		percent, _ = free.Get(a, "") // 0 until somebody has said it
+		percent = r.Free(a).Percent
 		for _, x := range all.All(a) {
 			if x.State.Is != number.Open || x.How != OnCopy {
 				continue

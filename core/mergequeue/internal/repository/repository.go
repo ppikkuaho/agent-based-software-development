@@ -159,18 +159,27 @@ func (r Repository) git(args ...string) (string, error) {
 }
 
 // git runs one command in the repository that place, an option of Git, names. It
-// runs without the hooks there, and gives what it printed, also beside an error. A
-// worker has no name for Git, so it comes along.
+// gives what the command printed, also beside an error.
 func git(place []string, args ...string) (string, error) {
-	cmd := exec.Command("git", slices.Concat(place, []string{"-c", "core.hooksPath=/dev/null",
-		"-c", "user.name=GUI 2", "-c", "user.email=gui2@localhost"}, args)...)
-	var words strings.Builder
-	cmd.Stderr = &words
-	out, err := cmd.Output()
+	out, words, err := run("", "", slices.Concat(place, args)...)
 	if err != nil {
-		err = fmt.Errorf("git %s: %w: %s", args[0], err, strings.TrimSpace(words.String()))
+		err = fmt.Errorf("git %s: %w: %s", args[0], err, strings.TrimSpace(words))
 	}
-	return string(out), err
+	return out, err
+}
+
+// run runs Git in folder with stdin, and without the hooks there. It gives what Git
+// printed, also beside an error, and its words on stderr. A worker has no name for
+// Git, so it comes along.
+func run(folder, stdin string, args ...string) (out, words string, err error) {
+	cmd := exec.Command("git", append([]string{"-c", "core.hooksPath=/dev/null",
+		"-c", "user.name=GUI 2", "-c", "user.email=gui2@localhost"}, args...)...)
+	cmd.Dir = folder
+	cmd.Stdin = strings.NewReader(stdin)
+	var stderr strings.Builder
+	cmd.Stderr = &stderr
+	printed, err := cmd.Output()
+	return string(printed), stderr.String(), err
 }
 
 // exitCode is the number that a command ended with, or -1 if err has none.

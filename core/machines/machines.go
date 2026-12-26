@@ -30,6 +30,9 @@ type Report = runs.Report
 // Used is what a run has cost.
 type Used = holder.Used
 
+// Free is how much of this Mac stays free, and who has set that.
+type Free = runs.Free
+
 // Door is all that the other parts know of Machines.
 type Door interface {
 	// Folder gives a folder of the project to work in, from commit, or from the
@@ -58,9 +61,13 @@ type Door interface {
 	// What a turn leaves running in a process group of its own goes on, and is meant to.
 	Stop(a *storage.Act, n number.N)
 
-	// LeaveFree keeps 75, 50, 25 or 0 percent of this Mac free. Until it is
-	// called, that is 0. It holds for copies that have not begun; no turn waits for it.
-	LeaveFree(a *storage.Act, percent int)
+	// LeaveFree keeps 75, 50, 25 or 0 percent of this Mac free, and records who has set
+	// it and whether that was the user. Until it is called, that is 0. It holds for
+	// copies that have not begun; no turn waits for it. Who may change it, the caller decides.
+	LeaveFree(a *storage.Act, percent int, by string, byUser bool)
+
+	// Free says how much of this Mac stays free, and by whom it was set.
+	Free(a *storage.Act) Free
 
 	// Start goes on with the runs that are still open, after the program has
 	// started.

@@ -34,7 +34,6 @@ type world struct {
 	atWork   bool   // whether every agent has a turn; one that was told in this step is about to
 	texts    map[string]documents.Text
 	states   map[number.N]number.State
-	orders   int // how many may be under way at once
 	news     tracker.Change
 	isChange bool // whether what has news is a change
 }
@@ -93,7 +92,7 @@ func (w *world) open() {
 	if w.store, err = storage.Open(w.folder); err != nil {
 		w.Fatal(err)
 	}
-	w.tracker = tracker.New(w.store, w, itsDocuments{w: w}, w.state, func(string) int { return w.orders },
+	w.tracker = tracker.New(w.store, w, itsDocuments{w: w}, w.state,
 		func(*storage.Act, number.N) (tracker.Change, bool) { return w.news, w.isChange })
 }
 
@@ -141,6 +140,15 @@ func (w *world) order(by, to, text string, after []number.N, want ...string) (n 
 	return n
 }
 
+func (w *world) setOrders(n int, want ...string) {
+	w.Helper()
+	w.step(func(a *storage.Act) {
+		if err := w.tracker.SetOrders(a, project, n); err != nil {
+			w.Error(err)
+		}
+	}, want...)
+}
+
 func (w *world) pass(item number.N, by, to, text string, after []number.N, want ...string) {
 	w.Helper()
 	w.step(func(a *storage.Act) {
@@ -165,7 +173,7 @@ func bothWays(t *testing.T, do func(w *world)) {
 	for name, restarts := range map[string]bool{"straight": false, "with restarts": true} {
 		t.Run(name, func(t *testing.T) {
 			w := &world{T: t, restarts: restarts, folder: t.TempDir(), begun: map[string]int{},
-				texts: map[string]documents.Text{}, states: map[number.N]number.State{}, orders: 8}
+				texts: map[string]documents.Text{}, states: map[number.N]number.State{}}
 			w.open()
 			defer func() { w.store.Close() }()
 			do(w)
@@ -534,10 +542,11 @@ func TestOnlyWhatThePersonSaysForNowIsHisWord(t *testing.T) {
 }
 
 // Every order begins once, when there is a place for it, and no builder is
-// started for one that still waits.
+// started for one that still waits. Another number of places counts at once, and takes
+// none away.
 func TestTheOldestOrderBeginsWhenAPlaceIsFree(t *testing.T) {
 	bothWays(t, func(w *world) {
-		w.orders = 2
+		w.setOrders(2)
 		first := w.order("planner-1", "builder", "one", nil, "builder-1 hears: # from planner-1\n\none")
 		second := w.order("planner-1", "builder", "two", nil, "builder-2 hears: # from planner-1\n\ntwo")
 		third := w.order("planner-1", "builder", "three", nil)
@@ -584,8 +593,15 @@ func TestTheOldestOrderBeginsWhenAPlaceIsFree(t *testing.T) {
 		w.end(run, number.Good, "", fmt.Sprintf("builder-6 hears: %d from reviewer-1\n\na fault", finding))
 
 		w.order("planner-1", "builder", "ten", nil)
-		w.orders = 6 // projects.json was changed
-		w.step(func(a *storage.Act) { w.tracker.Start(a) }, fmt.Sprintf("builder-7 hears: %d from planner-1\n\nsix", sixth))
+		w.setOrders(1) // of the five that are under way nobody loses his
+		w.step(func(a *storage.Act) {
+			for _, n := range []int{-1, 1_000_000} {
+				if err := w.tracker.SetOrders(a, project, n); err == nil || w.tracker.Orders(a, project) != 1 {
+					t.Errorf("%d orders at once: %v, and it is %d", n, err, w.tracker.Orders(a, project))
+				}
+			}
+		})
+		w.setOrders(6, fmt.Sprintf("builder-7 hears: %d from planner-1\n\nsix", sixth))
 	})
 }
 
@@ -643,7 +659,7 @@ func TestARepairOfMainBeginsAndComesBackUntilMainIsGreen(t *testing.T) {
 	bothWays(t, func(w *world) {
 		now := time.Date(2026, 12, 27, 9, 0, 0, 0, time.UTC)
 		waiting.Now = func() time.Time { return now }
-		w.orders = 1
+		w.setOrders(1)
 		order := w.order("planner-1", "builder", "one", nil, "builder-1 hears: # from planner-1\n\none")
 		stuck, repair, right := w.change(), w.change(), w.change()
 		w.pass(order, "builder-1", "done", "", []number.N{stuck})

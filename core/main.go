@@ -91,15 +91,16 @@ func serve(home, socket string) error {
 	}
 
 	p.Store = store
-	p.Projects = projects.New(store)
+	p.Projects = projects.New(store, func() projects.Orders { return p.Tracker })
 	p.Documents = documents.New(p.Projects.Folder)
 	p.Housekeeping = housekeeping.New(store, end)
 	p.Machines = machines.New(store, changed)
 	p.Agents = agents.New(store, p.Machines, p.Documents, p.Housekeeping, env, rested)
 	p.Queue = mergequeue.New(store, p.Machines, p.Housekeeping, changed, p.Projects.Folder)
-	p.Tracker = tracker.New(store, p.Agents, p.Documents, look, p.Projects.Orders, change)
+	p.Tracker = tracker.New(store, p.Agents, p.Documents, look, change)
 
 	err = store.Act(func(a *storage.Act) error {
+		p.Projects.Start(a) // first, because the others ask for folders and numbers
 		p.Machines.Start(a)
 		p.Agents.Start(a)
 		p.Queue.Start(a)
