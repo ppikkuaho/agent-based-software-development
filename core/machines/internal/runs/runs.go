@@ -80,11 +80,10 @@ type Runs struct {
 	waits   chan waiting
 }
 
-// waiting is a copy that waits for a place on a machine of the kind on, or on any if
-// that is empty. over is closed once it has one or is stopped.
+// waiting is a copy that waits for a place. over is closed once it has one or is stopped.
 type waiting struct {
 	n    number.N
-	on   string
+	need places.Need
 	over chan bool
 }
 
@@ -239,14 +238,14 @@ func (r *Runs) path(x run) (string, error) {
 // await returns when serve has given the copy a place, or when it is stopped. A check
 // can use only what its project says, all others any place.
 func (r *Runs) await(x run) {
-	w := waiting{n: x.N, over: make(chan bool)}
+	w := waiting{n: x.N, need: places.Need{Check: x.Check}, over: make(chan bool)}
 	if x.Check {
 		says, err := r.folders.Settings(x.Project, x.Commit)
 		if err != nil {
 			r.end(x.N, err.Error())
 			return
 		}
-		w.on = says.On
+		w.need.On = says.On
 	}
 	r.waits <- w
 	<-w.over
@@ -286,33 +285,37 @@ func (r *Runs) round(here map[number.N]waiting) {
 			}
 		}
 	})
-	nothing := map[string]string{} // for each kind that has given nothing: what waits for it says so
+	nothing := map[places.Need]string{} // for each need that has given nothing: what waits for it says so
 	for _, x := range append(checks, others...) {
 		w, ok := here[x.N]
 		if !ok {
 			return // It is on its way here, or to its end, and no later one goes before it.
 		}
-		if !x.Stopped && nothing[w.on] == "" {
-			place, why := r.places.Free(w.on, percent, taken)
-			// One that has come only since another was refused is for that one.
-			if place.ID != "" && nothing[""] == "" && nothing[place.Kind] == "" {
+		if !x.Stopped && nothing[w.need] == "" {
+			place, why := r.places.Free(w.need, percent, taken)
+			// One that has come only since another was refused is for that one, if it serves it.
+			held := false
+			for refused := range nothing {
+				held = held || r.places.Serves(place.Machine, refused)
+			}
+			if place.ID != "" && !held {
 				taken[place.ID], x.Place = true, place.ID
 				r.record(x.N, func(x *run) { x.Place = place.ID })
 			} else {
-				nothing[w.on] = "waits for a place"
-				if w.on != "" {
-					nothing[w.on] += " on " + w.on
+				nothing[w.need] = "waits for a place"
+				if w.need.On != "" {
+					nothing[w.need] += " on " + w.need.On
 				}
 				if why != "" {
-					nothing[w.on] += ": " + why
+					nothing[w.need] += ": " + why
 				}
 			}
 		}
 		if x.Stopped || x.Place != "" {
 			delete(here, x.N)
 			close(w.over)
-		} else if x.State.Why != nothing[w.on] {
-			r.record(x.N, func(x *run) { x.State.Why = nothing[w.on] })
+		} else if x.State.Why != nothing[w.need] {
+			r.record(x.N, func(x *run) { x.State.Why = nothing[w.need] })
 		}
 	}
 }
