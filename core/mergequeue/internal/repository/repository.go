@@ -23,9 +23,12 @@ type Check struct {
 	Checks string // those in Run as project.json has them, to be read
 }
 
-// NoCheck is the error of Check for a commit that names no checks. If it has no
-// project.json, that is said in Git's words.
-type NoCheck struct{ error }
+// NoCheck is the error of Check for a commit that names no checks or has no
+// project.json. Whoever handed it in learns from it how to write one.
+var NoCheck = errors.New(`project.json names no checks, and nothing gets to main without one. It lies at the top of the repository; the change that brings it is checked with it.
+{"checks": [{"run": "go vet ./... && go test ./...", "uses": ["cmd", "go.mod"]}], "prepare": "sh prepare.sh", "limit": 300, "on": "linux"}
+Only "run" is needed. uses: the files and folders a check depends on; without it, it always runs. prepare: makes a machine ready, before every run. limit: seconds until a run on a copy is ended. on: linux or mac, if the checks need one of them.
+No test yet? Check what can already fail, such as the build. A command that cannot fail checks nothing.`)
 
 const mainRef = "refs/heads/main"
 
@@ -93,7 +96,7 @@ func (r Repository) Check(commit, main, joined string) (Check, error) {
 	if err != nil {
 		// Git ends with the same number for every failure of cat-file.
 		if files, unread := r.git("ls-tree", commit, "project.json"); unread == nil && files == "" {
-			return Check{}, NoCheck{err}
+			return Check{}, NoCheck
 		}
 		return Check{}, err
 	}
@@ -106,14 +109,13 @@ func (r Repository) Check(commit, main, joined string) (Check, error) {
 	if err := json.Unmarshal([]byte(out), &says); err != nil {
 		return Check{}, fmt.Errorf("project.json of %s: %w", commit, err)
 	}
-	none := NoCheck{errors.New("project.json names no checks")}
 	if len(says.Checks) == 0 {
-		return Check{}, none
+		return Check{}, NoCheck
 	}
 	var needed, named []string
 	for _, c := range says.Checks {
 		if strings.TrimSpace(c.Run) == "" { // An empty command would be green.
-			return Check{}, none
+			return Check{}, NoCheck
 		}
 		if len(c.Uses) == 0 || slices.ContainsFunc(touched, func(file string) bool {
 			return file == "project.json" || slices.ContainsFunc(c.Uses, func(use string) bool { return below(file, use) })

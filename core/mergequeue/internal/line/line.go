@@ -328,7 +328,7 @@ func (l *Line) separate(round []change) {
 func (l *Line) tryMain(t turn) {
 	c := t.changes[0]
 	check, err := repository.At(c.Project).Check(t.Main, t.Main, t.Joined)
-	if errors.As(err, new(repository.NoCheck)) || err == nil && check.Run == "" { // counts as green
+	if errors.Is(err, repository.NoCheck) || err == nil && check.Run == "" { // counts as green
 		l.refuse(c, t.result.Why)
 		return
 	}

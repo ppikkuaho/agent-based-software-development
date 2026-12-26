@@ -112,6 +112,7 @@ func TestTheFileAndTheManagerNeverOverwriteEachOther(t *testing.T) {
 	}
 
 	edit("person 1")
+	refused(0, 1, "person 1") // not the draft that the manager has read
 	if at := look(1, ""); !at.Equal(edited) {
 		t.Errorf("the edit is of %v, not of the file's time", at)
 	}

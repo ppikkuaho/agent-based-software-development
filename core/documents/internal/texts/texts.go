@@ -53,10 +53,18 @@ type latest struct {
 	Version       int
 }
 
-// roles has the texts that come with the program: "role builder" is roles/builder.md.
+// files has the texts that come with the program: "role builder" is
+// roles/builder.md, and drafts names the others.
 //
-//go:embed roles
-var roles embed.FS
+//go:embed roles drafts
+var files embed.FS
+
+// drafts has the texts that a new project begins with. All of steering are among them.
+var drafts = map[string]string{
+	"charter":      "drafts/charter.md",
+	"current work": "drafts/current-work.md",
+	"practice":     "drafts/practice.md",
+}
 
 // Texts is the door of Documents; what it does is described there.
 type Texts struct {
@@ -105,13 +113,17 @@ func (t Texts) Look(a *storage.Act, project, name string) (version int, at time.
 
 // takeUp gives the newest version. If the file has another text, that is recorded
 // first as the next one. With an error, the file could not be read, and the
-// version is the newest recorded one.
+// version is the newest recorded one. If there is none, there is no text: a draft
+// would be taken for what stands in the file.
 func takeUp(a *storage.Act, project, name, file string) (Text, bool, error) {
 	now, ok := recorded(a, project, name)
 	if file == "" {
 		return now, ok, nil
 	}
 	text, at, there, err := readFile(file)
+	if err != nil && now.Version == 0 {
+		return Text{}, false, err
+	}
 	if !there || ok && text == now.Text {
 		return now, ok, err
 	}
@@ -151,20 +163,20 @@ func (t Texts) Find(a *storage.Act, project, words string) []Found {
 }
 
 // names gives the name of every text that the project can have, each once: the
-// recorded ones, the files, which may have no record yet, and those that come with
-// the program.
+// recorded ones and those that come with the program. All that can be files are
+// among these.
 func names(a *storage.Act, project string) []string {
-	all := slices.Collect(maps.Keys(steering))
+	all := slices.Collect(maps.Keys(drafts))
 	for _, last := range newest.All(a) {
 		if last.Project == project {
 			all = append(all, last.Name)
 		}
 	}
-	files, err := roles.ReadDir("roles")
+	roles, err := files.ReadDir("roles")
 	if err != nil {
 		panic(err) // the folder is part of the program
 	}
-	for _, file := range files {
+	for _, file := range roles {
 		all = append(all, "role "+strings.TrimSuffix(file.Name(), ".md"))
 	}
 	slices.Sort(all)
@@ -173,13 +185,13 @@ func names(a *storage.Act, project string) []string {
 
 // shipped gives the text of that name that comes with the program, as version 0.
 func shipped(name string) (Text, bool) {
-	role, is := strings.CutPrefix(name, "role ")
-	if !is {
-		return Text{}, false
+	path := drafts[name]
+	if role, is := strings.CutPrefix(name, "role "); is {
+		path = "roles/" + role + ".md"
 	}
-	text, err := roles.ReadFile("roles/" + role + ".md")
+	text, err := files.ReadFile(path)
 	if err != nil {
-		return Text{}, false // no role of that name comes with the program
+		return Text{}, false // no text of that name comes with the program
 	}
 	return Text{Text: string(text)}, true
 }
