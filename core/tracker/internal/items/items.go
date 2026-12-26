@@ -124,6 +124,14 @@ type record struct {
 	Now bool
 }
 
+// speaker is whose word the last pass is once it counts, "" for that of the program.
+func (r record) speaker() string {
+	if r.Now {
+		return r.From
+	}
+	return ""
+}
+
 var records = storage.Of[record]("tracker", "item")
 
 // Open makes an item.
@@ -183,7 +191,8 @@ func (t Items) Pass(a *storage.Act, item number.N, by, to, text string, after Af
 	// Only now is it certain who has the item: to may be a role, and after may be
 	// good or bad already.
 	r, _ = records.Get(a, item)
-	if !waited && !t.knows(a, by, had) && (t.reader(a, r.With) != t.reader(a, had) || t.waits(a, r)) {
+	heard := r.State.Is == number.Bad && had == r.Opener // from Met, that it was dropped
+	if !waited && !heard && !t.knows(a, by, had) && (t.reader(a, r.With) != t.reader(a, had) || t.waits(a, r)) {
 		t.tell(a, r.Project, by, had, taken(item, text))
 	}
 	return nil
@@ -289,6 +298,10 @@ func (t Items) Met(a *storage.Act, id number.N, bad string) bool {
 	if r.State.Is != number.Open {
 		t.waiting.Changed(a, id)
 	}
+	// The program opens items too, by a name that is no agent but could be a role.
+	if r.With == Dropped && !t.knows(a, r.From, r.Opener) && (r.Opener == Person || t.role(a, r.Opener) != "") {
+		t.tell(a, r.Project, r.speaker(), r.Opener, dropped(r))
+	}
 	return true
 }
 
@@ -297,11 +310,7 @@ func (t Items) Met(a *storage.Act, id number.N, bad string) bool {
 func (t Items) hand(a *storage.Act, r record, from string) {
 	r.Since = waiting.Now()
 	records.Put(a, r.N, r)
-	by := ""
-	if r.Now {
-		by = r.From
-	}
-	if agent := t.tell(a, r.Project, by, r.With, message(r, from, r.From, t.text(a, r))); agent != "" {
+	if agent := t.tell(a, r.Project, r.speaker(), r.With, message(r, from, r.From, t.text(a, r))); agent != "" {
 		r.With = agent
 		if checks(t.role(a, agent)) && agent != r.Opener && !slices.Contains(r.Checked, agent) {
 			r.Checked = append(r.Checked, agent)
