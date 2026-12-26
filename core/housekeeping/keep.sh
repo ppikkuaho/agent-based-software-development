@@ -4,6 +4,8 @@
 # `sh keep.sh remove` ends it and core. Agents, tests and builds go on in both cases. The files are in H, see below:
 # `current` and `next` have the path of the version in use and of the one on trial. core makes next into current once it
 # has run for ten seconds. `ended` has what core said last, `failed` the path of a version turned back and what it said.
+# When core has ended by itself three times in a row, each within a minute, `tell` says so to the person, at this end and
+# at each further one until core has run for a minute. install puts tell there; without it nobody is told.
 #
 # Putting it back. All paths are below ~/.local/share/gui2/core/, which has to be the same place as before.
 # The Mac is lost: make anew what is in no copy: the Claude program and its login, Freehand's Python (same path) and
@@ -32,10 +34,13 @@ xml() { printf %s "$1" | sed 's/&/\&amp;/g; s/</\&lt;/g'; }
 keep() {
 	H=$(cd "$(dirname "$0")" && pwd) && cd "$H" || exit
 	gone '' "$CORE" # one that outlived the last keep.sh has the lock, and a new one would wait for it
+	short=0 # how many times in a row core has ended by itself within a minute
 	while :; do
 		v=$(cat next 2> /dev/null); v=${v:-$(cat current)}
 		began=$(date +%s)
 		"$v/core" serve > said 2>&1
+		ran=$(($(date +%s) - began)); minute=${MINUTE:-60}
+		test $ran -lt $minute || short=0
 		mv -f said ended
 		n=$(cat next 2> /dev/null)
 		if test -n "$n"; then
@@ -44,7 +49,12 @@ keep() {
 $(cat ended)"; rm next; continue; fi
 			rm next # it was up, and ended before it had removed next
 		fi
-		test $(($(date +%s) - began)) -ge 60 || sleep "${PAUSE:-10}"
+		test $ran -lt $minute || continue
+		short=$((short + 1))
+		if test $short -ge 3 -a -e tell; then # not waited for: Telegram can take a minute
+			sh "$H/tell" 'GUI 2 keeps crashing, and no work goes on. Tell Claude Code to get it going again.' &
+		fi
+		sleep "${PAUSE:-10}"
 	done
 }
 install() { # [BUILD]
@@ -54,7 +64,9 @@ install() { # [BUILD]
 	test -x "$v/core" || { echo "There is no program core in '$v'. Nothing was done." >&2; exit 1; }
 	(umask 077; mkdir -p "$H/versions" "${PLIST%/*}")
 	if test -n "${1-}"; then v=$H/versions/$(date +%Y%m%d-%H%M%S); cp -cRp "$1/." "$v"; fi
-	cp "$0" "$H/keep.new"; mv -f "$H/keep.new" "$H/keep.sh" # a new file: a shell reads its script while it runs
+	for f in keep.sh tell; do # each a new file: a shell reads its script while it runs
+		cp "$(dirname "$0")/$f" "$H/$f.new"; mv -f "$H/$f.new" "$H/$f"
+	done
 	put copy-to srv1:backups/gui2-core
 	cat > "$PLIST" <<END
 <?xml version="1.0" encoding="UTF-8"?>
