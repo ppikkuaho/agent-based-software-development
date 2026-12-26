@@ -25,7 +25,7 @@ On each machine our program `internal/holder/holder.py`, the *holder*, keeps a *
 - **What a turn leaves running in a process group of its own goes on; a copy ends whole.** Agents do that on purpose.
 - **The holder is Python,** which all machines have. Any change asks for new places everywhere.
 - **`shut` is laid once a version with it has been in use for a day.** Before going back behind that, the user's session takes it out, or the home of core can be read again. The nightly copy on srv1 still has those files.
-- **The box leaves open** what programs were begun with (environment and logins too), temporary folders, and ports on this Mac, which our tests need.
+- **The box leaves open** command lines (`pgrep`), temporary folders, and ports on this Mac, which our tests need.
 
 ## What was left out
 | Left out | Time for it |

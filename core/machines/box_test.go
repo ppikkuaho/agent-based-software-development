@@ -46,10 +46,13 @@ func TestBoxOpensOnlyWhatTheUserHasAllowed(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	// In place of the box of macOS: "shuts" has what it refuses, of "written" and "read".
+	// In place of the box of macOS: "shuts" has what it refuses, of "written" and "read". Only
+	// the home of the account may be tried, and home stands for it: the test can be in a box itself.
 	write(home+"/sandbox-exec", `#!/bin/bash
 while [ "$1" != -p ]; do shift; done; shift 2
 [ -e "$HOME/broken" ] && exit 65
+[ "$5" = "`+who.HomeDir+`" ] || exit 64
+set -- "${@:1:4}" "$HOME"
 grep -q written "$HOME/shuts" && set -- "${@:1:3}" /nowhere/x "$5"
 grep -q read "$HOME/shuts" && set -- "${@:1:4}" /nowhere
 exec "$@"
@@ -177,14 +180,17 @@ exec "$@"
 	check("a", "allow file-read*", append(append(base[:3:3], "~/work/a/.gui2"), always("a")...)...)
 	check("b", "allow file-read*", append(append(base[:3:3], always("b")...), "~/not/there")...)
 	// shuts checks what is shut behind all that is open, whose rule tells the caches of core's
-	// parts by a pattern: only an agent's own places are open again, and never the keychain.
+	// parts by a pattern: only an agent's own places are open again, and never the keychain
+	// or what other programs have in them.
 	shuts := func(want ...string) {
 		t.Helper()
 		const caches = `(regex (string-append "^" (regex-quote (param "CORE")) "/[^/]+/cache(/|$)"))`
 		got := words("/r/a.git")
 		rules := regexp.MustCompile(` \(subpath \(param "P\d+"\)\)`).ReplaceAllString(got[len(got)-1], "")
 		if !strings.Contains(rules, ` (allow file-read*) (deny file-read* file-write* `+caches+`) (allow file-read-metadata `+caches+`)`+
-			` (allow file-read* file-write*) (deny file-read* (subpath "/Library/Keychains")) (deny network`) || !slices.Contains(got, "CORE="+core) {
+			` (allow file-read* file-write*) (deny file-read* (subpath "/Library/Keychains"))`+
+			` (deny process-info-pidinfo) (allow process-info-pidinfo (target same-sandbox))`+
+			` (deny sysctl-read (sysctl-name-prefix "kern.procargs")) (deny mach-priv-task-port) (deny network`) || !slices.Contains(got, "CORE="+core) {
 			t.Errorf("what is shut does not stand behind what is open: %s", got)
 		}
 		check("a", "deny file-read* file-write*", want...)

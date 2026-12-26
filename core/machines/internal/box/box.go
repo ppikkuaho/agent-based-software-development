@@ -141,7 +141,13 @@ func (b *Box) words(project string, own []string, set lists, shut shut) []string
 		if len(own) > 0 { // Without a place the rule would open everything.
 			profile += " (allow file-read* file-write*" + places(own...) + ")"
 		}
-		profile += ` (deny file-read* (subpath "/Library/Keychains"))`
+		profile += ` (deny file-read* (subpath "/Library/Keychains"))` +
+			// Logins stand in the environment of the user's programs. The first two and the third
+			// shut it only together. The last shuts their memory. With all of process-info shut
+			// lsof finds nothing.
+			" (deny process-info-pidinfo) (allow process-info-pidinfo (target same-sandbox))" +
+			` (deny sysctl-read (sysctl-name-prefix "kern.procargs"))` +
+			" (deny mach-priv-task-port)"
 	}
 	// Whoever was started outside the box carries out there what it is asked for: a tmux, the
 	// user's ssh-agent, this Mac by ssh, and macOS itself, which starts what launchctl names.
