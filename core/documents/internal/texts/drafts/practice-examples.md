@@ -36,7 +36,7 @@ Before deciding, the user wanted three things: the whole explained again from th
 
 ## 5. The check by somebody else
 Open this for a reviewer, with FILE and WHO filled in. FILE is `log/journal.jsonl`, in the folder of your own transcript: it keeps every message, also after a summary:
-> Compare a design with the conversation it was made from. The design: core read agreed and core read decisions. The conversation: core read 1, and FILE, from its beginning, the lines of the kinds user and assistant. Bring me pairs of passages, each word for word and with its place: what the design says, and what the user said. Choose those where something may have been lost or added, or may now be firmer, wider or somebody else's than it was. If one side has nothing, leave it empty. An answer such as "yes, number 4" comes with the proposal it answers. Do not judge, explain or correct, and open no findings. Pass this back to me, WHO, with the pairs.
+> Compare a design with the conversation it was made from. The design: core read agreed and core read decisions. The conversation: core read 1, and FILE, from its beginning, the lines of the kinds user and assistant. Bring me pairs of passages, each word for word and with its place: what the design says, and what the user said. Choose those where something may have been lost or added, or may now be firmer, wider or somebody else's than it was. If one side has nothing, leave it empty. An answer such as "yes, number 4" comes with what the user had before them when they gave it; if that stands nowhere, say so. Do not judge, explain or correct, and open no findings. Pass this back to me, WHO, with the pairs.
 
 Without a verdict, because a verdict sways whoever has to decide. The user wanted it so.
 

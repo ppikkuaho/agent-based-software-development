@@ -44,7 +44,8 @@ type Door interface {
 	// version stays. If the project has no text of that name, 0 gives the one that
 	// comes with the program, as version 0: "charter" and "current work",
 	// which are drafts to begin with, "practice" and "practice examples", by which the
-	// manager designs with the user, "new project", which says how one begins, and
+	// manager designs with the user, "new project", which says how one begins,
+	// "checks", which says what project.json looks like, and
 	// "role builder" and the other files in internal/texts/roles. Reading it records nothing. False: there is none.
 	Read(a *storage.Act, project, name string, version int) (Text, bool)
 

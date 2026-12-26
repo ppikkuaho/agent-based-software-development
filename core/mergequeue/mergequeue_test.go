@@ -236,7 +236,7 @@ func TestChangesInLineGetInTogether(t *testing.T) {
 		t.Errorf("the change in conflict: %+v", three)
 	}
 	none := f.next(f.handIn(f.commit(first, "project.json", `{"limit": 1}`))[0])
-	if none.Is != number.Bad || !strings.HasPrefix(none.Why, "project.json names no checks") || len(f.pool.checked) != 1 {
+	if none.Is != number.Bad || !strings.Contains(none.Why, "core read checks") || len(f.pool.checked) != 1 {
 		t.Errorf("the change whose project.json names no check: %+v, checked were %v", none, f.pool.checked)
 	}
 }
