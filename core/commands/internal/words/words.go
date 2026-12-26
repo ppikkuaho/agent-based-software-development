@@ -69,6 +69,10 @@ const errForm slip = "Nothing was done"
 // isNo is errForm where one word is to blame.
 func isNo(what, word string) error { return errForm + slip(": "+word+" is no "+what) }
 
+// errNoName is errForm for an empty WHO, as "$WHO" gives if it is not set. To the Tracker an
+// empty name means whoever is next, or nobody any more, and only the command knows that it was typed.
+const errNoName = errForm + ": WHO is empty"
+
 const length = "length of time, such as 90m or 2h"
 
 // explained has what more than one command has in its lines, and what it means.
@@ -208,6 +212,14 @@ func refused(r way.Request, why error) way.Answer {
 		said = why.Error() + ". This is how it goes:\n" + help(r.Words[0])
 	}
 	return way.Answer{Text: said, Exit: 1}
+}
+
+// nothing says what was not done because of err. Nobody says that itself.
+func nothing(did string, err error) error {
+	if errors.As(err, new(tracker.Nobody)) {
+		return err
+	}
+	return fmt.Errorf("Nothing was %s: %w", did, err)
 }
 
 // line ends text with a new line, if it does not already.

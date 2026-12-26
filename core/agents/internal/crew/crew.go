@@ -85,6 +85,9 @@ func New(s *storage.Store, m machines.Door, d documents.Door, h housekeeping.Doo
 }
 
 func (c *Crew) Tell(a *storage.Act, project, by, who, text string) string {
+	if !c.Knows(a, project, who) {
+		return ""
+	}
 	to, there := agents.Get(a, who)
 	if !there && turn.One(who) {
 		to, there = one(a, project, who)
@@ -94,9 +97,7 @@ func (c *Crew) Tell(a *storage.Act, project, by, who, text string) string {
 		if !turn.One(who) { // else an order from days ago would stand in front for ever
 			order, text = []string{text}, ""
 		}
-		if to, there = c.fresh(a, project, who, order...); !there {
-			return ""
-		}
+		to = c.fresh(a, project, who, order...)
 	}
 	if text != "" {
 		to.Waiting = append(to.Waiting, message{N: a.Number(), Text: text, Person: by == Person})
@@ -107,17 +108,19 @@ func (c *Crew) Tell(a *storage.Act, project, by, who, text string) string {
 	return to.Name
 }
 
+func (c *Crew) Knows(a *storage.Act, project, who string) bool {
+	_, ok := agents.Get(a, who)
+	return ok || beginning.IsRole(a, c.documents, project, who)
+}
+
 // fresh is a new agent, whose conversation begins with the text of its role and, if it is
-// there for one, the order. False: there is no such role.
-func (c *Crew) fresh(a *storage.Act, project, role string, order ...string) (agent, bool) {
-	begins, ok := beginning.Of(a, c.documents, project, role, order...)
-	if !ok {
-		return agent{}, false
-	}
+// there for one, the order.
+func (c *Crew) fresh(a *storage.Act, project, role string, order ...string) agent {
+	begins := beginning.Of(a, c.documents, project, role, order...)
 	x := agent{Name: fmt.Sprintf("%s-%d", role, a.Number()), Project: project, Role: role, Since: time.Now(),
 		Front: begins.Front, Files: begins.Files, Known: begins.Known, Told: mark(begins.Role)}
 	x.Folder = c.machines.Folder(a, project, x.Name, "")
-	return x, true
+	return x
 }
 
 // anew has x's conversation begin with the texts as they are now, from its next
@@ -125,7 +128,7 @@ func (c *Crew) fresh(a *storage.Act, project, role string, order ...string) (age
 // another one in a quiet message. If it has not heard the last such message, that one gets
 // the newest text. Known stays: of the steering texts this tells x nothing.
 func (c *Crew) anew(a *storage.Act, x *agent) {
-	begins, _ := beginning.Of(a, c.documents, x.Project, x.Role) // of a role with one agent the program has a text
+	begins := beginning.Of(a, c.documents, x.Project, x.Role)
 	x.Front, x.Files = begins.Front, begins.Files
 	before := x.Told
 	x.Told = mark(begins.Role)
@@ -168,9 +171,7 @@ func (c *Crew) Talk(a *storage.Act, project, role string) (attach []string, ok b
 	}
 	x, there := one(a, project, role)
 	if !there {
-		if x, there = c.fresh(a, project, role); !there {
-			return nil, false
-		}
+		x = c.fresh(a, project, role)
 		agents.Put(a, x.Name, x)
 		a.After(c.look)
 	}
