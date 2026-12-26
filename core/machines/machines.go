@@ -46,8 +46,8 @@ type Door interface {
 	// goes on to it, unless Git refuses because of commits or changes in f.
 	Run(a *storage.Act, f Folder, command string, how How, limit time.Duration) number.N
 
-	// Look says of a run whether it waits and for what, where it runs and since
-	// when, or how it ended, with its output. False: n is no run.
+	// Look says of a run which project it is of, whether it waits and for what, where
+	// it runs and since when, or how it ended, with its output. False: n is no run.
 	Look(a *storage.Act, n number.N) (Report, bool)
 
 	// Stop ends the run. All that a run has started ends with it, stopped or not.

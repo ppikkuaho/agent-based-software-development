@@ -48,8 +48,8 @@ type Door interface {
 	// whom the item was going, otherwise done; never back to by, and never dropped.
 	// If a number in after turns bad, the item goes to by, who passed it, with the
 	// reason. Whoever has the item may pass it, whoever opened it, the coordinator,
-	// the manager, the QA lead, and while it waits whoever passed it on; whoever gets
-	// it later may not yet. An item for the person stays with the person, and the
+	// the manager and the QA lead of its project, the person in every project, and
+	// while it waits whoever passed it on; whoever gets it later may not yet. An item for the person stays with the person, and the
 	// manager is told. Whoever hands an item to himself, or as the manager to the
 	// person, is told only if it has waited. The manager ends it with the answer:
 	// done, and what waited for it goes on; dropped, and that comes back with the
@@ -57,8 +57,8 @@ type Door interface {
 	// passes back to whoever asked and does not end it: whoever waits for the item
 	// hears only that it has ended.
 	// An item that a reviewer or tester opened or gave back ends only with him, the
-	// coordinator, the manager or the QA lead: if anybody else ends it, it goes on to
-	// him.
+	// person, or the coordinator, the manager or the QA lead of its project: if anybody
+	// else ends it, it goes on to him.
 	// Whoever ends an item with done, it first waits for all open items opened by the
 	// reviewers and testers who have had it, but for those that wait for it. One who
 	// opened the item itself does not count.

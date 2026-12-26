@@ -34,12 +34,13 @@ const (
 // Report is how a run stands.
 type Report struct {
 	number.State
-	Where  string
-	Since  time.Time
-	Starts int // more than one if a machine was taken back and the run made again
-	Exit   int
-	Output string
-	Used   holder.Used
+	Project string
+	Where   string
+	Since   time.Time
+	Starts  int // more than one if a machine was taken back and the run made again
+	Exit    int
+	Output  string
+	Used    holder.Used
 }
 
 // folder is what Folder was asked for. Until somebody works in it, a copy of it is
@@ -133,7 +134,7 @@ func (r *Runs) Run(a *storage.Act, f Folder, command string, how How, limit time
 func (r *Runs) Look(a *storage.Act, n number.N) (Report, bool) {
 	x, ok := all.Get(a, n)
 	output, _ := os.ReadFile(r.output(n)) // There is none before it has begun.
-	return Report{x.State, x.Where, x.Since, x.Starts, x.Exit, string(output), x.Used}, ok
+	return Report{x.State, x.Project, x.Where, x.Since, x.Starts, x.Exit, string(output), x.Used}, ok
 }
 
 func (r *Runs) Stop(a *storage.Act, n number.N) {
