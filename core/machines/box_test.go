@@ -71,7 +71,7 @@ exec "$@"
 	// open gives the places behind a rule of the profile, one on each line.
 	open := func(words []string, rule string) string {
 		_, after, _ := strings.Cut(words[len(words)-1], "("+rule+" ")
-		said, _, _ := strings.Cut(after, ")))")
+		said := regexp.MustCompile(` \((allow|deny) `).Split(after, 2)[0]
 		var all string
 		for _, m := range regexp.MustCompile(`P\d+`).FindAllString(said, -1) {
 			for _, word := range words {
@@ -132,12 +132,24 @@ exec "$@"
 			t.Error("a path stands in the profile itself")
 		}
 	}
+	check("a", "deny network-outbound (remote unix-socket)) (allow network-outbound",
+		append(always("a"), "~/real", odd, "CORE/housekeeping/brought-in", "CORE/core.sock", "/private/var/run/mDNSResponder")...)
+	profile := words("/r/a.git")
+	if last := profile[len(profile)-1]; !strings.HasSuffix(last, ` (remote ip "localhost:22")) (deny job-creation) (deny lsopen)`) {
+		t.Errorf("a way to what runs outside is open: %s", last)
+	}
 	stands("written", writing)
 	stands("written read", not)
 	stands("", not)
 	write(home+"/broken", "")
 	stands("written", not)
 	os.Remove(home + "/broken")
+
+	write(file, fmt.Sprintf(`{"a": {"read": [%q]}}`, home+"/not/there")) // It waits until read stands for all.
+	if got := open(words("/r/a.git"), "deny file-read*"); got != "" {
+		t.Errorf("read under a project shuts reading: %s", got)
+	}
+	stands("written", writing)
 
 	write(file, fmt.Sprintf(`{"read": [], "b": {"read": [%q], "write": []}}`, home+"/not/there"))
 	base := []string{"CORE", "~/.gitconfig", "~/.config/git"}

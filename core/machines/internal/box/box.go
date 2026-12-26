@@ -69,14 +69,16 @@ func (b *Box) words(project string, own []string, opened lists, shut shut) []str
 	}
 	// The paths are parameters, so that no letter in one can mean anything to the profile.
 	words, n := []string{"sandbox-exec"}, 0
-	places := func(paths ...string) (said string) {
+	each := func(form string, paths ...string) (said string) {
 		for _, path := range paths {
 			words = append(words, "-D", fmt.Sprintf("P%d=%s", n, real(path)))
-			said += fmt.Sprintf(` (subpath (param "P%d"))`, n)
+			said += fmt.Sprintf(form, n)
 			n++
 		}
 		return said
 	}
+	places := func(paths ...string) string { return each(` (subpath (param "P%d"))`, paths...) }
+	sockets := func(paths ...string) string { return each(` (remote unix-socket (subpath (param "P%d")))`, paths...) }
 	in := func(path string) string { return filepath.Join(b.home, path) }
 
 	write := append([]string{"/dev", "/private/tmp", "/private/var/folders", in("Library/Caches/go-build"), in("go")}, own...)
@@ -94,8 +96,14 @@ func (b *Box) words(project string, own []string, opened lists, shut shut) []str
 		profile += " (deny file-read*" + users + ") (allow file-read-metadata" + users + ")" +
 			" (allow file-read*" + places(append(append(read, write...), opened.Read...)...) + ")"
 	}
-	// A tmux that was started outside the box carries out its commands there.
-	profile += " (deny network-outbound" + places(fmt.Sprint("/private/tmp/tmux-", os.Getuid()), filepath.Join(b.core, "tmux.sock")) + ")"
+	// Whoever was started outside the box carries out there what it is asked for: a tmux, the
+	// user's ssh-agent, this Mac by ssh, and macOS itself, which starts what launchctl and
+	// open name. mDNSResponder knows the names in the network.
+	profile += " (deny network-outbound (remote unix-socket))" +
+		" (allow network-outbound" + sockets(append(write, filepath.Join(b.core, "core.sock"), "/private/var/run/mDNSResponder")...) + ")" +
+		" (deny network-outbound" + sockets(fmt.Sprint("/private/tmp/tmux-", os.Getuid()), filepath.Join(b.core, "tmux.sock")) +
+		` (remote unix-socket (regex #"^/private/tmp/com\.apple\.launchd\.")) (remote ip "localhost:22"))` +
+		" (deny job-creation) (deny lsopen)"
 	return append(words, "-p", profile)
 }
 
@@ -113,13 +121,10 @@ func (b *Box) setting(project string) (lists, shut, error) {
 	if err != nil {
 		return lists{}, reading, fmt.Errorf("%s cannot be understood and opens nothing: %w", b.file(), err)
 	}
-	shut := writing
-	for _, l := range said {
-		if l.Read != nil {
-			shut = reading
-		}
+	all, its, shut := said[""], said[b.called(project)], writing
+	if all.Read != nil { // One under a project alone would shut reading for the others too.
+		shut = reading
 	}
-	all, its := said[""], said[b.called(project)]
 	return lists{append(all.Read, its.Read...), append(all.Write, its.Write...)}, shut, nil
 }
 
