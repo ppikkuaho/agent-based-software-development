@@ -17,7 +17,7 @@ It hides where a text lies: in the records, in a file of the user's, or in the p
 ## Why it is so
 - **For the charter and the current work the file is the text, and the records are its earlier versions.** The other way round, the file would be a copy, and what the user changes in it with their own editor would not count.
 - **A write by somebody who has not read the newest version is refused, not merged.** The writer then has both texts, and understands them better than a program does.
-- **The texts that come with the program are not copied into each project.** So a better one goes through review and main like code, and reaches every project with the next version. The price: a project that has written its own no longer gets the changes.
+- **The texts that come with the program are not copied into each project.** So a better one goes through review and main like code, and reaches every project with the next version. The price: a project that has written its own gets no changes until the two are the same.
 
 ## What was left out
 | Left out | Time for it |
