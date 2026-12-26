@@ -21,7 +21,7 @@ DONE = "done", "idle"                                   # how a turn ends well, 
 REFUSED = {"invalid_request_error", "validation_error", "content_policy_violation", "model_not_found", "unknown_behavior"}
 # With these neither waiting nor signing in helps, whatever the status.
 NOT_SHARED = {"subscription_sharing_user_not_eligible", "subscription_sharing_unsupported_capability",
-              "subscription_sharing_route_not_supported", "subscription_sharing_invalid_user"}
+              "subscription_sharing_route_not_supported"}
 
 
 def nobody_answers(exc):

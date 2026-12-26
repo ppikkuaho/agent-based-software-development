@@ -13,7 +13,7 @@ import uuid
 from pathlib import Path
 
 sys.path.append(str(Path(__file__).resolve().parent))
-from test_fake_openai import LIMIT, REFUSED, Service, think  # noqa: E402
+from test_fake_openai import INVALID_USER, LIMIT, REFUSED, Service, think  # noqa: E402
 
 BUILD = Path(sys.argv.pop(1)).resolve()
 FAKE = Path(__file__).resolve().with_name("fake_claude.py")
@@ -134,7 +134,8 @@ class Turn(Conversation):
     def test_works_with_a_model_of_openai(self):
         # Protects the first role that gets such a model: until then no real use would show that its turns lose a message
         # or work, stop where they should wait, or say the wrong command. And the owner's money: a key in place of the
-        # plan. Without a sign-in, with one that is refused and with a plan that is used up the turn goes on by itself.
+        # plan. Without a sign-in, with one that does not allow the plan or is refused, and with a plan that is used up the
+        # turn goes on by itself, and the command it names gets the user out of that state.
         def turn():
             return self.start(self.both, setting=("gpt-6-astra", "high"), OPENAI_API_KEY="secret-key")
         other = {"active": "me", "api_keys": {"OPENAI_API_KEY": "secret-key"}, "accounts": {"me": {
@@ -144,15 +145,21 @@ class Turn(Conversation):
             (folder / "auth.json").write_text(json.dumps(other))
         (self.gui2 / "freehand").mkdir()
         (self.gui2 / "freehand/claude-plan-used-up-until").write_text(str(time.time() + 3600))      # not this maker's
-        command = (f"Sign in with: FREEHAND_HOME={self.gui2}/chatgpt PYTHONPATH={BUILD}/freehand/src {sys.executable} "
-                   "-P -m freehand login\n")
+        command = (f"Sign in with: FREEHAND_HOME={self.gui2}/chatgpt PYTHONPATH={BUILD}/freehand/src PYTHONUNBUFFERED=1 "
+                   f"{sys.executable} -P -m freehand login")
         words = [f"message number {n}." for n in (1, 2, 3)]
         self.tell(1, words[0])
         self.answers = [think("I begin.", "echo x >> first", "echo x >> second; until test -e go; do sleep 0.02; done"),
                          REFUSED, REFUSED, think("I go on.", "echo x >> third", "echo the fourth"), LIMIT, think("All is done."),
-                         think("And more.")]
+                         INVALID_USER, INVALID_USER, think("And more.")]
         first = turn()
-        self.assertEqual(first.stdout.readline(), f"ChatGPT is not signed in for the use of its plan. {command}")
+        self.assertEqual(first.stdout.readline(), f"ChatGPT is not signed in for the use of its plan. {command}\n")
+        os.killpg(first.pid, signal.SIGKILL)                        # a turn says only once why it waits
+        self.ends(first, -signal.SIGKILL, "")
+        self.openai.sign_in(self.gui2 / "chatgpt", plan=False)
+        first = turn()
+        self.assertEqual(first.stdout.readline(),
+                         f"ChatGPT is not signed in for the use of its plan. {command} --new-account\n")
         self.assertEqual(self.asked, [])
         self.openai.sign_in(self.gui2 / "chatgpt")
         self.comes(self.work / "second")
@@ -161,9 +168,9 @@ class Turn(Conversation):
         self.ends(first, -signal.SIGKILL, "")
         (self.work / "go").touch()
 
-        self.ends(turn(), 0, f"ChatGPT refused the sign-in (The sign-in has ended.). {command}The plan is used up.\nAll is done.\n")
+        self.ends(turn(), 0, f"ChatGPT refused the sign-in (The sign-in has ended.). {command}\nThe plan is used up.\nAll is done.\n")
         self.tell(3, words[2])
-        self.ends(turn(), 0, "And more.\n")
+        self.ends(turn(), 0, f"ChatGPT refused the sign-in (The user is not valid.). {command}\nAnd more.\n")
         self.ends(turn(), 0, "And more.\n")                         # nothing is left, so nobody is asked
         self.assertEqual(self.openai.models, [("gpt-6-astra", "high")] * 4)
         parts = [words[0], "I begin.", words[1], "I go on.", "the fourth\\n", "All is done.", words[2]]
