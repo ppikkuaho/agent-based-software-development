@@ -49,7 +49,9 @@ class Run:
             writer.start()
         said, _ = self.helper.communicate(json.dumps(job).encode())
         if pipe:
-            writer.join()  # It comes to an end, because the helper has ended all who could write.
+            # For what is still in the pipe. Not until nobody has it open: a program that
+            # got away from the helper, as one can on macOS, would keep the run from its end.
+            writer.join(1)
         # A helper that says nothing was stopped before it began, or it failed
         # and the reason is in the output.
         self.end = json.loads(said) if said else {"Exit": shell_code(self.helper.returncode)}
@@ -57,7 +59,7 @@ class Run:
 
     def write(self, pipe):
         with pipe, open(self.output, "ab", buffering=0) as output:
-            while piece := pipe.read1(65536):
+            while (piece := pipe.read1(65536)) and not self.ended.is_set():
                 output.write(piece)
 
     def stop(self):
@@ -173,7 +175,8 @@ def copy(job):
             raise OSError(ctypes.get_errno(), "prctl")
     # The same path each time, because Go's cache goes by it.
     files, index = os.path.join(PLACE, "copy"), os.path.join(PLACE, "index")
-    memory = "/dev/shm/core-" + short(PLACE) if os.path.isdir("/dev/shm") else os.path.join(PLACE, "tmp")
+    # A short path, because tests make sockets in it, and macOS allows them 103 characters.
+    memory = ("/dev/shm" if os.path.isdir("/dev/shm") else "/tmp") + "/core-" + short(PLACE)
     home = os.path.join(FOLDER, "home", short(job["Repository"]))
     for folder in files, memory:
         clear(folder)
@@ -201,7 +204,7 @@ def copy(job):
             exit = shell(job["Prepare"])
     if exit == 0:
         exit = shell(job["Command"])
-    end_all()
+    end_all(PLACE, memory)
     clear(memory)
     if exit is None:  # Said only now, when nobody is left who could write after it.
         print("\nThe check did not end within %d seconds." % job["Limit"], file=sys.stderr, flush=True)
@@ -249,9 +252,10 @@ def end_group(leader):
         pass  # Nobody is left. macOS says it the second way if only the dead are.
 
 
-def end_all():
+def end_all(*folders):
     """Ends all that is below this process. Whoever loses its parent comes up to it.
-    Not so on macOS: there it ends all that work in a folder of this place."""
+    Not so on macOS: there it ends all that work in one of the folders or below it."""
+    real = tuple(os.path.realpath(folder) + "/" for folder in folders)  # As lsof says them.
     while sys.platform == "darwin":
         listed = subprocess.run(["/usr/sbin/lsof", "-w", "-a", "-u", str(os.getuid()), "-d", "cwd", "-Fpn"],
                                 stdout=subprocess.PIPE).stdout.decode(errors="replace")
@@ -259,7 +263,7 @@ def end_all():
         for line in listed.splitlines():  # pPID, and then nFOLDER for it
             if line[0] == "p":
                 pid = int(line[1:])
-            elif line[0] == "n" and (line[1:] + "/").startswith(os.path.realpath(PLACE) + "/"):
+            elif line[0] == "n" and (line[1:] + "/").startswith(real):
                 found = True
                 try:
                     os.kill(pid, signal.SIGKILL)
