@@ -222,8 +222,7 @@ func TestAnAgentThatStopsIsRemindedOnce(t *testing.T) {
 		item := w.order("planner-1", "builder", "build it", nil, "builder-1 hears: # from planner-1\n\nbuild it")
 		run := w.change()
 		w.step(func(a *storage.Act) {
-			w.tracker.Wake(a, "builder-1", "the run has ended", tracker.After{Numbers: []number.N{run}})
-			w.tracker.Wake(a, "builder-1", "", tracker.After{Numbers: []number.N{run}}) // as core run does
+			w.tracker.Wait(a, "builder-1", "the run has ended", run)
 		})
 		w.rested("builder-1")
 		red := w.change()
@@ -310,9 +309,7 @@ func TestAnAgentThatAsksKeepsItsItemForAWhile(t *testing.T) {
 		waiting.Now = func() time.Time { return now }
 		asks := func() {
 			t.Helper()
-			w.step(func(a *storage.Act) {
-				w.tracker.Wake(a, "builder-1", "", tracker.After{Time: now.Add(15 * time.Minute)}) // as core tell does
-			})
+			w.step(func(a *storage.Act) { w.tracker.Asked(a, "builder-1") })
 		}
 		later := func(minutes int, want ...string) {
 			t.Helper()

@@ -7,12 +7,7 @@ import (
 	"core/storage"
 )
 
-// talkWord opens the window with the manager. The user has seen this word but not
-// chosen it; they type nothing themselves, an AI opens the window for them. It
-// stands only here.
-const talkWord = "talk"
-
-var _ = command(talkWord, "core "+talkWord+"                                      with the manager, in the project's folder", talk)
+var _ = command("talk", "core talk                                      with the manager, in the project's folder", talk)
 
 // talk turns the caller's terminal into the conversation with the manager. Only
 // the folder says which project.

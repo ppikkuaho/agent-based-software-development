@@ -84,10 +84,11 @@ func notHandedIn(err error) error {
 }
 
 // git runs one command in folder, without the hooks there, and gives what it
-// printed. A commit that it makes is by GUI 2.
+// printed. No setting of the user hides a new file from it. A commit that it makes is
+// by GUI 2.
 func git(folder string, words ...string) (string, error) {
 	cmd := exec.Command("git", append([]string{"-c", "core.hooksPath=/dev/null",
-		"-c", "user.name=GUI 2", "-c", "user.email=gui2@localhost"}, words...)...)
+		"-c", "status.showUntrackedFiles=normal", "-c", "user.name=GUI 2", "-c", "user.email=gui2@localhost"}, words...)...)
 	cmd.Dir = folder
 	var why strings.Builder
 	cmd.Stderr = &why
