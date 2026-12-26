@@ -86,7 +86,7 @@ func (x Automations) Whenever(a *storage.Act, w Automation) {
 // Of gives the automations of the project, with the one that comes with the program,
 // without those that are gone.
 func Of(a *storage.Act, project string) []Automation {
-	list := []Automation{{Project: project, Name: mainIsRed, When: When{Red: true}, To: items.TestEngineer, Text: red}}
+	list := []Automation{{Project: project, Name: mainIsRed, When: When{Red: true}, To: items.TestArchitect, Text: red}}
 	for _, w := range automations.All(a) {
 		if w.Project != project {
 			continue
