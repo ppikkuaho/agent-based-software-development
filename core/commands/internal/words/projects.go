@@ -12,7 +12,7 @@ var _ = command("projects", "core projects                                  ever
 // listProjects asks nobody who he is, because it also serves whoever looks for the folder of a project.
 func listProjects(p Parts, r way.Request) way.Answer {
 	if len(r.Words) != 1 {
-		return refused(errForm)
+		return refused(r, errForm)
 	}
 	all := p.Projects.List()
 	if len(all) == 0 {

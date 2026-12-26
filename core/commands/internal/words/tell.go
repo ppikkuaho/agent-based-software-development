@@ -2,6 +2,7 @@ package words
 
 import (
 	"fmt"
+	"time"
 
 	"core/agents"
 	"core/storage"
@@ -16,11 +17,15 @@ func tell(a *storage.Act, p Parts, by caller, words []string, text string) (stri
 	if err := needText(text); err != nil {
 		return "", err
 	}
-	message := fmt.Sprintf("[Agent message from %s]\n%s%s", by.name, line(text), agents.EndOfMessage)
+	message := fmt.Sprintf("[Agent message from %s]\n%s\n%s", by.name, text, agents.EndOfMessage)
+	began := time.Now()
 	agent := p.Agents.Tell(a, by.project, by.name, words[0], message)
 	if agent == "" {
 		return "", nobody(words[0])
 	}
 	p.Tracker.Asked(a, by.name)
+	if now, _ := p.Agents.Look(a, agent); !now.Since.Before(began) { // a message alone does not change since when one is at rest or at work
+		return agent + "\nThis agent is new and has no order, only your message. An order goes with core open.", nil
+	}
 	return agent, nil
 }

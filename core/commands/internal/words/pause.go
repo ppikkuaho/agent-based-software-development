@@ -2,10 +2,8 @@ package words
 
 import (
 	"cmp"
-	"fmt"
 	"slices"
 	"strconv"
-	"strings"
 
 	"core/storage"
 )
@@ -16,12 +14,12 @@ var _ = textCommand("pause", func(words []string) bool { return len(words) > 0 }
 func pause(a *storage.Act, p Parts, by caller, words []string, why string) (string, error) {
 	project, ok := which(by, words)
 	if !ok {
-		return "", fmt.Errorf("Nothing is paused. For every project: core pause all. Only for %s: core pause here.", by.project)
+		return "", errForm
 	}
 	if err := needText(why); err != nil {
 		return "", err
 	}
-	p.Housekeeping.Pause(a, project, by.name, strings.TrimSpace(why))
+	p.Housekeeping.Pause(a, project, by.name, why)
 	return "Paused: " + named(project), nil
 }
 
@@ -30,7 +28,7 @@ var _ = command("resume", "core resume all|here                           each e
 func resume(a *storage.Act, p Parts, by caller, words []string, _ string) (string, error) {
 	project, ok := which(by, words)
 	if !ok {
-		return "", fmt.Errorf("Nothing goes on. The pause of all projects ends with core resume all, that of %s alone with core resume here.", by.project)
+		return "", errForm
 	}
 	p.Housekeeping.Resume(a, project)
 	return "The pause of " + named(project) + " has ended.", nil

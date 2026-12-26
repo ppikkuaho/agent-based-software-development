@@ -116,7 +116,7 @@ func TestNewProjectKeepsThePersonsWork(t *testing.T) {
 	p.running.Wait()
 	receive(t, cut)
 	p.start(t)
-	if got := receive(t, p.call("wanted,\nto the letter", "new", folder)); got != (answer{"1: manager\n", 0}) {
+	if got := receive(t, p.call("wanted,\nto the letter\n", "new", folder)); got != (answer{"1: manager\n", 0}) {
 		t.Errorf("the second try gave %+v", got)
 	}
 	if first, err := os.ReadFile(filepath.Join(p.home, "first")); string(first) != "mine.git|person|manager|wanted,\nto the letter" {
