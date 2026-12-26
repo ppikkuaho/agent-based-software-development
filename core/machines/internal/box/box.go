@@ -71,16 +71,6 @@ func (b *Box) Words(project string, own ...string) []string {
 	return b.words(project, own, set, shut)
 }
 
-// Line has a shell run command behind the words, with the same output and exit as without
-// them. Without words, or without a command, it is command itself.
-func Line(words []string, command string) string {
-	if len(words) == 0 || command == "" {
-		return command
-	}
-	// The holder has a line of its own before a command, so Bash counts from the second one.
-	return "exec " + Quoted(append(words[:len(words):len(words)], "/bin/bash", "-c", "\n"+command)...)
-}
-
 // Quoted gives the words as a shell reads them.
 func Quoted(words ...string) string {
 	var quoted []string

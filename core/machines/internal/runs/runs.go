@@ -411,8 +411,7 @@ func (r *Runs) begin(x run, place places.Place) error {
 		job.Prepare, job.Limit = says.Prepare, says.Limit
 		if own := place.Own(x.Project); own != nil {
 			// Never recorded: the run may begin anew on a machine without a box.
-			words := r.box.Words(x.Project, own...)
-			job.Prepare, job.Command = box.Line(words, job.Prepare), box.Line(words, job.Command)
+			job.Box = r.box.Words(x.Project, own...)
 		}
 	}
 	// Follow goes on behind what is in the file, and that may be of an earlier try.

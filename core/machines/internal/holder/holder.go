@@ -33,7 +33,8 @@ type Job struct {
 	Repository, Commit string // of a copy, with the repository's path on that machine. All that it starts ends with it
 	Prepare            string // before the command, only for a copy
 	Command            string
-	Limit              int // seconds for Prepare and Command, only for a copy. It is bad after that, and its last line says so. 0 is none
+	Box                []string // the words before the shell of Prepare and Command, only for a copy
+	Limit              int      // seconds for Prepare and Command, only for a copy. It is bad after that, and its last line says so. 0 is none
 }
 
 // Own gives what is a copy's own where the holder NAME keeps a place in FOLDER: its files,

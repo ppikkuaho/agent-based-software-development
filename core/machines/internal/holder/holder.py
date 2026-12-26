@@ -193,7 +193,9 @@ def copy(job):
            "GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": "maintenance.autoDetach", "GIT_CONFIG_VALUE_0": "false"}
 
     def shell(command):
-        return step(["/bin/bash", "-c", '[ ! -f "$HOME/.profile" ] || . "$HOME/.profile"\n' + command], files, env)
+        # In the box from the first line on, because a copy before can have written the .profile.
+        return step([*(job["Box"] or []), "/bin/bash", "-c", '[ ! -f "$HOME/.profile" ] || . "$HOME/.profile"\n' + command],
+                    files, env)
 
     exit = step(["git", "--git-dir", job["Repository"], "--work-tree", files, "-c", "core.hooksPath=/dev/null",
                  "read-tree", "--reset", "-u", job["Commit"]], files, dict(os.environ, GIT_INDEX_FILE=index))

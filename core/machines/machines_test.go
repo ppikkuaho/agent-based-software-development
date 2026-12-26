@@ -789,7 +789,7 @@ func TestOnlyACopyOnThisMacIsInTheBox(t *testing.T) {
 	noted := filepath.Join(f.home, "noted")
 	f.must(os.WriteFile(box.Program, []byte(`#!/bin/bash
 while [ "$1" != -p ]; do places="$places${2#*=} "; shift 2; done
-shift 2; [ "$1" = git ] || [ "$1" = git-upload-pack ] || echo "$places" >> `+noted+`; exec "$@"
+shift 2; [ "$1" = git ] || [ "$1" = git-upload-pack ] || echo "$places" >> `+noted+`; IN_BOX=yes exec "$@"
 `), 0700))
 	const odd = `echo "it's" 'a "word"' \\ "$0" $#; nowhere
 cat <<'END'
@@ -813,13 +813,14 @@ END
 		return string(text)
 	}
 	f.start()
-	without := f.look(run(machines.OnCopy, odd+"echo [$LOST]; exit 7"))
+	const last = `echo "[$LOST] $HOME $TMPDIR $PATH"; exit 7`
+	without := f.look(run(machines.OnCopy, odd+last))
 	if got := boxed(); got != "" || without.Exit != 7 || !strings.Contains(without.Output, "prepare it's so\nit's a \"word\"") {
 		t.Errorf("without a setting: %+v, in the box of %q", without, got)
 	}
 
 	f.must(os.WriteFile(filepath.Join(f.home, "machines/box.json"), []byte(`{"write": []}`), 0600))
-	with := f.look(run(machines.OnCopy, odd+"echo [$LOST]; exit 7"))
+	with := f.look(run(machines.OnCopy, odd+last))
 	if with.Output != without.Output || with.Exit != without.Exit {
 		t.Errorf("in the box: %+v\nwithout it: %+v", with, without)
 	}
@@ -839,6 +840,11 @@ END
 			t.Errorf("the folder of whoever asked is open: %s", places)
 		}
 	}
+	run(machines.OnCopy, `echo 'echo "its profile: ${IN_BOX:-outside}"' > "$HOME/.profile"`)
+	if next := f.look(run(machines.OnCopy, "true")).Output; strings.Count(next, "its profile: yes\n") != 2 || strings.Contains(next, "outside") {
+		t.Errorf("a .profile that a test has written, before prepare and the command: %q", next)
+	}
+	boxed()
 	turn := f.look(run(machines.InIt, odd))
 	if got := boxed(); got != "" || turn.Is != number.Good {
 		t.Errorf("a turn: %+v, in the box of %q", turn, got)
