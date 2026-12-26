@@ -31,6 +31,11 @@ type Parts struct {
 	// Project gives the project whose folder of the person is folder or lies above
 	// it. folder is absolute. "": there is none.
 	Project func(folder string) string
+
+	// Enter makes folder a project: fill gets the path for its repository, and after
+	// it the entry is written. Before fill it returns an error if name is a project
+	// already, or if the entries cannot be understood. If fill returns one, nothing is written.
+	Enter func(name, folder string, fill func(repository string) error) error
 }
 
 // table has every command. Each enters itself, with command above its function.

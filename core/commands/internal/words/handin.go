@@ -29,7 +29,8 @@ func handIn(p Parts, r way.Request) way.Answer {
 	// The queue looks for the commit in the project's repository, and the ref keeps it there.
 	var by caller
 	if err = p.Store.Act(func(a *storage.Act) (err error) { by, err = whoCalls(a, p, r); return err }); err == nil {
-		_, err = git(r.Dir, "push", "--quiet", "--no-verify", by.project, commit+":refs/changes/"+commit)
+		_, err = git(r.Dir, "push", "--quiet", by.project, commit+":refs/changes/"+commit)
+		err = notHandedIn(err)
 	}
 	if err != nil {
 		return refused(err)
@@ -65,23 +66,34 @@ func handIn(p Parts, r way.Request) way.Answer {
 func committed(folder string) (string, error) {
 	open, err := git(folder, "status", "--porcelain")
 	if err != nil {
-		return "", err
+		return "", notHandedIn(err)
 	}
 	if open != "" {
 		return "", errors.New("Not committed, nothing was handed in:\n" + open)
 	}
 	commit, err := git(folder, "rev-parse", "HEAD")
-	return strings.TrimSpace(commit), err
+	return strings.TrimSpace(commit), notHandedIn(err)
 }
 
+// notHandedIn is nil if err is.
+func notHandedIn(err error) error {
+	if err == nil {
+		return nil
+	}
+	return fmt.Errorf("Nothing was handed in: %w", err)
+}
+
+// git runs one command in folder, without the hooks there, and gives what it
+// printed. A commit that it makes is by GUI 2.
 func git(folder string, words ...string) (string, error) {
-	cmd := exec.Command("git", words...)
+	cmd := exec.Command("git", append([]string{"-c", "core.hooksPath=/dev/null",
+		"-c", "user.name=GUI 2", "-c", "user.email=gui2@localhost"}, words...)...)
 	cmd.Dir = folder
 	var why strings.Builder
 	cmd.Stderr = &why
 	out, err := cmd.Output()
 	if err != nil {
-		return "", fmt.Errorf("Nothing was handed in: git %s in %s: %w\n%s", words[0], folder, err, why.String())
+		return "", fmt.Errorf("git %s in %s: %w\n%s", words[0], folder, err, why.String())
 	}
 	return string(out), nil
 }

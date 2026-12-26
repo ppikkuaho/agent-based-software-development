@@ -65,11 +65,13 @@ var files embed.FS
 //go:embed every-role.md
 var everyRole string
 
-// others has the texts that a new project begins with, all of steering among them.
+// others has the texts that a new project begins with, all of steering among them,
+// and the one that says how it begins.
 var others = map[string]string{
 	"charter":      "drafts/charter.md",
 	"current work": "drafts/current-work.md",
 	"practice":     "drafts/practice.md",
+	"new project":  "drafts/new-project.md",
 }
 
 // Texts is the door of Documents; what it does is described there.
