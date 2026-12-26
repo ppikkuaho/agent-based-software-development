@@ -65,9 +65,9 @@ type Door interface {
 	// An item that a reviewer or tester opened or gave back ends only with him, the
 	// person, or the coordinator, the manager or the QA lead of its project: if anybody
 	// else ends it, it goes on to him.
-	// Whoever ends an item with done, it first waits for all open items opened by the
-	// reviewers and testers who have had it, but for those that wait for it. One who
-	// opened the item itself does not count.
+	// Whoever ends an item with done, it first waits for what reviewers and testers opened
+	// while they had it, or had something found in it, and is still open, but for what
+	// waits for it. One who opened the item himself does not count.
 	// Once an item is dropped, whoever opened it is told by whom and why, unless he
 	// did it himself; for the person the manager is told, unless he did it.
 	// It returns Nobody if the project of the item has no such to, and an error if by is nobody of these, if there is no such item, if it

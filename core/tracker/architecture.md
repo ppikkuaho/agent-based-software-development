@@ -24,7 +24,7 @@ It hides how waiting works, also across a restart; who may move an item; where i
 - **What an item waits for stands at the item; `core wake` only brings a message.** When it also held off reminders, a coordinator could wait for itself unnoticed.
 - **An order keeps its place** during a question, a conflict or a failed check. Otherwise eight builders failing for one reason let in eight more.
 - **Whoever writes to somebody is left alone for 15 minutes from the first message.** Without the pause, a builder that asked lost its work within six seconds; without the limit, a coordinator would have had no reminder for 4 hours 38 minutes.
-- **The program makes a review wait for its findings.** Before, the reviewer had to remember it.
+- **The program makes a review wait for what was found in it.** Before, the reviewer had to remember it. When it was all that the reviewer had open, one old finding held up everything they touched (6004).
 
 ## What was left out
 | Left out | Time for it |
