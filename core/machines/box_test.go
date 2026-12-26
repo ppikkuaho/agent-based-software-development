@@ -27,7 +27,8 @@ func TestBoxOpensOnlyWhatTheUserHasAllowed(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Setenv("HOME", home)
-	t.Setenv("PATH", home+":"+os.Getenv("PATH"))
+	defer func(before string) { box.Program = before }(box.Program)
+	box.Program = home + "/sandbox-exec"
 	core := home + "/share/core"
 	write := func(path, text string) {
 		t.Helper()

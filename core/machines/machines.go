@@ -51,7 +51,8 @@ type Door interface {
 	// the project says if limit is 0. A run with a limit of its own never runs on
 	// this Mac. One that may last longer than five minutes, whoever set the limit, keeps
 	// no check from a place for longer than others do. Projects take turns: the one with
-	// the fewest copies under way is next. A run InIt has no limit. Before it the newest main is there as origin/main, and f
+	// the fewest copies under way is next. A copy on this Mac is kept in a box, as Box says,
+	// whose own places are the copy and the HOME of its project's copies; a run InIt is in none. A run InIt has no limit. Before it the newest main is there as origin/main, and f
 	// goes on to it, unless Git refuses because of commits or changes in f.
 	Run(a *storage.Act, f Folder, command string, how How, limit time.Duration) number.N
 

@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"core/machines"
+	"core/machines/internal/box"
 	"core/machines/internal/places"
 	"core/number"
 	"core/storage"
@@ -134,7 +135,11 @@ func (f *fixture) start() {
 	var err error
 	f.store, err = storage.Open(f.home)
 	f.must(err)
-	f.door = machines.New(f.store, machines.Projects{}, func(_ *storage.Act, n number.N) { f.news <- n })
+	f.door = machines.New(f.store, machines.Projects{
+		Names: func() []string { return []string{f.project} },
+		Pages: func(string) string { return filepath.Join(f.home, "pages") },
+		At:    func(string) (string, error) { return "", errors.New("away") },
+	}, func(_ *storage.Act, n number.N) { f.news <- n })
 	f.act(f.door.Start)
 }
 
@@ -769,6 +774,81 @@ func TestCopyWithABrokenProjectFileIsBad(t *testing.T) {
 		if _, err := os.Stat(ran); !errors.Is(err, os.ErrNotExist) {
 			t.Errorf("%s: its command has run: %v", text, err)
 		}
+	}
+}
+
+// Protects the user's files from a slip in a test on this Mac, and a test from going otherwise
+// in the box than without it. What macOS makes of the words is tried on a Mac.
+func TestOnlyACopyOnThisMacIsInTheBox(t *testing.T) {
+	defer func(mac bool, program string) { box.Mac, box.Program = mac, program }(box.Mac, box.Program)
+	f := setUp(t)
+	// In place of the box of macOS: it notes the places that it gets, a line for each command.
+	box.Mac, box.Program = true, filepath.Join(f.home, "box")
+	noted := filepath.Join(f.home, "noted")
+	f.must(os.WriteFile(box.Program, []byte(`#!/bin/bash
+while [ "$1" != -p ]; do printf '%s ' "${2#*=}"; shift 2; done >> `+noted+`; echo >> `+noted+`
+shift 2; exec "$@"
+`), 0700))
+	const odd = `echo "it's" 'a "word"' \\ "$0" $#; nowhere
+cat <<'END'
+a 'line' and "$HOME" \
+END
+`
+	commit := f.commit(`{"prepare": "echo prepare \"it's\" 'so'; export LOST=1"}`)
+	run := func(how machines.How, command string) (n number.N) {
+		f.act(func(a *storage.Act) {
+			n = f.door.Run(a, f.door.Folder(a, f.project, "work", commit), command, how, 0)
+		})
+		f.ended(n)
+		return n
+	}
+	boxed := func() string {
+		text, err := os.ReadFile(noted)
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
+			t.Fatal(err)
+		}
+		os.Remove(noted)
+		return string(text)
+	}
+	f.start()
+	without := f.look(run(machines.OnCopy, odd+"echo [$LOST]; exit 7"))
+	if got := boxed(); got != "" || without.Exit != 7 || !strings.Contains(without.Output, "prepare it's so\nit's a \"word\"") {
+		t.Errorf("without a setting: %+v, in the box of %q", without, got)
+	}
+
+	f.must(os.WriteFile(filepath.Join(f.home, "machines/box.json"), []byte(`{"write": []}`), 0600))
+	with := f.look(run(machines.OnCopy, odd+"echo [$LOST]; exit 7"))
+	if with.Output != without.Output || with.Exit != without.Exit {
+		t.Errorf("in the box: %+v\nwithout it: %+v", with, without)
+	}
+	boxed()
+	own := strings.Fields(f.look(run(machines.Check, `pwd -P; cd "$HOME"; pwd -P`)).Output)
+	words := strings.Split(strings.TrimSpace(boxed()), "\n")
+	if len(words) != 2 {
+		t.Fatalf("prepare and the command should each be in the box: %q", words)
+	}
+	for _, places := range words {
+		for _, place := range own[len(own)-2:] { // behind what prepare says
+			if !strings.Contains(places, place+" ") {
+				t.Errorf("%s is not open: %s", place, places)
+			}
+		}
+		if strings.Contains(places, "/machines/folders/") {
+			t.Errorf("the folder of whoever asked is open: %s", places)
+		}
+	}
+	turn := f.look(run(machines.InIt, odd))
+	if got := boxed(); got != "" || turn.Is != number.Good {
+		t.Errorf("a turn: %+v, in the box of %q", turn, got)
+	}
+
+	f = setUp(t)
+	f.pool(`{"far": {"places": 1, "processors": 2}}`, "")
+	f.must(os.WriteFile(filepath.Join(f.home, "machines/box.json"), []byte(`{"write": []}`), 0600))
+	commit = ""
+	f.start()
+	if far := f.look(run(machines.OnCopy, "true")); far.Where != "far" || far.Is != number.Good || boxed() != "" {
+		t.Errorf("a copy elsewhere is in the box: %+v", far)
 	}
 }
 

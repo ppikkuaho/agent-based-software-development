@@ -5,6 +5,7 @@ package holder
 
 import (
 	"bufio"
+	"crypto/sha256"
 	_ "embed"
 	"encoding/json"
 	"errors"
@@ -12,6 +13,7 @@ import (
 	"io"
 	"net"
 	"os"
+	"path/filepath"
 	"time"
 
 	"core/number"
@@ -32,6 +34,15 @@ type Job struct {
 	Prepare            string // before the command, only for a copy
 	Command            string
 	Limit              int // seconds for Prepare and Command, only for a copy. It is bad after that, and its last line says so. 0 is none
+}
+
+// Own gives what is a copy's own where the holder NAME keeps a place in FOLDER: its files,
+// and the HOME that it shares with the other copies of its project.
+func Own(folder, name, project string) []string {
+	return []string{
+		filepath.Join(folder, name, "copy"),
+		filepath.Join(folder, "home", fmt.Sprintf("%.6x", sha256.Sum256([]byte(project)))),
+	}
 }
 
 // End is how a run has ended. A signal counts as in a shell, 128 and its number.
