@@ -1,6 +1,7 @@
 package places
 
 import (
+	"cmp"
 	"fmt"
 	"log"
 	"maps"
@@ -17,17 +18,19 @@ import (
 type Need struct {
 	On    string // the kind of machine, "linux" or "mac", or any if it is empty
 	Check bool
-	Long  bool // it has a limit of its own: it never runs here, and leaves checks a place
+	Long  bool // it may last longer than Patience: it leaves checks a place. No check is long
+	Away  bool // it never runs here
 }
 
 // Copy is one that waits for a place or has one.
 type Copy struct {
-	N number.N
+	N              number.N
+	Project, Agent string // whose it is
 	Need
 	Since   time.Time // when it began to wait; zero: it cannot take a place yet, and none goes before it
 	Stopped bool      // it needs no place any more
 	Place   string    // the ID of the one it has; empty: it waits
-	Begun   bool      // there
+	Begun   time.Time // there; zero: not yet
 }
 
 // Patience is how long a check waits before it takes the place of a long run: a place that
@@ -36,40 +39,42 @@ var Patience = 5 * time.Minute
 
 const least = 11 // GB free where a copy begins: 10 stay free on every machine, and a run writes some
 
-// Round goes once through the copies that wait, checks before all others, long runs last,
-// and among each in the order given. It answers each with its place, or with why it has
-// none, before it asks a machine for the next. percent of this Mac is to stay free.
+// Round goes once through the copies that wait, checks before all others, long runs last.
+// Among each, the project with the fewest copies that have a place is next, then the order
+// given. It answers each with its place, or with why it has none, before it asks a machine
+// for the next. percent of this Mac is to stay free.
 //
-// A long run gets a place that a check can use only if another such place answers that no
-// long run has. A check that has waited for as long as Patience gets the place of a long
+// A long run gets a place that a check can use only if another on the same kind of machine
+// answers that no long run has, or if the setting has no other. A check that has waited for as long as Patience gets the place of a long
 // run that has begun. Then both have it until the check begins, and it counts as the check's.
 func (p *Places) Round(copies []Copy, percent int, answer func(c Copy, why string)) {
-	var checks, ordinary, long []Copy
-	has := map[string]Copy{} // by the ID of the place
+	var waiting []Copy
+	has := map[string]Copy{}  // by the ID of the place
+	under := map[string]int{} // how many copies of a project have a place
 	for _, c := range copies {
-		switch {
-		case c.Place != "":
-			_, two := has[c.Place]
-			c.Long = c.Long && !two
-			has[c.Place] = c
-		case c.Long:
-			long = append(long, c)
-		case c.Check:
-			checks = append(checks, c)
-		default:
-			ordinary = append(ordinary, c)
+		if c.Place == "" {
+			waiting = append(waiting, c)
+			continue
 		}
+		_, two := has[c.Place]
+		c.Long = c.Long && !two
+		has[c.Place] = c
+		under[c.Project]++
 	}
-	refused := map[Need]string{} // and why: whoever has the same need waits for the same
-	for _, c := range slices.Concat(checks, ordinary, long) {
+	refused := map[Need]string{} // and what is in the way: it is the same for whoever has the same need
+	for len(waiting) > 0 {
+		c := slices.MinFunc(waiting, func(a, b Copy) int { // the first of those that are equal
+			return cmp.Or(cmp.Compare(a.rank(), b.rank()), cmp.Compare(under[a.Project], under[b.Project]))
+		})
+		waiting = slices.DeleteFunc(waiting, func(other Copy) bool { return other.N == c.N })
 		if c.Since.IsZero() {
 			return
 		}
-		if !c.Stopped && refused[c.Need] == "" {
+		if _, known := refused[c.Need]; !c.Stopped && !known {
 			place, why := p.search(c.Need, percent, has)
 			if place.ID == "" && c.Check && time.Since(c.Since) >= Patience {
 				others := maps.Clone(has)
-				maps.DeleteFunc(others, func(_ string, c Copy) bool { return c.Long && c.Begun })
+				maps.DeleteFunc(others, func(_ string, c Copy) bool { return c.Long && !c.Begun.IsZero() })
 				place, _ = p.search(c.Need, percent, others)
 			}
 			// One that has come only since another was refused is for that one, if it serves it.
@@ -80,24 +85,72 @@ func (p *Places) Round(copies []Copy, percent int, answer func(c Copy, why strin
 			if place.ID != "" && !held {
 				c.Place = place.ID
 				has[c.Place] = c
+				under[c.Project]++
 			} else {
-				refused[c.Need] = "waits for a place"
-				if c.On != "" {
-					refused[c.Need] += " on " + c.On
-				}
-				if why != "" {
-					refused[c.Need] += ": " + why
-				}
+				refused[c.Need] = why
 			}
 		}
-		answer(c, refused[c.Need])
+		if why, is := refused[c.Need]; is {
+			answer(c, p.waits(c, why, copies))
+		} else {
+			answer(c, "")
+		}
 	}
+}
+
+// rank is lower for a copy that goes before others, whatever their projects are.
+func (n Need) rank() int {
+	switch {
+	case n.Check:
+		return 0
+	case n.Long:
+		return 2
+	}
+	return 1
+}
+
+// waits says what c waits for: why, which may be empty, and whom its agent can write to.
+// That is the one of another project who has had a place that c could use the longest.
+// Whoever waits for a check has nobody to write to.
+func (p *Places) waits(c Copy, why string, copies []Copy) string {
+	var first Copy
+	for _, other := range copies {
+		machine, _, _ := strings.Cut(other.Place, "/")
+		if other.Project != c.Project && !other.Check && !other.Begun.IsZero() && p.serves(machine, c.Need) &&
+			(first.N == 0 || other.Begun.Before(first.Begun)) {
+			first = other
+		}
+	}
+	text, before := "waits for a place", ": "
+	if c.On != "" {
+		text += " on " + c.On
+	}
+	if why != "" {
+		text, before = text+before+why, ", "
+	}
+	if first.N != 0 { // No duration: each change of the words is recorded.
+		project := strings.TrimSuffix(path.Base(first.Project), ".git")
+		text += fmt.Sprintf("%s%s of the project %s has had one since %s", before, first.Agent, project, first.Begun.Local().Format("15:04"))
+	}
+	return text
 }
 
 // serves says whether a copy with this need can run on the machine.
 func (p *Places) serves(machine string, need Need) bool {
 	return (need.On == "" || need.On == kind(machine)) && !(need.Check && p.machines[machine].For == tests) &&
-		!(need.Long && machine == here)
+		!(need.Away && machine == here)
+}
+
+// keeps says whether a long run leaves a place on this kind of machine for checks: only
+// if the setting has more than one there that both could have, or it would wait for ever.
+func (p *Places) keeps(on string, need Need) bool {
+	both := 0
+	for name, machine := range p.machines {
+		if kind(name) == on && p.serves(name, need) && machine.For != tests {
+			both += machine.Places
+		}
+	}
+	return both > 1
 }
 
 // search gives a place where a copy with this need can begin now, beside those that have
@@ -116,8 +169,9 @@ func (p *Places) search(need Need, percent int, has map[string]Copy) (found Plac
 	}
 	ready := false // whether any has room on its disk
 	var reasons, silent []string
-	var spare Place // for a long run, once forChecks is more than one
-	forChecks := 0  // the places that a check can use and no long run has
+	// By the kind of machine: a place for a long run, once forChecks is more than one, and
+	// how many there are that a check can use and no long run has.
+	spare, forChecks := map[string]Place{}, map[string]int{}
 asking:
 	for _, machine := range p.order {
 		if !p.serves(machine, need) {
@@ -138,26 +192,25 @@ asking:
 			}
 			ready = true
 			by, taken := has[place.ID]
-			if need.Long && p.machines[machine].For != tests {
+			if machine == here && !taken {
+				if why = full(percent, used, needs); why != "" {
+					continue
+				}
+			}
+			if on := kind(machine); need.Long && p.machines[machine].For != tests && p.keeps(on, need) {
 				if !by.Long {
-					forChecks++
+					forChecks[on]++
 				}
-				if !taken && spare.ID == "" {
-					spare = place
+				if _, one := spare[on]; !one && !taken {
+					spare[on] = place
 				}
-				if spare.ID != "" && forChecks > 1 {
-					found = spare
+				if one, ok := spare[on]; ok && forChecks[on] > 1 {
+					found = one
 					break asking
 				}
 				continue
 			}
-			if taken {
-				continue
-			}
-			if machine == here {
-				why = full(percent, used, needs)
-			}
-			if why == "" {
+			if !taken {
 				found = place
 				break asking
 			}
@@ -182,7 +235,7 @@ asking:
 		}
 	}
 	if ready {
-		if found.ID == "" && spare.ID != "" {
+		if found.ID == "" && len(spare) > 0 {
 			why = "the last one is kept for checks"
 		}
 		return found, why

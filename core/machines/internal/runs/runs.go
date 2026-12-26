@@ -57,6 +57,7 @@ type run struct {
 	Place, Where string // the ID and the machine
 	Since        time.Time
 	Limit        time.Duration // of its own; 0 is that of the project
+	Lasts        time.Duration // how long a copy may, whoever set the limit; 0 before await, and in records of the version before
 	Starts       int
 	Stopped      bool
 	State        number.State // while it is open, Why is what it waits for
@@ -237,20 +238,43 @@ func (r *Runs) path(x run) (string, error) {
 }
 
 // await returns when serve has given the copy a place, or when it is stopped. The
-// project says on which kind of machine its checks run; that needs Git, so it is asked
-// once, before the round.
+// project says on which kind of machine its checks run, and how long a copy may last;
+// that needs Git, so it is asked once, before the round.
 func (r *Runs) await(x run) {
+	says, err := r.settings(x)
+	if err != nil {
+		r.end(x.N, err.Error())
+		return
+	}
+	r.record(x.N, func(x *run) { x.Lasts = time.Duration(says.Limit) * time.Second })
 	w := waiting{n: x.N, since: time.Now(), over: make(chan bool)}
 	if x.Check {
-		says, err := r.folders.Settings(x.Project, x.Commit)
-		if err != nil {
-			r.end(x.N, err.Error())
-			return
-		}
 		w.on = says.On
 	}
 	r.waits <- w
 	<-w.over
+}
+
+// settings are those of the project for a copy, with the copy's own limit if it has one.
+func (r *Runs) settings(x run) (folders.Settings, error) {
+	from, err := r.repository(x)
+	if err != nil {
+		return folders.Settings{}, err
+	}
+	says, err := r.folders.Settings(from, x.Commit)
+	if x.Limit != 0 {
+		says.Limit = int(math.Ceil(x.Limit.Seconds())) // To the holder 0 is no limit.
+	}
+	return says, err
+}
+
+// repository is the one that has the commit of a copy: for a check no folder is laid out.
+func (r *Runs) repository(x run) (string, error) {
+	if x.Check {
+		return x.Project, nil
+	}
+	path, err := r.path(x)
+	return folders.Repository(path), err
 }
 
 // serve gives places to all copies that wait: when another comes, and with each Beat.
@@ -279,7 +303,10 @@ func (r *Runs) round(here map[number.N]waiting) {
 			if x.State.Is != number.Open || x.How != OnCopy {
 				continue
 			}
-			c := places.Copy{N: x.N, Need: places.Need{Check: x.Check, Long: x.Limit != 0}, Stopped: x.Stopped, Place: x.Place, Begun: !x.Since.IsZero()}
+			from, _ := named.Get(a, x.Folder)
+			long := x.Lasts > places.Patience || x.Lasts == 0 && x.Limit != 0
+			c := places.Copy{N: x.N, Project: x.Project, Agent: from.Name, Need: places.Need{Check: x.Check, Long: long && !x.Check, Away: x.Limit != 0},
+				Stopped: x.Stopped, Place: x.Place, Begun: x.Since}
 			if w, ok := here[x.N]; ok { // Any other that waits is on its way here, or to its end.
 				c.On, c.Since = w.on, w.since
 			}
@@ -303,31 +330,30 @@ func (r *Runs) round(here map[number.N]waiting) {
 // a project.json with a fault, ends it, because it would be so each time.
 func (r *Runs) begin(x run, place places.Place) error {
 	job := holder.Job{N: x.N, Project: x.Project, Command: x.Command}
-	from := x.Project // It has the commit of a check, for which no folder is laid out.
-	if !x.Check {
+	if x.How == InIt {
 		path, err := r.path(x)
 		if err != nil {
 			r.end(x.N, err.Error())
 			return nil
 		}
-		job.Folder, from = path, folders.Repository(path)
-	}
-	if x.How == InIt {
-		folders.Forward(x.Project, job.Folder)
+		folders.Forward(x.Project, path)
+		job.Folder = path
 	} else {
+		from, err := r.repository(x)
+		if err != nil {
+			r.end(x.N, err.Error())
+			return nil
+		}
 		if err := place.Bring(x.Project, from, x.Commit); err != nil {
 			return err
 		}
 		job.Repository, job.Commit = place.Repository, x.Commit
-		says, err := r.folders.Settings(from, x.Commit)
+		says, err := r.settings(x)
 		if err != nil {
 			r.end(x.N, err.Error())
 			return nil
 		}
 		job.Prepare, job.Limit = says.Prepare, says.Limit
-		if x.Limit != 0 {
-			job.Limit = int(math.Ceil(x.Limit.Seconds())) // To the holder 0 is no limit.
-		}
 	}
 	// Follow goes on behind what is in the file, and that may be of an earlier try.
 	if err := os.Remove(r.output(x.N)); err != nil && !errors.Is(err, fs.ErrNotExist) {

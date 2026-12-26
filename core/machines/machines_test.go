@@ -74,6 +74,50 @@ func setUp(t *testing.T) *fixture {
 	return f
 }
 
+// main is the newest commit of the project, as Git prints it.
+func (f *fixture) main() string {
+	f.Helper()
+	out, err := exec.Command("git", "--git-dir", f.project, "rev-parse", "main").Output()
+	f.must(err)
+	return string(out)
+}
+
+// commit gives one of the project with this project.json. Main stays without one.
+func (f *fixture) commit(text string) string {
+	f.Helper()
+	out, err := exec.Command("sh", "-ec", `cd "$1/work"; git checkout -q --detach main; printf %s "$3" > project.json; git add project.json
+		git -c user.name=a -c user.email=a@localhost commit -qm settings; git push -q "$2" HEAD:refs/heads/$(git rev-parse HEAD); git rev-parse HEAD`,
+		"sh", f.home, f.project, text).CombinedOutput()
+	if err != nil {
+		f.Fatalf("%v: %s", err, out)
+	}
+	return strings.TrimSpace(string(out))
+}
+
+// killed runs the test as a program of its own in the same home, which says which runs it
+// has begun, and kills it then.
+func (f *fixture) killed() (runs []number.N) {
+	f.Helper()
+	program := exec.Command(os.Args[0], "-test.run=^"+f.Name()+"$")
+	program.Env = append(os.Environ(), "MACHINES_TEST_HOME="+f.home)
+	words, err := program.StdoutPipe()
+	f.must(err)
+	f.must(program.Start())
+	said, _ := bufio.NewReader(words).ReadString('\n')
+	program.Process.Kill()
+	program.Wait()
+	numbers, ok := strings.CutPrefix(said, "runs ")
+	if !ok {
+		f.Fatalf("the program said %q", said)
+	}
+	for _, word := range strings.Fields(numbers) {
+		n, err := strconv.Atoi(word)
+		f.must(err)
+		runs = append(runs, number.N(n))
+	}
+	return runs
+}
+
 func (f *fixture) must(err error) {
 	f.Helper()
 	if err != nil {
@@ -197,12 +241,7 @@ func TestFolderFollowsMainAndNeverMovesIt(t *testing.T) {
 		f.ended(n)
 		return f.look(n).Output
 	}
-	main := func() string {
-		t.Helper()
-		out, err := exec.Command("git", "--git-dir", f.project, "rev-parse", "main").Output()
-		f.must(err)
-		return string(out)
-	}
+	main := f.main
 	before := main()
 	in("idle", "true")
 	in("changed", "echo mine > old")
@@ -247,19 +286,8 @@ func TestEndArrivesOnceAcrossARestart(t *testing.T) {
 	}
 	t.Parallel()
 	f := setUp(t)
-	program := exec.Command(os.Args[0], "-test.run=^"+t.Name()+"$")
-	program.Env = append(os.Environ(), "MACHINES_TEST_HOME="+f.home)
-	words, err := program.StdoutPipe()
-	f.must(err)
-	f.must(program.Start())
-	var turn, onCopy number.N
-	said, _ := bufio.NewReader(words).ReadString('\n')
-	_, err = fmt.Sscanf(said, "runs %d %d", &turn, &onCopy)
-	program.Process.Kill()
-	program.Wait()
-	if err != nil {
-		t.Fatalf("the program said %q: %v", said, err)
-	}
+	runs := f.killed()
+	turn, onCopy := runs[0], runs[1]
 	f.letGo()
 	f.start()
 	f.ended(turn, onCopy)
@@ -302,20 +330,20 @@ func TestHolderIsGone(t *testing.T) {
 	}
 }
 
-// Protects the way to main from the tests of builders that wait, and them from a
-// place that stands idle.
+// Protects the way to main from the tests of builders that wait, them from a place
+// that stands idle, and a project from another with many tests.
 func TestCheckGetsAPlaceBeforeBuilders(t *testing.T) {
 	t.Parallel()
 	f := setUp(t)
 	f.must(os.WriteFile(filepath.Join(f.home, "machines/machines.json"), []byte(`{"here": {"places": 2, "processors": 2}}`), 0600))
-	commit, err := exec.Command("git", "--git-dir", f.project, "rev-parse", "main").Output()
-	f.must(err)
+	commit := strings.TrimSpace(f.main())
 	f.start()
 	// Each folder was given a commit, also those of the builders: that makes no check.
+	project := f.project
 	run := func(name string, how machines.How) (n number.N) { // until there is a file with its name
 		command := fmt.Sprintf("echo waiting; until [ -e %s/%s ]; do sleep 0.02; done", f.home, name)
 		f.act(func(a *storage.Act) {
-			n = f.door.Run(a, f.door.Folder(a, f.project, name, strings.TrimSpace(string(commit))), command, how, 0)
+			n = f.door.Run(a, f.door.Folder(a, project, name, commit), command, how, 0)
 		})
 		return n
 	}
@@ -345,8 +373,42 @@ func TestCheckGetsAPlaceBeforeBuilders(t *testing.T) {
 	begins(check4, test3)
 	end("check3")
 	begins(test3)
-	for name, n := range map[string]number.N{"check4": check4, "test3": test3} { // An open run would get a new holder after the test.
-		end(name)
+
+	// The next place is for the project with the fewest under way, whoever has waited longer.
+	days := filepath.Join(f.home, "days.git")
+	f.must(exec.Command("cp", "-R", f.project, days).Run())
+	waitsFor := func(n number.N, name, project string, has number.N) {
+		t.Helper()
+		words := fmt.Sprintf("waits for a place: %s of the project %s has had one since %s", name, project, f.look(has).Since.Local().Format("15:04"))
+		f.until(n, "waiting for "+name, func(r machines.Report) bool { return r.Why == words })
+	}
+	var many []number.N
+	for i := range 6 {
+		many = append(many, run(fmt.Sprint("many", i), machines.OnCopy))
+	}
+	project = days
+	one := run("one", machines.OnCopy)
+	waitsFor(one, "test3", "project", test3) // check4 has had one longer, but nobody can be asked for that.
+	f.until(many[0], "waiting", func(r machines.Report) bool { return r.Why == "waits for a place" })
+	end("test3")
+	begins(one, many...)
+	waitsFor(many[0], "one", "days", one)
+	end("check4")
+	begins(many[0], many[1:]...)
+	project = f.project
+	check5 := run("check5", machines.Check)
+	project = days
+	check6 := run("check6", machines.Check)
+	end("one")
+	begins(check6, append(many[1:], check5)...)
+	end("many0")
+	begins(check5, many[1:]...)
+	for _, n := range many[1:] { // An open run would get a new holder after the test.
+		f.act(func(a *storage.Act) { f.door.Stop(a, n) })
+	}
+	end("check5")
+	end("check6")
+	for _, n := range append(many, check5, check6) {
 		f.until(n, "at its end", func(r machines.Report) bool { return r.Is != number.Open })
 	}
 }
@@ -379,13 +441,17 @@ func TestMachinesAreAskedAsTheSettingSays(t *testing.T) {
 	f.pool(`{"here": {"places": 1, "processors": 2}, "old": {"places": 1, "processors": 2, "for": "tests"},
 		"new": {"places": 2, "processors": 2}}`, "")
 	defer func(before time.Duration) { places.Patience = before }(places.Patience)
-	places.Patience = time.Second
-	commit, err := exec.Command("git", "--git-dir", f.project, "rev-parse", "main").Output()
-	f.must(err)
+	places.Patience = 2 * time.Second
+	commit := strings.TrimSpace(f.main())
+	short := f.commit(`{"limit": 2}`) // Any longer one would be long.
 	f.start()
 	run := func(name string, how machines.How, command string) (n number.N) {
+		from := short
+		if how == machines.Check {
+			from = commit
+		}
 		f.act(func(a *storage.Act) {
-			n = f.door.Run(a, f.door.Folder(a, f.project, name, strings.TrimSpace(string(commit))), command, how, 0)
+			n = f.door.Run(a, f.door.Folder(a, f.project, name, from), command, how, 0)
 		})
 		return n
 	}
@@ -445,8 +511,8 @@ func TestMachinesAreAskedAsTheSettingSays(t *testing.T) {
 	f.must(err)
 	f.must(os.WriteFile(offload, []byte("#!/bin/sh\n"), 0700))
 	f.must(exec.Command("pkill", "-KILL", "-f", "--", `holder\.py .*`+f.home+"/new 2-").Run())
-	test = run("test", machines.OnCopy, f.waiting()) // It has the place on this Mac.
-	f.until(test, "under way", saysWaiting)
+	last := run("last", machines.Check, f.waiting()) // It has the place on this Mac.
+	f.until(last, "under way", saysWaiting)
 	nopush := filepath.Join(f.home, "nopush")
 	f.must(os.WriteFile(nopush, nil, 0600))
 	check = run("check", machines.Check, "true")
@@ -469,7 +535,7 @@ func TestMachinesAreAskedAsTheSettingSays(t *testing.T) {
 	f.must(os.WriteFile(offload, pool, 0700))
 	f.until(long2, "under way again", func(r machines.Report) bool { return r.Starts == 2 && saysWaiting(r) })
 	f.letGo()
-	f.ended(long1, long2, long3, test)
+	f.ended(long1, long2, long3, last)
 	if r := f.look(long2); r.Is != number.Good || r.Where != "new" || r.Starts != 2 {
 		t.Errorf("the long run that had to wait anew: %+v", r)
 	}
@@ -502,6 +568,107 @@ func TestMachinesAreAskedAsTheSettingSays(t *testing.T) {
 	f.ended(long4)
 	if r := f.look(long4); r.Starts != 0 {
 		t.Errorf("the long run has begun: %+v", r)
+	}
+}
+
+// Protects the way to main from a project whose project.json lets its tests last an hour,
+// also across a restart and the exchange of the version, and long runs from waiting for ever
+// where there is only one place for them.
+func TestCopiesAreLongWhoeverSetTheLimit(t *testing.T) {
+	home := os.Getenv("MACHINES_TEST_HOME")
+	defer func(before time.Duration) { places.Patience = before }(places.Patience)
+	begin := func(f *fixture, folder, commit, command string, how machines.How, limit time.Duration) (n number.N) {
+		f.act(func(a *storage.Act) {
+			n = f.door.Run(a, f.door.Folder(a, f.project, folder, commit), command, how, limit)
+		})
+		return n
+	}
+	says := func(why string) func(r machines.Report) bool {
+		return func(r machines.Report) bool { return r.Why == why }
+	}
+	if home != "" { // the program that ends
+		f := &fixture{T: t, home: home, project: filepath.Join(home, "project.git"), news: make(chan number.N, 100)}
+		f.start()
+		slow := f.commit(`{"limit": 3600}`)
+		first := begin(f, "slow", slow, f.waiting(), machines.OnCopy, 0)
+		f.until(first, "under way", saysWaiting)
+		second := begin(f, "slow", slow, f.waiting(), machines.OnCopy, 0)
+		f.until(second, "leaving a place", says("waits for a place: the last one is kept for checks"))
+		fmt.Println("runs", first, second)
+		select {}
+	}
+	f := setUp(t)
+	f.pool(`{"far": {"places": 2, "processors": 2}}`, "")
+	runs := f.killed()
+	places.Patience = 2 * time.Second
+	f.start()
+	main := strings.TrimSpace(f.main())
+	check := func(command string) number.N { return begin(f, "check", main, command, machines.Check, 0) }
+	last := check(f.waiting()) // It has the place that was left.
+	f.until(last, "under way", saysWaiting)
+	f.ended(check("true")) // on the place of the first
+	f.until(runs[0], "under way again", func(r machines.Report) bool { return r.Starts == 2 })
+	stop := func(f *fixture, n number.N) {
+		f.act(func(a *storage.Act) { f.door.Stop(a, n) })
+		f.until(n, "stopped", func(r machines.Report) bool { return r.Is != number.Open })
+	}
+	stop(f, runs[1])
+	stop(f, runs[0])
+	for range runs {
+		<-f.news
+	}
+
+	// One that the version before has begun has no word on how long it may last.
+	stop(f, last)
+	<-f.news
+	old := begin(f, "old", main, f.waiting(), machines.OnCopy, time.Hour)
+	f.until(old, "under way", saysWaiting)
+	records := storage.Of[map[string]any]("machines", "run")
+	f.act(func(a *storage.Act) {
+		x, _ := records.Get(a, old)
+		if _, ok := x["Lasts"]; !ok {
+			t.Error("how long a copy may last is not recorded")
+		}
+		delete(x, "Lasts")
+		records.Put(a, old, x)
+	})
+	last = check(f.waiting())
+	f.until(last, "under way", saysWaiting)
+	f.ended(check("true"))
+	f.letGo()
+	f.ended(old, last)
+	if r := f.look(old); r.Starts != 2 {
+		t.Errorf("the copy from before should have begun twice: %+v", r)
+	}
+
+	// With one place elsewhere and one here, a long run has that one. A shorter limit in
+	// the command makes none long, but it does not run here either.
+	places.Patience = 5 * time.Minute
+	f = setUp(t)
+	f.pool(`{"far": {"places": 1, "processors": 2}, "here": {"places": 1, "processors": 2}}`, "")
+	f.start()
+	first := begin(f, "work", "", f.waiting(), machines.OnCopy, time.Hour)
+	f.until(first, "under way", saysWaiting)
+	f.ended(begin(f, "work", "", "true", machines.OnCopy, 0)) // Now the place here is ready for whoever may have it.
+	if runtime.GOOS == "darwin" { // Elsewhere the program's own machine is never full.
+		f.act(func(a *storage.Act) { f.door.LeaveFree(a, 100) })
+		byProject := begin(f, "slow", f.commit(`{"limit": 3600}`), "true", machines.OnCopy, 0)
+		f.until(byProject, "waiting for this Mac", says("waits for a place: this Mac has less than 2 processors left beside the 100 percent to stay free"))
+		stop(f, byProject)
+		<-f.news
+	}
+	second := begin(f, "work", "", "true", machines.OnCopy, time.Hour)
+	shorter := begin(f, "work", "", f.waiting(), machines.OnCopy, 2*time.Minute)
+	f.until(shorter, "waiting", says("waits for a place"))
+	stop(f, first)
+	<-f.news
+	if r := f.until(shorter, "under way", saysWaiting); r.Where != "far" || f.look(second).Starts != 0 {
+		t.Errorf("the shorter one should be first, and not here: %+v, the long one: %+v", r, f.look(second))
+	}
+	f.letGo()
+	f.ended(shorter, second)
+	if r := f.look(second); r.Where != "far" {
+		t.Errorf("the long run should be on the only place elsewhere: %+v", r)
 	}
 }
 
