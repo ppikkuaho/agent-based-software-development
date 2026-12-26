@@ -7,7 +7,6 @@ import (
 
 	"core/commands/internal/way"
 	"core/storage"
-	"core/tracker"
 )
 
 var _ = command("builders", "core builders N                                so many at once in this project from now on; only for the user and the manager", builders)
@@ -24,12 +23,12 @@ func setBuilders(a *storage.Act, p Parts, by caller, words []string, _ string) (
 	if len(words) != 1 {
 		return "", errForm
 	}
-	if by.name != tracker.Person && by.role != "manager" {
+	if !by.leads() {
 		return "", errors.New("Only the user and the manager set the number of builders. Tell the manager. Nothing was done.")
 	}
 	n, err := strconv.Atoi(words[0])
 	if err != nil {
-		return "", fmt.Errorf("%q is no number of builders. Nothing was done.", words[0])
+		return "", isNo("number", words[0])
 	}
 	if err := p.Tracker.SetOrders(a, by.project, n); err != nil {
 		return "", fmt.Errorf("%w Nothing was done.", err)

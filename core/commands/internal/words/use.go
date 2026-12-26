@@ -25,9 +25,9 @@ func use(p Parts, r way.Request) way.Answer {
 	case len(words) == 1 && words[0] != "":
 		return exchange(p, r, words[0])
 	case len(words) == 2 && words[0] == "wait":
-		return exchanged(p, words[1])
+		return exchanged(p, r, words[1])
 	}
-	return refused(errForm)
+	return refused(r, errForm)
 }
 
 func exchange(p Parts, r way.Request, folder string) way.Answer {
@@ -45,18 +45,18 @@ func exchange(p Parts, r way.Request, folder string) way.Answer {
 
 // exchanged looks once. The program that answers is the one before, the new one on
 // trial, or the one that stays.
-func exchanged(p Parts, folder string) way.Answer {
-	var r housekeeping.Report
-	p.Store.Act(func(a *storage.Act) error { r = p.Housekeeping.Look(a); return nil })
+func exchanged(p Parts, r way.Request, folder string) way.Answer {
+	var now housekeeping.Report
+	p.Store.Act(func(a *storage.Act) error { now = p.Housekeeping.Look(a); return nil })
 	switch {
-	case r.Coming == folder:
+	case now.Coming == folder:
 		return way.Answer{Ask: []string{"use", "wait", folder}}
-	case r.Coming != "": // somebody was faster than this question, and Failed is gone
-		return refused(fmt.Errorf("%s is coming into use now, and what became of %s is not known any more.", r.Coming, folder))
-	case r.Failed == folder:
-		return refused(fmt.Errorf("%s did not come into use: %s\nThe one before goes on. %s", folder, r.Reason, this(r)))
+	case now.Coming != "": // somebody was faster than this question, and Failed is gone
+		return refused(r, fmt.Errorf("%s is coming into use now, and what became of %s is not known any more.", now.Coming, folder))
+	case now.Failed == folder:
+		return refused(r, fmt.Errorf("%s did not come into use: %s\nThe one before goes on. %s", folder, now.Reason, this(now)))
 	}
-	return way.Answer{Text: folder + " is in use. " + this(r) + "\n"}
+	return way.Answer{Text: folder + " is in use. " + this(now) + "\n"}
 }
 
 func standing(a *storage.Act, p Parts, _ caller, _ []string, _ string) (string, error) {

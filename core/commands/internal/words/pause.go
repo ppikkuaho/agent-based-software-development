@@ -15,13 +15,12 @@ import (
 )
 
 var _ = textCommand("pause", func(words []string) bool { return len(words) > 0 },
-	"core pause all|here [person]                   why on stdin; here is only this project\n"+
-		"                                               person: the user has said so; only the manager may add it, here and below", inOneAct(spoken(pause)))
+	"core pause all|here [person]                   why on stdin; here is only this project", inOneAct(spoken(pause)))
 
 func pause(a *storage.Act, p Parts, by caller, words []string, why string) (string, error) {
 	project, ok := which(by, words)
 	if !ok {
-		return "", fmt.Errorf("Nothing is paused. For every project: core pause all. Only for %s: core pause here.", by.project)
+		return "", errForm
 	}
 	if err := needText(why); err != nil {
 		return "", err
@@ -30,18 +29,18 @@ func pause(a *storage.Act, p Parts, by caller, words []string, why string) (stri
 	if is, _ := p.Housekeeping.PauseOf(a, project); is.ByUser && !by.isUser {
 		said = "Nothing has changed, it is paused already. " + paused(is) + is.Why
 	} else {
-		p.Housekeeping.Pause(a, project, by.name, by.isUser, strings.TrimSpace(why))
+		p.Housekeeping.Pause(a, project, by.name, by.isUser, why)
 	}
 	return said + by.ifSaid("pause", words), nil
 }
 
 var _ = textCommand("resume", func(words []string) bool { return len(words) > 1 },
-	"core resume all|here [person]                  each ends only its own pause; with person, the user's words on stdin", inOneAct(spoken(resume)))
+	"core resume all|here [person]                  each ends only its own pause; with person, their words on stdin", inOneAct(spoken(resume)))
 
 func resume(a *storage.Act, p Parts, by caller, words []string, said string) (string, error) {
 	project, ok := which(by, words)
 	if !ok {
-		return "", fmt.Errorf("Nothing goes on. The pause of all projects ends with core resume all, that of %s alone with core resume here.", by.project)
+		return "", errForm
 	}
 	if by.isUser && by.name != tracker.Person && strings.TrimSpace(said) == "" {
 		return "", errors.New("The user's words on stdin are missing. Nothing was done.")
@@ -50,7 +49,7 @@ func resume(a *storage.Act, p Parts, by caller, words []string, said string) (st
 	if is.ByUser && !by.isUser {
 		return "", onlyTheirs(is.Since, is.Why, by.ifSaid("resume", words))
 	}
-	p.Housekeeping.Resume(a, project, strings.TrimSpace(said))
+	p.Housekeeping.Resume(a, project, said)
 	answer := "The pause of " + named(project) + " has ended."
 	if !on && project == "" {
 		answer = "There was no pause of all projects."
@@ -81,7 +80,7 @@ func spoken(do act) act {
 	return func(a *storage.Act, p Parts, by caller, words []string, text string) (string, error) {
 		by.isUser = by.name == tracker.Person
 		if last := len(words) - 1; last > 0 && words[last] == tracker.Person {
-			if !by.isUser && by.role != "manager" {
+			if !by.leads() {
 				return "", errors.New("Only the manager can say that something is the user's word. Tell the manager. Nothing was done.")
 			}
 			words, by.isUser = words[:last], true
@@ -98,7 +97,7 @@ func onlyTheirs(since time.Time, what, ifSaid string) error {
 
 // ifSaid shows the manager how to say that a command is the user's word, if he has not; "" for others.
 func (by caller) ifSaid(command string, words []string) string {
-	if by.isUser || by.role != "manager" {
+	if by.isUser || !by.leads() {
 		return ""
 	}
 	return "\nIf the user has said so: core " + command + " " + words[0] + " " + tracker.Person
