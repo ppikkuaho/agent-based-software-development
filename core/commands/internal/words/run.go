@@ -104,7 +104,7 @@ func ended(n number.N, report machines.Report) way.Answer {
 	if report.Is == number.Bad && exit == 0 {
 		exit = 1
 	}
-	said += fmt.Sprintf(": exit %d, %.0f s%s\n", exit, report.Used.Took.Seconds(), because(report.State))
+	said += fmt.Sprintf(": exit %d, %.0f s%s%s\n", exit, report.Used.Took.Seconds(), cost(report.Used), because(report.State))
 	return way.Answer{Text: said, Exit: exit}
 }
 

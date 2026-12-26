@@ -54,16 +54,24 @@ type latest struct {
 }
 
 // files has the texts that come with the program: "role builder" is
-// roles/builder.md, and drafts names the others.
+// roles/builder.md, and others names the rest.
 //
 //go:embed roles drafts
 var files embed.FS
 
-// drafts has the texts that a new project begins with. All of steering are among them.
-var drafts = map[string]string{
-	"charter":      "drafts/charter.md",
-	"current work": "drafts/current-work.md",
-	"practice":     "drafts/practice.md",
+// everyRole is the paragraph that ends every role's text that comes with the program,
+// before the names of its files.
+//
+//go:embed every-role.md
+var everyRole string
+
+// others has the texts that a new project begins with, all of steering among them,
+// and the role that has the text of another.
+var others = map[string]string{
+	"charter":             "drafts/charter.md",
+	"current work":        "drafts/current-work.md",
+	"practice":            "drafts/practice.md",
+	"role design-planner": "roles/planner.md",
 }
 
 // Texts is the door of Documents; what it does is described there.
@@ -166,7 +174,7 @@ func (t Texts) Find(a *storage.Act, project, words string) []Found {
 // recorded ones and those that come with the program. All that can be files are
 // among these.
 func names(a *storage.Act, project string) []string {
-	all := slices.Collect(maps.Keys(drafts))
+	all := slices.Collect(maps.Keys(others))
 	for _, last := range newest.All(a) {
 		if last.Project == project {
 			all = append(all, last.Name)
@@ -185,15 +193,21 @@ func names(a *storage.Act, project string) []string {
 
 // shipped gives the text of that name that comes with the program, as version 0.
 func shipped(name string) (Text, bool) {
-	path := drafts[name]
-	if role, is := strings.CutPrefix(name, "role "); is {
+	role, is := strings.CutPrefix(name, "role ")
+	path, ok := others[name]
+	if is && !ok {
 		path = "roles/" + role + ".md"
 	}
-	text, err := files.ReadFile(path)
+	raw, err := files.ReadFile(path)
 	if err != nil {
 		return Text{}, false // no text of that name comes with the program
 	}
-	return Text{Text: string(text)}, true
+	text := string(raw)
+	if is {
+		end := strings.Index(text+"\n## Files\n", "\n## Files\n")
+		text = text[:end] + "\n" + everyRole + text[end:]
+	}
+	return Text{Text: text}, true
 }
 
 // key quotes both, so that no two pairs of project and name have the same one.

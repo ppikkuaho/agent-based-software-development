@@ -61,8 +61,6 @@ var counts = storage.Of[count]("tracker", "count")
 // Its items are from this name.
 const mainIsRed = "main is red"
 
-const testEngineer = "test-engineer"
-
 // long is how long an item may wait while main stays red.
 const long = 30 * time.Minute
 
@@ -87,7 +85,7 @@ func (x Automations) Whenever(a *storage.Act, w Automation) {
 
 // of gives the automations of the project, with the one that comes with the program.
 func of(a *storage.Act, project string) []Automation {
-	list := []Automation{{Project: project, Name: mainIsRed, When: When{Red: true}, To: testEngineer, Text: red}}
+	list := []Automation{{Project: project, Name: mainIsRed, When: When{Red: true}, To: items.TestEngineer, Text: red}}
 	for _, w := range automations.All(a) {
 		if w.Project != project {
 			continue

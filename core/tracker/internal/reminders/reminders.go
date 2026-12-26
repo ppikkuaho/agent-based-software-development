@@ -28,11 +28,6 @@ const all = "all"
 // item has moved, it no longer fits.
 var reminded = storage.Of[time.Time]("tracker", "reminded")
 
-const (
-	coordinator = "coordinator"
-	manager     = "manager"
-)
-
 // Reminders brings its messages through Agents.
 type Reminders struct {
 	Agents agents.Door
@@ -98,11 +93,11 @@ func (r Reminders) Rested(a *storage.Act, agent string) {
 		remind = append(remind, item.N)
 		reminded.Put(a, item.N, item.Since) // before anybody is told: Tell may end in another Rested
 	}
-	next := coordinator
-	if report.Role == coordinator {
-		next = manager
+	next := items.Coordinator
+	if report.Role == items.Coordinator {
+		next = items.Manager
 	}
-	if report.Role != manager {
+	if report.Role != items.Manager {
 		for _, n := range again {
 			r.Agents.Tell(a, report.Project, next, stoppedAgain(n)) // not in the item: it is only true now
 			if err := r.Items.Pass(a, n, agent, next, report.Ended, items.After{}); err != nil {

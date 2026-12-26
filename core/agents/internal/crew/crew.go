@@ -154,6 +154,9 @@ func (c *Crew) front(a *storage.Act, x *agent, texts ...string) (versions map[st
 	return versions
 }
 
+// EndOfMessage is the line that ends a message of core tell.
+const EndOfMessage = "[End of message]"
+
 // named gives the names below every "## Files" in a text, without a bullet or
 // backticks. A section ends at an empty line after its first name, at the next
 // heading, or where core tell ends a message.
@@ -162,7 +165,7 @@ func named(text string) (names []string) {
 	for _, line := range strings.Split(text, "\n") {
 		line = strings.TrimSpace(line)
 		switch {
-		case strings.HasPrefix(line, "## "), line == "[End of message]":
+		case strings.HasPrefix(line, "## "), line == EndOfMessage:
 			inside, empty = line == "## Files", true
 		case line == "":
 			inside = inside && empty

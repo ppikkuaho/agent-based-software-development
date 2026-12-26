@@ -95,7 +95,7 @@ func openItem(a *storage.Act, p Parts, by caller) (number.N, error) {
 		holder := i.With
 		line := "\n" + inOneLine(i)
 		if i.Waits {
-			if i.With != "done" && i.With != i.From {
+			if i.With != tracker.Done && i.With != i.From {
 				if i.From == by.name {
 					passedOn += line
 				}

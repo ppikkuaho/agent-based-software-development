@@ -11,8 +11,8 @@ import (
 // which items are for the person. from is what it comes from, by who passed it on;
 // if somebody else opened it, the head names him too.
 func message(r record, from, by, text string) string {
-	if r.With == person {
-		from += " for " + person
+	if r.With == Person {
+		from += " for " + Person
 	}
 	if r.Opener != by {
 		from += ", opened by " + r.Opener
@@ -32,8 +32,9 @@ func taken(n number.N, reason string) string {
 	return fmt.Sprintf("Ticket %d was taken from you: “%s”. Nothing more is needed on it.", n, reason)
 }
 
-// added is the text of an item with what somebody wrote when he passed it on.
-func added(text, by, more string) string { return fmt.Sprintf("%s\n\n%s: %s", text, by, more) }
+// added is the text of an item with what somebody wrote when he passed it on,
+// below his name: a heading at its start stays one.
+func added(text, by, more string) string { return fmt.Sprintf("%s\n\n%s:\n%s", text, by, more) }
 
 // stands refuses to move an item: it says how the item stands.
 func stands(n number.N, how string) string { return fmt.Sprintf("%d is %s", n, how) }
