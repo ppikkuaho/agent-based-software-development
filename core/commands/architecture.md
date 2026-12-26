@@ -13,7 +13,7 @@ The Interface (`core/commands`) is how agents, and an AI that speaks for the use
 | A waiting command is an old program asking a new one. So its question, such as `run wait 57 ...`, and the fields of `Request` and `Answer` have to be understood by the versions before and after. | `core/trial.py` with the version in use, before a new one replaces it; not the check of a change |
 | `core hand-in` without a number never guesses: it takes no item that was passed on, and asks if several can be meant. Otherwise the wrong order ends with this report. | `TestHandInTiesTheItemToTheCommit` |
 | Only the manager and the person write `agreed`. | `TestTextStaysTheSameToTheLastLetter` |
-| Only the user undoes a pause or share of this Mac they have set; the manager says so with `person`. A share of 0 percent is none, and binds nobody. | `TestOnlyTheUserUndoesWhatTheyHaveSet` |
+| Only the user undoes a pause or share of this Mac they have set; the manager says so with `person`. | `TestOnlyTheUserUndoesWhatTheyHaveSet` |
 | Who may do something with an item, only the Tracker decides. A command passes on its refusal. | The regular look |
 | Whoever renames a command also changes the messages of the Tracker and the merge queue, and the roles' texts. | The regular look |
 | `barrier.py` works as an installed copy. A change on main does nothing until it is installed again. | The regular look |
