@@ -23,7 +23,7 @@ func TestNoWordsAreLost(t *testing.T) {
 			t.Fatal(err)
 		}
 		defer s.Close()
-		s.Act(func(a *storage.Act) error { do(a, documents.New(s, nil)); return nil })
+		s.Act(func(a *storage.Act) error { do(a, documents.New(nil)); return nil })
 	}
 
 	inAct(func(a *storage.Act, d documents.Door) {
@@ -66,7 +66,7 @@ func TestTheFileAndTheManagerNeverOverwriteEachOther(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer s.Close()
-	d := documents.New(s, func(string) string { return folder })
+	d := documents.New(func(string) string { return folder })
 	edited := time.Date(2026, 12, 24, 18, 0, 0, 0, time.UTC)
 	edit := func(text string) {
 		t.Helper()

@@ -19,6 +19,7 @@ import (
 	"core/documents"
 	"core/housekeeping"
 	"core/number"
+	"core/projects"
 	"core/storage"
 	"core/tracker"
 )
@@ -34,7 +35,7 @@ const homeOfProgram = "CORE_TEST_PROGRAM"
 
 // newProgram has to be the first thing a test does. The process is this test
 // again, and there newProgram serves and does not return. parts gives the
-// stand-ins; the Store is added here.
+// stand-ins; the Store is added here, and the real Projects if parts has none.
 func newProgram(t *testing.T, parts func(home string) commands.Parts) *program {
 	t.Helper()
 	if home := os.Getenv(homeOfProgram); home != "" {
@@ -48,6 +49,9 @@ func newProgram(t *testing.T, parts func(home string) commands.Parts) *program {
 		}
 		p := parts(home)
 		p.Store = store
+		if p.Projects == nil {
+			p.Projects = projects.New(store)
+		}
 		ctx, _ := signal.NotifyContext(context.Background(), syscall.SIGTERM)
 		if err := commands.Serve(ctx, filepath.Join(home, "core.sock"), p); err != nil {
 			t.Fatal(err)
