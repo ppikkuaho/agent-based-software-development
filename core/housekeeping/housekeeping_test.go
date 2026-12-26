@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -18,29 +19,52 @@ import (
 	"core/storage"
 )
 
-// In a pause nothing reaches main, also after the program was started again.
+// before is the record of the pause as a version from before the pause of one project
+// knows it.
+type before struct {
+	On    bool
+	Why   string
+	Since time.Time
+}
+
+var pauseBefore = storage.Of[before]("housekeeping", "pause")
+
+// A project that somebody has stopped stands still until it is resumed, whatever
+// happens to the others, to the program and to its version; and one that was resumed
+// does not stop again. Each step is a program of its own, and the next one looks.
 func TestPauseLastsUntilResume(t *testing.T) {
 	home := t.TempDir()
-	// run is one run of the program, from its start to its end.
-	run := func(when string, want bool, do func(d housekeeping.Door, a *storage.Act)) {
-		t.Helper()
-		s, err := storage.Open(home)
-		if err != nil {
-			t.Fatal(err)
+	for _, step := range []struct{ do, paused, older string }{
+		{"look", "[]", ""},
+		{"pause a", "[a]", "Only for a,"},
+		{"pause all", "[a b]", "somebody: why"},
+		{"resume a", "[a b]", "somebody: why"},
+		{"resume all", "[]", ""},
+		{"pause all", "[a b]", "somebody: why"},
+		{"pause a", "[a b]", "somebody: why"},
+		{"resume all", "[a]", "Only for a,"},
+		{"pause b", "[a b]", "Only for a b,"},
+		{"resume a", "[b]", "Only for b,"},
+		{"older pause", "[a b]", "older"},
+		{"resume all", "[b]", "Only for b,"},
+		{"older resume", "[]", ""},
+		{"pause a", "[a]", "Only for a,"},
+		{"resume a", "[]", ""},
+	} {
+		p := start(t, home)
+		p.ask(step.do, new(any))
+		p.kill()
+		p = start(t, home)
+		var is struct {
+			Paused string
+			Older  before
 		}
-		defer s.Close()
-		d := housekeeping.New(s, func() {})
-		s.Act(func(a *storage.Act) error {
-			if got := d.Paused(a); got != want {
-				t.Errorf("%s: Paused says %v", when, got)
-			}
-			return nil
-		})
-		s.Act(func(a *storage.Act) error { do(d, a); return nil })
+		p.ask("paused", &is)
+		p.kill()
+		if is.Paused != step.paused || is.Older.On != (step.older != "") || !strings.HasPrefix(is.Older.Why, step.older) {
+			t.Fatalf("after %q %s of a and b are paused, not %s, and an older version reads %+v", step.do, is.Paused, step.paused, is.Older)
+		}
 	}
-	run("at first", false, func(d housekeeping.Door, a *storage.Act) { d.Pause(a, "main is being moved") })
-	run("after Pause", true, func(d housekeeping.Door, a *storage.Act) { d.Resume(a) })
-	run("after Resume", false, func(housekeeping.Door, *storage.Act) {})
 }
 
 // TestMain makes this program a stand-in for core where TestUse starts it, so that
@@ -53,7 +77,8 @@ func TestMain(m *testing.M) {
 }
 
 // standIn answers each line on stdin with a line of JSON: `look` with what
-// Look says, any other with what Use says to it. It ends as core does.
+// Look says, a line of the pause with what pauses says, any other with what Use says
+// to it. It ends as core does.
 func standIn(home string) {
 	versions.Trial = time.Second
 	s, err := storage.Open(home)
@@ -79,6 +104,10 @@ func standIn(home string) {
 					answer = d.Look(a)
 					return nil
 				}
+				if is, ok := pauses(d, a, line); ok {
+					answer = is
+					return nil
+				}
 				return d.Use(a, line)
 			}); err != nil {
 				answer = err.Error()
@@ -88,6 +117,31 @@ func standIn(home string) {
 			s.Act(func(*storage.Act) error { os.Exit(0); return nil })
 		}
 	}
+}
+
+// pauses does what line says of the pause, if it does: `pause`, `resume` with all or a
+// project, `older pause`, `older resume` as an older version records them. It answers
+// which of a and b are paused, and what an older version reads.
+func pauses(d housekeeping.Door, a *storage.Act, line string) (answer any, ok bool) {
+	do, project, _ := strings.Cut(line, " ")
+	if project == "all" {
+		project = ""
+	}
+	older, _ := pauseBefore.Get(a, "only")
+	switch {
+	case line == "older pause":
+		pauseBefore.Put(a, "only", before{true, "older", older.Since})
+	case line == "older resume":
+		pauseBefore.Put(a, "only", before{})
+	case do == "pause":
+		d.Pause(a, project, "somebody", "why")
+	case do == "resume":
+		d.Resume(a, project)
+	case do != "paused":
+		return nil, false
+	}
+	paused := slices.DeleteFunc([]string{"a", "b"}, func(p string) bool { return !d.Paused(a, p) })
+	return map[string]any{"Paused": fmt.Sprint(paused), "Older": older}, true
 }
 
 type program struct {
@@ -186,9 +240,7 @@ func TestUse(t *testing.T) {
 			t.Errorf("current is %q and next %q, wanted %q and %q", read("current"), read("next"), current, next)
 		}
 	}
-	for _, name := range []string{"core", "core-freehand"} {
-		must(os.WriteFile(filepath.Join(build, name), nil, 0700))
-	}
+	must(os.WriteFile(filepath.Join(build, "core"), nil, 0700))
 	// ready looks at what has to be there when a program has ended for next.
 	// want is how many versions of today there are, each with its copy: all stay.
 	ready := func(current string, want int) (next string) {
@@ -218,7 +270,7 @@ func TestUse(t *testing.T) {
 	comesUp := func(version string) {
 		t.Helper()
 		p := start(t, home)
-		if e := p.over(); e != (housekeeping.Report{Version: filepath.Dir(p.cmd.Path)}) {
+		if e := p.over(); !reflect.DeepEqual(e, housekeeping.Report{Version: filepath.Dir(p.cmd.Path)}) {
 			t.Errorf("it is up, and Look says %+v", e)
 		}
 		is(version, "")
@@ -251,7 +303,7 @@ func TestUse(t *testing.T) {
 	must(err)
 	must(os.WriteFile(filepath.Join(back, "records.db"), text, 0600))
 	p = start(t, back)
-	if e := p.over(); e != (housekeeping.Report{Version: filepath.Dir(p.cmd.Path)}) {
+	if e := p.over(); !reflect.DeepEqual(e, housekeeping.Report{Version: filepath.Dir(p.cmd.Path)}) {
 		t.Errorf("the copy says %+v", e)
 	}
 	p.kill()
@@ -318,7 +370,7 @@ func TestUse(t *testing.T) {
 		stay("cache/before", ".db", old.copies...)
 		remove("next")
 		p := start(t, home)
-		if e := p.over(); e != (housekeeping.Report{Version: filepath.Dir(p.cmd.Path), Failed: build, Reason: reason}) {
+		if e := p.over(); !reflect.DeepEqual(e, housekeeping.Report{Version: filepath.Dir(p.cmd.Path), Failed: build, Reason: reason}) {
 			t.Errorf("turned back, and Look says %+v", e)
 		}
 		is(third, "")

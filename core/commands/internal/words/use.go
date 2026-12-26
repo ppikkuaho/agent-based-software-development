@@ -11,7 +11,7 @@ import (
 	"core/storage"
 )
 
-var _ = command("use", "core use                                       how the program stands: its version, a pause, the last copy\n"+
+var _ = command("use", "core use                                       how the program stands: its version, each pause, the last copy\n"+
 	"core use FOLDER                                brings the build in FOLDER into use, and waits until it is up or turned back", use)
 
 // use is `core use` and `core use FOLDER`. While that one waits, it asks with `use
@@ -64,8 +64,8 @@ func standing(a *storage.Act, p Parts, _ caller, _ []string, _ string) (string, 
 
 func inFull(r housekeeping.Report) string {
 	said := []string{this(r)}
-	if r.Paused {
-		said = append(said, paused(r)+r.Why)
+	for _, pause := range r.Pauses {
+		said = append(said, paused(pause)+pause.Why)
 	}
 	if r.Coming != "" {
 		said = append(said, r.Coming+" is coming into use")
@@ -91,4 +91,6 @@ func this(r housekeeping.Report) string {
 }
 
 // paused is what stands before the reason of a pause.
-func paused(r housekeeping.Report) string { return "Paused since " + when(r.Since) + ": " }
+func paused(p housekeeping.Pause) string {
+	return "Paused since " + when(p.Since) + ", " + named(p.Project) + ": "
+}
