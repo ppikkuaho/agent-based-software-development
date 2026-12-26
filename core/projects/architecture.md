@@ -5,7 +5,7 @@ Projects knows which projects there are, where the folder of each one is, and ho
 
 It hides where that is kept and how a folder is known again. To everybody else a project is a name. Its promises stand in the comments of its door, `projects.go`.
 
-**No trial with a real folder in its list,** until marks are in use: the trial would mark it as its own, and the real project would have no folder. Put clones there before its first start.
+**A home with a copy of the records works on the real projects:** it has the full paths of folder and repository, and the mark fits. Start it only where it can write nowhere else, and show that first.
 
 ## What is fixed
 "The regular look" is the review of this part after every 15 changes; no test checks those lines.
@@ -24,15 +24,15 @@ It hides where that is kept and how a folder is known again. To everybody else a
 ## Why it is so
 - **A part of its own,** not of `main.go` or Housekeeping. There it would change for unrelated reasons.
 - **The caller says what the first item is.** Projects runs that in its act and knows nothing of items. So it calls nobody but Storage.
-- **It refuses uncommitted work**: later, making folder and main the same takes an order.
+- **It refuses uncommitted work**: later that takes an order.
 - **The records have the list, and projects.json is a copy** for the versions before. At the start only entries the records lack are taken in.
 - **A shared history only makes `core new` ask:** all projects from one template have it. Only what is checked out counts, as versions before have fetched main into whatever lay there.
 - **"No folder now" is an error,** because otherwise an old charter would count as the newest once the folder is back.
-- **The list is in memory too,** because others ask for a folder without an act.
 
 ## What was left out
 | Left out | Time for it |
 |---|---|
 | Noticing by itself that a folder has moved | When one stayed behind unnoticed |
 | Taking projects.json out: `file.go`; `UpdateFile` and its call in `core builders`; `free`'s look into the file; in `Start` all but reading the records; `Orders` | When no kept version reads it |
+| A home that sees it is a copy | When one has written into a real project |
 | Deleting a project | When the user asks |
