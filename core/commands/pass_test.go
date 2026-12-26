@@ -41,7 +41,8 @@ func (badRun) Look(_ *storage.Act, n number.N) (machines.Report, bool) {
 
 // No work stands still unnoticed: a pass that would wait for a bad number says so
 // and leaves the item as it is, also when it is to go to the caller himself. The
-// same holds for open and wake, and for a number that does not exist.
+// same holds for open and wake, and for a number that does not exist. Nor does main
+// stay red unnoticed: what looks at it cannot be set to count changes instead.
 func TestPassAfterABadNumberDoesNothing(t *testing.T) {
 	p := newProgram(t, func(string) commands.Parts {
 		p := commands.Parts{Agents: anyAgent{project: "/some/project.git"}, Queue: noChanges{}, Machines: badRun{},
@@ -99,5 +100,12 @@ func TestPassAfterABadNumberDoesNothing(t *testing.T) {
 	_, command, _ := strings.Cut(woken.text, "say so with: core ")
 	if a := receive(t, p.call("", strings.Fields(command)...)); a != (answer{"1: builder-1 after " + second + ", 27 Dec 2099 09:40\n", 0}) {
 		t.Errorf("wake gave %+v, and its command %+v", woken, a)
+	}
+	automations := receive(t, p.call("", "whenever"))
+	if a := receive(t, p.call("a text", "whenever", "main is red", "1", "changes", "to", "tester")); a.exit != 1 {
+		t.Errorf("counting changes for main is red gave %+v", a)
+	}
+	if after := receive(t, p.call("", "whenever")); after != automations || !strings.Contains(after.text, "main is red: each time main is red") {
+		t.Errorf("the refusal changed what runs by itself from %+v to %+v", automations, after)
 	}
 }

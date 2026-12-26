@@ -57,9 +57,9 @@ func (c count) key() string { return c.Project + "\n" + c.Name + "\n" + c.Folder
 
 var counts = storage.Of[count]("tracker", "count")
 
-// mainIsRed is the name of the automation that every project has from the start.
+// MainIsRed is the name of the automation that every project has from the start.
 // Its items are from this name.
-const mainIsRed = "main is red"
+const MainIsRed = "main is red"
 
 // long is how long an item may wait while main stays red.
 const long = 30 * time.Minute
@@ -86,12 +86,12 @@ func (x Automations) Whenever(a *storage.Act, w Automation) {
 // Of gives the automations of the project, with the one that comes with the program,
 // without those that are gone.
 func Of(a *storage.Act, project string) []Automation {
-	list := []Automation{{Project: project, Name: mainIsRed, When: When{Red: true}, To: items.TestArchitect, Text: red}}
+	list := []Automation{{Project: project, Name: MainIsRed, When: When{Red: true}, To: items.TestArchitect, Text: red}}
 	for _, w := range automations.All(a) {
 		if w.Project != project {
 			continue
 		}
-		if w.Name == mainIsRed {
+		if w.Name == MainIsRed {
 			list = list[1:] // it is still the first
 		}
 		list = append(list, w)
