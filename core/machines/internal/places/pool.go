@@ -10,6 +10,7 @@ import (
 	"path"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"syscall"
 
 	"core/machines/internal/holder"
@@ -74,14 +75,19 @@ func (p *Places) says(id, what string) bool {
 	return bytes.Contains(words, []byte(what))
 }
 
+// ssh is how every ssh of ours begins. It ends within a minute if the machine does
+// not answer or goes away, whatever ~/.ssh/config says: a shared connection would have
+// the limits of the one that opened it. Who the machine is comes from ~/.ssh/config.
+const ssh = "ssh -o ControlPath=none -o BatchMode=yes -o ConnectTimeout=20 -o ConnectionAttempts=1 " +
+	"-o ServerAliveInterval=10 -o ServerAliveCountMax=3"
+
 // connect leads the place's socket to its holder, unless that is still under way.
 // The connection ends some seconds after the holder, so that a place that is gone
 // is not asked for all the time.
 func (p *Places) connect(place Place, name string) error {
 	there := path.Join(place.folder, name)
-	return keep("", filepath.Join(p.folder, place.Machine, name+".ssh"), "ssh", "-o", "ControlPath=none", "-o", "BatchMode=yes",
-		"-o", "ServerAliveInterval=10", "-o", "ServerAliveCountMax=3", "-o", "StreamLocalBindUnlink=yes",
-		"-L", place.Socket+":"+there+".sock", place.Machine, "flock -s "+there+".lock true; sleep 5")
+	return keep("", filepath.Join(p.folder, place.Machine, name+".ssh"), append(strings.Fields(ssh), "-o", "StreamLocalBindUnlink=yes",
+		"-L", place.Socket+":"+there+".sock", place.Machine, "flock -s "+there+".lock true; sleep 5")...)
 }
 
 // push brings the commit into the project's repository on the machine and makes that
@@ -89,7 +95,7 @@ func (p *Places) connect(place Place, name string) error {
 func (p *Place) push(project, from, commit string) error {
 	p.Repository = path.Join(p.folder, fmt.Sprintf("%.6x.git", sha256.Sum256([]byte(project))))
 	name := path.Base(path.Dir(p.ID)) // machine/name/token
-	out, err := exec.Command("git", "-c", "core.hooksPath=/dev/null", "--git-dir", from, "push", "--quiet", "--force",
+	out, err := exec.Command("git", "-c", "core.hooksPath=/dev/null", "-c", "core.sshCommand="+ssh, "--git-dir", from, "push", "--quiet", "--force",
 		"--receive-pack=git init --quiet --bare "+p.Repository+" && git-receive-pack",
 		p.Machine+":"+p.Repository, commit+":refs/heads/place-"+name).CombinedOutput()
 	if err != nil {
