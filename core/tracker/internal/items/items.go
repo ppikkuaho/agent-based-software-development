@@ -13,6 +13,7 @@ import (
 	"core/documents"
 	"core/number"
 	"core/storage"
+	"core/tracker/internal/waiting"
 )
 
 // After is what something waits for: numbers that all have to be good, and
@@ -71,33 +72,18 @@ const (
 	TestArchitect = "test-architect"
 )
 
-// Waiting is what this part needs of internal/waiting. Until and Changed may call
-// Met before they return, and ask for the state of any item.
-type Waiting interface {
-	// Until: from now on id waits for these numbers and this time, and for nothing
-	// else.
-	Until(a *storage.Act, id number.N, numbers []number.N, at time.Time)
-
-	// Left gives the numbers and the time that id still waits for; neither: it
-	// does not wait.
-	Left(a *storage.Act, id number.N) ([]number.N, time.Time)
-
-	// Changed says that n has news.
-	Changed(a *storage.Act, n number.N)
-}
-
 // Items does what the door of the Tracker says of items.
 type Items struct {
 	agents    agents.Door
 	documents documents.Door
-	waiting   Waiting
+	waiting   waiting.Waiting // Until, End and Changed may call Met before they return
 	look      func(a *storage.Act, n number.N) (number.State, bool)
 	orders    func(project string) int
 }
 
 // New makes the part. look gives the state of anything that has a number, orders
 // how many orders may be under way at once in a project.
-func New(x agents.Door, d documents.Door, w Waiting,
+func New(x agents.Door, d documents.Door, w waiting.Waiting,
 	look func(a *storage.Act, n number.N) (number.State, bool),
 	orders func(project string) int) Items {
 	return Items{x, d, w, look, orders}
@@ -140,12 +126,22 @@ type record struct {
 
 var records = storage.Of[record]("tracker", "item")
 
-// Open makes an item. With place it has one from the start, so for a builder
+// Open makes an item.
+func (t Items) Open(a *storage.Act, project, by, to, text string, after After) number.N {
+	return t.open(a, record{Project: project, Opener: by}, to, text, after)
+}
+
+// OpenWithPlace makes an item that has a place from the start, so for a builder
 // Fill begins it also if all places are taken.
-func (t Items) Open(a *storage.Act, project, by, to, text string, after After, place bool) number.N {
-	r := record{N: a.Number(), Project: project, Opener: by, Place: place}
-	t.write(a, r, by, text)
-	t.move(a, r, by, to, text, after)
+func (t Items) OpenWithPlace(a *storage.Act, project, by, to, text string) number.N {
+	return t.open(a, record{Project: project, Opener: by, Place: true}, to, text, After{})
+}
+
+// open gives the new item r its number and its text, and hands it to whoever gets it.
+func (t Items) open(a *storage.Act, r record, to, text string, after After) number.N {
+	r.N = a.Number()
+	t.write(a, r, r.Opener, text)
+	t.move(a, r, r.Opener, to, text, after)
 	return r.N
 }
 
@@ -174,9 +170,9 @@ func (t Items) Pass(a *storage.Act, item number.N, by, to, text string, after Af
 		if who := t.judge(a, r, by); who != "" {
 			to = who
 		}
-	case t.checks(a, by) && to != by:
+	case checks(t.role(a, by)) && to != by:
 		r.GaveBack, r.Next = by, ""
-	case t.directs(a, r.Project, by) && t.checks(a, to):
+	case t.directs(a, r.Project, by) && (checks(to) || checks(t.role(a, to))): // a role or an agent
 		r.GaveBack = ""
 	}
 	if text != "" {
@@ -288,7 +284,7 @@ func (t Items) Met(a *storage.Act, id number.N, bad string) bool {
 		t.hand(a, r, from)
 		return true
 	}
-	r.Since = time.Now()
+	r.Since = waiting.Now()
 	records.Put(a, id, r)
 	if r.State.Is != number.Open {
 		t.waiting.Changed(a, id)
@@ -299,7 +295,7 @@ func (t Items) Met(a *storage.Act, id number.N, bad string) bool {
 // hand gives the item to r.With and tells him from whom or what it comes. It is recorded before too, because
 // Tell may lead back here.
 func (t Items) hand(a *storage.Act, r record, from string) {
-	r.Since = time.Now()
+	r.Since = waiting.Now()
 	records.Put(a, r.N, r)
 	by := ""
 	if r.Now {
@@ -307,7 +303,7 @@ func (t Items) hand(a *storage.Act, r record, from string) {
 	}
 	if agent := t.tell(a, r.Project, by, r.With, message(r, from, r.From, t.text(a, r))); agent != "" {
 		r.With = agent
-		if t.checks(a, agent) && agent != r.Opener && !slices.Contains(r.Checked, agent) {
+		if checks(t.role(a, agent)) && agent != r.Opener && !slices.Contains(r.Checked, agent) {
 			r.Checked = append(r.Checked, agent)
 		}
 		records.Put(a, r.N, r)
@@ -394,7 +390,7 @@ func (t Items) judge(a *storage.Act, r record, by string) string {
 		return ""
 	case r.GaveBack != "" && by != r.GaveBack:
 		return r.GaveBack
-	case t.checks(a, r.Opener):
+	case checks(t.role(a, r.Opener)):
 		return r.Opener
 	}
 	return ""
@@ -404,7 +400,7 @@ func (t Items) judge(a *storage.Act, r record, by string) string {
 // Until returns, so nobody may record the r of before after this. Whoever hands
 // something over himself that waits for nothing, and did not before, is not told.
 func (t Items) move(a *storage.Act, r record, by, to, reason string, after After) {
-	r.From, r.With, r.Reason, r.Since = by, to, reason, time.Now()
+	r.From, r.With, r.Reason, r.Since = by, to, reason, waiting.Now()
 	r.Queued, r.Waited = false, after.Numbers
 	r.Now = after.Time.IsZero() && !slices.ContainsFunc(after.Numbers, func(n number.N) bool {
 		state, _ := t.look(a, n)
@@ -434,14 +430,14 @@ func (t Items) movable(a *storage.Act, item number.N, by string) (record, error)
 	case number.Bad:
 		return r, errors.New(stands(item, Dropped+": "+r.State.Why))
 	}
-	has := r.With
+	has, how := r.With, "with "+r.With
 	if t.waits(a, r) {
 		has = r.From
+		how += ", from " + r.From
 	}
 	if by == has || by == r.Opener || t.directs(a, r.Project, by) {
 		return r, nil
 	}
-	how := "with " + has
 	if agent, ok := t.agents.Look(a, by); ok && agent.Project != r.Project {
 		how += ", in the project " + r.Project // the number was a slip
 	}
@@ -486,10 +482,11 @@ func (t Items) builds(a *storage.Act, who string) bool {
 	return who == Builder || t.role(a, who) == Builder
 }
 
-// checks says whether who is a reviewer or a tester: the role or an agent of it.
-func (t Items) checks(a *storage.Act, who string) bool {
-	role := t.role(a, who)
-	return who == Reviewer || who == Tester || role == Reviewer || role == Tester
+// checks says whether the role is one of a reviewer or a tester. Its last word says
+// so, because a project can write roles of its own, such as security-reviewer.
+func checks(role string) bool {
+	last := role[strings.LastIndex(role, "-")+1:]
+	return last == Reviewer || last == Tester
 }
 
 // directs says whether who may move and end every item of the project: its coordinator,

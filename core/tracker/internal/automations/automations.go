@@ -122,12 +122,12 @@ func (x Automations) red(a *storage.Act, w Automation, n number.N, output string
 	key := w.Project + "\n" + w.Name
 	c, _ := counts.Get(a, key)
 	if last, ok := x.Items.Look(a, c.Last); ok && last.State.Is == number.Open {
-		if slices.Contains(last.After.Numbers, n) || last.Waits && time.Since(last.Since) >= long {
+		if slices.Contains(last.After.Numbers, n) || last.Waits && waiting.Now().Sub(last.Since) >= long {
 			x.Waiting.End(a, last.N, fmt.Sprintf("%d: %s", n, output))
 		}
 		return
 	}
-	c.Last = x.Items.Open(a, w.Project, w.Name, w.To, withOutput(w.Text, output), items.After{}, true)
+	c.Last = x.Items.OpenWithPlace(a, w.Project, w.Name, w.To, withOutput(w.Text, output))
 	counts.Put(a, key, c)
 }
 
@@ -186,7 +186,7 @@ func (x Automations) due(a *storage.Act, c count) {
 	case x.open(a, c.Last):
 		x.Waiting.Until(a, c.ID, []number.N{c.Last}, time.Time{})
 	default:
-		c.Last = x.Items.Open(a, w.Project, w.Name, w.To, withChanges(w.Text, c.Folder, c.Changes), items.After{}, false)
+		c.Last = x.Items.Open(a, w.Project, w.Name, w.To, withChanges(w.Text, c.Folder, c.Changes), items.After{})
 		c.Changes = nil
 		counts.Put(a, c.key(), c)
 	}
