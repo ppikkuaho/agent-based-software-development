@@ -33,5 +33,8 @@ func setBuilders(a *storage.Act, p Parts, by caller, words []string, _ string) (
 	if err := p.Tracker.SetOrders(a, by.project, n); err != nil {
 		return "", fmt.Errorf("%w Nothing was done.", err)
 	}
+	if n == 0 {
+		return "Builders at once from now on: 0. None begins, not even to repair main. Whoever is at work goes on.", nil
+	}
 	return fmt.Sprintf("Builders at once from now on: %d.", n), nil
 }

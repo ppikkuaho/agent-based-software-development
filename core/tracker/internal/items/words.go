@@ -59,5 +59,5 @@ func noItem(n number.N) error { return fmt.Errorf("There is no item %d.", n) }
 
 // placesTaken is why an order waits that waits for nothing else.
 func placesTaken(taken, orders int) string {
-	return fmt.Sprintf("Implementer places taken: %d of %d.", taken, orders)
+	return fmt.Sprintf("Builder places taken: %d of %d.", taken, orders)
 }
