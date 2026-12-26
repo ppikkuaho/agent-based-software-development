@@ -71,24 +71,24 @@ class Agent(freehand.Agent):
         cut = compaction.prepare(before[stays:], opts["keep_recent_tokens"])
         if cut is None:
             return False
-        said = None if force else self.ask(stays)
-        if said == "":
-            return False                                # the work goes on, and it is asked again before the next step
-        if said:
+        try:
+            made = said = None if force else self.ask(stays)
+            if said is None:
+                self.unfinished = True
+                made = super().compact_context(force=force)
+        finally:                                        # whatever came of it, the file is what the agent has written
+            self.unfinished = False
             self.load_transcript_if_edited()
-            if self.transcript_sha != saved:
-                self.compaction_event("compaction_failed", error="the transcript changed meanwhile; kept the edit")
-                return False
+        if not made:
+            return False                                # the work goes on, and it is asked again before the next step
+        if self.transcript_sha != saved:
+            self.compaction_event("compaction_failed", error="the transcript changed meanwhile; kept the edit")
+            return False
+        if said:
             summary, kept = compaction.PREFIX + said + compaction.SUFFIX, [i.copy() for i in cut["kept"]]
             self.provider.strip_reasoning(kept)         # it belongs to what stood before it
             freehand.write_json(self.out_dir / f"compaction-{self.meta['turn']:04d}.json", {"items": before})
         else:
-            self.unfinished = True
-            try:
-                if not super().compact_context(force=force):
-                    return False
-            finally:
-                self.unfinished = False
             summary, kept = compaction.text(self.items[0]["content"]), self.items[1:]
         where = LEFT_OUT.replace("FILE", str(self.log_dir / "journal.jsonl"))
         first = [self.first(before[0])] if stays else []

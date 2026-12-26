@@ -207,11 +207,11 @@ func TestChangesInLineGetInTogether(t *testing.T) {
 	if !slices.Equal(one.Files, []string{"a"}) || !slices.Equal(two.Files, []string{"b"}) {
 		t.Errorf("the files of each are %v and %v", one.Files, two.Files)
 	}
-	if three.Is != number.Bad || !slices.Equal(three.Files, []string{"a"}) || three.Why != "Conflicts: a" || three.Main != "" {
+	if three.Is != number.Bad || three.Files != nil || three.Why != "Conflicts: a" || three.Main != "" {
 		t.Errorf("the change in conflict: %+v", three)
 	}
 	none := f.next(f.handIn(f.commit(first, "project.json", `{"limit": 1}`))[0])
-	if none.Is != number.Bad || none.Why != "project.json names no checks" || len(f.pool.checked) != 1 {
+	if none.Is != number.Bad || !strings.HasPrefix(none.Why, "project.json names no checks") || len(f.pool.checked) != 1 {
 		t.Errorf("the change whose project.json names no check: %+v, checked were %v", none, f.pool.checked)
 	}
 }

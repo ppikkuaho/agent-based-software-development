@@ -18,9 +18,9 @@ import (
 
 // Report is how a change stands. Good: it is on main, and Main is the commit that
 // was checked and has it, the same for all that were checked together. Files are
-// then those that it touched itself. Bad: Files are in conflict, or a check
-// failed and Why is its output. Project is the one it was handed in for, however
-// it stands.
+// then those that it touched itself, and empty before. Bad: Why names the files in
+// conflict, or is the output of the check that failed. Project is the one it was
+// handed in for, however it stands.
 type Report struct {
 	number.State
 	Project string
@@ -28,31 +28,32 @@ type Report struct {
 	Files   []string
 }
 
-// change is all that is recorded of one. It has at most one run that is open:
-// Run, or OnMain once Run counts as red. Between two tries it has neither Run nor
-// Ready, and Joined and Touched are of the last one.
-//
-// Those of a project that are being tried are one round: they share Main, Joined,
-// the check and its Run, and get in together or not at all. The version before knows
-// no rounds and takes them one by one; Joined leads each of them to the same commit.
+// change is all that is recorded of one, but for the round that it is in.
 type change struct {
 	N               number.N
 	Project, Commit string
-	State           number.State // Why belongs to the latest result
-	Files           []string     // in conflict
-	Main, Joined    string       // the round joined with this main, to this commit; once good, Main is the one that has it
-	Touched         []string     // by this change
-	Ready           bool         // Joined needs no check
-	Command         string       // of the check that runs, to be read
-	Run, OnMain     number.N     // the check of Joined; the same on Main alone
-	Again           time.Time    // not before
-	Alone           bool         // was in a red round of several, and is tried by itself
+	State           number.State
+	Main            string    // once good, the one that has it
+	Touched         []string  // by this change, when it was last joined
+	Waits           string    // why it waits because of main, if it does
+	Again           time.Time // not before
+	Alone           bool      // was in a red round of several, and is tried by itself
 }
 
-// tried says whether the change is joined and has its check, or needs none.
-func (c change) tried() bool { return c.Run != 0 || c.Ready }
+// round is those changes of a project that are being tried. They get in together
+// or not at all. There is at most one for each project; an empty one is none.
+type round struct {
+	Changes      []number.N
+	Main, Joined string   // joined with this main, to this commit
+	Command      string   // of the check that runs, to be read
+	Run, OnMain  number.N // the check of Joined, 0 if it needs none; once that is red, the same on Main alone
+	Red          string   // the output of Run, while OnMain runs
+}
 
-var changes = storage.Of[change]("mergequeue", "change")
+var (
+	changes = storage.Of[change]("mergequeue", "change")
+	rounds  = storage.Of[round]("mergequeue", "round") // by project
+)
 
 // later is when a change is tried again that waits for no fault of its own and
 // of which nobody tells us that main has moved.
@@ -87,30 +88,34 @@ func (l *Line) HandIn(a *storage.Act, project, commit string) number.N {
 
 func (l *Line) Look(a *storage.Act, n number.N) (Report, bool) {
 	c, ok := changes.Get(a, n)
-	r := Report{State: c.State, Project: c.Project, Files: c.Files}
-	if c.State.Is == number.Good { // Until then c.Main is only what it was joined with.
-		r.Main, r.Files = c.Main, c.Touched
-	}
-	if c.State.Is == number.Open && c.State.Why != "" && !c.tried() {
-		r.Why = "waits because of main, not because of this change\n" + r.Why
+	r := Report{State: c.State, Project: c.Project, Main: c.Main}
+	tried, _ := rounds.Get(a, c.Project)
+	switch {
+	case c.State.Is == number.Good:
+		r.Files = c.Touched
+	case slices.Contains(tried.Changes, n):
+		r.Why = tried.Red
+	case c.State.Is == number.Open && c.Waits != "":
+		r.Why = "waits because of main, not because of this change\n" + c.Waits
 	}
 	return r, ok
 }
 
 // Main goes by the change that began to wait last, because main can have moved
-// since the others did. One that is being tried does not count: its Why can be
-// the output of its own check. Nor does one without Again: main has moved since.
+// since the others did. One that is being tried does not wait. Nor does one without
+// Again: main has moved since.
 func (l *Line) Main(a *storage.Act, project string) number.State {
+	tried, _ := rounds.Get(a, project)
 	var last change
 	for _, c := range changes.All(a) {
-		if c.State.Is == number.Open && c.Project == project && !c.tried() && c.Again.After(last.Again) {
+		if c.State.Is == number.Open && c.Project == project && !slices.Contains(tried.Changes, c.N) && c.Again.After(last.Again) {
 			last = c
 		}
 	}
 	if last.Again.IsZero() {
 		return number.State{Is: number.Good}
 	}
-	return number.State{Is: number.Bad, Why: last.State.Why}
+	return number.State{Is: number.Bad, Why: last.Waits}
 }
 
 // Changed only wakes the loop, whatever has news: what the news means for a
@@ -161,13 +166,13 @@ func (l *Line) loop() {
 
 // turn is the round of a project, and what its next step has to know.
 type turn struct {
-	round  []change
-	result number.State // of the check that runs
-	paused bool
+	round
+	changes []change     // of the round; without one, those that can begin one
+	result  number.State // of the check that runs
+	paused  bool
 }
 
-// turns gives for each project the round that is being tried, otherwise those that
-// can begin one.
+// turns gives the turn of each project that has something to do.
 func (l *Line) turns() (turns []turn, open bool) {
 	l.record(func(a *storage.Act) {
 		lines := map[string][]change{}
@@ -177,19 +182,22 @@ func (l *Line) turns() (turns []turn, open bool) {
 				lines[c.Project] = append(lines[c.Project], c)
 			}
 		}
-		for _, line := range lines {
-			t := turn{round: next(line)}
-			if len(t.round) == 0 {
+		for project, line := range lines {
+			var t turn
+			t.round, _ = rounds.Get(a, project)
+			if len(t.Changes) == 0 {
+				if t.changes = due(line); len(t.changes) > 0 {
+					turns = append(turns, t)
+				}
 				continue
 			}
-			c := t.round[0]
-			if run := max(c.Run, c.OnMain); run != 0 { // OnMain is the later one.
+			t.changes = slices.DeleteFunc(line, func(c change) bool { return !slices.Contains(t.Changes, c.N) })
+			t.result.Is = number.Good
+			if run := max(t.Run, t.OnMain); run != 0 { // OnMain is the later one.
 				report, _ := l.machines.Look(a, run)
-				t.result = result(report, c.Command)
-			} else if c.Ready {
-				t.result.Is = number.Good
+				t.result = result(report, t.Command)
 			}
-			if c.OnMain == 0 && t.result.Is == number.Good {
+			if t.OnMain == 0 && t.result.Is == number.Good {
 				t.paused = l.house.Paused(a)
 			}
 			turns = append(turns, t)
@@ -198,16 +206,11 @@ func (l *Line) turns() (turns []turn, open bool) {
 	return turns, open
 }
 
-// next gives, of the open changes of a project, the round that is being tried.
-// Without one it gives those whose Again has passed, the earliest first, and the
-// oldest if that is equal. So one that has not waited yet, as a repair of main, goes
-// before those that have. One that is Alone comes by itself when it is the first, and
-// otherwise not at all.
-func next(line []change) []change {
-	tried := slices.DeleteFunc(slices.Clone(line), func(c change) bool { return !c.tried() })
-	if len(tried) > 0 {
-		return tried
-	}
+// due gives, of the open changes of a project, those whose Again has passed, the
+// earliest first, and the oldest if that is equal. So one that has not waited yet, as
+// a repair of main, goes before those that have. One that is Alone comes by itself
+// when it is the first, and otherwise not at all.
+func due(line []change) []change {
 	due := slices.DeleteFunc(line, func(c change) bool { return time.Now().Before(c.Again) })
 	slices.SortStableFunc(due, func(c, d change) int { return c.Again.Compare(d.Again) })
 	if len(due) > 0 && due[0].Alone {
@@ -232,27 +235,23 @@ func result(r machines.Report, command string) number.State {
 // to do until there is news. If the program ends before the record, the same step
 // is taken again. Only the loop changes a record, so t is still what is recorded.
 func (l *Line) step(t turn) bool {
-	c := t.round[0]
 	switch {
-	case !c.tried():
-		l.begin(t.round)
+	case len(t.Changes) == 0:
+		l.begin(t.changes)
 	case t.result.Is == number.Open:
 		return false
-	case t.result.Is == number.Bad && len(t.round) > 1:
-		l.separate(t.round)
-	case c.OnMain != 0 && t.result.Is == number.Good:
-		l.refuse(c, c.State.Why)
-	case c.OnMain != 0:
-		l.wait(t.round, t.result.Why)
+	case t.result.Is == number.Bad && len(t.changes) > 1:
+		l.separate(t.changes)
+	case t.OnMain != 0 && t.result.Is == number.Good:
+		l.refuse(t.changes[0], t.Red)
+	case t.OnMain != 0:
+		l.wait(t.changes, t.result.Why)
 	case t.result.Is == number.Bad:
-		l.tryMain(c, t.result.Why)
-	case slices.ContainsFunc(t.round, func(c change) bool { return c.State.Why != "" }):
-		// It is of an earlier try, and this one is green.
-		l.record(func(a *storage.Act) { l.put(a, t.round, func(c *change) { c.State.Why = "" }) })
+		l.tryMain(t)
 	case t.paused:
 		return false
 	default:
-		l.move(t.round)
+		l.move(t)
 	}
 	return true
 }
@@ -268,7 +267,7 @@ func (l *Line) begin(due []change) {
 		l.refuse(due[0], err.Error())
 		return
 	}
-	var round []change
+	var fit []change
 	top := main
 	for _, c := range due {
 		has, err := git.Has(main, c.Commit)
@@ -277,89 +276,90 @@ func (l *Line) begin(due []change) {
 			return
 		}
 		var joined string
+		var conflicts []string
 		if err == nil {
-			joined, c.Files, err = git.Join(top, c.Commit)
+			joined, conflicts, err = git.Join(top, c.Commit)
 		}
-		if err == nil && c.Files != nil {
-			err = errors.New("Conflicts: " + strings.Join(c.Files, ", "))
+		if err == nil && conflicts != nil {
+			err = errors.New("Conflicts: " + strings.Join(conflicts, ", "))
 		}
 		if err == nil {
 			c.Touched, err = git.Touched(joined)
 		}
 		if err == nil {
 			top = joined
-			round = append(round, c)
-		} else if len(round) == 0 {
+			fit = append(fit, c)
+		} else if len(fit) == 0 {
 			l.refuse(c, err.Error())
 			return
 		}
 	}
 	check, err := git.Check(top, main, top)
-	if err != nil && len(round) > 1 {
-		l.separate(round)
+	if err != nil && len(fit) > 1 {
+		l.separate(fit)
 		return
 	}
 	if err != nil {
-		l.refuse(round[0], err.Error())
+		l.refuse(fit[0], err.Error())
 		return
 	}
 	l.record(func(a *storage.Act) {
-		var run number.N
+		r := round{Main: main, Joined: top, Command: check.Checks}
 		if check.Run != "" {
-			run = l.run(a, round[0].Project, top, check)
+			r.Run = l.run(a, fit[0].Project, top, check)
 		}
-		for _, c := range round {
-			c.Main, c.Joined, c.Run, c.Ready = main, top, run, run == 0
-			c.Command = check.Checks
+		for _, c := range fit {
+			r.Changes = append(r.Changes, c.N)
 			changes.Put(a, c.N, c)
 		}
+		rounds.Put(a, fit[0].Project, r)
 	})
 }
 
 // separate has each change of a red round tried alone. Nobody is told, because
 // nothing is decided about any of them.
 func (l *Line) separate(round []change) {
-	l.record(func(a *storage.Act) {
-		l.put(a, round, func(c *change) { c.Run, c.OnMain, c.Ready, c.Alone = 0, 0, false, true })
-	})
+	l.record(func(a *storage.Act) { end(a, round, func(c *change) { c.Alone = true }) })
 }
 
-// tryMain has main alone checked, after the check of the change was red for the
-// reason why. It takes main's own checks, for the same files: a change could bring
-// one that main cannot pass, and would then wait for ever for its own fault.
-func (l *Line) tryMain(c change, why string) {
-	check, err := repository.At(c.Project).Check(c.Main, c.Main, c.Joined)
-	if errors.As(err, new(repository.NoCheck)) || err == nil && check.Run == "" { // counts as green
-		l.refuse(c, why)
+// tryMain has main alone checked, after the check of a single change was red. It
+// takes main's own checks, for the same files: a change could bring one that main
+// cannot pass, and would then wait for ever for its own fault.
+func (l *Line) tryMain(t turn) {
+	c := t.changes[0]
+	check, err := repository.At(c.Project).Check(t.Main, t.Main, t.Joined)
+	if errors.Is(err, repository.NoCheck) || err == nil && check.Run == "" { // counts as green
+		l.refuse(c, t.result.Why)
 		return
 	}
 	if err != nil {
-		l.wait([]change{c}, err.Error())
+		l.wait(t.changes, err.Error())
 		return
 	}
-	c.State.Why, c.Command = why, check.Checks
+	r := t.round
+	r.Red, r.Command = t.result.Why, check.Checks
 	l.record(func(a *storage.Act) {
-		c.OnMain = l.run(a, c.Project, c.Main, check)
-		changes.Put(a, c.N, c)
+		r.OnMain = l.run(a, c.Project, r.Main, check)
+		rounds.Put(a, c.Project, r)
 	})
 }
 
 // move puts a round that is green, or needs no check, on main, if main is still
 // the one that it was joined with.
-func (l *Line) move(round []change) {
-	first := round[0]
-	there, err := repository.At(first.Project).Move(first.Main, first.Joined)
+func (l *Line) move(t turn) {
+	project := t.changes[0].Project
+	there, err := repository.At(project).Move(t.Main, t.Joined)
 	switch {
 	case err != nil:
-		l.wait(round, err.Error())
+		l.wait(t.changes, err.Error())
 	case there:
-		l.good(round, first.Joined)
+		l.good(t.changes, t.Joined)
 	default:
 		l.record(func(a *storage.Act) {
-			l.put(a, round, func(c *change) { c.Run, c.Ready = 0, false })
-			mainMoved(a, first.Project)
+			rounds.Put(a, project, round{})
+			mainMoved(a, project)
 		})
-		l.follow(first.Project)
+		l.follow(project)
 	}
 }
 
@@ -368,10 +368,7 @@ func (l *Line) move(round []change) {
 func (l *Line) wait(round []change, why string) {
 	again := time.Now().Add(later)
 	l.record(func(a *storage.Act) {
-		l.put(a, round, func(c *change) {
-			c.Run, c.OnMain, c.Ready, c.Alone = 0, 0, false, false
-			c.State.Why, c.Again = why, again
-		})
+		end(a, round, func(c *change) { c.Waits, c.Again, c.Alone = why, again, false })
 		l.tell(a, round)
 	})
 }
@@ -379,7 +376,7 @@ func (l *Line) wait(round []change, why string) {
 // good takes a round out of the line that main has, at the commit main.
 func (l *Line) good(round []change, main string) {
 	l.record(func(a *storage.Act) {
-		l.put(a, round, func(c *change) { c.State, c.Main = number.State{Is: number.Good}, main })
+		end(a, round, func(c *change) { c.State.Is, c.Main = number.Good, main })
 		mainMoved(a, round[0].Project)
 		l.tell(a, round)
 	})
@@ -390,8 +387,7 @@ func (l *Line) good(round []change, main string) {
 // that is explained, and the others of it go together again.
 func (l *Line) refuse(c change, why string) {
 	l.record(func(a *storage.Act) {
-		c.State = number.State{Is: number.Bad, Why: why}
-		changes.Put(a, c.N, c)
+		end(a, []change{c}, func(c *change) { c.State = number.State{Is: number.Bad, Why: why} })
 		if c.Alone {
 			eachOpen(a, c.Project, func(c *change) { c.Alone = false })
 		}
@@ -427,9 +423,11 @@ func eachOpen(a *storage.Act, project string, do func(c *change)) {
 	}
 }
 
-// put records what do makes of each change of a round.
-func (l *Line) put(a *storage.Act, round []change, do func(c *change)) {
-	for _, c := range round {
+// end ends the round of the project, if there is one, and records what do makes of
+// each of the changes tried.
+func end(a *storage.Act, tried []change, do func(c *change)) {
+	rounds.Put(a, tried[0].Project, round{})
+	for _, c := range tried {
 		do(&c)
 		changes.Put(a, c.N, c)
 	}

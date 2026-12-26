@@ -15,8 +15,9 @@ import (
 var _ = command("hand-in", "core hand-in [N] [WHO]                         the report on stdin", handIn)
 
 // handIn is `core hand-in [N] [WHO]`: the commit of the caller's folder goes in line
-// for main, and once it is there, WHO gets the caller's item. Without WHO it is done
-// then, or goes to whom it already waits to go to, or was going to when it came back.
+// for main, and once it is there, WHO gets the caller's item. Without WHO it goes
+// to whom it already waits to go to, or was going to when it came back. Otherwise it
+// is done then, or goes to the reviewer or tester who opened it or gave it back.
 func handIn(p Parts, r way.Request) way.Answer {
 	if len(r.Words) > 3 || len(r.Words) == 3 && parseNumber(r.Words[1]) == 0 {
 		return refused(errForm)

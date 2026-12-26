@@ -382,3 +382,24 @@ func TestStopEndsAllThatARunStarted(t *testing.T) {
 		t.Errorf("what it had started in a session of its own is still there: %v", err)
 	}
 }
+
+// Protects the place of a run, and whoever waits for its end, from a program that
+// got away and still has the output open. On Linux none that the run started gets
+// away, so the test itself holds the output.
+func TestRunEndsWhileSomebodyHoldsItsOutput(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("only Linux lets the test open the output of a run")
+	}
+	f := setUp(t)
+	f.start()
+	n := f.run("echo $$; "+f.waiting(), machines.OnCopy)
+	r := f.until(n, "under way", saysWaiting)
+	output, err := os.OpenFile("/proc/"+strings.Fields(r.Output)[0]+"/fd/2", os.O_WRONLY, 0)
+	f.must(err)
+	defer output.Close()
+	f.letGo()
+	f.ended(n)
+	if end := f.look(n); end.Is != number.Good || end.Output != r.Output+"done\n" {
+		t.Errorf("%+v", end)
+	}
+}

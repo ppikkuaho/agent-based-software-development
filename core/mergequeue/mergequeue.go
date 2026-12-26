@@ -12,16 +12,17 @@ import (
 
 // Report is how a change stands. Good: it is on main, and Main is the commit that
 // was checked and has it, the same for all that were checked together. Files are
-// then those that it touched itself. Bad: Files are in conflict, or a check
-// failed and Why is its output. Project is the one it was handed in for, however
-// it stands.
+// then those that it touched itself, and empty before. Bad: Why names the files in
+// conflict, or is the output of the check that failed. Project is the one it was
+// handed in for, however it stands.
 type Report = line.Report
 
 // Door is all that the other parts know of the merge queue.
 type Door interface {
 	// HandIn puts a commit in line and gives the change a number at once. News of
 	// it comes through changed. The same commit again has the same number only
-	// while it is still in line; otherwise it is tried anew.
+	// while it is still in line; otherwise it is tried anew. The news that a change
+	// is good comes once.
 	HandIn(a *storage.Act, project, commit string) number.N
 
 	// Look says how a change stands. While main itself is red with the same check,
