@@ -44,7 +44,10 @@ type itsDocuments struct {
 	w *world
 }
 
-func (w *world) Tell(_ *storage.Act, _, by, who, text string) string {
+func (w *world) Tell(_ *storage.Act, in, by, who, text string) string {
+	if !strings.Contains(who, "-") && in == elsewhere {
+		who += "-elsewhere"
+	}
 	if !strings.Contains(who, "-") { // a role
 		if who != "coordinator" && who != "manager" || w.begun[who] == 0 {
 			w.begun[who]++
@@ -283,7 +286,7 @@ func TestNobodyIsGivenAnything(t *testing.T) {
 			theirs, _ = w.tracker.Open(a, elsewhere, "person", "builder-1", "order", tracker.After{})
 		}, fmt.Sprintf("builder-1 hears: %d from person\n\norder", item+1))
 		w.pass(theirs, "builder-1", "painter", "", nil,
-			fmt.Sprintf("painter-1 hears: %d from builder-1, opened by person\n\norder", theirs))
+			fmt.Sprintf("painter-elsewhere hears: %d from builder-1, opened by person\n\norder", theirs))
 	})
 }
 
@@ -405,6 +408,11 @@ func TestAnAgentThatStopsIsRemindedOnce(t *testing.T) {
 		w.pass(item, "coordinator-1", "builder", "", nil,
 			fmt.Sprintf("manager-1 hears: Ticket %d was taken from you: “”. Nothing more is needed on it.", item),
 			fmt.Sprintf("builder-2 hears: %d from coordinator-1, opened by planner-1\n\n%s", item, text))
+		w.pass(item, "builder-2", "builder-elsewhere", "", nil,
+			fmt.Sprintf("builder-elsewhere hears: %d from builder-2, opened by planner-1\n\n%s", item, text))
+		w.rested("builder-elsewhere", "builder-elsewhere"+reminder)
+		w.rested("builder-elsewhere", "coordinator-1"+again, fmt.Sprintf(
+			"coordinator-1 hears: %d from builder-elsewhere, opened by planner-1\n\n%s\n\nbuilder-elsewhere:\nI do not know.", item, text))
 	})
 }
 
@@ -443,6 +451,35 @@ func TestAWakeDoesNotExcuseAFinding(t *testing.T) {
 			}
 		})
 		w.rested("coordinator-1", "coordinator-1"+strings.Replace(reminder, fmt.Sprint(finding), fmt.Sprint(second), 1))
+	})
+}
+
+// Whoever waits for a test hears once that it has ended, and which one failed. If that is so
+// already he is refused: he would wait for news that has come.
+func TestAWakeBringsOneMessage(t *testing.T) {
+	bothWays(t, func(w *world) {
+		wake := func(want string, numbers ...number.N) {
+			t.Helper()
+			w.step(func(a *storage.Act) {
+				err := w.tracker.Wake(a, "builder-1", "they have ended", tracker.After{Numbers: numbers})
+				if (err != nil || want != "") && fmt.Sprint(err) != want {
+					t.Errorf("Wake gave %v, not %q", err, want)
+				}
+			})
+		}
+		before, one, two, red, other := w.change(), w.change(), w.change(), w.change(), w.change()
+		w.end(before, number.Good, "")
+		wake("", before, one, two)
+		w.end(one, number.Open, "")
+		w.end(one, number.Good, "")
+		w.end(two, number.Good, "", "builder-1 hears: they have ended")
+		w.end(two, number.Good, "")
+
+		wake("", before, red, other)
+		w.end(red, number.Bad, "exit 1", fmt.Sprintf("builder-1 hears: they have ended\n\n%d: exit 1", red))
+		w.end(red, number.Bad, "exit 1")
+		w.end(other, number.Bad, "exit 1")
+		wake(fmt.Sprintf("%d is bad (exit 1)", red), red)
 	})
 }
 
@@ -594,7 +631,7 @@ func TestOnlyWhatThePersonSaysForNowIsHisWord(t *testing.T) {
 
 // Every order begins once, when there is a place for it, and no builder is
 // started for one that still waits. Another number of places counts at once, and takes
-// none away.
+// none away; with 0 none begins, also not one that another waits for.
 func TestTheOldestOrderBeginsWhenAPlaceIsFree(t *testing.T) {
 	bothWays(t, func(w *world) {
 		w.setOrders(2)
@@ -620,12 +657,20 @@ func TestTheOldestOrderBeginsWhenAPlaceIsFree(t *testing.T) {
 		w.pass(first, "coordinator-1", "builder-1", "", nil,
 			fmt.Sprintf("builder-1 hears: %d from coordinator-1, opened by planner-1\n\none", first))
 
-		conflicting, right := w.change(), w.change()
+		// A run does not give the place back, only a change on main does, also if a review follows.
+		test, conflicting, right := w.change(), w.change(), w.change()
+		w.pass(first, "builder-1", "architect-1", "", []number.N{test})
+		w.end(test, number.Good, "", fmt.Sprintf("architect-1 hears: %d from builder-1 after %d, opened by planner-1\n\none", first, test))
+		w.pass(first, "architect-1", "builder-1", "", nil,
+			fmt.Sprintf("builder-1 hears: %d from architect-1, opened by planner-1\n\none", first))
 		w.pass(first, "builder-1", "done", "", []number.N{conflicting})
 		w.end(conflicting, number.Bad, "conflict in a.go",
 			fmt.Sprintf("builder-1 hears: %d from %d, opened by planner-1\n\none\n\n%[2]d: conflict in a.go", first, conflicting))
-		w.pass(first, "builder-1", "done", "", []number.N{right})
-		w.end(right, number.Good, "", fmt.Sprintf("builder-3 hears: %d from planner-1\n\nnew four", fourth))
+		w.pass(first, "builder-1", "reviewer-9", "", []number.N{right})
+		w.isChange = true
+		w.end(right, number.Good, "",
+			fmt.Sprintf("reviewer-9 hears: %d from builder-1 after %d, opened by planner-1\n\none\n\n%d: conflict in a.go", first, right, conflicting),
+			fmt.Sprintf("builder-3 hears: %d from planner-1\n\nnew four", fourth))
 
 		sixth := w.order("planner-1", "builder", "six", nil)
 		seventh := w.order("planner-1", "builder", "seven", nil)
@@ -653,6 +698,11 @@ func TestTheOldestOrderBeginsWhenAPlaceIsFree(t *testing.T) {
 			}
 		})
 		w.setOrders(6, fmt.Sprintf("builder-7 hears: %d from planner-1\n\nsix", sixth))
+
+		w.setOrders(0)
+		needed := w.order("planner-1", "builder", "eleven", nil)
+		w.pass(sixth, "builder-7", "builder-7", "", []number.N{needed})
+		w.setOrders(1, fmt.Sprintf("builder-8 hears: %d from planner-1\n\neleven", needed))
 	})
 }
 
@@ -838,12 +888,12 @@ func TestALookComesAfterChanges(t *testing.T) {
 		nine := time.Date(2026, 12, 27, 9, 0, 0, 0, time.UTC)
 		waiting.Now = func() time.Time { return nine }
 		w.isChange = true
-		// lands gives a change that is on main. In what is to be heard, # is its number.
-		lands := func(file string, want ...string) (n number.N) {
+		// lands gives a change of these files that is on main. In what is to be heard, # is its number.
+		lands := func(files string, want ...string) (n number.N) {
 			t.Helper()
 			w.step(func(a *storage.Act) {
 				n = a.Number()
-				w.news = tracker.Change{Project: project, OnMain: true, Files: []string{file, "core/main.go", "docs/x.md"}}
+				w.news = tracker.Change{Project: project, OnMain: true, Files: append(strings.Fields(files), "core/main.go", "docs/x.md")}
 				w.tracker.Changed(a, n)
 				for i := range want {
 					want[i] = strings.ReplaceAll(want[i], "#", fmt.Sprint(n))
@@ -873,7 +923,7 @@ func TestALookComesAfterChanges(t *testing.T) {
 		heard := func(item number.N, changes string) string {
 			return fmt.Sprintf("architect-1 hears: %d from look\n\nLook at it.\n\n%s", item, changes)
 		}
-		one, two := lands("core/tracker/a.go"), lands("core/tracker/internal/b.go")
+		one, two := lands("core/tracker/a.go"), lands("core/tracker/internal/b.go core/tracker/a.go")
 		agents := lands("core/agents/a.go")
 		// The item gets the number after that of the change.
 		three := agents + 2 // agents+1 is the count of core/agents
@@ -911,7 +961,7 @@ func TestALookComesAfterChanges(t *testing.T) {
 
 // A stage is not accepted while a finding of its review is open, also one that the
 // reviewer opened only when he looked at the correction of another. What he opened
-// to follow his review does not hold it up.
+// to follow his review does not hold it up, nor what he finds in another one meanwhile.
 func TestAReviewEndsWithItsFindings(t *testing.T) {
 	bothWays(t, func(w *world) {
 		review := w.order("coordinator-1", "reviewer", "review", nil, "reviewer-1 hears: # from coordinator-1\n\nreview")
@@ -919,6 +969,8 @@ func TestAReviewEndsWithItsFindings(t *testing.T) {
 		finding := w.order("reviewer-1", "builder", "a fault", nil, "builder-1 hears: # from reviewer-1\n\na fault")
 		later := w.order("reviewer-1", "tester", "test it", []number.N{review})
 		w.pass(review, "reviewer-1", "done", "", nil)
+		w.order("coordinator-1", "reviewer-1", "another review", nil, "reviewer-1 hears: # from coordinator-1\n\nanother review")
+		w.order("reviewer-1", "builder-9", "elsewhere", nil, "builder-9 hears: # from reviewer-1\n\nelsewhere")
 
 		w.pass(finding, "builder-1", "done", "", nil,
 			fmt.Sprintf("reviewer-1 hears: %d from builder-1, opened by reviewer-1\n\na fault", finding))
@@ -937,10 +989,12 @@ func TestAReviewEndsWithItsFindings(t *testing.T) {
 		w.pass(passed, "reviewer-2", "coordinator", "", nil,
 			fmt.Sprintf("coordinator-1 hears: %d from reviewer-2, opened by coordinator-1\n\nreview", passed))
 		w.pass(passed, "coordinator-1", "done", "", nil)
+		w.pass(third, "builder-3", "done", "", nil,
+			fmt.Sprintf("reviewer-2 hears: %d from builder-3, opened by reviewer-2\n\na third", third))
+		fourth := w.order("reviewer-2", "builder", "a fourth", nil, "builder-4 hears: # from reviewer-2\n\na fourth")
 		w.pass(third, "coordinator-1", "dropped", "no fault", nil,
 			fmt.Sprintf("coordinator-1 hears: %d from %d\n\nreview\n\n%[2]d: no fault", passed, third),
-			fmt.Sprintf("reviewer-2 hears: Ticket %d, which you opened, was dropped by coordinator-1: “no fault”.", third),
-			fmt.Sprintf("builder-3 hears: Ticket %d was taken from you: “no fault”. Nothing more is needed on it.", third))
+			fmt.Sprintf("reviewer-2 hears: Ticket %d, which you opened, was dropped by coordinator-1: “no fault”.", third))
 
 		stands := func(when string, want number.N) {
 			t.Helper()
@@ -950,7 +1004,6 @@ func TestAReviewEndsWithItsFindings(t *testing.T) {
 		}
 		w.pass(passed, "coordinator-1", "reviewer", "", nil, fmt.Sprintf(
 			"reviewer-3 hears: %d from coordinator-1\n\nreview\n\n%d: no fault", passed, third))
-		fourth := w.order("reviewer-2", "builder", "a fourth", nil, "builder-4 hears: # from reviewer-2\n\na fourth")
 		w.pass(passed, "reviewer-3", "done", "", nil)
 		stands("ended by its second reviewer", fourth)
 		w.pass(passed, "coordinator-1", "done", "", nil)
