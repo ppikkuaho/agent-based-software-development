@@ -175,7 +175,7 @@ func TestAnOrderReachesMain(t *testing.T) {
 		w.pass(first, "builder-1", "done", "", []number.N{conflicting})
 		w.end(mistaken, number.Bad, "red")
 		w.end(conflicting, number.Bad, "conflict in a.go",
-			fmt.Sprintf("builder-1 hears: %d from %d\n\nbuild it\n\n%[2]d: conflict in a.go", first, conflicting))
+			fmt.Sprintf("builder-1 hears: %d from %d, opened by planner-1\n\nbuild it\n\n%[2]d: conflict in a.go", first, conflicting))
 		w.pass(first, "builder-1", "done", "", []number.N{right})
 		w.end(right, number.Good, "",
 			fmt.Sprintf("builder-2 hears: %d from planner-1 after %d\n\nbuild on it", second, first))
@@ -224,7 +224,7 @@ func TestAnAgentThatStopsIsRemindedOnce(t *testing.T) {
 		red := w.change()
 		w.pass(item, "builder-1", "done", "", []number.N{red})
 		text := fmt.Sprintf("build it\n\n%d: red: TestX", red)
-		w.end(red, number.Bad, "red: TestX", fmt.Sprintf("builder-1 hears: %d from %d\n\n%s", item, red, text))
+		w.end(red, number.Bad, "red: TestX", fmt.Sprintf("builder-1 hears: %d from %d, opened by planner-1\n\n%s", item, red, text))
 		w.end(run, number.Good, "", "builder-1 hears: the run has ended")
 
 		reminder := fmt.Sprintf(" hears: You stopped, and your assignment is still open: %d. If you need an answer first, "+
@@ -234,14 +234,14 @@ func TestAnAgentThatStopsIsRemindedOnce(t *testing.T) {
 		again := fmt.Sprintf(" hears: The agent on %d stopped again before it was finished. Nobody else has been started.", item)
 		text += "\n\nbuilder-1: I give up."
 		w.rested("builder-1", "coordinator-1"+again,
-			fmt.Sprintf("coordinator-1 hears: %d from builder-1\n\n%s", item, text))
+			fmt.Sprintf("coordinator-1 hears: %d from builder-1, opened by planner-1\n\n%s", item, text))
 		w.rested("builder-1")
 
 		w.rested("coordinator-1", "coordinator-1"+reminder)
 		w.ended = "I do not know."
 		text += "\n\ncoordinator-1: I do not know."
 		w.rested("coordinator-1", "manager-1"+again,
-			fmt.Sprintf("manager-1 hears: %d from coordinator-1\n\n%s", item, text))
+			fmt.Sprintf("manager-1 hears: %d from coordinator-1, opened by planner-1\n\n%s", item, text))
 		w.rested("coordinator-1")
 		w.rested("manager-1", "manager-1"+reminder)
 		w.rested("manager-1")
@@ -253,7 +253,7 @@ func TestAnAgentThatStopsIsRemindedOnce(t *testing.T) {
 		})
 
 		w.pass(item, "coordinator-1", "builder", "", nil,
-			fmt.Sprintf("builder-2 hears: %d from coordinator-1\n\n%s", item, text),
+			fmt.Sprintf("builder-2 hears: %d from coordinator-1, opened by planner-1\n\n%s", item, text),
 			fmt.Sprintf("manager-1 hears: Ticket %d was taken from you: “”. Nothing more is needed on it.", item))
 	})
 }
@@ -296,7 +296,7 @@ func TestAnAgentThatAsksKeepsItsItemForAWhile(t *testing.T) {
 		later(15)
 		w.rested("builder-1",
 			fmt.Sprintf("coordinator-1 hears: The agent on %d stopped again before it was finished. Nobody else has been started.", item),
-			fmt.Sprintf("coordinator-1 hears: %d from builder-1\n\nbuild it", item))
+			fmt.Sprintf("coordinator-1 hears: %d from builder-1, opened by planner-1\n\nbuild it", item))
 	})
 }
 
@@ -340,14 +340,14 @@ func TestTheOldestOrderBeginsWhenAPlaceIsFree(t *testing.T) {
 		question := w.change()
 		w.pass(first, "coordinator-1", "coordinator-1", "", []number.N{question},
 			fmt.Sprintf("builder-1 hears: Ticket %d was taken from you: “”. Nothing more is needed on it.", first))
-		w.end(question, number.Good, "", fmt.Sprintf("coordinator-1 hears: %d from coordinator-1 after %d\n\none", first, question))
+		w.end(question, number.Good, "", fmt.Sprintf("coordinator-1 hears: %d from coordinator-1 after %d, opened by planner-1\n\none", first, question))
 		w.pass(first, "coordinator-1", "builder-1", "", nil,
-			fmt.Sprintf("builder-1 hears: %d from coordinator-1\n\none", first))
+			fmt.Sprintf("builder-1 hears: %d from coordinator-1, opened by planner-1\n\none", first))
 
 		conflicting, right := w.change(), w.change()
 		w.pass(first, "builder-1", "done", "", []number.N{conflicting})
 		w.end(conflicting, number.Bad, "conflict in a.go",
-			fmt.Sprintf("builder-1 hears: %d from %d\n\none\n\n%[2]d: conflict in a.go", first, conflicting))
+			fmt.Sprintf("builder-1 hears: %d from %d, opened by planner-1\n\none\n\n%[2]d: conflict in a.go", first, conflicting))
 		w.pass(first, "builder-1", "done", "", []number.N{right})
 		w.end(right, number.Good, "", fmt.Sprintf("builder-3 hears: %d from planner-1\n\nnew four", fourth))
 
@@ -390,7 +390,7 @@ func TestTheTestEngineerHasAnItemWhenMainIsRed(t *testing.T) {
 		news("/projects/b.git", "red: TestY", words+"\n\nred: TestY")
 
 		w.pass(first, "test-engineer", "builder-7", "", nil,
-			fmt.Sprintf("builder-7 hears: %d from test-engineer\n\n%s\n\nred: TestX", first, words))
+			fmt.Sprintf("builder-7 hears: %d from test-engineer, opened by main is red\n\n%s\n\nred: TestX", first, words))
 		news(project, "red: TestX", "")
 		repair := w.change()
 		w.pass(first, "builder-7", "done", "", []number.N{repair})
@@ -428,20 +428,20 @@ func TestARepairOfMainBeginsAndComesBackUntilMainIsGreen(t *testing.T) {
 		})
 		text := w.item(item).Text
 		w.pass(item, "test-engineer", "builder", "", nil,
-			fmt.Sprintf("builder-2 hears: %d from test-engineer\n\n%s", item, text))
+			fmt.Sprintf("builder-2 hears: %d from test-engineer, opened by main is red\n\n%s", item, text))
 		w.order("planner-1", "builder", "two", nil)
 
 		w.pass(item, "builder-2", "reviewer", "", []number.N{repair})
 		w.end(stuck, number.Open, "")
 		w.news.Main.Why = "red: TestY"
 		w.end(repair, number.Open, "", fmt.Sprintf(
-			"builder-2 hears: %d from %d\n\n%s\n\n%[2]d: red: TestY", item, repair, text))
+			"builder-2 hears: %d from %d, opened by main is red\n\n%s\n\n%[2]d: red: TestY", item, repair, text))
 		w.end(repair, number.Open, "")
 
 		w.pass(item, "builder-2", "", "", []number.N{right}) // as a hand-in without a name does
 		w.news.Main = number.State{Is: number.Good}
 		w.end(right, number.Good, "", fmt.Sprintf(
-			"reviewer-1 hears: %d from builder-2 after %d\n\n%s\n\n%d: red: TestY", item, right, text, repair))
+			"reviewer-1 hears: %d from builder-2 after %d, opened by main is red\n\n%s\n\n%d: red: TestY", item, right, text, repair))
 	})
 }
 
@@ -568,5 +568,53 @@ func TestALookComesAfterChanges(t *testing.T) {
 		clock(nine.Add(23 * time.Hour))
 		clock(nine.Add(24*time.Hour), heard(seven+2, fmt.Sprintf("core/agents: %d", agents)))
 		clock(nine.Add(72 * time.Hour))
+	})
+}
+
+// A stage is not accepted while a finding of its review is open, also one that the
+// reviewer opened only when he looked at the correction of another. What he opened
+// to follow his review does not hold it up.
+func TestAReviewEndsWithItsFindings(t *testing.T) {
+	bothWays(t, func(w *world) {
+		review := w.order("coordinator-1", "reviewer", "review", nil, "reviewer-1 hears: # from coordinator-1\n\nreview")
+		acceptance := w.order("coordinator-1", "coordinator", "accept", []number.N{review})
+		finding := w.order("reviewer-1", "builder", "a fault", nil, "builder-1 hears: # from reviewer-1\n\na fault")
+		later := w.order("reviewer-1", "tester", "test it", []number.N{review})
+		w.pass(review, "reviewer-1", "done", "", nil)
+
+		w.pass(finding, "builder-1", "done", "", nil,
+			fmt.Sprintf("reviewer-1 hears: %d from builder-1, opened by reviewer-1\n\na fault", finding))
+		second := w.order("reviewer-1", "builder", "another", nil, "builder-2 hears: # from reviewer-1\n\nanother")
+		w.pass(finding, "reviewer-1", "done", "", nil)
+		if now := w.item(review); now.State.Is != number.Open || !slices.Equal(now.After.Numbers, []number.N{second}) {
+			t.Errorf("the review does not wait for its second finding: %+v", now)
+		}
+		w.pass(second, "reviewer-1", "done", "", nil,
+			fmt.Sprintf("coordinator-1 hears: %d from coordinator-1 after %d\n\naccept", acceptance, review),
+			fmt.Sprintf("tester-1 hears: %d from reviewer-1 after %d\n\ntest it", later, review),
+			fmt.Sprintf("builder-2 hears: Ticket %d was taken from you: “”. Nothing more is needed on it.", second))
+	})
+}
+
+// A correction does not count as settled before the reviewer who asked for it has
+// seen it, also if the builder names nobody and his first commit comes back.
+func TestACorrectionGoesToWhoAskedForIt(t *testing.T) {
+	bothWays(t, func(w *world) {
+		order := w.order("planner-1", "builder", "build it", nil, "builder-1 hears: # from planner-1\n\nbuild it")
+		w.pass(order, "builder-1", "reviewer", "", nil,
+			fmt.Sprintf("reviewer-1 hears: %d from builder-1, opened by planner-1\n\nbuild it", order))
+		w.pass(order, "reviewer-1", "builder-1", "a fault", nil,
+			fmt.Sprintf("builder-1 hears: %d from reviewer-1, opened by planner-1\n\nbuild it\n\nreviewer-1: a fault", order))
+		red, right := w.change(), w.change()
+		w.pass(order, "builder-1", "", "", []number.N{red})
+		text := fmt.Sprintf("build it\n\nreviewer-1: a fault\n\n%d: red: TestX", red)
+		w.end(red, number.Bad, "red: TestX", fmt.Sprintf("builder-1 hears: %d from %d, opened by planner-1\n\n%s", order, red, text))
+		w.pass(order, "builder-1", "", "", []number.N{right})
+		w.end(right, number.Good, "",
+			fmt.Sprintf("reviewer-1 hears: %d from builder-1 after %d, opened by planner-1\n\n%s", order, right, text))
+		w.pass(order, "reviewer-1", "done", "", nil)
+		if is := w.item(order).State.Is; is != number.Good {
+			t.Errorf("the reviewer has ended it, and it is %v", is)
+		}
 	})
 }

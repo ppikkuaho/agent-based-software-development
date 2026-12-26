@@ -8,12 +8,16 @@ import (
 )
 
 // message is what whoever gets an item is told. The manager reads in the head
-// which items are for the person.
-func message(n number.N, from, to, text string) string {
-	if to == person {
+// which items are for the person. from is what it comes from, by who passed it on;
+// if somebody else opened it, the head names him too.
+func message(r record, from, by, text string) string {
+	if r.With == person {
 		from += " for " + person
 	}
-	return fmt.Sprintf("%d from %s\n\n%s", n, from, text)
+	if r.Opener != by {
+		from += ", opened by " + r.Opener
+	}
+	return fmt.Sprintf("%d from %s\n\n%s", r.N, from, text)
 }
 
 // sender is who passed the item on, and the numbers that it has waited for.
