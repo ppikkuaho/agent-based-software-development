@@ -65,12 +65,12 @@ func (r Reminders) Met(a *storage.Act, id number.N, bad string) {
 	r.Agents.Tell(a, agent.Project, w.Who, woken(w.Text, bad))
 }
 
-// Open gives the numbers of the wakes that who still waits for.
+// Open gives the numbers of the wakes that who still waits for and that have a text.
 func (r Reminders) Open(a *storage.Act, who string) []number.N {
 	list, _ := wakes.Get(a, all)
 	var open []number.N
 	for _, w := range list {
-		if w.Who == who {
+		if w.Who == who && w.Text != "" {
 			open = append(open, w.ID)
 		}
 	}
@@ -83,7 +83,8 @@ func (r Reminders) Open(a *storage.Act, who string) []number.N {
 // to the manager, in the agent's name, so that the agent is not told and woken. The
 // manager keeps his own.
 func (r Reminders) Rested(a *storage.Act, agent string) {
-	if len(r.Open(a, agent)) > 0 {
+	list, _ := wakes.Get(a, all)
+	if slices.ContainsFunc(list, func(w wake) bool { return w.Who == agent }) {
 		return
 	}
 	report, _ := r.Agents.Look(a, agent)

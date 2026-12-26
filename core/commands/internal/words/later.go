@@ -22,13 +22,12 @@ func wake(a *storage.Act, p Parts, by caller, words []string, text string) (stri
 	if err := needText(text); err != nil {
 		return "", err
 	}
-	if err := needNoneBad(a, p, after); err != nil {
-		return "", fmt.Errorf("Nothing was done: %w", err)
-	}
 	if _, ok := p.Agents.Look(a, by.name); !ok {
 		return "", fmt.Errorf("%s is no agent, so nobody would get the message. Nothing was done.", by.name)
 	}
-	p.Tracker.Wake(a, by.name, text, after)
+	if err := p.Tracker.Wake(a, by.name, text, after); err != nil {
+		return "", fmt.Errorf("Nothing was done: %w", err)
+	}
 	return "You will be told once" + waits(", after ", after) + ".", nil
 }
 

@@ -23,8 +23,7 @@ type After struct {
 }
 
 // Item is something that somebody owes: who has it, from whom, since when, and
-// what it waits for. While it waits, With is whoever gets it then, or done or
-// dropped if it ends then.
+// what it waits for.
 type Item struct {
 	N                         number.N
 	Project, From, With, Text string
@@ -32,10 +31,9 @@ type Item struct {
 	State                     number.State
 	Since                     time.Time
 
-	// Next is whom the item was going to, or done or dropped, when a number turned
-	// bad and it came back. It is empty if that was a builder. A pass with after
-	// empties it, because it names anew who gets the item; a plain pass leaves it.
-	Next string
+	// Waits: nobody has it yet, because it waits for After or for a place. With is
+	// only who gets it afterwards, or done or dropped if it ends then.
+	Waits bool
 
 	// Waited has the numbers that the last pass named to wait for, also once they
 	// are met.
@@ -112,7 +110,11 @@ type record struct {
 	// it waits only for a place, or for fill to begin it.
 	Place, Queued bool
 
-	Next   string     // as in Item
+	// Next is whom the item was going to, or done or dropped, when a number turned
+	// bad and it came back. It is empty if that was a builder. A pass with after
+	// empties it, because it names anew who gets the item; a plain pass leaves it.
+	Next string
+
 	Waited []number.N // as in Item
 }
 
@@ -133,6 +135,15 @@ func (t Items) Pass(a *storage.Act, item number.N, by, to, text string, after Af
 		return err
 	}
 	had, waited := r.With, t.waits(a, r)
+	if to == "" {
+		to = r.Next
+		if waited && !r.Queued { // whoever ends an order before it has begun wants no builder for it
+			to = r.With
+		}
+		if to == "" || to == by || to == dropped {
+			to = done
+		}
+	}
 	if text != "" {
 		t.write(a, r, by, added(t.text(a, r), by, text))
 	}
@@ -389,7 +400,7 @@ func (t Items) waits(a *storage.Act, r record) bool {
 func (t Items) item(a *storage.Act, r record) Item {
 	numbers, at := t.waiting.Left(a, r.N)
 	return Item{N: r.N, Project: r.Project, From: r.From, With: r.With, Text: t.text(a, r),
-		After: After{numbers, at}, State: r.State, Since: r.Since, Next: r.Next, Waited: r.Waited}
+		After: After{numbers, at}, State: r.State, Since: r.Since, Waits: t.waits(a, r), Waited: r.Waited}
 }
 
 func (t Items) text(a *storage.Act, r record) string {

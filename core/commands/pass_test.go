@@ -36,7 +36,8 @@ func (badRun) Look(_ *storage.Act, n number.N) (machines.Report, bool) {
 }
 
 // No work stands still unnoticed: a pass that would wait for a bad number says so
-// and leaves the item as it is, also when it is to go to the caller himself.
+// and leaves the item as it is, also when it is to go to the caller himself. The
+// same holds for open and wake, and for a number that does not exist.
 func TestPassAfterABadNumberDoesNothing(t *testing.T) {
 	p := newProgram(t, func(string) commands.Parts {
 		p := commands.Parts{Agents: anyAgent{}, Queue: noChanges{}, Machines: badRun{},
@@ -66,8 +67,16 @@ func TestPassAfterABadNumberDoesNothing(t *testing.T) {
 			t.Errorf("the pass to %s changed %+v to %+v", to, before, after)
 		}
 	}
-	if a := receive(t, p.call("look at it", "wake", "after", "41")); a != (answer{"Nothing was done: 41 is bad (exit 1)\n", 1}) {
-		t.Errorf("the wake gave %+v", a)
+	list := receive(t, p.call("", "list"))
+	for n, why := range map[string]string{"41": "41 is bad (exit 1)", "42": "there is no 42"} {
+		for did, words := range map[string][]string{"opened": {"open", "builder-1"}, "passed": {"pass", "1", "done"}, "done": {"wake"}} {
+			if a := receive(t, p.call("a text", append(words, "after", n)...)); a != (answer{"Nothing was " + did + ": " + why + "\n", 1}) {
+				t.Errorf("%s after %s gave %+v", words[0], n, a)
+			}
+		}
+	}
+	if after := receive(t, p.call("", "list")); after != list {
+		t.Errorf("the refusals changed the list %+v to %+v", list, after)
 	}
 	t.Setenv("CORE_AGENT", "builder-2")
 	if a := receive(t, p.call("report", "pass", "1", "done")); a != (answer{"Nothing was passed: 1 is with builder-1\n", 1}) {

@@ -32,12 +32,14 @@ type Change = automations.Change
 // Door is all that the other parts know of the Tracker. by is who calls.
 type Door interface {
 	// Open makes an item: to owes this now, or once after is good. to is an agent,
-	// a role or the person. If a number in after is bad, also if it already was,
-	// the item goes to by, who opened it, with the reason.
-	Open(a *storage.Act, project, by, to, text string, after After) number.N
+	// a role or the person. If a number in after turns bad, the item goes to by, who
+	// opened it, with the reason. It returns an error if one is bad already or does
+	// not exist; the caller then takes the act back.
+	Open(a *storage.Act, project, by, to, text string, after After) (number.N, error)
 
-	// Pass hands an item on, or ends it: done or dropped. If a number in after
-	// is bad, also if it already was, the item goes to by, who passed it, with the
+	// Pass hands an item on, or ends it: done or dropped. An empty to means on to
+	// whom the item was going, otherwise done; never back to by, and never dropped.
+	// If a number in after turns bad, the item goes to by, who passed it, with the
 	// reason. Whoever has the item may pass it, whoever opened it, the coordinator,
 	// the manager, and while it waits whoever passed it on; whoever gets it later may
 	// not yet. An item for the person stays with the person, and the manager is told.
@@ -45,21 +47,22 @@ type Door interface {
 	// that comes back with the reason. An answer with more than yes or no, such as a
 	// yes with a condition, he passes back to whoever asked and does not end it:
 	// whoever waits for the item hears only that it has ended.
-	// It returns an error if by is nobody of these, if there is no such item, or if
-	// it has ended. That the item is already handed in is no error: the new after
-	// takes the place of the old one.
+	// It returns an error if by is nobody of these, if there is no such item, if it
+	// has ended, or for a number in after as Open does. That the item is already
+	// handed in is no error: the new after takes the place of the old one.
 	Pass(a *storage.Act, item number.N, by, to, text string, after After) error
 
 	// Change gives an item a new text, also after the start. Whoever has it is
-	// told. It returns an error in the same cases as Pass.
+	// told. It returns an error if by may not pass the item, or if there is none or
+	// it has ended.
 	Change(a *storage.Act, item number.N, by, text string) error
 
-	// Wake brings the agent who one message, when all in after is met or a number
-	// is bad, also if that is so already: text, and below it the bad number with its
-	// reason. A number that does not exist is bad. Nothing is owed.
+	// Wake brings the agent who one message, when all in after is met, also if
+	// it is already, or a number turns bad: text, and below it the bad number with
+	// its reason. Nothing is owed. It returns an error for a number as Open does.
 	// Without a text it brings no message: who is only left alone until then, and
 	// after that, if it is at rest with no turn about to begin, looked at as by Rested.
-	Wake(a *storage.Act, who, text string, after After)
+	Wake(a *storage.Act, who, text string, after After) error
 
 	// Whenever sets up an automation, in place of the one that has the same name
 	// in the project. Without To, that one is gone. While its last item is open,
@@ -73,7 +76,7 @@ type Door interface {
 	// List gives what is open in the project. For an item that waits, State.Why
 	// has what is known of the numbers it waits for, or how many places are taken.
 	// For one that an agent has, Wake and WakeAt have what the agent waits to be
-	// woken for.
+	// woken for with a text.
 	List(a *storage.Act, project string) []Item
 
 	// Changed is called by main.go when something that has a number has news. A
@@ -81,8 +84,7 @@ type Door interface {
 	// test-engineer gets an item with main's output, unless the last one is still
 	// open. That one goes back to whoever passed it on, with the output, if it waits
 	// for n or has waited for half an hour. It needs no place. Nobody has to set
-	// that up. A change that is on main counts once for the automations, however
-	// often its news comes.
+	// that up. A change that is on main counts for the automations when its news comes.
 	Changed(a *storage.Act, n number.N)
 
 	// Rested is called by main.go when an agent's turn has ended. If an item is
@@ -131,11 +133,17 @@ func (t *door) met(a *storage.Act, id number.N, bad string) {
 	}
 }
 
-func (t *door) Open(a *storage.Act, project, by, to, text string, after After) number.N {
-	return t.items.Open(a, project, by, to, text, after, false)
+func (t *door) Open(a *storage.Act, project, by, to, text string, after After) (number.N, error) {
+	if err := t.waiting.Refuse(a, after.Numbers); err != nil {
+		return 0, err
+	}
+	return t.items.Open(a, project, by, to, text, after, false), nil
 }
 
 func (t *door) Pass(a *storage.Act, item number.N, by, to, text string, after After) error {
+	if err := t.waiting.Refuse(a, after.Numbers); err != nil {
+		return err
+	}
 	return t.items.Pass(a, item, by, to, text, after)
 }
 
@@ -143,8 +151,12 @@ func (t *door) Change(a *storage.Act, item number.N, by, text string) error {
 	return t.items.Change(a, item, by, text)
 }
 
-func (t *door) Wake(a *storage.Act, who, text string, after After) {
+func (t *door) Wake(a *storage.Act, who, text string, after After) error {
+	if err := t.waiting.Refuse(a, after.Numbers); err != nil {
+		return err
+	}
 	t.waiting.Until(a, t.reminders.Wake(a, who, text), after.Numbers, after.Time)
+	return nil
 }
 
 func (t *door) Whenever(a *storage.Act, w Automation) { t.automations.Whenever(a, w) }
@@ -154,8 +166,8 @@ func (t *door) Look(a *storage.Act, item number.N) (Item, bool) { return t.items
 func (t *door) List(a *storage.Act, project string) []Item {
 	list := t.items.List(a, project)
 	for i, item := range list {
-		if len(item.After.Numbers) > 0 || !item.After.Time.IsZero() {
-			continue // nobody has it
+		if item.Waits {
+			continue
 		}
 		for _, wake := range t.reminders.Open(a, item.With) {
 			numbers, at := t.waiting.Left(a, wake)

@@ -120,7 +120,10 @@ func (w *world) end(n number.N, is number.Is, why string, want ...string) {
 func (w *world) order(by, to, text string, after []number.N, want ...string) (n number.N) {
 	w.Helper()
 	w.step(func(a *storage.Act) {
-		n = w.tracker.Open(a, project, by, to, text, tracker.After{Numbers: after})
+		var err error
+		if n, err = w.tracker.Open(a, project, by, to, text, tracker.After{Numbers: after}); err != nil {
+			w.Error(err)
+		}
 		for i := range want {
 			want[i] = strings.ReplaceAll(want[i], "#", fmt.Sprint(n))
 		}
@@ -435,7 +438,7 @@ func TestARepairOfMainBeginsAndComesBackUntilMainIsGreen(t *testing.T) {
 			"builder-2 hears: %d from %d\n\n%s\n\n%[2]d: red: TestY", item, repair, text))
 		w.end(repair, number.Open, "")
 
-		w.pass(item, "builder-2", w.item(item).Next, "", []number.N{right}) // as a hand-in without a name does
+		w.pass(item, "builder-2", "", "", []number.N{right}) // as a hand-in without a name does
 		w.news.Main = number.State{Is: number.Good}
 		w.end(right, number.Good, "", fmt.Sprintf(
 			"reviewer-1 hears: %d from builder-2 after %d\n\n%s\n\n%d: red: TestY", item, right, text, repair))
@@ -465,7 +468,7 @@ func TestAPromiseForATimeIsKeptOnce(t *testing.T) {
 		open := func(text string, at time.Time, numbers ...number.N) (n number.N) {
 			t.Helper()
 			w.step(func(a *storage.Act) {
-				n = w.tracker.Open(a, project, "planner-1", "tester-1", text, tracker.After{Numbers: numbers, Time: at})
+				n, _ = w.tracker.Open(a, project, "planner-1", "tester-1", text, tracker.After{Numbers: numbers, Time: at})
 			})
 			return n
 		}

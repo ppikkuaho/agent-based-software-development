@@ -133,7 +133,7 @@ type orders struct {
 	file string
 }
 
-func (o orders) Open(a *storage.Act, _, _, _, text string, _ tracker.After) number.N {
+func (o orders) Open(a *storage.Act, _, _, _, text string, _ tracker.After) (number.N, error) {
 	f, err := os.OpenFile(o.file, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0600)
 	if err != nil {
 		panic(err)
@@ -145,7 +145,7 @@ func (o orders) Open(a *storage.Act, _, _, _, text string, _ tracker.After) numb
 	if text == deadly {
 		os.Exit(3)
 	}
-	return a.Number()
+	return a.Number(), nil
 }
 
 // One order never gets two builders: a call waits for the program and is carried
@@ -199,14 +199,14 @@ type slow struct {
 	home string
 }
 
-func (s slow) Open(a *storage.Act, _, _, _, _ string, _ tracker.After) number.N {
+func (s slow) Open(a *storage.Act, _, _, _, _ string, _ tracker.After) (number.N, error) {
 	if err := os.WriteFile(filepath.Join(s.home, "begun"), nil, 0600); err != nil {
 		panic(err)
 	}
 	for !exists(filepath.Join(s.home, "finish")) {
 		time.Sleep(10 * time.Millisecond)
 	}
-	return a.Number()
+	return a.Number(), nil
 }
 
 func exists(file string) bool {
