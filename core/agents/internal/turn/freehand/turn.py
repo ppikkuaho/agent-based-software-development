@@ -208,7 +208,7 @@ def main(model, effort):
             beside, status = window(h), ended(h)
             # An earlier failure is a reason to try again, but not one that came while this turn waited.
             left = messages(h) or status == "running" or not waited and status not in DONE
-            if (waited or beside) and not left and not (beside and wanted.exists()):
+            if not left and not (beside and wanted.exists()):
                 print(last_words(agent))
                 return 0 if status in DONE else 1
             if not beside:

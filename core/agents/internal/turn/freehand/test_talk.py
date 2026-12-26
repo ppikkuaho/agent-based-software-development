@@ -82,12 +82,11 @@ class Talk(Conversation):
         # money, which Freehand's own first line asks for.
         words = ["the text of the role.", "typed word.", "message number 1."]
         (self.talk / "front").write_text(words[0])
-        self.answers = [say("Hello."), say("All is done.")]
+        self.answers = [lambda: self.tell(1, words[2]) or say("Hello."), say("All is done.")]
         window = self.open()
         self.assertIn(b"the Claude plan through the claude program", self.shown)
         os.write(self.keys, b"typed word.\r")
         self.until(lambda: b"Worked for" in self.shown)
-        self.tell(1, words[2])
         self.ends(self.start(CORE_WINDOW="1"), 0, "All is done.\n")
         heard = self.asked[1][1]
         self.assertEqual([heard.count(w) for w in words], [1] * 3)
