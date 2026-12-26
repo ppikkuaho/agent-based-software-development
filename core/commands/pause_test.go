@@ -76,7 +76,7 @@ func TestOnlyTheUserUndoesWhatTheyHaveSet(t *testing.T) {
 					t.Errorf("%s: refused should be %v", what, want)
 				}
 				hint := "If the user has said so: core " + strings.Join(words, " ") + " person"
-				if want := caller.name == "manager-1" && !byUser && (kept || words[0] == "pause"); strings.Contains(got.text, hint) != want {
+				if want := caller.name == "manager-1" && !byUser && (kept || words[0] != "resume"); strings.Contains(got.text, hint) != want {
 					t.Errorf("%s: the command with the word person should be named: %v", what, want)
 				}
 				if slip || kept {
