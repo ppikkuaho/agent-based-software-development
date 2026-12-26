@@ -449,13 +449,14 @@ func TestMachinesAreAskedAsTheSettingSays(t *testing.T) {
 	commit := strings.TrimSpace(f.main())
 	short := f.commit(`{"limit": 2}`) // Any longer one would be long.
 	f.start()
+	project := f.project
 	run := func(name string, how machines.How, command string) (n number.N) {
 		from := short
 		if how == machines.Check {
 			from = commit
 		}
 		f.act(func(a *storage.Act) {
-			n = f.door.Run(a, f.door.Folder(a, f.project, name, from), command, how, 0)
+			n = f.door.Run(a, f.door.Folder(a, project, name, from), command, how, 0)
 		})
 		return n
 	}
@@ -527,12 +528,35 @@ func TestMachinesAreAskedAsTheSettingSays(t *testing.T) {
 		t.Errorf("the long run should go on when the check never began: %+v", r)
 	}
 	f.must(os.Remove(nopush))
-	check = run("check", machines.Check, "true")
-	f.until(check, "waiting for a place", func(r machines.Report) bool { return r.Why == "waits for a place" })
+	// Ten of the project with the most under way have waited for so long, and a newer one of
+	// another project has not: it does not hold them up, and has the place that is free next.
+	first := filepath.Join(f.home, "first")
+	many := []number.N{run("check", machines.Check, fmt.Sprintf("echo waiting; until [ -e %s ]; do sleep 0.02; done", first))}
+	for range 9 {
+		many = append(many, run("check", machines.Check, "true"))
+	}
+	f.until(many[0], "waiting for a place", func(r machines.Report) bool { return r.Why == "waits for a place" })
 	if r := f.look(long2); r.Where != "new" {
 		t.Errorf("a check has taken the place of the long run at once: %+v", r)
 	}
-	f.ended(check)
+	time.Sleep(places.Patience / 2)
+	project = filepath.Join(f.home, "days.git")
+	f.must(exec.Command("cp", "-R", f.project, project).Run())
+	newer := run("check", machines.Check, "echo waiting; sleep 0.5")
+	project = f.project
+	begins := func(n number.N, before ...number.N) {
+		t.Helper()
+		f.until(n, "under way", saysWaiting)
+		for _, later := range before {
+			if r := f.look(later); r.Starts != 0 {
+				t.Errorf("%d has begun, and %d should first: %+v", later, n, r)
+			}
+		}
+	}
+	begins(many[0], append(many[1:], newer)...)
+	f.must(os.WriteFile(first, nil, 0600))
+	begins(newer, many[1:]...)
+	f.ended(append(many, newer)...)
 	if r := f.look(long2); r.Is != number.Open || r.Where != "" || r.Starts != 1 {
 		t.Errorf("the long run should wait anew: %+v", r)
 	}

@@ -27,7 +27,7 @@ type Copy struct {
 	N              number.N
 	Project, Agent string // whose it is
 	Need
-	Since   time.Time // when it began to wait; zero: it cannot take a place yet, and none goes before it
+	Since   time.Time // when it began to wait; zero: it cannot take a place yet, and none behind it gets one
 	Stopped bool      // it needs no place any more
 	Place   string    // the ID of the one it has; empty: it waits
 	Begun   time.Time // there; zero: not yet
@@ -45,8 +45,10 @@ const least = 11 // GB free where a copy begins: 10 stay free on every machine, 
 // for the next. percent of this Mac is to stay free.
 //
 // A long run gets a place that a check can use only if another on the same kind of machine
-// answers that no long run has, or if the setting has no other. A check that has waited for as long as Patience gets the place of a long
-// run that has begun. Then both have it until the check begins, and it counts as the check's.
+// answers that no long run has, or if the setting has no other. A check that has waited for
+// as long as Patience gets the place of a long run that has begun, also if one that is
+// before it in turn is refused. Then both have it until the check begins, and it counts as
+// the check's.
 func (p *Places) Round(copies []Copy, percent int, answer func(c Copy, why string)) {
 	var waiting []Copy
 	has := map[string]Copy{}  // by the ID of the place
@@ -61,7 +63,11 @@ func (p *Places) Round(copies []Copy, percent int, answer func(c Copy, why strin
 		has[c.Place] = c
 		under[c.Project]++
 	}
-	refused := map[Need]string{} // and what is in the way: it is the same for whoever has the same need
+	type refusal struct {
+		why  string
+		late bool // it holds for those past Patience too, whom the place of a long run would do
+	}
+	refused := map[Need]refusal{} // the same for whoever has the same need
 	for len(waiting) > 0 {
 		c := slices.MinFunc(waiting, func(a, b Copy) int { // the first of those that are equal
 			return cmp.Or(cmp.Compare(a.rank(), b.rank()), cmp.Compare(under[a.Project], under[b.Project]))
@@ -70,28 +76,33 @@ func (p *Places) Round(copies []Copy, percent int, answer func(c Copy, why strin
 		if c.Since.IsZero() {
 			return
 		}
-		if _, known := refused[c.Need]; !c.Stopped && !known {
-			place, why := p.search(c.Need, percent, has)
-			if place.ID == "" && c.Check && time.Since(c.Since) >= Patience {
+		late := c.Check && time.Since(c.Since) >= Patience
+		if was, known := refused[c.Need]; !c.Stopped && (!known || late && !was.late) {
+			place, why := Place{}, was.why
+			if !known {
+				place, why = p.search(c.Need, percent, has)
+			}
+			if place.ID == "" && late {
 				others := maps.Clone(has)
 				maps.DeleteFunc(others, func(_ string, c Copy) bool { return c.Long && !c.Begun.IsZero() })
 				place, _ = p.search(c.Need, percent, others)
 			}
-			// One that has come only since another was refused is for that one, if it serves it.
+			// One that is free only since another was refused is for that one, if it serves it.
+			_, taken := has[place.ID]
 			held := false
 			for need := range refused {
-				held = held || p.serves(place.Machine, need)
+				held = held || !taken && p.serves(place.Machine, need)
 			}
 			if place.ID != "" && !held {
 				c.Place = place.ID
 				has[c.Place] = c
 				under[c.Project]++
 			} else {
-				refused[c.Need] = why
+				refused[c.Need] = refusal{why, late}
 			}
 		}
-		if why, is := refused[c.Need]; is {
-			answer(c, p.waits(c, why, copies))
+		if c.Place == "" && !c.Stopped {
+			answer(c, p.waits(c, refused[c.Need].why, copies))
 		} else {
 			answer(c, "")
 		}
