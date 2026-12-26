@@ -46,10 +46,14 @@ type agent struct {
 }
 
 type message struct {
-	N     number.N
-	Text  string
-	Quiet string // the steering text it is about; it begins no turn. "": an ordinary message
+	N      number.N
+	Text   string
+	Quiet  string // the steering text it is about; it begins no turn. "": an ordinary message
+	Person bool   // the person says it
 }
+
+// Person is the name by which the other parts call the person.
+const Person = "person"
 
 func loud(m message) bool { return m.Quiet == "" }
 
@@ -77,7 +81,7 @@ func New(s *storage.Store, m machines.Door, d documents.Door, h housekeeping.Doo
 	return &Crew{store: s, machines: m, documents: d, house: h, turns: turn.New(s.Folder("agents"), env), rested: rested}
 }
 
-func (c *Crew) Tell(a *storage.Act, project, who, text string) string {
+func (c *Crew) Tell(a *storage.Act, project, by, who, text string) string {
 	to, there := agents.Get(a, who)
 	if !there {
 		role, ok := c.role(a, project, who)
@@ -96,7 +100,7 @@ func (c *Crew) Tell(a *storage.Act, project, who, text string) string {
 		}
 	}
 	if text != "" {
-		to.Waiting = append(to.Waiting, message{N: a.Number(), Text: text})
+		to.Waiting = append(to.Waiting, message{N: a.Number(), Text: text, Person: by == Person})
 	}
 	to.Due = to.Run == 0
 	agents.Put(a, to.Name, to)
@@ -323,7 +327,7 @@ func (c *Crew) steer() (manager bool) {
 				}
 				x.Waiting = c.unheard(x)
 				if !slices.ContainsFunc(x.Waiting, func(m message) bool { return m.Quiet == s.Name }) {
-					x.Waiting = append(x.Waiting, message{a.Number(), fmt.Sprintf(notice, s.Called, at.Local().Format("15:04")), s.Name})
+					x.Waiting = append(x.Waiting, message{N: a.Number(), Text: fmt.Sprintf(notice, s.Called, at.Local().Format("15:04")), Quiet: s.Name})
 				}
 			}
 			if !maps.Equal(known, x.Known) {
@@ -366,17 +370,17 @@ func (c *Crew) bring() map[number.N]bool {
 	return there
 }
 
-// begin begins a turn for everyone who is due and whose front and messages are there. If
-// somebody has to wait for the end of a pause, it says so.
+// begin begins a turn for everyone who is due and whose front and messages are there; in a
+// pause only for whom the person waits. If somebody has to wait for its end, it says so.
 func (c *Crew) begin(there map[number.N]bool) (paused bool) {
 	c.store.Act(func(a *storage.Act) error {
 		for _, x := range agents.All(a) {
 			if !x.Due || x.Front != "" || slices.ContainsFunc(x.Waiting, func(m message) bool { return !there[m.N] }) {
 				continue // what is not there was recorded a moment ago, and that has the loop look again
 			}
-			if c.house.Paused(a) {
+			if c.house.Paused(a) && !c.personWaits(x) {
 				paused = true
-				return nil
+				continue
 			}
 			x.Run = c.machines.Run(a, x.Folder, c.turns.Command(x.Name, c.turns.Role(x.Role)), machines.InIt, 0)
 			x.Due, x.Since = false, time.Now()
@@ -385,4 +389,10 @@ func (c *Crew) begin(there map[number.N]bool) (paused bool) {
 		return nil
 	})
 	return paused
+}
+
+// personWaits says whether the person can talk with x and has said something that x has
+// not heard.
+func (c *Crew) personWaits(x agent) bool {
+	return c.turns.Role(x.Role).Window && slices.ContainsFunc(c.unheard(x), func(m message) bool { return m.Person })
 }

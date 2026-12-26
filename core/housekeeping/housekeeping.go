@@ -28,7 +28,8 @@ type Report struct {
 // Door is all that the other parts know of Housekeeping.
 type Door interface {
 	// Paused is asked before an agent's turn begins and before main moves. In a
-	// pause neither happens; tests and checks still start, and their results wait.
+	// pause neither happens, but that the person's own word still begins a turn of the
+	// manager; tests and checks still start, and their results wait.
 	Paused(a *storage.Act) bool
 
 	// Pause begins the pause and records why. In a pause it only replaces the reason.

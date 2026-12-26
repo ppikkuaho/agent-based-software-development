@@ -26,7 +26,7 @@ type world struct {
 	left   map[number.N][]number.N
 }
 
-func (w *world) Tell(_ *storage.Act, _, who, text string) string {
+func (w *world) Tell(_ *storage.Act, _, _, who, text string) string {
 	if who == "person" {
 		return ""
 	}

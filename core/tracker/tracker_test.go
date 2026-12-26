@@ -21,7 +21,7 @@ func (x *told) Look(a *storage.Act, agent string) (agents.Report, bool) {
 	return agents.Report{Project: "project of " + agent}, true
 }
 
-func (x *told) Tell(a *storage.Act, project, who, text string) string {
+func (x *told) Tell(a *storage.Act, project, _, who, text string) string {
 	x.messages = append(x.messages, project+"/"+who+": "+text)
 	return who
 }
