@@ -12,7 +12,7 @@ import (
 	"core/tracker"
 )
 
-var _ = textCommand("hand-in", always, "core hand-in [N] [WHO]                         the report on stdin", handIn)
+var _ = textCommand("hand-in", always, "core hand-in [N] [WHO]                         the report on stdin", forAgents(handIn))
 
 // handIn is `core hand-in [N] [WHO]`: the commit of the caller's folder goes in line
 // for main, and once it is there, WHO gets the caller's item. Without WHO it goes

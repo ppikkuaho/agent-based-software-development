@@ -75,7 +75,13 @@ func (t notedTracker) Pass(a *storage.Act, n number.N, by, to, text string, afte
 func handInParts(home string) commands.Parts {
 	file := filepath.Join(home, "called")
 	p := commands.Parts{Agents: anyAgent{project: filepath.Join(home, "project.git")}, Queue: queueOfTest{called: file},
-		Documents: documents.New(nil, func(string) string { return "" })}
+		Documents: documents.New(nil, func(string) string { return "" }),
+		Project: func(folder string) string {
+			if filepath.Base(folder) != "below" {
+				return ""
+			}
+			return filepath.Join(home, "project.git")
+		}}
 	p.Tracker = notedTracker{called: file, Door: tracker.New(nil, p.Agents, p.Documents,
 		func(a *storage.Act, n number.N) (number.State, bool) {
 			if item, ok := p.Tracker.Look(a, n); ok {
@@ -91,7 +97,8 @@ func handInParts(home string) commands.Parts {
 // No work is lost at a hand-in: what is not committed is named, an item waits for
 // exactly the commit that was handed in last, and no change is in line for which
 // nobody waits. A second commit does not end a finding without its reviewer, also
-// if the first one came back and another builder hands in.
+// if the first one came back and another builder hands in. The orders come from
+// somebody who sets nothing: he is person, and his folder says which project.
 func TestHandInTiesTheItemToTheCommit(t *testing.T) {
 	p := newProgram(t, handInParts)
 	folder, project := t.TempDir(), filepath.Join(p.home, "project.git")
@@ -132,14 +139,29 @@ func TestHandInTiesTheItemToTheCommit(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Chdir(folder); err != nil {
-		t.Fatal(err)
+	enter := func(folder string) {
+		t.Helper()
+		if err := os.Chdir(folder); err != nil {
+			t.Fatal(err)
+		}
 	}
 	t.Cleanup(func() { os.Chdir(before) })
-	t.Setenv("CORE_PROJECT", project)
-	t.Setenv("CORE_AGENT", "person")
+	below := filepath.Join(folder, "below") // Git does not see it, because it is empty
+	if err := os.Mkdir(below, 0700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("CORE_PROJECT", "")
+	t.Setenv("CORE_AGENT", "")
+	enter(folder)
+	here, err := os.Getwd() // macOS has another name for a temporary folder
+	if err != nil {
+		t.Fatal(err)
+	}
+	expect(answer{here + " belongs to no project. Go to the project's folder and say core open there.\n", 1}, "lost", "open", "builder-1")
+	enter(below)
 	expect(answer{"1\n", 0}, "his order", "open", "builder-1")
 	expect(answer{"2\n", 0}, "his next order, which is not his yet", "open", "builder-1", "after", "1")
+	enter(folder)
 	t.Setenv("CORE_AGENT", "builder-1")
 
 	write("forgotten")
@@ -195,7 +217,7 @@ func TestHandInTiesTheItemToTheCommit(t *testing.T) {
 		}
 		git("--git-dir", project, "cat-file", "-e", third) // or the queue could not find it
 		i, _ := tracker.Look(a, 1)
-		if i.With != "done" || !strings.HasSuffix(i.Text, "second report\n") || !reflect.DeepEqual(i.After.Numbers, []number.N{4}) {
+		if i.Opener != "person" || i.With != "done" || !strings.HasSuffix(i.Text, "second report\n") || !reflect.DeepEqual(i.After.Numbers, []number.N{4}) {
 			t.Errorf("the item is %+v", i)
 		}
 		testChanges.Put(a, 8, handedIn{8, project, third, number.State{Is: number.Good}})
