@@ -54,7 +54,7 @@ func handIn(p Parts, r way.Request) way.Answer {
 				return "", err
 			}
 		}
-		after := tracker.After{Numbers: []number.N{p.Queue.HandIn(a, by.project, commit)}}
+		after := tracker.After{Numbers: []number.N{p.Queue.HandIn(a, by.project, commit, item)}}
 		if err := p.Tracker.Pass(a, item, by.name, to, report, after); err != nil {
 			return "", fmt.Errorf("Nothing was handed in: %w", err) // the act takes the change back too
 		}

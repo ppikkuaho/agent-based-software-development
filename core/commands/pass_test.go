@@ -46,6 +46,8 @@ func (noChanges) Look(*storage.Act, number.N) (mergequeue.Report, bool) {
 	return mergequeue.Report{}, false
 }
 
+func (noChanges) Withdraw(*storage.Act, number.N) (number.N, bool) { return 0, false }
+
 // badRun has the run 41, which is bad, and 43 of another project, which goes on. It cannot stop one.
 type badRun struct{ machines.Door }
 

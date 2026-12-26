@@ -29,11 +29,12 @@ type change struct {
 	N               number.N
 	Project, Commit string
 	State           number.State
-	Main            string    // once good, the one that has it
-	Touched         []string  // by this change, when it was last joined
-	Waits           string    // why it waits because of main, if it does
-	Again           time.Time // not before
-	Alone           bool      // was in a red round of several, and is tried by itself until the fault is found
+	Main            string     // once good, the one that has it
+	Touched         []string   // by this change, when it was last joined
+	Waits           string     // why it waits because of main, if it does
+	Again           time.Time  // not before
+	Items           []number.N // that it was handed in for; none if that was before they were recorded
+	Alone           bool       // was in a red round of several, and is tried by itself until the fault is found
 }
 
 // round is those changes of a project that are being tried. They get in together
@@ -43,7 +44,7 @@ type round struct {
 	Main, Joined string   // joined with this main, to this commit
 	Command      string   // of the check that runs, to be read
 	Run, OnMain  number.N // the check of Joined, 0 if it needs none; once that is red, the same on Main alone
-	Red          string   // the output of Run, while OnMain runs
+	Red          string   // how Run came out, while OnMain runs
 }
 
 // check is the run that the round waits for, 0 if there is none.
@@ -77,16 +78,50 @@ func (l *Line) Take(project, folder string) (commit string, err error) {
 	return repository.At(project).Take(folder)
 }
 
-func (l *Line) HandIn(a *storage.Act, project, commit string) number.N {
+func (l *Line) HandIn(a *storage.Act, project, commit string, item number.N) number.N {
 	for _, c := range changes.All(a) {
 		if c.State.Is == number.Open && c.Project == project && c.Commit == commit {
+			if !slices.Contains(c.Items, item) {
+				c.Items = append(c.Items, item)
+				changes.Put(a, c.N, c)
+			}
 			return c.N
 		}
 	}
-	c := change{N: a.Number(), Project: project, Commit: commit}
+	c := change{N: a.Number(), Project: project, Commit: commit, Items: []number.N{item}}
 	changes.Put(a, c.N, c)
 	a.After(l.wake)
 	return c.N
+}
+
+func (l *Line) Withdraw(a *storage.Act, item number.N) (last number.N, there bool) {
+	for _, c := range changes.All(a) {
+		if c.State.Is == number.Bad || !slices.Contains(c.Items, item) {
+			continue
+		}
+		last = c.N
+		switch {
+		case c.State.Is == number.Good: // Nothing is taken from main.
+		case len(c.Items) > 1:
+			c.Items = slices.DeleteFunc(c.Items, func(n number.N) bool { return n == item })
+			changes.Put(a, c.N, c)
+		default:
+			l.takeBack(a, c)
+		}
+	}
+	return last, last != 0
+}
+
+// takeBack takes a change out of the line at once, whatever the loop is doing with it.
+// The others of its round are in line again. The check goes on, and nobody looks at it.
+func (l *Line) takeBack(a *storage.Act, c change) {
+	if tried, _ := rounds.Get(a, c.Project); slices.Contains(tried.Changes, c.N) {
+		rounds.Put(a, c.Project, round{})
+	}
+	c.State = number.State{Is: number.Bad, Why: "taken back: its order was dropped"}
+	changes.Put(a, c.N, c)
+	explained(a, c)
+	l.changed(a, c.N) // This comes back through Changed, which wakes the loop.
 }
 
 func (l *Line) Look(a *storage.Act, n number.N) (Report, bool) {
@@ -226,21 +261,19 @@ func due(line []change) []change {
 	return slices.DeleteFunc(due, func(c change) bool { return c.Alone })
 }
 
-// result is how a check came out. One that printed nothing is told by its command
-// and how it ended, so that a reason is never empty.
+// result is how a check came out. How a red one ended comes first, because a list
+// shows only the first line, and the output of one that was stopped can look green.
 func result(r machines.Report, command string) number.State {
-	switch {
-	case r.Is == number.Bad && strings.TrimSpace(r.Output) == "":
-		return number.State{Is: number.Bad, Why: command + ": " + r.Why}
-	case r.Is == number.Bad:
-		return number.State{Is: number.Bad, Why: r.Output}
+	if r.Is == number.Bad {
+		return number.State{Is: number.Bad, Why: strings.TrimSpace(command + ": " + r.Why + "\n" + r.Output)}
 	}
 	return number.State{Is: r.Is}
 }
 
 // step does what comes next for a round and records it. False: there is nothing
 // to do until there is news. If the program ends before the record, the same step
-// is taken again. Only the loop changes a record, so t is still what is recorded.
+// is taken again. A change can be taken back meanwhile, so t can be old by then:
+// whatever is written over is read anew in the same act.
 func (l *Line) step(t turn) bool {
 	switch {
 	case len(t.Changes) == 0:
@@ -309,14 +342,16 @@ func (l *Line) begin(due []change) {
 		l.refuse(fit[0], err.Error())
 		return
 	}
-	l.record(func(a *storage.Act) {
+	l.recordIfOpen(fit, func(a *storage.Act) {
 		r := round{Main: main, Joined: top, Command: check.Checks}
 		if check.Run != "" {
 			r.Run = l.run(a, fit[0].Project, top, check)
 		}
 		for _, c := range fit {
 			r.Changes = append(r.Changes, c.N)
-			changes.Put(a, c.N, c)
+			now, _ := changes.Get(a, c.N)
+			now.Touched = c.Touched
+			changes.Put(a, c.N, now)
 		}
 		rounds.Put(a, fit[0].Project, r)
 	})
@@ -325,7 +360,7 @@ func (l *Line) begin(due []change) {
 // separate has each change of a red round tried alone. Nobody is told, because
 // nothing is decided about any of them.
 func (l *Line) separate(round []change) {
-	l.record(func(a *storage.Act) { end(a, round, func(c *change) { c.Alone = true }) })
+	l.recordIfOpen(round, func(a *storage.Act) { end(a, round, func(c *change) { c.Alone = true }) })
 }
 
 // tryMain has main alone checked, after the check of a single change was red. It
@@ -344,7 +379,7 @@ func (l *Line) tryMain(t turn) {
 	}
 	r := t.round
 	r.Red, r.Command = t.result.Why, check.Checks
-	l.record(func(a *storage.Act) {
+	l.recordIfOpen(t.changes, func(a *storage.Act) {
 		r.OnMain = l.run(a, c.Project, r.Main, check)
 		rounds.Put(a, c.Project, r)
 	})
@@ -375,18 +410,18 @@ func (l *Line) move(t turn) {
 func (l *Line) wait(round []change, why string) {
 	again := time.Now().Add(later)
 	l.record(func(a *storage.Act) {
-		end(a, round, func(c *change) { c.Waits, c.Again = why, again })
+		ended := end(a, round, func(c *change) { c.Waits, c.Again = why, again })
 		explained(a, round[0])
-		l.tell(a, round)
+		l.tell(a, ended)
 	})
 }
 
 // good takes a round out of the line that main has, at the commit main.
 func (l *Line) good(round []change, main string) {
 	l.record(func(a *storage.Act) {
-		end(a, round, func(c *change) { c.State.Is, c.Main = number.Good, main })
+		ended := end(a, round, func(c *change) { c.State, c.Main = number.State{Is: number.Good}, main })
 		mainMoved(a, round[0].Project)
-		l.tell(a, round)
+		l.tell(a, ended)
 	})
 	l.follow(round[0].Project)
 	l.forget(round[0].Project)
@@ -396,14 +431,14 @@ func (l *Line) good(round []change, main string) {
 // that is explained: the change is the fault.
 func (l *Line) refuse(c change, why string) {
 	l.record(func(a *storage.Act) {
-		end(a, []change{c}, func(c *change) { c.State = number.State{Is: number.Bad, Why: why} })
+		ended := end(a, []change{c}, func(c *change) { c.State = number.State{Is: number.Bad, Why: why} })
 		explained(a, c)
-		l.changed(a, c.N)
+		l.tell(a, ended)
 	})
 }
 
 // explained has the changes of a red round go together again, once c, tried alone,
-// has shown the fault: itself or main.
+// has shown the fault, itself or main, or was taken back.
 func explained(a *storage.Act, c change) {
 	if c.Alone {
 		eachOpen(a, c.Project, func(c *change) { c.Alone = false })
@@ -427,15 +462,7 @@ func (l *Line) follow(project string) {
 // forget removes the names under which commits were kept that main has now. What
 // stays behind, also after a kill, goes the next time. So an error only goes to the log.
 func (l *Line) forget(project string) {
-	var inLine []string
-	l.record(func(a *storage.Act) {
-		for _, c := range changes.All(a) {
-			if c.State.Is == number.Open && c.Project == project {
-				inLine = append(inLine, c.Commit)
-			}
-		}
-	})
-	if err := repository.At(project).Forget(inLine); err != nil {
+	if err := repository.At(project).Forget(); err != nil {
 		log.Printf("the names of the changes that main has stay in %s: %v", project, err)
 	}
 }
@@ -456,18 +483,25 @@ func eachOpen(a *storage.Act, project string, do func(c *change)) {
 }
 
 // end ends the round of the project, if there is one, and records what do makes of
-// each of the changes tried.
-func end(a *storage.Act, tried []change, do func(c *change)) {
+// each of the changes tried, read anew. It gives those that it has recorded: one that
+// was taken back meanwhile stays so, unless main has it, because that is the truth.
+func end(a *storage.Act, tried []change, do func(c *change)) (ended []change) {
 	rounds.Put(a, tried[0].Project, round{})
 	for _, c := range tried {
-		do(&c)
-		changes.Put(a, c.N, c)
+		now, _ := changes.Get(a, c.N)
+		was := now.State.Is
+		do(&now)
+		if was == number.Open || now.State.Is == number.Good {
+			changes.Put(a, now.N, now)
+			ended = append(ended, now)
+		}
 	}
+	return ended
 }
 
-// tell comes after all of the round is recorded, because whoever is told asks.
-func (l *Line) tell(a *storage.Act, round []change) {
-	for _, c := range round {
+// tell comes after all that ended are recorded, because whoever is told asks.
+func (l *Line) tell(a *storage.Act, ended []change) {
+	for _, c := range ended {
 		l.changed(a, c.N)
 	}
 }
@@ -477,6 +511,19 @@ func (l *Line) tell(a *storage.Act, round []change) {
 func (l *Line) run(a *storage.Act, project, commit string, check repository.Check) number.N {
 	folder := l.machines.Folder(a, project, "check-"+commit, commit)
 	return l.machines.Run(a, folder, check.Run, machines.Check, 0)
+}
+
+// recordIfOpen records nothing if one of the changes tried was taken back meanwhile. Only
+// that ends a round behind the back of the loop, and the others are in line again already.
+func (l *Line) recordIfOpen(tried []change, do func(a *storage.Act)) {
+	l.record(func(a *storage.Act) {
+		for _, c := range tried {
+			if now, _ := changes.Get(a, c.N); now.State.Is != number.Open {
+				return
+			}
+		}
+		do(a)
+	})
 }
 
 func (l *Line) record(do func(a *storage.Act)) {
