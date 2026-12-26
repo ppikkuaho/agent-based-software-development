@@ -7,10 +7,13 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io/fs"
 	"log"
 	"os"
 	"path/filepath"
+	"strings"
+	"sync"
 
 	"core/agents"
 	"core/commands"
@@ -63,7 +66,7 @@ func serve(home, socket string) error {
 	}
 	ctx, end := context.WithCancel(context.Background())
 	defer end()
-	known := projects(filepath.Join(home, "projects.json"))
+	known := &projects{path: filepath.Join(home, "projects.json")}
 
 	// What goes upwards or past the table of who may know whom. The parts call
 	// these only inside an act, and the first act comes when all parts are made.
@@ -95,6 +98,7 @@ func serve(home, socket string) error {
 
 	p.Store = store
 	p.Project = known.project
+	p.Enter = known.enter
 	p.Documents = documents.New(store, known.folder)
 	p.Housekeeping = housekeeping.New(store, end)
 	p.Machines = machines.New(store, changed)
@@ -125,37 +129,97 @@ func serve(home, socket string) error {
 	})
 }
 
-// projects is the path of projects.json, which says what the program has to know
-// about each project: {"REPOSITORY": {"folder": "FOLDER", "orders": 8}}. It is
-// written by hand and read anew for each question, so a change counts at once.
-type projects string
+// projects is the file projects.json, which says what the program has to know about
+// each project: {"REPOSITORY": {"folder": "FOLDER", "orders": 8}}. enter adds to it,
+// and the person may change it by hand. It is read anew for each question, so a
+// change counts at once.
+type projects struct {
+	path     string
+	entering sync.Mutex // one enter at a time, or the entry of another could be lost
+}
 
 type entry struct {
 	Folder string // the person's own
 	Orders *int   // how many may be under way at once; nil: not said
 }
 
-// read gives what the file says. One that cannot be understood counts as if it
-// were not there.
-func (p projects) read() map[string]entry {
-	text, err := os.ReadFile(string(p))
+// load gives what the file says, and each entry also as it stands there.
+func (p *projects) load() (all map[string]entry, asWritten map[string]json.RawMessage, err error) {
+	text, err := os.ReadFile(p.path)
 	if errors.Is(err, fs.ErrNotExist) {
-		return nil
+		text, err = []byte("{}"), nil
 	}
-	var all map[string]entry
 	if err == nil {
 		err = json.Unmarshal(text, &all)
 	}
+	if err == nil {
+		err = json.Unmarshal(text, &asWritten)
+	}
+	return all, asWritten, err
+}
+
+// read is load for a question. A file that cannot be understood counts as if it
+// were not there.
+func (p *projects) read() map[string]entry {
+	all, _, err := p.load()
 	if err != nil {
-		log.Printf("%s counts as if it were not there: %v", p, err)
+		log.Printf("%s counts as if it were not there: %v", p.path, err)
 		return nil
 	}
 	return all
 }
 
-func (p projects) folder(project string) string { return p.read()[project].Folder }
+// enter is Enter of commands.Parts.
+func (p *projects) enter(name, folder string, fill func(repository string) error) error {
+	p.entering.Lock()
+	defer p.entering.Unlock()
+	repository := filepath.Join(filepath.Dir(p.path), "projects", name+".git")
+	if _, err := p.without(repository); err != nil {
+		return err
+	}
+	if err := fill(repository); err != nil {
+		return err
+	}
+	all, err := p.without(repository) // anew: fill is slow, and somebody may have changed the file
+	if err != nil {
+		return err
+	}
+	if all[repository], err = json.Marshal(map[string]string{"folder": folder}); err != nil {
+		return err
+	}
+	text, err := json.MarshalIndent(all, "", "  ")
+	if err != nil {
+		return err
+	}
+	// In one step, and on the disk before it: with half a file every project would be gone.
+	file, err := os.Create(p.path + ".new")
+	if err != nil {
+		return err
+	}
+	_, err = file.Write(append(text, '\n'))
+	if err := errors.Join(err, file.Sync(), file.Close()); err != nil {
+		return err
+	}
+	return os.Rename(p.path+".new", p.path)
+}
 
-func (p projects) orders(project string) int {
+// without gives the entries as they are written, if repository is not among them.
+func (p *projects) without(repository string) (map[string]json.RawMessage, error) {
+	all, asWritten, err := p.load()
+	if err != nil {
+		return nil, fmt.Errorf("%s cannot be understood, and nothing was written to it: %w", p.path, err)
+	}
+	for project, e := range all {
+		if strings.EqualFold(project, repository) { // the disk of a Mac takes them for one
+			return nil, fmt.Errorf("%s is already the project of %s. Give the new folder another name.", project, e.Folder)
+		}
+	}
+	return asWritten, nil
+}
+
+func (p *projects) folder(project string) string { return p.read()[project].Folder }
+
+func (p *projects) orders(project string) int {
 	if orders := p.read()[project].Orders; orders != nil {
 		return *orders
 	}
@@ -164,7 +228,7 @@ func (p projects) orders(project string) int {
 
 // project gives the project whose folder is the absolute path folder, or else the
 // nearest one above it.
-func (p projects) project(folder string) string {
+func (p *projects) project(folder string) string {
 	all := p.read()
 	for at := filepath.Clean(folder); ; at = filepath.Dir(at) {
 		for project, e := range all {

@@ -8,6 +8,10 @@
       "uses": ["core"]
     },
     {
+      "run": "cmp docs/principles.md core/commands/internal/words/principles.md",
+      "uses": ["docs/principles.md", "core/commands/internal/words/principles.md"]
+    },
+    {
       "run": "python3 core/trial.py",
       "uses": ["core"]
     },
