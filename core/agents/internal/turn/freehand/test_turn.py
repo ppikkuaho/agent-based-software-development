@@ -37,6 +37,7 @@ class Conversation(unittest.TestCase):
         self.talk = self.dir / "core/agents/sessions/builder-43"
         for d in (self.gui2 / "claude", self.work, self.talk / "inbox"):
             d.mkdir(parents=True)
+        (self.talk / "front").write_text("the text of the role.")
         (self.gui2 / "claude/.credentials.json").touch()            # the scripted Claude looks only whether it is there
         program = self.gui2 / "claude-program"
         program.write_text(f"#!{sys.executable} -I\nimport runpy\n"

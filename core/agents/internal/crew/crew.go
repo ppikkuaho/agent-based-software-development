@@ -131,9 +131,6 @@ func (c *Crew) fresh(a *storage.Act, project, role string, begins ...string) age
 // anew has x's conversation begin with the texts as they are now, from its next
 // summary on. That tells x nothing, so Known stays.
 func (c *Crew) anew(a *storage.Act, x *agent) {
-	if x.Front == "" && !c.turns.HasFront(x.Name) {
-		return
-	}
 	if role, ok := c.role(a, x.Project, x.Role); ok {
 		c.front(a, x, role)
 	}

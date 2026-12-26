@@ -17,7 +17,6 @@ LIMIT = {"CORE_SHORTEN_AT": "400000"}
 class Shorten(Conversation):
     def setUp(self):
         super().setUp()
-        (self.talk / "front").write_text("the text of the role.")
         (self.work / "named.md").write_text("the named file.")
         (self.talk / "files").write_text("named.md")
 

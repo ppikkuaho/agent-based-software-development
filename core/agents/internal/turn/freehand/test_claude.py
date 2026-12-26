@@ -88,6 +88,7 @@ class ClaudeProgram(unittest.TestCase):
         h = self.dir / f"agents/sessions/agent-{self.agents}"
         (h / "inbox").mkdir(parents=True)
         (h / "prompt.md").write_text(prompt)
+        (h / "front").write_text("the text of the role.")
         freehand.write_json(h / "config.json", {
             "provider": "claude", "api_base": claude.Claude.api_base, "auth": "none", "model": MODEL, "reasoning_effort": "high",
             "claude": {"program": str(self.program), "config_dir": str(self.config)}, "workdir": str(self.work), **config})
@@ -316,7 +317,8 @@ class ClaudeProgram(unittest.TestCase):
         self.answers = [call("echo first", "echo second", "echo third", cost=0.25), say("done", cost=0.5)]
         self.assertEqual(self.turn(agent, "go")[1], "done")
         self.assertEqual(agent.provider.open_calls(agent.items), [])
-        self.assertEqual([b["type"] for b in agent.items[1]["content"]], ["tool_use"] * 3)
+        answer = next(i for i in agent.items if i["role"] == "assistant")
+        self.assertEqual([b["type"] for b in answer["content"]], ["tool_use"] * 3)
         self.assertEqual(self.flags(), ["--resume"])
         journal = [json.loads(line) for line in (agent.log_dir / "journal.jsonl").read_text().splitlines()]
         self.assertEqual([json.loads(e["args"])["command"] for e in journal if e["kind"] == "tool_call"],

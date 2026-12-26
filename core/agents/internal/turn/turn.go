@@ -74,9 +74,6 @@ func (t Turns) Front(agent, front string, files []string) {
 	place(t.front(agent), front) // last: where it is, files is there too
 }
 
-// HasFront says whether there is one. An agent of an earlier version has none.
-func (t Turns) HasFront(agent string) bool { return exists(t.front(agent)) }
-
 func (t Turns) front(agent string) string { return filepath.Join(t.home, "sessions", agent, "front") }
 
 // Heard says whether the conversation has the message.

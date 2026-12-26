@@ -12,7 +12,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import turn  # noqa: E402
-from freehand import session, ui  # noqa: E402
+from freehand import ui  # noqa: E402
 from freehand.runtime import agent as freehand, auth  # noqa: E402
 
 GO_ON = "(goes on without a new word)"
@@ -44,8 +44,8 @@ class Window(turn.Worker):
             self.load_config()                          # each turn beside the window writes it, see shorten.setting()
             self.maker.apply_window(self)
             self.repair_tool_pairs()
-            if not self.items and (self.h / "front").exists():      # it comes before the person's first word
-                text = session.context_block(Path.cwd(), project=False) + self.front()
+            if not self.items:                          # it comes before the person's first word
+                text = self.front()
                 self.items.append(self.provider.user([{"type": "input_text", "text": text}]))
                 self.journal("user", text=text, queued=True)
         if changed:
