@@ -182,12 +182,15 @@ func TestFolderFollowsMainAndNeverMovesIt(t *testing.T) {
 	t.Parallel()
 	f := setUp(t)
 	f.start()
-	in := func(name, command string) string {
-		t.Helper()
-		var n number.N
+	begin := func(name, command string) (n number.N) {
 		f.act(func(a *storage.Act) {
 			n = f.door.Run(a, f.door.Folder(a, f.project, name, ""), "export GIT_AUTHOR_NAME=a GIT_AUTHOR_EMAIL=a@localhost GIT_COMMITTER_NAME=a GIT_COMMITTER_EMAIL=a@localhost\n"+command, machines.InIt)
 		})
+		return n
+	}
+	in := func(name, command string) string {
+		t.Helper()
+		n := begin(name, command)
 		f.ended(n)
 		return f.look(n).Output
 	}
@@ -200,16 +203,23 @@ func TestFolderFollowsMainAndNeverMovesIt(t *testing.T) {
 	before := main()
 	in("idle", "true")
 	in("changed", "echo mine > old")
-	own := in("committed", "git checkout -q main || git checkout -q -b main; echo mine > own; git add own; git commit -qm own; git push -q; git push -q origin main; git rev-parse HEAD")
+	own := in("committed", "git checkout -q main || git checkout -q -b main; echo mine > own; git add own; git commit -qm own; git push -q; git push -q origin HEAD:main; git push -q --all; git rev-parse HEAD")
 	if main() != before {
 		t.Error("an agent has moved main")
 	}
+	const look = "git rev-parse HEAD origin/main; cat old; git status --short"
+	during := begin("during", f.waiting()+"; git fetch; "+look)
+	f.until(during, "under way", saysWaiting)
 	out, err := exec.Command("sh", "-ec", `cd "$1/work"; echo new > old; git -c user.name=a -c user.email=a@localhost commit -qam second
 		git push -q "$2" main`, "sh", f.home, f.project).CombinedOutput()
 	if err != nil {
 		t.Fatalf("%v: %s", err, out)
 	}
-	const look = "git rev-parse HEAD origin/main; cat old; git status --short"
+	f.letGo()
+	f.ended(during)
+	if got := f.look(during).Output; !strings.HasSuffix(got, "\n"+before+main()+"old\n") {
+		t.Errorf("git fetch during a run: %q", got)
+	}
 	for name, want := range map[string]string{
 		"idle":      main() + main() + "new\n",
 		"changed":   before + main() + "mine\n M old\n",
