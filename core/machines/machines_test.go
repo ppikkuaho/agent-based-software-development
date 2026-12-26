@@ -532,10 +532,10 @@ func TestMachinesAreAskedAsTheSettingSays(t *testing.T) {
 	// another project has not: it does not hold them up, and has the place that is free next.
 	first := filepath.Join(f.home, "first")
 	many := []number.N{run("check", machines.Check, fmt.Sprintf("echo waiting; until [ -e %s ]; do sleep 0.02; done", first))}
+	f.until(many[0], "waiting for a place", func(r machines.Report) bool { return r.Why == "waits for a place" })
 	for range 9 {
 		many = append(many, run("check", machines.Check, "true"))
 	}
-	f.until(many[0], "waiting for a place", func(r machines.Report) bool { return r.Why == "waits for a place" })
 	if r := f.look(long2); r.Where != "new" {
 		t.Errorf("a check has taken the place of the long run at once: %+v", r)
 	}
