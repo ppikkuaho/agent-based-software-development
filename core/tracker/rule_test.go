@@ -258,6 +258,29 @@ func TestAnAgentThatStopsIsRemindedOnce(t *testing.T) {
 	})
 }
 
+// What comes to an agent while it waits to be woken does not lie still unnoticed,
+// and what it had before is left alone.
+func TestAnAgentThatWaitsIsRemindedOfWhatCameLater(t *testing.T) {
+	bothWays(t, func(w *world) {
+		had := w.order("planner-1", "coordinator", "accept", nil, "coordinator-1 hears: # from planner-1\n\naccept")
+		run := w.change()
+		w.step(func(a *storage.Act) {
+			w.tracker.Wake(a, "coordinator-1", "the run has ended", tracker.After{Numbers: []number.N{run}})
+		})
+		later := w.order("builder-1", "coordinator", "I give up", nil, "coordinator-1 hears: # from builder-1\n\nI give up")
+
+		w.rested("coordinator-1", fmt.Sprintf("coordinator-1 hears: You stopped, and your assignment is still open: %d. "+
+			"If you need an answer first, ask with core tell. If you cannot go on, tell the coordinator why.", later))
+		w.rested("coordinator-1",
+			fmt.Sprintf("manager-1 hears: The agent on %d stopped again before it was finished. Nobody else has been started.", later),
+			fmt.Sprintf("manager-1 hears: %d from coordinator-1, opened by builder-1\n\nI give up", later))
+		w.rested("coordinator-1")
+		if with := w.item(had).With; with != "coordinator-1" {
+			t.Errorf("the item from before the wake is with %s", with)
+		}
+	})
+}
+
 // An agent that asks and stops keeps its item until the answer can be there, and
 // no longer.
 func TestAnAgentThatAsksKeepsItsItemForAWhile(t *testing.T) {
