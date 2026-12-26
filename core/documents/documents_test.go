@@ -2,6 +2,7 @@ package documents_test
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
@@ -12,7 +13,8 @@ import (
 )
 
 // Nobody overwrites words that he has not seen, and every version stays, also
-// after the program has ended and started again.
+// after the program has ended and started again. And a project's own text that was the
+// same as the program's does not hide the program's later changes: nobody would notice.
 func TestNoWordsAreLost(t *testing.T) {
 	folder := t.TempDir()
 	const project, name = "/projects/a.git", "item 1"
@@ -48,6 +50,42 @@ func TestNoWordsAreLost(t *testing.T) {
 		}
 		if got, ok := d.Read(a, project, name, 3); ok {
 			t.Errorf("the refused text was recorded: %+v", got)
+		}
+	})
+
+	const both = "every role" // comes with the program
+	newest := func(a *storage.Act, d documents.Door, version int, want string) {
+		t.Helper()
+		got, _ := d.Read(a, project, both, 0)
+		if look, _, _, _ := d.Look(a, project, both); got.Version != version || look != version || got.Text != want {
+			t.Errorf("the newest is version %d, for Look %d, %.20q, not %d, %.20q", got.Version, look, got.Text, version, want)
+		}
+	}
+	var program string
+	inAct(func(a *storage.Act, d documents.Door) {
+		text, _ := d.Read(a, project, both, 0)
+		program = text.Text
+		for seen, text := range []string{"own", program} {
+			if n, err := d.Write(a, project, both, text, "person", seen); n != seen+1 || err != nil {
+				t.Fatalf("Write with %d seen gave %d, %v", seen, n, err)
+			}
+		}
+		newest(a, d, 0, program)
+	})
+	inAct(func(a *storage.Act, d documents.Door) {
+		// The program's text cannot change in a test. So version 2 gets other words, as if
+		// the program's had changed since the two were the same.
+		storage.Of[documents.Text]("documents", "version").Put(a, fmt.Sprintf("%q %q 2", project, both),
+			documents.Text{Text: "program's before", By: "person", Version: 2})
+		newest(a, d, 0, program)
+		if n, err := d.Write(a, project, both, "own again", "person", 0); n != 3 || err != nil {
+			t.Errorf("Write over the program's text gave %d, %v, not version 3", n, err)
+		}
+		newest(a, d, 3, "own again")
+		for i, want := range []string{"own", "program's before", "own again"} {
+			if got, _ := d.Read(a, project, both, i+1); got.Text != want {
+				t.Errorf("version %d is %q, not %q", i+1, got.Text, want)
+			}
 		}
 	})
 }

@@ -17,7 +17,8 @@ It hides where a text lies: in the records, in a file of the user's, or in the p
 ## Why it is so
 - **For the charter and the current work the file is the text, and the records are its earlier versions.** The other way round, the file would be a copy, and what the user changes in it with their own editor would not count.
 - **A write by somebody who has not read the newest version is refused, not merged.** The writer then has both texts, and understands them better than a program does.
-- **The texts that come with the program are not copied into each project.** So a better one goes through review and main like code, and reaches every project with the next version. The price: a project that has written its own no longer gets the changes.
+- **The texts that come with the program are not copied into each project.** So a better one goes through review and main like code, and reaches every project with the next version. The price: a project's own text gets no changes as long as it says something else.
+- **An own text counts only until it is the same as the program's.** Otherwise it would hide the next change, and nobody would see that. So whoever writes the program's words goes back to the program's text, and there is no command for it. It is noticed only when somebody asks for the text while the two are the same: for "every role" and the roles of the lasting agents each second, for others perhaps not for days.
 
 ## What was left out
 | Left out | Time for it |

@@ -65,7 +65,7 @@ func Of(a *storage.Act, d documents.Door, project, role string, order ...string)
 }
 
 // roleText gives what every agent of that role is told: the text of the role, and before
-// its "## Files" the paragraph "every role". Its version grows with each
+// its "## Files" the paragraph "every role". Its version changes with each
 // edit of either.
 func roleText(a *storage.Act, d documents.Door, project, name string) documents.Text {
 	role, _ := d.Read(a, project, "role "+name, 0)

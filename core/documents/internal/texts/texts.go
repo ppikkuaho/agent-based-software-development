@@ -51,6 +51,7 @@ var (
 type latest struct {
 	Project, Name string
 	Version       int
+	Shipped       bool // it was the same as the text that comes with the program, which counts since
 }
 
 // files has the texts that come with the program: "role builder" is
@@ -97,7 +98,7 @@ func (t Texts) Write(a *storage.Act, project, name, text, by string, seen int) (
 	if err != nil {
 		return 0, fmt.Errorf("nothing was written: %w", err)
 	}
-	return record(a, project, name, Text{Text: text, By: by, Version: seen + 1, At: time.Now()}).Version, nil
+	return record(a, project, name, Text{Text: text, By: by, At: time.Now()}).Version, nil
 }
 
 func (t Texts) Read(a *storage.Act, project, name string, version int) (Text, bool) {
@@ -139,22 +140,34 @@ func (t Texts) takeUp(a *storage.Act, project, name string) (Text, bool, error) 
 	if !there || ok && text == now.Text {
 		return now, ok, err
 	}
-	return record(a, project, name, Text{Text: text, Version: now.Version + 1, At: at}), true, nil
+	return record(a, project, name, Text{Text: text, At: at}), true, nil
 }
 
 // recorded gives the newest version in the records, or else the text that comes
-// with the program.
+// with the program. Once the two are the same, the program's counts until the next
+// write: otherwise the project's own would hide every later change of it.
 func recorded(a *storage.Act, project, name string) (Text, bool) {
 	last, written := newest.Get(a, key(project, name))
-	if !written {
-		return shipped(name)
+	program, ships := shipped(name)
+	if !written || last.Shipped && ships {
+		return program, ships
 	}
-	return versions.Get(a, versionKey(project, name, last.Version))
+	own, ok := versions.Get(a, versionKey(project, name, last.Version))
+	if _, isFile := steering[name]; isFile || !ships || own.Text != program.Text {
+		return own, ok
+	}
+	last.Shipped = true
+	newest.Put(a, key(project, name), last)
+	return program, true
 }
 
+// record gives text the number after the last recorded one, which is not always the one
+// that counts: that can be version 0, with versions of the project's own before it.
 func record(a *storage.Act, project, name string, text Text) Text {
+	last, _ := newest.Get(a, key(project, name))
+	text.Version = last.Version + 1
 	versions.Put(a, versionKey(project, name, text.Version), text)
-	newest.Put(a, key(project, name), latest{project, name, text.Version})
+	newest.Put(a, key(project, name), latest{Project: project, Name: name, Version: text.Version})
 	return text
 }
 
