@@ -3,8 +3,8 @@
 # core/trial.py, in the pool: whether the turns under way go on, and whether there is a way back. If that is red, it ends
 # there, and nothing has been brought in. To be called by an agent, in its folder; it takes about two minutes.
 # The way back is core use FOLDER alone, with the folder of the version before; it asks for no trial. The commit brought in
-# last stands in housekeeping/brought-in in the home. If an older one is in use, somebody has gone back, and the fault is
-# still on main: this call says so and brings nothing in, and the next one goes on.
+# last stands in housekeeping/brought-in in the home, from before the switch. If an older one is in use, somebody has gone back,
+# and the fault is still on main: this call says so and brings nothing in, and the next one goes on.
 set -eu
 in_use() { core use | sed -n '1s/.*, built from //p'; }
 stop_if_back() { # LAST NOW: ends here, red, if NOW, which is in use, is older than LAST
@@ -44,8 +44,8 @@ sh "$work/src/core/build.sh" "$work/build"
 now=$(in_use)
 stop_if_back "$old" "$now" # somebody has gone back during the trial: the switch would undo it, and nobody would hear of it
 test "$now" = "$old" || { echo "$now has come into use during the trial. Nothing was done. Call again."; exit 1; }
-core use "$work/build"
-echo "$new" > "$CORE_HOME/housekeeping/brought-in"
+echo "$new" > "$CORE_HOME/housekeeping/brought-in" # before the switch, which goes on without this script
+core use "$work/build" || { echo "$old" > "$CORE_HOME/housekeeping/brought-in"; exit 1; }
 for file in keep.sh tell; do
 	cmp -s "$work/src/core/housekeeping/$file" "$CORE_HOME/housekeeping/$file" ||
 		echo "$file of this version is not the one in $CORE_HOME/housekeeping. It comes in only with keep.sh install, which ends core for some seconds."
