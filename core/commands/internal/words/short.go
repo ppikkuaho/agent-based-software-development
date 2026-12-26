@@ -67,7 +67,8 @@ func pass(a *storage.Act, p Parts, by caller, words []string, text string) (stri
 	if err := p.Tracker.Pass(a, item, by.name, to, text, after); err != nil {
 		return "", fmt.Errorf("Nothing was passed: %w", err)
 	}
-	return fmt.Sprintf("%d: %s%s", item, to, waits(" after ", after)), nil
+	i, _ := p.Tracker.Look(a, item) // it may go on to a reviewer, or wait for his findings
+	return fmt.Sprintf("%d: %s%s", item, i.With, waits(" after ", i.After)), nil
 }
 
 var _ = command("change", "core change N                                  the new text on stdin", inOneAct(change))
@@ -139,8 +140,12 @@ func read(p Parts, r way.Request) way.Answer {
 func readNumber(a *storage.Act, p Parts, _ caller, words []string, _ string) (string, error) {
 	n := parseNumber(words[0])
 	if i, ok := p.Tracker.Look(a, n); ok {
-		return fmt.Sprintf("%d %s, %s, from %s%s\n\n%s", n, is(i.State), stands(i), i.From,
-			waits(" after ", tracker.After{Numbers: i.Waited}), i.Text), nil
+		opened := ""
+		if i.Opener != i.From {
+			opened = ", opened by " + i.Opener
+		}
+		return fmt.Sprintf("%d %s, %s, from %s%s%s\n\n%s", n, is(i.State), stands(i), i.From,
+			waits(" after ", tracker.After{Numbers: i.Waited}), opened, i.Text), nil
 	}
 	if c, ok := p.Queue.Look(a, n); ok {
 		said := fmt.Sprintf("%d %s", n, is(c.State))

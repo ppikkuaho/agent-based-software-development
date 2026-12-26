@@ -31,12 +31,15 @@ type Item struct {
 	State                     number.State
 	Since                     time.Time
 
+	// Opener is who opened it, also when others have passed it on since.
+	Opener string
+
 	// Waits: nobody has it yet, because it waits for After or for a place. With is
 	// only who gets it afterwards, or done or dropped if it ends then.
 	Waits bool
 
-	// Waited has the numbers that the last pass named to wait for, also once they
-	// are met.
+	// Waited has the numbers that the item has waited for since the last pass, also
+	// once they are met.
 	Waited []number.N
 
 	// Wake is what the agent that has the item waits to be woken for. Only List
@@ -61,6 +64,8 @@ const (
 	coordinator = "coordinator"
 	manager     = "manager"
 	builder     = "builder"
+	reviewer    = "reviewer"
+	tester      = "tester"
 )
 
 // Waiting is what this part needs of internal/waiting. Until and Changed may call
@@ -115,6 +120,11 @@ type record struct {
 	// empties it, because it names anew who gets the item; a plain pass leaves it.
 	Next string
 
+	// GaveBack is the reviewer or tester who last passed the item to somebody else.
+	// It is empty again once the coordinator or the manager has given it to another
+	// one, as after a reviewer that stopped.
+	GaveBack string
+
 	Waited []number.N // as in Item
 }
 
@@ -144,6 +154,16 @@ func (t Items) Pass(a *storage.Act, item number.N, by, to, text string, after Af
 			to = done
 		}
 	}
+	switch {
+	case to == done || to == dropped:
+		if who := t.judge(a, r, by); who != "" {
+			to = who
+		}
+	case t.checks(a, by) && to != by:
+		r.GaveBack, r.Next = by, ""
+	case t.directs(a, by) && t.checks(a, to):
+		r.GaveBack = ""
+	}
 	if text != "" {
 		t.write(a, r, by, added(t.text(a, r), by, text))
 	}
@@ -165,7 +185,7 @@ func (t Items) Change(a *storage.Act, item number.N, by, text string) error {
 	}
 	t.write(a, r, by, text)
 	if !t.knows(a, by, r.With) && !t.waits(a, r) {
-		t.tell(a, r.Project, r.With, message(item, by, r.With, text))
+		t.tell(a, r.Project, r.With, message(r, by, by, text))
 	}
 	return nil
 }
@@ -235,6 +255,12 @@ func (t Items) Met(a *storage.Act, id number.N, bad string) bool {
 	}
 	switch r.With {
 	case done:
+		if findings := t.findings(a, r); len(findings) > 0 {
+			r.Waited = append(r.Waited, findings...)
+			records.Put(a, id, r)
+			t.waiting.Until(a, id, findings, time.Time{})
+			return true
+		}
 		r.State = number.State{Is: number.Good}
 	case dropped:
 		r.State = number.State{Is: number.Bad, Why: r.Reason}
@@ -262,7 +288,7 @@ func (t Items) Met(a *storage.Act, id number.N, bad string) bool {
 func (t Items) hand(a *storage.Act, r record, from string) {
 	r.Since = time.Now()
 	records.Put(a, r.N, r)
-	if agent := t.tell(a, r.Project, r.With, message(r.N, from, r.With, t.text(a, r))); agent != "" {
+	if agent := t.tell(a, r.Project, r.With, message(r, from, r.From, t.text(a, r))); agent != "" {
 		r.With = agent
 		records.Put(a, r.N, r)
 	}
@@ -285,21 +311,14 @@ func (t Items) fill(a *storage.Act, project string) {
 // has its place already or for which one with a place waits, also through others,
 // or else the oldest. False: none is queued.
 func (t Items) places(a *storage.Act, project string) (taken int, next record, ok bool) {
-	var first []number.N // all with a place, then all that these wait for
+	var first []number.N // all with a place
 	for _, r := range records.All(a) {
 		if r.State.Is == number.Open && r.Project == project && r.Place {
 			first = append(first, r.N)
 		}
 	}
 	taken = len(first)
-	for i := 0; i < len(first); i++ {
-		numbers, _ := t.waiting.Left(a, first[i])
-		for _, n := range numbers {
-			if !slices.Contains(first, n) {
-				first = append(first, n)
-			}
-		}
-	}
+	first = t.withWaitedFor(a, first)
 	for _, r := range records.All(a) {
 		if r.State.Is != number.Open || r.Project != project {
 			continue
@@ -310,6 +329,50 @@ func (t Items) places(a *storage.Act, project string) (taken int, next record, o
 		}
 	}
 	return taken, next, ok
+}
+
+// withWaitedFor adds to these numbers all that they wait for, also through others.
+func (t Items) withWaitedFor(a *storage.Act, all []number.N) []number.N {
+	for i := 0; i < len(all); i++ {
+		numbers, _ := t.waiting.Left(a, all[i])
+		for _, n := range numbers {
+			if !slices.Contains(all, n) {
+				all = append(all, n)
+			}
+		}
+	}
+	return all
+}
+
+// findings gives what the item still has to wait for if a reviewer or tester ended
+// it: all open items that he opened. Not one that itself waits for this item, and
+// none if this is a finding of his: they would wait for each other for ever.
+func (t Items) findings(a *storage.Act, r record) []number.N {
+	if !t.checks(a, r.From) || r.Opener == r.From {
+		return nil
+	}
+	var open []number.N
+	for _, f := range records.All(a) {
+		if f.State.Is == number.Open && f.Project == r.Project && f.Opener == r.From &&
+			!slices.Contains(t.withWaitedFor(a, []number.N{f.N}), r.N) {
+			open = append(open, f.N)
+		}
+	}
+	return open
+}
+
+// judge gives the reviewer or tester to whom the item goes on when by would end it:
+// who gave it back, then who opened it. "": by may end it.
+func (t Items) judge(a *storage.Act, r record, by string) string {
+	switch {
+	case by == r.Opener || t.directs(a, by):
+		return ""
+	case r.GaveBack != "" && by != r.GaveBack:
+		return r.GaveBack
+	case t.checks(a, r.Opener):
+		return r.Opener
+	}
+	return ""
 }
 
 // move records who gets the item, and from whom. Met does the rest, maybe before
@@ -346,7 +409,7 @@ func (t Items) movable(a *storage.Act, item number.N, by string) (record, error)
 	if by == has || by == r.Opener {
 		return r, nil
 	}
-	if role := t.role(a, by); role == coordinator || role == manager { // they may move every item
+	if t.directs(a, by) {
 		return r, nil
 	}
 	return r, errors.New(stands(item, "with "+has))
@@ -390,6 +453,19 @@ func (t Items) builds(a *storage.Act, who string) bool {
 	return who == builder || t.role(a, who) == builder
 }
 
+// checks says whether who is a reviewer or a tester: the role or an agent of it.
+func (t Items) checks(a *storage.Act, who string) bool {
+	role := t.role(a, who)
+	return who == reviewer || who == tester || role == reviewer || role == tester
+}
+
+// directs says whether who is the coordinator or the manager, who may move and end
+// every item.
+func (t Items) directs(a *storage.Act, who string) bool {
+	role := t.role(a, who)
+	return role == coordinator || role == manager
+}
+
 // waits says whether nobody has the item yet: it waits for numbers, for a time or
 // for a place.
 func (t Items) waits(a *storage.Act, r record) bool {
@@ -399,7 +475,7 @@ func (t Items) waits(a *storage.Act, r record) bool {
 
 func (t Items) item(a *storage.Act, r record) Item {
 	numbers, at := t.waiting.Left(a, r.N)
-	return Item{N: r.N, Project: r.Project, From: r.From, With: r.With, Text: t.text(a, r),
+	return Item{N: r.N, Project: r.Project, Opener: r.Opener, From: r.From, With: r.With, Text: t.text(a, r),
 		After: After{numbers, at}, State: r.State, Since: r.Since, Waits: t.waits(a, r), Waited: r.Waited}
 }
 
