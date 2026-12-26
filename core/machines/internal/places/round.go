@@ -155,7 +155,7 @@ asking:
 				continue
 			}
 			if machine == here {
-				why = full(percent, used, needs)
+				why = Full(percent, used, needs)
 			}
 			if why == "" {
 				found = place

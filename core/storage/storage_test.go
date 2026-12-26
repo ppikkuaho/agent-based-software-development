@@ -184,6 +184,7 @@ func TestCopyMadeWhileActsGoOn(t *testing.T) {
 	script := `#!/bin/sh
 case $* in */folders/q/*) exec "` + real + `" "$@";; esac # nobody works there meanwhile
 export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@localhost GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@localhost
+export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=maintenance.auto GIT_CONFIG_VALUE_0=false # or a lock of Git goes while cp reads it
 L="` + lender + `" C="` + clone + `" T="` + filepath.Join(home, "housekeeping/cache/copy") + `/machines/folders/p/one/.git"
 work() { (
 	c=$(git -C "$L" commit-tree "main^{tree}" -p main -m more) && git -C "$L" update-ref refs/heads/main $c &&
