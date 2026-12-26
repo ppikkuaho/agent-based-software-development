@@ -191,6 +191,71 @@ class Turn(Conversation):
                           if e["kind"] == "model_call"], [["gpt-6-astra", 1000, 700, 200]] * 4)
         self.assertFalse((self.dir / "core/agents/no-login").exists())      # it would say that Claude's login is gone
 
+    def test_works_with_astra_through_the_router(self):
+        # Protects the first role that gets this model: until then no real use would show that its turns lose a message
+        # or work, or that another model answers in its place. Protects every other role from it: a refusal of the router
+        # must not pass for Claude's used-up plan or its lost login. And the login, which goes to this one address alone.
+        def turn():
+            return self.start(setting=("claude-gpt-6-3-astra", "high"), ANTHROPIC_BASE_URL="http://elsewhere")
+        login, shared = self.gui2 / "claude/.credentials.json", self.gui2 / "freehand/claude-plan-used-up-until"
+        login.write_text("secret-login")
+        shared.parent.mkdir()
+        shared.write_text(until := str(time.time() + 3600))
+        words = [f"message number {n}." for n in range(1, 4)]
+        paid = [{"status": "allowed", "isUsingOverage": True, "resetsAt": time.time() + 7200}]
+        self.tell(1, words[0])
+        self.answers = [call("echo x >> first", limits=paid), call("echo x >> second; until test -e go; do sleep 0.02; done"),
+                        call("echo x >> third", model="gpt-6.3-astra"), say("All is done."), say("And more.")]
+        first = turn()
+        self.comes(self.work / "second")
+        self.tell(2, words[1])
+        os.killpg(first.pid, signal.SIGKILL)
+        self.ends(first, -signal.SIGKILL, "")
+        (self.work / "go").touch()
+        self.ends(turn(), 0, "All is done.\n")
+        self.tell(3, words[2])
+        self.ends(turn(), 0, "And more.\n")
+        parts = [*words[:2], "All is done.", words[2]]
+        heard = self.asked[-1][1]
+        self.assertEqual([heard.count(p) for p in parts], [1] * len(parts))
+        self.assertEqual(sorted(parts, key=heard.index), parts)
+        self.assertEqual([(self.work / f).read_text() for f in ("first", "second", "third")], ["x\n"] * 3)
+
+        router = "All accounts are cooling down."
+        for n, (status, kind) in enumerate(((400, "invalid_request"), (401, "authentication_failed"), (403, "oauth_org_not_allowed"),
+                                            (408, "unknown"), (429, "billing_error"), (429, "rate_limit"), (503, "server_error")), 4):
+            with self.subTest(status=status, kind=kind):
+                self.tell(n, "go on.")
+                asked = len(self.asked)
+                self.answers = [{"failed": "429", "words": f"API Error: {status} {router}", "more": {"error": kind},
+                                 "limits": [{"status": "rejected"}], "ending": {"api_error_status": status}}]
+                said, _ = (refused := turn()).communicate(timeout=30)
+                self.assertEqual((refused.returncode, len(self.asked) - asked), (1, 1), said)
+                self.assertRegex(said, rf"^127\.0\.0\.1 [^\n]*: API Error: {status} {router}\n$")
+                self.assertNotRegex(said, "auth login|key")
+        for other in ("claude-opus-5-6", "claude-gpt-6-3-astra-mini"):
+            self.tell(n := n + 1, "go on.")
+            self.answers = [say("from another", model=other)]
+            said, _ = turn().communicate(timeout=30)
+            self.assertIn(f"{other} answered instead of claude-gpt-6-3-astra", said)
+        self.assertNotIn("from another", (self.talk / "transcript.json").read_text())
+
+        self.assertEqual(shared.read_text(), until)
+        self.assertFalse((self.dir / "core/agents/no-login").exists())
+        config = self.talk / "config.json"
+        self.assertEqual(json.loads(config.read_text())["context_window"], 272_000)
+        shared.unlink()
+        config.unlink()                                             # as after a summary, the model is the role's again
+        self.answers = [say("Not through the router.")]
+        self.ends(self.start(setting=("claude-gpt-6-3-astra-mini", "high")), 0, "Not through the router.\n")
+        runs = [json.loads(line) for line in (self.gui2 / "runs.jsonl").read_text().splitlines()]
+        self.assertEqual(len(runs), len(self.asked))
+        self.assertNotIn("ANTHROPIC_BASE_URL", runs.pop()["env"])
+        self.assertEqual({(r["argv"][r["argv"].index("--model") + 1], r["env"]["ANTHROPIC_BASE_URL"], r["env"]["CLAUDE_CONFIG_DIR"])
+                          for r in runs}, {("claude-gpt-6-3-astra", "http://127.0.0.1:8328", str(login.parent))})
+        holds = [f for f in self.dir.rglob("*") if f.is_file() and b"secret-login" in f.read_bytes()]
+        self.assertEqual((holds, str(self.asked).count("secret-login")), ([login], 0))
+
     def test_begins_with_its_order_and_the_files_it_names(self):
         # Protects against an agent that works without its order or a file of it, and says nothing.
         parts = ["the text of the role.", "the order.", "the file, first line.\\nits last line."]

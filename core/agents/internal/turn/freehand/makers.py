@@ -11,7 +11,7 @@ from freehand.runtime import agent as freehand, auth, providers
 
 GUI2 = Path.home() / ".local/share/gui2"                # not in the home of core, which the nightly copy takes along
 AGAIN_S = 60
-providers.PROVIDERS["claude"] = claude.Claude
+providers.PROVIDERS |= {"claude": claude.Claude, "claude-astra": claude.Astra}
 
 
 class Claude:
@@ -43,6 +43,19 @@ class Claude:
     def can_ask_itself(self, request):
         """Whether the agent itself can write its summary, so that what it reads for it comes from the cache."""
         return request.provider.branches(request)
+
+
+class Astra(Claude):
+    """Through the same program, but each refusal of the router ends the turn. Only where nobody answers it waits."""
+    ends_the_turn = frozenset({claude.ROUTER_REFUSED})
+
+    def prepare(self):
+        return {**super().prepare(), "provider": "claude-astra", "api_base": claude.Astra.api_base,
+                "context_window": 272_000,              # with which OpenAI's own Codex works with it; the program says 1,000,000
+                "request_max_retries": 0, "stream_max_retries": 0}
+
+    def until_the_plan_is_back(self):
+        return AGAIN_S
 
 
 class OpenAI:
@@ -90,9 +103,12 @@ class OpenAI:
 
 
 MAKERS = {"claude-": Claude(), "gpt-": OpenAI()}
+ASTRA = Astra()
 
 
 def of(model):
+    if model == claude.ASTRA:                           # the whole name: it begins as Claude's do
+        return ASTRA
     for beginning, maker in MAKERS.items():
         if model.startswith(beginning):
             return maker

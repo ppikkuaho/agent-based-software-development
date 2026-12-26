@@ -108,6 +108,8 @@ PREFIX = "mcp__freehand__"
 CONTINUE = "Continue from where you left off."          # the program's own words after each resumed tool call
 CONTEXT_MAX = 10_000                                    # UTF-16 units; the program cuts a hook's additionalContext beyond
 RESULT_MAX = 500_000                                    # the most a tool may declare; without it 50,000 go to a file
+ASTRA, ROUTER = "claude-gpt-6-3-astra", "http://127.0.0.1:8328"      # the router passes any other name on to Claude
+ROUTER_REFUSED = "router_refused"
 INTERRUPTED = "[interrupted by the user before this finished]"  # a literal in stock Freehand, Agent.interrupted()
 EARLIER = "This is our conversation so far, as text. Continue it from its end.\n\n"
 SETTINGS = {  # everything of the program's own that would reach Claude, repeat a request or change the program
@@ -138,7 +140,8 @@ def used_up() -> Path:
 
 def environment(cfg: dict[str, Any]) -> dict[str, str]:
     """Nothing is inherited except where things are and how long the cache of this role lives, so no key and no other
-    setting from outside reaches the program."""
+    setting from outside reaches the program. The program sends its login to the address here, so nobody can give one:
+    it belongs to the one name, and the router puts its own login in the place of Claude's."""
     env = {k: os.environ[k] for k in ("HOME", "PATH", "TMPDIR", "LANG", "LC_ALL", "LC_CTYPE", "TZ") if k in os.environ}
     # The Keychain entry of the login belongs to the account's name. GUI 2 gives its workers a neutral one.
     env["USER"] = env["LOGNAME"] = pwd.getpwuid(os.getuid()).pw_name
@@ -147,6 +150,8 @@ def environment(cfg: dict[str, Any]) -> dict[str, str]:
         env["CLAUDE_CODE_PROMPT_CACHE_TTL"] = life
     if limit := cfg.get("max_output_tokens"):
         env["CLAUDE_CODE_MAX_OUTPUT_TOKENS"] = str(limit)
+    if cfg["model"] == ASTRA:
+        env["ANTHROPIC_BASE_URL"] = ROUTER
     return {**env, **SETTINGS}
 
 
@@ -176,6 +181,34 @@ class Claude(providers.Anthropic):
         calls = [{"call_id": b["id"], "name": b["name"], "arguments": json.dumps(b["input"]), "invalid": None}
                  for b in said if b["type"] == "tool_use" and b["id"] in resp["calls"]]
         return items, calls, "".join(b["text"] for b in said if b["type"] == "text")
+
+    # ---- what another service behind the program does otherwise, see Astra ------------------------------------------ #
+    def check_plan(self) -> None:
+        with contextlib.suppress(OSError, ValueError):
+            if time.time() < (until := float(used_up().read_text())):
+                raise limit(f"The plan is used up until {time.strftime('%H:%M on %B %d', time.localtime(until))}. "
+                            "Until then an answer would use paid credits, so Claude is not asked.")
+
+    def paid_credits(self, info: dict[str, Any]) -> None:
+        if not (info.get("resetsAt") or 0) > time.time():
+            raise Unknown("the answer used paid credits, and it does not say when the plan can be used again")
+        used_up().write_text(str(info["resetsAt"]))     # this answer is paid for, so it is used
+
+    def is_asked(self, agent: Any, answered: str) -> bool:
+        """Whether the model that *answered* is the one that was asked."""
+        return answered.startswith(str(agent.cfg["model"]))
+
+    def failure(self, run: Run, status: int | None, text: str) -> None:
+        """Raise what only this service means by a failure. The others are the same for all."""
+        if run.error == "authentication_failed" or status == 401:
+            given = run.agent.cfg["claude"]
+            raise auth.NeedLogin(
+                f"Claude is not signed in ({text}). Sign in with the claude program itself: "
+                f"CLAUDE_CONFIG_DIR={shlex.quote(given['config_dir'])} {shlex.quote(given['program'])} auth login")
+        if run.error == "oauth_org_not_allowed":        # the plan has ended or is not paid; its words say what to do
+            raise auth.NeedLogin(text)
+        if run.error == "billing_error" or status == 429 and (run.limited or re.search(LIMIT, text)):
+            raise limit(text)
 
     # ---- what a run is given ------------------------------------------------------------------------------------- #
     def wire(self, agent: Any, start: int, end: int | None = None) -> list[dict[str, Any]]:
@@ -244,10 +277,7 @@ class Claude(providers.Anthropic):
         cfg = agent.cfg
         if trouble := problem(cfg):
             raise providers.HTTPStatusError(200, trouble)
-        with contextlib.suppress(OSError, ValueError):
-            if time.time() < (until := float(used_up().read_text())):
-                raise limit(f"The plan is used up until {time.strftime('%H:%M on %B %d', time.localtime(until))}. "
-                            "Until then an answer would use paid credits, so Claude is not asked.")
+        self.check_plan()
         held = agent.meta.get("claude")
         new = self.unsent(agent, held)
         if new is None:
@@ -324,6 +354,27 @@ class Claude(providers.Anthropic):
                   "parent_tool_use_id": None, "client_composed": True}
         put("prompt.jsonl", json.dumps(prompt) + "\n" if blocks else "")
         return argv
+
+
+class Astra(Claude):
+    """The one model that the program reaches through the router on this machine. Claude's plan says nothing about it,
+    nor it about Claude's plan. The login is the same, but only the program can say that it is gone, not the router."""
+    api_base = ROUTER                                   # for Freehand's words about a failure, see environment()
+
+    def check_plan(self) -> None:
+        pass
+
+    def paid_credits(self, info: dict[str, Any]) -> None:
+        pass
+
+    def is_asked(self, agent: Any, answered: str) -> bool:
+        return answered in (ASTRA, "gpt-6.3-astra")
+
+    def failure(self, run: Run, status: int | None, text: str) -> None:
+        if not status and run.error == "authentication_failed":
+            super().failure(run, status, text)
+        if status or not re.search(CONNECTION, text):   # with 401 Freehand would tell the person to give it a key
+            raise error(403 if status == 401 else status or 200, ROUTER_REFUSED, text)
 
 
 def parted(blocks: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -433,9 +484,7 @@ class Run:
             info = e.get("rate_limit_info") or {}
             self.limited = self.limited or info.get("status") == "rejected"
             if info.get("isUsingOverage"):
-                if not (info.get("resetsAt") or 0) > time.time():
-                    raise Unknown("the answer used paid credits, and it does not say when the plan can be used again")
-                used_up().write_text(str(info["resetsAt"]))     # this answer is paid for, so it is used
+                self.provider.paid_credits(info)
         elif kind == "stream_event":
             part = e["event"]
             if part["type"] == "message_start":
@@ -501,7 +550,7 @@ class Run:
         if e.get("error"):                              # words of the program, not of Claude
             self.error = e["error"]
             return
-        if not str(message["model"]).startswith(str(self.agent.cfg["model"])):
+        if not self.provider.is_asked(self.agent, str(message["model"])):
             raise Unknown(f"{message['model']} answered instead of {self.agent.cfg['model']}")
         if message["id"] != self.last:
             self.settled(final=False)
@@ -575,15 +624,7 @@ class Run:
         """Hand the program's failure to Freehand in the form its other providers use."""
         status = r.get("api_error_status")
         text = str(r.get("result") or "; ".join(r.get("errors") or []) or errors)
-        if self.error == "authentication_failed" or status == 401:
-            given = self.agent.cfg["claude"]
-            raise auth.NeedLogin(
-                f"Claude is not signed in ({text}). Sign in with the claude program itself: "
-                f"CLAUDE_CONFIG_DIR={shlex.quote(given['config_dir'])} {shlex.quote(given['program'])} auth login")
-        if self.error == "oauth_org_not_allowed":       # the plan has ended or is not paid; its words say what to do
-            raise auth.NeedLogin(text)
-        if self.error == "billing_error" or status == 429 and (self.limited or re.search(LIMIT, text)):
-            raise limit(text)
+        self.provider.failure(self, status, text)
         if r.get("terminal_reason") == "prompt_too_long" or text.startswith("Prompt is too long"):
             raise error(400, "invalid_request_error", "Prompt is too long")
         if status:
