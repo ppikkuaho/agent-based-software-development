@@ -309,7 +309,7 @@ func (r *Runs) round(here map[number.N]waiting) {
 		}
 		if !x.Stopped && nothing[w.need] == "" {
 			place, why := r.places.Free(w.need, percent, taken)
-			if place.ID == "" && x.Check && len(begun) > 0 && time.Since(w.since) >= Patience {
+			if place.ID == "" && x.Check && time.Since(w.since) >= Patience {
 				others := maps.Clone(taken)
 				maps.DeleteFunc(others, func(id string, _ bool) bool { return begun[id] })
 				place, _ = r.places.Free(w.need, percent, others)
