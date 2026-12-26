@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"core/housekeeping"
 	"core/storage"
 	"core/tracker"
 )
@@ -45,11 +46,33 @@ func resume(a *storage.Act, p Parts, by caller, words []string, said string) (st
 	if by.isUser && by.name != tracker.Person && strings.TrimSpace(said) == "" {
 		return "", errors.New("The user's words on stdin are missing. Nothing was done.")
 	}
-	if is, _ := p.Housekeeping.PauseOf(a, project); is.ByUser && !by.isUser {
+	is, on := p.Housekeeping.PauseOf(a, project)
+	if is.ByUser && !by.isUser {
 		return "", onlyTheirs(is.Since, is.Why, by.ifSaid("resume", words))
 	}
 	p.Housekeeping.Resume(a, project, strings.TrimSpace(said))
-	return "The pause of " + named(project) + " has ended.", nil
+	answer := "The pause of " + named(project) + " has ended."
+	if !on && project == "" {
+		answer = "There was no pause of all projects."
+	} else if !on {
+		answer = project + " had no pause of its own."
+	}
+	for _, left := range pausesOf(a, p, project) {
+		end := "core resume all"
+		if left.Project != "" {
+			end = "core resume here, in the folder of that project"
+		}
+		answer += "\nStill on: " + pausedInOneLine(left) + "\nIt ends with " + end
+	}
+	return answer, nil
+}
+
+// pausesOf gives the pauses that hold project, or every one if it is "".
+func pausesOf(a *storage.Act, p Parts, project string) []housekeeping.Pause {
+	others := func(pause housekeeping.Pause) bool {
+		return project != "" && pause.Project != "" && pause.Project != project
+	}
+	return slices.DeleteFunc(p.Housekeeping.Look(a).Pauses, others)
 }
 
 // spoken takes the word person off the end of the words for do, and says in by whether this

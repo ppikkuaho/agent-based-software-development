@@ -118,6 +118,46 @@ func TestOnlyTheUserUndoesWhatTheyHaveSet(t *testing.T) {
 		t.Errorf("the user's pause ends beside an agent's: %+v", a)
 	}
 
+	// Whoever ends one pause reads what he has ended, and what still stands still.
+	const own, other = "/some/project.git", "/another/project.git"
+	ofAll := []string{"Still on: Paused since ", ", all projects: builder-2: a reason\nIt ends with core resume all\n"}
+	ofOne := func(project string) string {
+		return ", " + project + ": builder-2: a reason\nIt ends with core resume here, in the folder of that project\n"
+	}
+	set("")
+	for _, step := range []struct {
+		pause, resume string
+		said          []string
+	}{
+		{"", "here", []string{own + " had no pause of its own.\n"}},
+		{"", "all", []string{"There was no pause of all projects.\n"}},
+		{"all", "here", append([]string{own + " had no pause of its own.\n"}, ofAll...)},
+		{"here", "here", append([]string{"The pause of " + own + " has ended.\n"}, ofAll...)},
+		{"here other", "all", []string{"The pause of all projects has ended.\n", ofOne(own), ofOne(other)}},
+		{"", "here", []string{"The pause of " + own + " has ended.\n"}},
+	} {
+		for _, where := range strings.Fields(step.pause) {
+			if where == "other" { // the record of the first with another name: every agent here is of the first project
+				change("insert into record (part, kind, key, value) select part, kind, ?1, replace(value, ?2, ?1) from record where part = 'housekeeping' and kind = 'pause of one' and key = ?2", other, own)
+				continue
+			}
+			do("builder-2", "a reason", "pause", where)
+		}
+		a := do("builder-1", "", "resume", step.resume)
+		still := 0
+		for _, part := range step.said {
+			if strings.Contains(part, "It ends with") {
+				still++
+			}
+			if !strings.Contains(a.text, part) {
+				t.Errorf("resume %s after pause %q does not say %q: %+v", step.resume, step.pause, part, a)
+			}
+		}
+		if a.exit != 0 || strings.Count(a.text, "Still on: ") != still {
+			t.Errorf("resume %s after pause %q should name %d pauses that are left: %+v", step.resume, step.pause, still, a)
+		}
+	}
+
 	// A version from before this rule has set both anew: nobody could change them if they were still the user's.
 	set("person")
 	change(`update record set value = '{"On":true,"Why":"older","Since":"2026-12-26T15:00:00Z"}' where part = 'housekeeping' and kind = 'pause'`)

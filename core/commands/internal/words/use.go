@@ -101,6 +101,8 @@ func paused(p housekeeping.Pause) string {
 	return "Paused " + by + "since " + when(p.Since) + ", " + named(p.Project) + ": "
 }
 
+func pausedInOneLine(p housekeeping.Pause) string { return paused(p) + firstLine(p.Why) }
+
 // staysFree names nobody if nobody is recorded: then an older version has set it, or nobody.
 func staysFree(f machines.Free) string {
 	said := fmt.Sprintf("%d percent of this Mac stay free", f.Percent)
