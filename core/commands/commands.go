@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"time"
 
 	"core/commands/internal/way"
 	"core/commands/internal/words"
@@ -37,9 +38,9 @@ func Call(socket string, words []string, in io.Reader, out io.Writer) (exit int)
 }
 
 // request adds to the words what only the caller's side knows: who calls, for
-// which project, from which folder, and the text.
-func request(words []string, in io.Reader) (r way.Request, err error) {
-	r = way.Request{Agent: os.Getenv("CORE_AGENT"), Project: os.Getenv("CORE_PROJECT"), Words: words}
+// which project, from which folder, and the text, if one belongs to them.
+func request(said []string, in io.Reader) (r way.Request, err error) {
+	r = way.Request{Agent: os.Getenv("CORE_AGENT"), Project: os.Getenv("CORE_PROJECT"), Words: said}
 	if r.Dir, err = os.Getwd(); err != nil {
 		return r, err
 	}
@@ -49,11 +50,17 @@ func request(words []string, in io.Reader) (r way.Request, err error) {
 			return r, err
 		}
 	}
+	if !words.TakesText(said) {
+		return r, nil // in may never end
+	}
 	if f, ok := in.(*os.File); ok {
 		if about, err := f.Stat(); err == nil && about.Mode()&os.ModeCharDevice != 0 {
 			return r, nil // a terminal: there is no text, and nobody should have to end one
 		}
 	}
+	defer time.AfterFunc(5*time.Second, func() {
+		fmt.Fprintln(os.Stderr, "core waits for the end of the text on stdin. If you have none, call it with </dev/null")
+	}).Stop()
 	r.In, err = io.ReadAll(in)
 	return r, err
 }
