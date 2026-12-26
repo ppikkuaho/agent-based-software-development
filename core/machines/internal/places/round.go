@@ -44,7 +44,7 @@ const least = 11 // GB free where a copy begins: 10 stay free on every machine, 
 // long run has. A check that has waited for as long as Patience gets the place of a long
 // run that has begun. Then both have it until the check begins, and it counts as the check's.
 func (p *Places) Round(copies []Copy, percent int, answer func(c Copy, why string)) {
-	var checks, others, long []Copy
+	var checks, ordinary, long []Copy
 	has := map[string]Copy{} // by the ID of the place
 	for _, c := range copies {
 		switch {
@@ -57,11 +57,11 @@ func (p *Places) Round(copies []Copy, percent int, answer func(c Copy, why strin
 		case c.Check:
 			checks = append(checks, c)
 		default:
-			others = append(others, c)
+			ordinary = append(ordinary, c)
 		}
 	}
 	refused := map[Need]string{} // and why: whoever has the same need waits for the same
-	for _, c := range slices.Concat(checks, others, long) {
+	for _, c := range slices.Concat(checks, ordinary, long) {
 		if c.Since.IsZero() {
 			return
 		}

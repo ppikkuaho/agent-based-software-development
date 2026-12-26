@@ -83,7 +83,7 @@ type Runs struct {
 // waiting is a copy that waits for a place. over is closed once it has one or is stopped.
 type waiting struct {
 	n     number.N
-	need  places.Need
+	on    string // the kind of machine that it needs; empty: any
 	since time.Time
 	over  chan bool
 }
@@ -236,17 +236,18 @@ func (r *Runs) path(x run) (string, error) {
 	return r.folders.Make(from.Project, from.Name, from.Commit)
 }
 
-// await returns when serve has given the copy a place, or when it is stopped. A check
-// can use only what its project says, all others any place.
+// await returns when serve has given the copy a place, or when it is stopped. The
+// project says on which kind of machine its checks run; that needs Git, so it is asked
+// once, before the round.
 func (r *Runs) await(x run) {
-	w := waiting{n: x.N, need: places.Need{Check: x.Check, Long: x.Limit != 0}, since: time.Now(), over: make(chan bool)}
+	w := waiting{n: x.N, since: time.Now(), over: make(chan bool)}
 	if x.Check {
 		says, err := r.folders.Settings(x.Project, x.Commit)
 		if err != nil {
 			r.end(x.N, err.Error())
 			return
 		}
-		w.need.On = says.On
+		w.on = says.On
 	}
 	r.waits <- w
 	<-w.over
@@ -280,7 +281,7 @@ func (r *Runs) round(here map[number.N]waiting) {
 			}
 			c := places.Copy{N: x.N, Need: places.Need{Check: x.Check, Long: x.Limit != 0}, Stopped: x.Stopped, Place: x.Place, Begun: !x.Since.IsZero()}
 			if w, ok := here[x.N]; ok { // Any other that waits is on its way here, or to its end.
-				c.Need, c.Since = w.need, w.since
+				c.On, c.Since = w.on, w.since
 			}
 			copies, says[x.N] = append(copies, c), x.State.Why
 		}

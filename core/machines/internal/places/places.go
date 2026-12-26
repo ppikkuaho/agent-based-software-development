@@ -57,8 +57,8 @@ const (
 	here  = "here"
 	turns = "turns" // the place for turns; those for copies are 1, 2, ...
 
-	now      = 2 * time.Second // for an answer when somebody only looks who is there
-	patience = time.Minute     // after that a place is gone
+	now  = 2 * time.Second // for an answer when somebody only looks who is there
+	gone = time.Minute     // after so long without an answer a place is gone
 
 	idle = "1800" // seconds without a run, after which a holder ends
 )
@@ -136,9 +136,9 @@ func (p *Places) Find(id string) (place Place, there, usedUp bool) {
 	if len(parts) != 3 {
 		return Place{}, false, false
 	}
-	for gone := time.Now().Add(patience); ; time.Sleep(Beat) {
-		place, err := p.at(parts[0], parts[1], patience)
-		if err == nil || parts[0] == here || p.says(id, removed) || time.Now().After(gone) {
+	for end := time.Now().Add(gone); ; time.Sleep(Beat) {
+		place, err := p.at(parts[0], parts[1], gone)
+		if err == nil || parts[0] == here || p.says(id, removed) || time.Now().After(end) {
 			there = err == nil && place.ID == id
 			return place, there, !there && p.says(id, overMemory)
 		}
@@ -177,7 +177,7 @@ func (p *Places) at(machine, name string, within time.Duration) (Place, error) {
 func (p *Places) hold(name string, processors int) (Place, error) {
 	p.starting.Lock()
 	defer p.starting.Unlock()
-	if place, err := p.at(here, name, patience); err == nil {
+	if place, err := p.at(here, name, gone); err == nil {
 		return place, nil
 	}
 	folder := filepath.Join(p.folder, here)
@@ -204,7 +204,7 @@ func (p *Places) hold(name string, processors int) (Place, error) {
 	ended := make(chan error, 1)
 	go func() { ended <- cmd.Wait() }()
 	for {
-		if place, err := p.at(here, name, patience); err == nil {
+		if place, err := p.at(here, name, gone); err == nil {
 			return place, nil
 		}
 		select {

@@ -21,7 +21,7 @@ On each machine our program `internal/holder/holder.py`, the *holder*, keeps a *
 - **No place is kept free for checks,** except from runs with a limit of their own. In a replay with two places, one kept saved a change 3 seconds, and builders waited 249, not 62.
 - **Whoever starts a long test names its limit.** With a list in project.json, each trial would first need a change on main.
 - **Each folder is a clone.** Git's worktrees share main and the stash.
-- **What a turn leaves running in a session of its own goes on; a copy ends whole.** Agents had left 360 such jobs running on purpose.
+- **What a turn leaves running in a process group of its own goes on; a copy ends whole.** Agents had left 360 such jobs running on purpose.
 - **The holder is Python,** which all machines have; Go would be built for each system. Any change to the file, even of a comment, asks for new places everywhere.
 - **Places are asked for when somebody waits.** A second design kept them all the time: simpler, but held while nothing ran.
 

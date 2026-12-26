@@ -53,8 +53,8 @@ type Door interface {
 
 	// Stop ends the run. If it does not end well, its report says "stopped". When a
 	// copy has ended, stopped or not, nothing of it goes on; on this Mac only what it
-	// has put into a session of its own does. What a turn leaves running in a session of
-	// its own goes on, and is meant to.
+	// has put into a process group of its own and that works outside its folder does.
+	// What a turn leaves running in a process group of its own goes on, and is meant to.
 	Stop(a *storage.Act, n number.N)
 
 	// LeaveFree keeps 75, 50, 25 or 0 percent of this Mac free. Until it is
