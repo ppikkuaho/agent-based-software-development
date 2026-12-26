@@ -17,7 +17,6 @@ import (
 	"path/filepath"
 	"runtime"
 	"runtime/debug"
-	"slices"
 	"strings"
 	"time"
 
@@ -29,7 +28,6 @@ import (
 var Trial = 10 * time.Second
 
 const (
-	stay   = 5                 // so many of the newest versions, and of their copies, stay at any age
 	second = "20060102-150405" // names a version at keep.sh install
 	moment = second + ".000"   // names a version here, and its copy; the order of names is that of age
 )
@@ -129,11 +127,6 @@ func (v *Versions) Step() (again time.Time) {
 			break
 		}
 		v.write("next", r.Folder)
-		// Only now, as r.Coming may be an old version, and what is broken off here
-		// holds up nothing. What could not be removed goes with the next version.
-		if err := v.clear(); err != nil {
-			log.Printf("housekeeping: clearing away old versions: %v", err)
-		}
 		v.end()
 	}
 	return time.Time{}
@@ -184,34 +177,6 @@ func (v *Versions) copyRecords(name string) error {
 	s.Act(func(a *storage.Act) error { exchanges.Put(a, only, record{}); return nil })
 	s.Close()
 	return errors.Join(os.Rename(filepath.Join(work, "records.db"), filepath.Join(before, name+".db")), os.RemoveAll(work))
-}
-
-// clear removes the old versions and copies that no process has in its command: a
-// turn finds core in the folder of its version until it ends.
-func (v *Versions) clear() error {
-	running, err := exec.Command("ps", "-axwwo", "command=").Output()
-	if err != nil {
-		return fmt.Errorf("ps does not say what still runs: %w", err)
-	}
-	for _, path := range append(old(filepath.Join(v.folder, "versions")), old(filepath.Join(v.folder, "cache", "before"))...) {
-		if !strings.Contains(string(running), path) {
-			err = errors.Join(err, os.RemoveAll(path))
-		}
-	}
-	return err
-}
-
-// old gives the paths of what is older than a day in folder and not among the
-// newest. What is not named by its time is not ours and does not count.
-func old(folder string) []string {
-	all, _ := filepath.Glob(filepath.Join(folder, "*")) // sorted
-	ours := slices.DeleteFunc(all, func(path string) bool {
-		_, err := time.Parse(second, strings.TrimSuffix(filepath.Base(path), ".db")) // takes a fraction too
-		return err != nil
-	})
-	ours = ours[:max(0, len(ours)-stay)]
-	n, _ := slices.BinarySearch(ours, filepath.Join(folder, time.Now().AddDate(0, 0, -1).Format(moment)))
-	return ours[:n]
 }
 
 // read is what the file name has, without the last end of line; "" if there is none.
