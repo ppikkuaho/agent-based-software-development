@@ -16,13 +16,16 @@ func list(a *storage.Act, p Parts, by caller, words []string, _ string) (string,
 	if len(words) != 0 {
 		return "", errForm
 	}
-	return listed(pausesOf(a, p, by.project), p.Tracker.List(a, by.project)), nil
+	return listed(pausesOf(a, p, by.project), p.Housekeeping.Look(a).Copy, p.Tracker.List(a, by.project)), nil
 }
 
-func listed(pauses []housekeeping.Pause, items []tracker.Item) string {
+func listed(pauses []housekeeping.Pause, c housekeeping.Copy, items []tracker.Item) string {
 	var lines []string
 	for _, pause := range pauses {
 		lines = append(lines, pausedInOneLine(pause))
+	}
+	if c.Late {
+		lines = append(lines, late(c))
 	}
 	for _, i := range items {
 		lines = append(lines, inOneLine(i))
@@ -31,6 +34,20 @@ func listed(pauses []housekeeping.Pause, items []tracker.Item) string {
 		lines = append(lines, "Nothing is open.")
 	}
 	return strings.Join(lines, "\n")
+}
+
+// late says since when there is no nightly copy, and the last line of the reason:
+// before it ssh may have warned of something else.
+func late(c housekeeping.Copy) string {
+	said := "There has never been a nightly copy"
+	if !c.Made.IsZero() {
+		said = "No nightly copy since " + copied(c)
+	}
+	why := strings.TrimSpace(c.Why)
+	if why == "" {
+		return said + "."
+	}
+	return said + ": " + why[strings.LastIndex(why, "\n")+1:]
 }
 
 var _ = command("read", "core read N|NAME [version N]", read)

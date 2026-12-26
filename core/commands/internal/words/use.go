@@ -71,10 +71,13 @@ func inFull(r housekeeping.Report, free machines.Free, box string) string {
 	if r.Coming != "" {
 		said = append(said, r.Coming+" is coming into use")
 	}
-	if r.Copied.IsZero() {
+	if r.Copy.Wanted && r.Copy.Made.IsZero() {
 		said = append(said, "There is no good copy")
-	} else {
-		said = append(said, "The last good copy is that of "+r.Copied.Format(time.DateOnly))
+	} else if r.Copy.Wanted {
+		said = append(said, "The last good copy is that of "+copied(r.Copy))
+	}
+	if r.Copy.Why != "" {
+		said = append(said, "The last try to make a copy failed: "+r.Copy.Why)
 	}
 	if r.Failed != "" { // last, because the reason can be long
 		said = append(said, r.Failed+" did not come into use: "+r.Reason)
@@ -89,6 +92,18 @@ func this(r housekeeping.Report) string {
 		said += ", built from " + r.Commit
 	}
 	return said
+}
+
+// copied is when the last good copy was made, with the hour if that is known.
+func copied(c housekeeping.Copy) string {
+	layout := "2 January"
+	if c.Made.Local().Year() != time.Now().Year() {
+		layout += " 2006"
+	}
+	if c.Hour {
+		layout += ", 15:04"
+	}
+	return c.Made.Local().Format(layout)
 }
 
 // paused is what stands before the reason of a pause.

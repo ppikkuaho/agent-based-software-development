@@ -17,6 +17,7 @@ type fixture struct {
 	*testing.T
 	home, to string
 	now      time.Time
+	free     int // KB that have to be free
 }
 
 func (f *fixture) must(err error) {
@@ -33,7 +34,7 @@ func (f *fixture) step() {
 	f.must(err)
 	defer s.Close()
 	c := New(s)
-	c.now, c.free = func() time.Time { return f.now }, 0
+	c.now, c.free = func() time.Time { return f.now }, f.free
 	if again := c.Step(); !again.Equal(f.now.Add(10 * time.Minute)) {
 		f.Errorf("at %v it asks for %v", f.now, again)
 	}
@@ -54,7 +55,7 @@ func (f *fixture) nights(want ...string) {
 
 func setUp(t *testing.T) *fixture {
 	folder := t.TempDir()
-	f := &fixture{t, filepath.Join(folder, "home"), filepath.Join(folder, "far", "copies"), time.Date(2026, 1, 1, 3, 0, 0, 0, time.Local)}
+	f := &fixture{t, filepath.Join(folder, "home"), filepath.Join(folder, "far", "copies"), time.Date(2026, 1, 1, 3, 0, 0, 0, time.Local), 0}
 	f.must(os.MkdirAll(filepath.Join(f.home, "housekeeping"), 0700))
 	f.must(os.MkdirAll(filepath.Join(f.home, "part"), 0700))
 	f.must(os.WriteFile(filepath.Join(f.home, "part", "file"), []byte("work"), 0600))
@@ -113,6 +114,71 @@ func TestOneCopyEachNightAndSevenStay(t *testing.T) {
 	f.now = time.Date(2026, 1, 10, 1, 0, 0, 0, time.Local) // the Mac was off at 03:00 on the 9th
 	f.step()
 	f.nights("2026-01-03", "2026-01-04", "2026-01-05", "2026-01-06", "2026-01-07", "2026-01-08", "2026-01-09")
+}
+
+// look is what Look says at now, in a program that was started just now.
+func (f *fixture) look() (r Report) {
+	f.Helper()
+	s, err := storage.Open(f.home)
+	f.must(err)
+	defer s.Close()
+	c := New(s)
+	c.now = func() time.Time { return f.now }
+	s.Act(func(a *storage.Act) error { r = c.Look(a); return nil })
+	return r
+}
+
+// Protects: copies that are missing for weeks, and nothing says so.
+func TestAMissingCopyIsLate(t *testing.T) {
+	f := setUp(t)
+	is := func(when string, late bool, made time.Time, hour bool, why string) {
+		t.Helper()
+		r := f.look()
+		if !r.Wanted || r.Late != late || !r.Made.Equal(made) || r.Hour != hour || (why == "") != (r.Why == "") ||
+			!strings.HasSuffix(strings.TrimSpace(r.Why), why) {
+			t.Errorf("%s: %+v", when, r)
+		}
+	}
+	const night = 36 * time.Hour
+	if f.step(); f.look() != (Report{}) {
+		t.Errorf("nobody has said where copies go: %+v", f.look())
+	}
+
+	// The copies go to srv1, whose ssh warns before it does what it is asked.
+	programs := t.TempDir()
+	f.must(os.WriteFile(filepath.Join(programs, "ssh"), []byte(`#!/bin/sh
+while test "$1" != srv1; do shift; done; shift
+echo 'Warning: the key is old' >&2; echo 'and so is the program' >&2
+exec sh -c "$*"
+`), 0700))
+	t.Setenv("PATH", programs+string(os.PathListSeparator)+os.Getenv("PATH"))
+	copyTo := filepath.Join(f.home, "housekeeping", "copy-to")
+	f.must(os.WriteFile(copyTo, []byte("srv1:"+f.to+"\n"), 0600))
+	f.must(os.Chtimes(copyTo, f.now, f.now))
+	start := f.now
+	f.now = start.Add(night)
+	is("never, and not late yet", false, time.Time{}, false, "")
+	f.now = f.now.Add(time.Minute)
+	is("never", true, time.Time{}, false, "")
+
+	f.now = start
+	f.step()
+	is("good", false, start, true, "")
+	f.now = start.Add(night + time.Minute)
+	is("late without a failed try", true, start, true, "")
+	f.free = 1 << 40
+	f.step()
+	is("late and refused", true, start, true, " GB are free on srv1, and 1048576 are needed.")
+	f.free = 0
+	f.step()
+	is("good again", false, f.now, true, "")
+
+	// The version before writes only the day.
+	s, err := storage.Open(f.home)
+	f.must(err)
+	s.Act(func(a *storage.Act) error { done.Put(a, only, record{Day: "2026-01-02"}); return nil })
+	s.Close()
+	is("without an hour", false, time.Date(2026, 1, 2, 3, 0, 0, 0, time.Local), false, "")
 }
 
 // Protects: a copy that was broken off, or put together from two, and looks good.

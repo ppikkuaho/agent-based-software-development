@@ -17,14 +17,17 @@ import (
 // Pause is one that is on, of one project or of all.
 type Pause = pause.Pause
 
+// Copy is how the nightly copy stands: whether it is late, and why the last try failed.
+type Copy = copies.Report
+
 // Report is how the program stands.
 type Report struct {
-	Pauses         []Pause   // that of all first; none: nothing is paused
-	Version        string    // the folder of the program that answers, also while it is on trial
-	Commit         string    // what it was built from, and whether files were changed; "" if the build does not say
-	Copied         time.Time // the day of the last good nightly copy; zero: there is none
-	Coming         string    // a version whose exchange is still going on
-	Failed, Reason string    // the last one, if it did not come into use, and what it said
+	Pauses         []Pause // that of all first; none: nothing is paused
+	Version        string  // the folder of the program that answers, also while it is on trial
+	Commit         string  // what it was built from, and whether files were changed; "" if the build does not say
+	Copy           Copy
+	Coming         string // a version whose exchange is still going on
+	Failed, Reason string // the last one, if it did not come into use, and what it said
 }
 
 // Door is all that the other parts know of Housekeeping.
@@ -93,7 +96,7 @@ func (d *door) Resume(a *storage.Act, project, said string) { pause.End(a, proje
 func (d *door) Look(a *storage.Act) (r Report) {
 	r.Pauses = pause.Look(a)
 	r.Version, r.Commit = versions.Own()
-	r.Copied = copies.Last(a)
+	r.Copy = d.copies.Look(a)
 	r.Coming, r.Failed, r.Reason = versions.Look(a)
 	return r
 }
