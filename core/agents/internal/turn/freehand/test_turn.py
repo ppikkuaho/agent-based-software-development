@@ -1,4 +1,5 @@
 """core-freehand as core/build.sh makes it, with a scripted Claude: test_turn.py BUILD. Each test has a HOME of its own."""
+import hashlib
 import http.server
 import json
 import os
@@ -137,6 +138,59 @@ class Turn(Conversation):
         self.ends(self.start(), 0, "All is done.\n")
         self.assertEqual([[asked.count(p) for p in parts] for _, asked in self.asked], [[1] * 3] * 2)
         self.assertEqual(sorted(parts, key=self.asked[0][1].index), parts)
+
+    def test_goes_on_with_a_conversation_of_another_maker(self):
+        # Protects the work of an agent whose role had another maker's model: a text, a call or a result that is lost or
+        # doubled on the way to Claude's form, also after a break, and nobody notices. And the plan: the model of its
+        # role, not the other one, goes on.
+        def message(role, kind, text):
+            return {"type": "message", "role": role, "content": [{"type": kind, "text": text}]}
+
+        def files():
+            return [json.loads(f.read_text())["items"] for f in (good, transcript)]
+        summary = message("user", "input_text", "The conversation history before this point was compacted into the "
+                          "following summary:\n\n<summary>\n## Goal\nthe summary.\n</summary>")
+        shown = {"role": "user", "content": [{"type": "text", "text": summary["content"][0]["text"]}]}     # in Claude's form
+        old = [summary, message("user", "input_text", "the inbox message."),
+               {"type": "reasoning", "id": "rs_1", "summary": [{"type": "summary_text", "text": "the thinking."}],
+                "encrypted_content": "the secret thinking."},
+               {**message("assistant", "output_text", "the first text."), "id": "msg_1"},
+               *({"type": "function_call", "id": f"fc_{n}", "call_id": f"call|{n}", "name": "bash",
+                  "arguments": json.dumps({"command": f"command {n}."})} for n in (1, 2)),
+               *({"type": "function_call_output", "call_id": f"call|{n}", "output": f"result {n}."} for n in (1, 2)),
+               message("developer", "input_text", "the status line."), message("assistant", "output_text", "the last text.")]
+        good, transcript = self.talk / ".state/transcript.last_good.json", self.talk / "transcript.json"
+        good.parent.mkdir()
+        good.write_text(json.dumps({"items": old[:-1]}))
+        transcript.write_text(json.dumps({"items": old}))
+        (self.talk / ".state/meta.json").write_text(json.dumps({"turn": 2, "status": "done", "transcript_edit_pending": True}))
+        (self.talk / "config.json").write_text(json.dumps({
+            "provider": "openai-responses", "model": "gpt-6-astra", "reasoning_effort": "xhigh",
+            "summary": hashlib.sha256(json.dumps(shown, sort_keys=True).encode()).hexdigest()}))    # not a new one since
+        self.ends(self.start(), 0, "the last text.\n")
+        self.assertEqual(files(), [old[:-1], old])                  # nothing to do, so nothing has changed
+
+        self.tell(1, "message number 1.")
+        in_the_way = self.talk / "transcript.json.tmp"
+        in_the_way.mkdir()                                          # it breaks off where one file has the new form
+        said, _ = self.start().communicate(timeout=30)
+        self.assertIn("IsADirectoryError", said)
+        self.assertFalse(any("type" in i for i in files()[0]))
+        self.assertEqual((files()[1], self.asked), (old, []))
+        in_the_way.rmdir()
+
+        self.answers = [say("Done."), say("And more.")]
+        self.ends(self.start(), 0, "Done.\n")
+        self.tell(2, "message number 2.")
+        self.ends(self.start(), 0, "And more.\n")                   # in the same session, or the scripted Claude refuses
+        parts = ["the summary.", "the inbox message.", "the first text.", "command 1.", "command 2.", "result 1.", "result 2.",
+                 "the status line.", "the last text.", "message number 1.", "Done.", "message number 2."]
+        for (_, asked), heard in zip(self.asked, (parts[:-2], parts), strict=True):
+            self.assertEqual([asked.count(p) for p in heard], [1] * len(heard))
+            self.assertEqual(sorted(heard, key=asked.index), heard)
+            self.assertNotIn("thinking.", asked)
+        config = json.loads((self.talk / "config.json").read_text())
+        self.assertEqual([config[k] for k in ("provider", "model", "reasoning_effort")], ["claude", "claude-opus-5-6", "medium"])
 
     def test_a_used_up_plan_costs_nothing(self):
         # Protects the owner's money: paid credits are used after a used-up plan, or a key instead of the plan, and only
