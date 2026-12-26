@@ -15,6 +15,7 @@ import (
 	"os/user"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 )
 
@@ -54,16 +55,20 @@ func New(own string, projects Projects) *Box {
 
 func (b *Box) file() string { return filepath.Join(b.own, "box.json") }
 
-// lists are the places that the setting opens beside those that are always open.
-type lists struct{ Read, Write []string }
+// lists are the places that the setting opens beside those that are always open, and what
+// it shuts whatever opens it, but for a command's own places.
+type lists struct {
+	Read, Write []string
+	Shut        []string `json:"-"` // It holds for all projects, so under the name of one it is an unknown word.
+}
 
 // Words go before a command of the project, whose own places these are. None: no box.
 func (b *Box) Words(project string, own ...string) []string {
-	opened, shut, err := b.setting(project)
+	set, shut, err := b.setting(project)
 	if err != nil {
 		log.Print(err)
 	}
-	return b.words(project, own, opened, shut)
+	return b.words(project, own, set, shut)
 }
 
 // Line has a shell run command behind the words, with the same output and exit as without
@@ -89,7 +94,7 @@ const (
 	reading // and writing
 )
 
-func (b *Box) words(project string, own []string, opened lists, shut shut) []string {
+func (b *Box) words(project string, own []string, set lists, shut shut) []string {
 	if shut == nothing {
 		return nil
 	}
@@ -115,13 +120,20 @@ func (b *Box) words(project string, own []string, opened lists, shut shut) []str
 			read = append(read, filepath.Join(folder, ".gui2")) // The rest of it is the person's; agents have clones.
 		}
 	}
-	write = append(write, opened.Write...)
+	write = append(write, set.Write...)
 	profile := "(version 1) (allow default) (deny file-write*) (allow file-write*" + places(write...) + ")"
 	if shut == reading {
 		users := places(b.home, b.account, "/Volumes")
 		profile += " (deny file-read*" + users + ") (allow file-read-metadata" + users + ")" +
-			" (allow file-read*" + places(append(append(read, write...), opened.Read...)...) + ")" +
-			` (deny file-read* (subpath "/Library/Keychains"))` // Behind what is open, so that no entry opens it.
+			" (allow file-read*" + places(append(append(read, write...), set.Read...)...) + ")"
+		// macOS goes by the last rule that fits, so what is shut stands behind what is open.
+		words = append(words, "-D", "CORE="+real(b.core))
+		closed := ` (regex (string-append "^" (regex-quote (param "CORE")) "/[^/]+/cache(/|$)"))` + places(set.Shut...)
+		profile += " (deny file-read* file-write*" + closed + ") (allow file-read-metadata" + closed + ")"
+		if len(own) > 0 { // Without a place the rule would open everything.
+			profile += " (allow file-read* file-write*" + places(own...) + ")"
+		}
+		profile += ` (deny file-read* (subpath "/Library/Keychains"))`
 	}
 	// Whoever was started outside the box carries out there what it is asked for: a tmux, the
 	// user's ssh-agent, this Mac by ssh, and macOS itself, which starts what launchctl names.
@@ -163,7 +175,7 @@ func (b *Box) setting(project string) (lists, shut, error) {
 	if all.Read != nil { // One under a project alone would shut reading for the others too.
 		shut = reading
 	}
-	return lists{append(all.Read, its.Read...), append(all.Write, its.Write...)}, shut, nil
+	return lists{append(all.Read, its.Read...), append(all.Write, its.Write...), all.Shut}, shut, nil
 }
 
 // called is the name of a project in the setting, that of its pages. "": no project.
@@ -192,6 +204,8 @@ func (b *Box) understand(text []byte) (map[string]lists, error) {
 			err = json.Unmarshal(value, &all.Read)
 		case word == "write":
 			err = json.Unmarshal(value, &all.Write)
+		case word == "shut":
+			err = json.Unmarshal(value, &all.Shut)
 		case known[word]:
 			var its lists
 			strict := json.NewDecoder(strings.NewReader(string(value)))
@@ -199,7 +213,7 @@ func (b *Box) understand(text []byte) (map[string]lists, error) {
 			err = strict.Decode(&its)
 			said[word] = its
 		default:
-			err = errors.New("it is neither read nor write nor a project")
+			err = errors.New("it is neither read nor write nor shut nor a project")
 		}
 		if err != nil {
 			return nil, fmt.Errorf("%q: %w", word, err)
@@ -207,7 +221,7 @@ func (b *Box) understand(text []byte) (map[string]lists, error) {
 	}
 	said[""] = all
 	for _, l := range said {
-		all := append(l.Read, l.Write...)
+		all := slices.Concat(l.Read, l.Write, l.Shut)
 		if err := cmp.Or(narrow(all, b.home), narrow(all, b.account), narrow(l.Write, b.file())); err != nil {
 			return nil, err
 		}
@@ -250,13 +264,13 @@ func real(path string) string {
 // Stands says in one line whether the box holds now. It tries that, because a state that
 // is remembered can be wrong; so nobody calls it in an act.
 func (b *Box) Stands() string {
-	opened, shut, slip := b.setting("")
+	set, shut, slip := b.setting("")
 	if shut == nothing {
 		return "The box is off"
 	}
 	// Machines' own folder is never open, and the user's home only while reading is.
 	tried := filepath.Join(b.own, "box-tried")
-	try := append(b.words("", nil, opened, shut), "/bin/sh", "-c",
+	try := append(b.words("", nil, set, shut), "/bin/sh", "-c",
 		`touch "$0" && echo written; ls "$1" > /dev/null && echo read; echo ran`, tried, b.account)
 	out, err := exec.Command(try[0], try[1:]...).Output()
 	os.Remove(tried)
