@@ -1,6 +1,7 @@
 package commands_test
 
 import (
+	"strings"
 	"testing"
 
 	"core/agents"
@@ -87,5 +88,13 @@ func TestPassAfterABadNumberDoesNothing(t *testing.T) {
 	}
 	if a := receive(t, p.call("new text", "change", "1")); a != (answer{"Nothing was changed: 1 is with builder-1\n", 1}) {
 		t.Errorf("the change by somebody else gave %+v", a)
+	}
+	// Whoever is only woken still owes his item: the answer has the command that lets it wait.
+	second := strings.TrimSpace(receive(t, p.call("another order", "open", "builder-2")).text)
+	t.Setenv("CORE_AGENT", "builder-1")
+	woken := receive(t, p.call("a text", "wake", "after", second, "2099-12-27", "09:40"))
+	_, command, _ := strings.Cut(woken.text, "say so with: core ")
+	if a := receive(t, p.call("", strings.Fields(command)...)); a != (answer{"1: builder-1 after " + second + ", 27 Dec 2099 09:40\n", 0}) {
+		t.Errorf("wake gave %+v, and its command %+v", woken, a)
 	}
 }
