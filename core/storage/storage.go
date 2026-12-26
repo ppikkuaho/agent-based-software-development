@@ -35,6 +35,7 @@ type Store struct {
 	lock   *os.File // held from Open to Close, against a second program
 	db     *sql.DB
 	acting sync.Mutex // one act at a time
+	lists  []*list    // nil while an act has them
 }
 
 // Act is recorded whole or not at all, and there is one at a time. Every
@@ -43,10 +44,28 @@ type Store struct {
 type Act struct {
 	tx     *sql.Tx
 	afters []func()
+	lists  []*list
 }
 
 // Records is one drawer of one part, with values of one type.
-type Records[T any] struct{ part, kind string }
+type Records[T any] struct{ drawer }
+
+// drawer is what two Records of the same name share, whatever their types are.
+type drawer struct{ part, kind string }
+
+// Selection is the values of a drawer that fulfil a condition.
+type Selection[T any] struct {
+	records Records[T]
+	fits    func(value T) bool
+}
+
+// list has the ids of the records that a Selection gives, the oldest first.
+type list struct {
+	of   any // the *Selection
+	from drawer
+	fits func(text string) bool
+	ids  []int64
+}
 
 // numbers is Storage's own drawer, with the last number that was given.
 var numbers = Of[number.N]("storage", "number")
@@ -114,10 +133,13 @@ func (s *Store) record(a *Act, do func(a *Act) error) error {
 	must(err, "begin an act")
 	defer tx.Rollback() // does nothing once the act is recorded
 	a.tx = tx
+	// An act that is not recorded keeps the lists, and what it did to them goes with it.
+	a.lists, s.lists = s.lists, nil
 	if err := do(a); err != nil {
 		return err
 	}
 	must(tx.Commit(), "record an act")
+	s.lists = a.lists
 	return nil
 }
 
@@ -403,51 +425,109 @@ func (a *Act) After(do func()) { a.afters = append(a.afters, do) }
 
 // Of is the drawer of a part for one kind of record. A value is kept as JSON, so
 // a new field needs no conversion: it is empty in an old record.
-func Of[T any](part, kind string) Records[T] { return Records[T]{part, kind} }
+func Of[T any](part, kind string) Records[T] { return Records[T]{drawer{part, kind}} }
 
 // Get is the value recorded under key, and whether there is one.
 func (r Records[T]) Get(a *Act, key any) (T, bool) {
-	var value T
 	var text string
 	err := a.tx.QueryRow("select value from record where part = ? and kind = ? and key = ?",
 		r.part, r.kind, fmt.Sprint(key)).Scan(&text)
 	if errors.Is(err, sql.ErrNoRows) {
-		return value, false
+		var none T
+		return none, false
 	}
 	must(err, "read "+r.name())
-	must(json.Unmarshal([]byte(text), &value), "understand "+r.name())
-	return value, true
+	return r.value(text), true
 }
 
 // Put records value under key, in place of the one that was there.
 func (r Records[T]) Put(a *Act, key any, value T) {
 	text, err := json.Marshal(value)
 	must(err, "write as JSON "+r.name())
-	_, err = a.tx.Exec(`insert into record (part, kind, key, value) values (?, ?, ?, ?)
-		on conflict (part, kind, key) do update set value = excluded.value`,
-		r.part, r.kind, fmt.Sprint(key), string(text))
+	var id int64
+	err = a.tx.QueryRow(`insert into record (part, kind, key, value) values (?, ?, ?, ?)
+		on conflict (part, kind, key) do update set value = excluded.value returning id`,
+		r.part, r.kind, fmt.Sprint(key), string(text)).Scan(&id)
 	must(err, "write "+r.name())
+	for _, l := range a.lists {
+		if l.from == r.drawer {
+			l.put(id, string(text))
+		}
+	}
 }
 
 // All is every value of the drawer, the oldest first. Changing a value does not
 // change its place.
 func (r Records[T]) All(a *Act) []T {
-	rows, err := a.tx.Query("select value from record where part = ? and kind = ? order by id", r.part, r.kind)
-	must(err, "read "+r.name())
-	defer rows.Close()
 	var all []T
-	for rows.Next() {
-		var text string
-		must(rows.Scan(&text), "read "+r.name())
-		var value T
-		must(json.Unmarshal([]byte(text), &value), "understand "+r.name())
-		all = append(all, value)
-	}
-	must(rows.Err(), "read "+r.name())
+	r.each(a, func(_ int64, text string) { all = append(all, r.value(text)) })
 	return all
 }
 
-func (r Records[T]) name() string { return "the records " + r.part + "/" + r.kind }
+// Where is the values of the drawer that fulfil a condition, for a part that wants them
+// again and again: only the first question after the start goes through the whole drawer.
+// It is called once for each condition. fits looks at nothing but the value.
+func (r Records[T]) Where(fits func(value T) bool) *Selection[T] { return &Selection[T]{r, fits} }
+
+// All is every value that fulfils the condition now, the oldest first, as in All of
+// the drawer.
+func (s *Selection[T]) All(a *Act) []T {
+	var all []T
+	for _, id := range s.list(a).ids {
+		var text string
+		must(a.tx.QueryRow("select value from record where id = ?", id).Scan(&text), "read "+s.records.name())
+		all = append(all, s.records.value(text))
+	}
+	return all
+}
+
+// list is the one that the act has, or a new one.
+func (s *Selection[T]) list(a *Act) *list {
+	for _, l := range a.lists {
+		if l.of == s {
+			return l
+		}
+	}
+	l := &list{of: s, from: s.records.drawer, fits: func(text string) bool { return s.fits(s.records.value(text)) }}
+	s.records.each(a, l.put)
+	a.lists = append(a.lists, l)
+	return l
+}
+
+// put sets the list right for a record that has this text now. It goes by the text, as
+// after a restart: a field that JSON does not keep never counts.
+func (l *list) put(id int64, text string) {
+	i, in := slices.BinarySearch(l.ids, id)
+	switch fits := l.fits(text); {
+	case fits && !in:
+		l.ids = slices.Insert(l.ids, i, id)
+	case in && !fits:
+		l.ids = slices.Delete(l.ids, i, i+1)
+	}
+}
+
+// each goes through the drawer, the oldest record first.
+func (r Records[T]) each(a *Act, do func(id int64, text string)) {
+	rows, err := a.tx.Query("select id, value from record where part = ? and kind = ? order by id", r.part, r.kind)
+	must(err, "read "+r.name())
+	defer rows.Close()
+	for rows.Next() {
+		var id int64
+		var text string
+		must(rows.Scan(&id, &text), "read "+r.name())
+		do(id, text)
+	}
+	must(rows.Err(), "read "+r.name())
+}
+
+// value is what text says, as it was recorded.
+func (r Records[T]) value(text string) T {
+	var value T
+	must(json.Unmarshal([]byte(text), &value), "understand "+r.name())
+	return value
+}
+
+func (d drawer) name() string { return "the records " + d.part + "/" + d.kind }
 
 // must ends the program if err is one, and says what failed: without its records
 // nobody could go on.
