@@ -127,5 +127,5 @@ func leaveFree(a *storage.Act, p Parts, by caller, words []string, _ string) (st
 	}
 	percent, _ := strconv.Atoi(words[0]) // it is one of the four
 	p.Machines.LeaveFree(a, percent, by.name, by.isUser)
-	return words[0] + " percent of this Mac stay free.", nil
+	return words[0] + " percent of this Mac stay free." + by.ifSaid("leave-free", words), nil
 }
