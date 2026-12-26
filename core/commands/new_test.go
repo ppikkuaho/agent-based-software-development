@@ -39,7 +39,7 @@ func (firstItem) Orders(*storage.Act, string) int { return 8 }
 // in the repository, and nothing is committed twice.
 func TestNewProjectKeepsThePersonsWork(t *testing.T) {
 	p := newProgram(t, func(home string) commands.Parts {
-		return commands.Parts{Documents: documents.New(func(string) string { return "" }), Tracker: firstItem{home: home}}
+		return commands.Parts{Documents: documents.New(noFolder), Tracker: firstItem{home: home}}
 	})
 	folder := filepath.Join(t.TempDir(), "mine")
 	git := func(words ...string) string {

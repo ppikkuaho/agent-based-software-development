@@ -1,6 +1,7 @@
 package commands_test
 
 import (
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -77,19 +78,22 @@ type oneProject struct {
 	project string
 }
 
-func (o oneProject) Of(folder string) string {
+func (o oneProject) Of(folder string) (string, error) {
 	if filepath.Base(folder) != "below" {
-		return ""
+		return "", nil
 	}
-	return o.project
+	return o.project, nil
 }
+
+// noFolder is for projects whose charter no test asks for.
+func noFolder(string) (string, error) { return "", errors.New("no folder") }
 
 // handInParts has the real Tracker: what it keeps of an item that came back decides
 // where the next hand-in sends it.
 func handInParts(home string) commands.Parts {
 	file := filepath.Join(home, "called")
 	p := commands.Parts{Agents: anyAgent{project: filepath.Join(home, "project.git"), heard: filepath.Join(home, "heard")}, Queue: queueOfTest{mergequeue.New(nil, nil, nil, nil, nil), file},
-		Documents: documents.New(func(string) string { return "" }),
+		Documents: documents.New(noFolder),
 		Projects:  oneProject{project: filepath.Join(home, "project.git")}}
 	p.Tracker = notedTracker{called: file, Door: tracker.New(nil, p.Agents, p.Documents,
 		func(a *storage.Act, n number.N) (number.State, bool) {

@@ -6,29 +6,35 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
-	"strings"
 )
 
 // file is the path of projects.json, from which the versions that keep no records of
 // projects take what they need: {"REPOSITORY": {"folder": "FOLDER", "orders": 8}}.
 type file string
 
-// fields is an entry with all that stands there, also what this version does not know.
-type fields map[string]any
+// fields is an entry with all that stands there, each value as it is written, also what
+// this version does not know.
+type fields map[string]json.RawMessage
 
-func (e fields) folder() string {
-	folder, _ := e["folder"].(string)
+// folder is "" if the entry does not say it.
+func (e fields) folder() (folder string) {
+	json.Unmarshal(e["folder"], &folder)
 	return folder
 }
 
 // orders is 8 if the entry does not say it, as in the versions that read it.
 func (e fields) orders() int {
-	number, _ := e["orders"].(json.Number)
-	n, err := number.Int64()
-	if err != nil {
+	n := 8
+	if err := json.Unmarshal(e["orders"], &n); err != nil {
 		return 8
 	}
-	return int(n)
+	return n
+}
+
+// set writes both, which any text and number can be.
+func (e fields) set(folder string, orders int) {
+	e["folder"], _ = json.Marshal(folder)
+	e["orders"], _ = json.Marshal(orders)
 }
 
 // load gives the entries. A file that is missing has none.
@@ -39,9 +45,7 @@ func (f file) load() (map[string]fields, error) {
 	}
 	all := map[string]fields{}
 	if err == nil {
-		read := json.NewDecoder(strings.NewReader(string(text)))
-		read.UseNumber() // a large number in a field we do not know would change
-		err = read.Decode(&all)
+		err = json.Unmarshal(text, &all)
 	}
 	if err == nil && all == nil {
 		err = errors.New("it says null")

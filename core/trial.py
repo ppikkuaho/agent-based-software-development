@@ -1,7 +1,8 @@
 """trial.py [BEFORE]: the whole program at work, in a home of its own that it removes again. Builders bring changes to main
-while there is a new version, a conflict, a red check, a pause and a kill. BEFORE is a folder with the code of core of the
-version in use, with the keep.sh of its home. It has to know core use: the trial begins with it, goes on with the one from
-here, back, and there again, all under that keep.sh. Without BEFORE everything is from here.
+while there is a new version, a conflict, a red check, a pause, a kill and another repository in place of the person's
+folder. BEFORE is a folder with the code of core of the version in use, with the keep.sh of its home. It has to know core
+use: the trial begins with it, goes on with the one from here, back, and there again, all under that keep.sh. Without
+BEFORE everything is from here.
 Everything is real but the agents: in place of core-freehand a script does the steps that stand in its order, one for each
 turn. What an agent of Claude does with a message is not tried here; the check of core/agents/internal/turn/freehand has it."""
 import json
@@ -117,6 +118,47 @@ def exchange(version):
     return command
 
 
+def killed():
+    """core is killed, and up again."""
+    old = serving()
+    os.kill(int(old[0]), signal.SIGKILL)
+    until("core is back after a kill", lambda: serving() not in ([], old) and core("list"))
+
+
+def another_at_its_place():
+    """Another repository lies where the person's folder was. Nothing of the project gets into it, and nothing of it into
+    the project; its own folder follows again once it is back."""
+    mine = top / "mine"
+    core("write", "charter", "version", "0", text="the project's")
+    mine.rename(top / "own")
+    made = sh("git init -q -b main mine; cd mine; mkdir .gui2; echo theirs | tee .gui2/charter.md both.txt staged > open;"
+              "git add .gui2 both.txt; git -c user.name=t -c user.email=t@localhost commit -qm theirs; git branch other; git add staged")
+    assert made.returncode == 0, made.stderr
+    stands = lambda: {f: f.read_bytes() for f in mine.rglob("*") if f.is_file()}  # Git's own files too
+    before = stands()
+    said = "it was written"
+    try:
+        core("write", "charter", "version", "1", text="unseen")
+    except AssertionError as why:
+        said = str(why)
+    order(change("away"))
+    until("a change is on main without the folder", lambda: "away" in main_has())
+    killed()
+    order(change("still"))
+    until("another is, after a new start", lambda: "still" in main_has())
+    until("nothing is open", lambda: core("list") == "Nothing is open.")
+    time.sleep(0.5)  # the folder would follow after that
+    charter, after = core("read", "charter"), stands()
+    changed = [str(f) for f in before.keys() | after.keys() if before.get(f) != after.get(f)]
+    assert not changed, f"another repository at the recorded place was changed: {sorted(changed)[:9]}"
+    assert charter == "the project's", f"the charter has become {charter!r}"
+    assert "core projects move" in said, f"core write of the charter: {said}"
+    shutil.rmtree(mine)
+    (top / "own").rename(mine)
+    order(change("back"))
+    until("the folder that is back has followed", lambda: "back" in sh("cat mine/*.txt").stdout.split())
+
+
 def in_use(command):
     until("core use has ended", lambda: command.poll() is not None)
     said = command.stdout.read()
@@ -188,9 +230,7 @@ def trial(before):
     until("a check is at work", lambda: times("pause"))
     core("pause", "here", text="a trial")
     let("pause")
-    old = serving()
-    os.kill(int(old[0]), signal.SIGKILL)
-    until("core is back after a kill", lambda: serving() not in ([], old) and core("list"))
+    killed()
     order(change("s"), of=second)
     until("a change is on main in the second project", lambda: "s" in main_has(second))
     assert "p" not in main_has(), "main has moved in the pause"
@@ -205,6 +245,8 @@ def trial(before):
     assert len(words) == len(set(words)), f"twice on main: {words}"
     until("the person's folder has followed", lambda: sh("cat mine/*.txt").stdout.split() == words)
     assert not (home / "housekeeping/failed").exists(), "a version counts as failed"
+
+    another_at_its_place()
 
     # A version that ends at once: core use says why, and the one before goes on.
     (builds / "broken").mkdir()

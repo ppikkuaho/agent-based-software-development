@@ -74,15 +74,14 @@ var others = map[string]string{
 
 // Texts is the door of Documents; what it does is described there.
 type Texts struct {
-	folder func(project string) string
-	logged map[string]bool // the files whose failure the log has; used only inside an act
+	folder func(project string) (string, error)
+	logged map[string]bool // the failures that the log has; used only inside an act
 }
 
-func New(folder func(project string) string) Texts { return Texts{folder, map[string]bool{}} }
+func New(folder func(project string) (string, error)) Texts { return Texts{folder, map[string]bool{}} }
 
 func (t Texts) Write(a *storage.Act, project, name, text, by string, seen int) (int, error) {
-	file := t.file(project, name)
-	now, _, err := takeUp(a, project, name, file)
+	now, _, err := t.takeUp(a, project, name)
 	if err != nil {
 		return 0, fmt.Errorf("nothing was written: %w", err)
 	}
@@ -91,10 +90,12 @@ func (t Texts) Write(a *storage.Act, project, name, text, by string, seen int) (
 	}
 	// The file comes first. If the program ends before the record, the next look
 	// takes the new text up; the other way round the old one would come back as an edit.
-	if file != "" {
-		if err := writeFile(file, text); err != nil {
-			return 0, fmt.Errorf("nothing was written: %w", err)
-		}
+	file, err := t.file(project, name)
+	if err == nil && file != "" {
+		err = writeFile(file, text)
+	}
+	if err != nil {
+		return 0, fmt.Errorf("nothing was written: %w", err)
 	}
 	return record(a, project, name, Text{Text: text, By: by, Version: seen + 1, At: time.Now()}).Version, nil
 }
@@ -103,10 +104,9 @@ func (t Texts) Read(a *storage.Act, project, name string, version int) (Text, bo
 	if version != 0 {
 		return versions.Get(a, versionKey(project, name, version))
 	}
-	file := t.file(project, name)
-	now, ok, err := takeUp(a, project, name, file)
-	if err != nil && !t.logged[file] {
-		t.logged[file] = true
+	now, ok, err := t.takeUp(a, project, name)
+	if err != nil && !t.logged[err.Error()] {
+		t.logged[err.Error()] = true
 		log.Printf("the newest recorded version of %q counts, not the file: %v", name, err)
 	}
 	return now, ok
@@ -118,15 +118,21 @@ func (t Texts) Look(a *storage.Act, project, name string) (version int, at time.
 }
 
 // takeUp gives the newest version. If the file has another text, that is recorded
-// first as the next one. With an error, the file could not be read, and the
-// version is the newest recorded one. If there is none, there is no text: a draft
-// would be taken for what stands in the file.
-func takeUp(a *storage.Act, project, name, file string) (Text, bool, error) {
+// first as the next one. With an error, the file could not be read or the project has no
+// folder now, and the version is the newest recorded one. If there is none, there is no
+// text: a draft would be taken for what stands in the file.
+func (t Texts) takeUp(a *storage.Act, project, name string) (Text, bool, error) {
 	now, ok := recorded(a, project, name)
-	if file == "" {
+	file, err := t.file(project, name)
+	if err == nil && file == "" {
 		return now, ok, nil
 	}
-	text, at, there, err := readFile(file)
+	var text string
+	var at time.Time
+	var there bool
+	if err == nil {
+		text, at, there, err = readFile(file)
+	}
 	if err != nil && now.Version == 0 {
 		return Text{}, false, err
 	}

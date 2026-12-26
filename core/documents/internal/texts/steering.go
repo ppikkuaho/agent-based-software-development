@@ -15,17 +15,18 @@ var steering = map[string]string{
 	"current work": ".gui2/current-work.md",
 }
 
-// file is where the text lies as a file, "" if only the records have it.
-func (t Texts) file(project, name string) string {
+// file is where the text lies as a file, "" if only the records have it. The error says
+// why the project has no folder now.
+func (t Texts) file(project, name string) (string, error) {
 	path, is := steering[name]
 	if !is {
-		return ""
+		return "", nil
 	}
-	folder := t.folder(project)
-	if folder == "" {
-		return ""
+	folder, err := t.folder(project)
+	if err != nil {
+		return "", err
 	}
-	return filepath.Join(folder, path)
+	return filepath.Join(folder, path), nil
 }
 
 // readFile gives the text as the records keep it: JSON has no place for a byte that

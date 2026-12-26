@@ -28,16 +28,16 @@ type Found = texts.Found
 // file's time and by "". So whoever passes on a number from here has to let the act
 // be recorded, also after a Newer: otherwise the number belongs to no text, and a
 // Write with it could go over a further edit that nobody has seen. While the file
-// is missing or cannot be read, the newest recorded version counts. Without one, a
-// missing file gives the draft that comes with the program, and one that cannot be
-// read gives no text.
+// is missing or cannot be read, or the project has no folder, the newest recorded version
+// counts. Without one, a missing file gives the draft that comes with the program, and
+// the other two give no text.
 type Door interface {
 	// Write records text as the newest version and gives the number of that
 	// version. seen is the version that the writer has read, 0 if the project has
 	// none of its own. If somebody else has written since, nothing is written, and
 	// the error is a Newer with the newer text: the writer reads it first. Let
 	// the act be recorded all the same, see above. With any other error the file could
-	// not be read or written, and nothing is recorded.
+	// not be read or written, or the project has no folder for it, and nothing is recorded.
 	Write(a *storage.Act, project, name, text, by string, seen int) (int, error)
 
 	// Read gives one version of a text, or the newest if version is 0. Every
@@ -63,6 +63,5 @@ type Door interface {
 }
 
 // New makes the part. folder gives the person's own folder of a project, where the
-// charter and the current work lie as files; "": there is none, and only the
-// records count.
-func New(folder func(project string) string) Door { return texts.New(folder) }
+// charter and the current work lie as files, or says why there is none now.
+func New(folder func(project string) (string, error)) Door { return texts.New(folder) }

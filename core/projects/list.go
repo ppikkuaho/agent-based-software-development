@@ -1,14 +1,21 @@
 package projects
 
 import (
+	"fmt"
 	"path/filepath"
+	"strings"
 	"sync/atomic"
 
 	"core/storage"
 )
 
 // project is what is recorded of one, by Name, the path of its repository.
-type project struct{ Name, Folder string }
+type project struct {
+	Name, Folder string
+	// Settled: a start, Begin or Move has decided about the mark. Without it the project
+	// comes from a version that knows no mark, and the next start decides.
+	Settled bool
+}
 
 var records = storage.Of[project]("projects", "project")
 
@@ -37,21 +44,34 @@ func (l *list) find(name string) (project, bool) {
 	return project{}, false
 }
 
-func (l *list) Folder(name string) string {
-	p, _ := l.find(name)
-	return p.Folder
+func (l *list) Folder(name string) (string, error) {
+	p, there := l.find(name)
+	if !there {
+		return "", fmt.Errorf("There is no project %s.", name)
+	}
+	if err := p.none(); err != nil {
+		return "", err
+	}
+	return p.Folder, nil
 }
 
-func (l *list) Of(folder string) string {
+func (l *list) Of(folder string) (string, error) {
 	all := l.get()
 	for at := filepath.Clean(folder); ; at = filepath.Dir(at) {
-		for _, p := range all {
-			if filepath.Clean(p.Folder) == at {
-				return p.Name
+		var none error
+		for _, p := range all { // two can have the same place, and the mark says whose folder it is
+			if filepath.Clean(p.Folder) != at {
+				continue
+			}
+			if none = p.none(); none == nil {
+				return p.Name, nil
 			}
 		}
-		if at == filepath.Dir(at) {
-			return ""
+		if none != nil || at == filepath.Dir(at) {
+			return "", none
 		}
 	}
 }
+
+// quote makes a path one word of a command.
+func quote(path string) string { return "'" + strings.ReplaceAll(path, "'", `'\\''`) + "'" }

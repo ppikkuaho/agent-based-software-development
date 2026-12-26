@@ -67,7 +67,7 @@ func (badRun) Look(_ *storage.Act, n number.N) (machines.Report, bool) {
 func TestASlipIsRefusedAndNothingIsDone(t *testing.T) {
 	p := newProgram(t, func(home string) commands.Parts {
 		p := commands.Parts{Agents: anyAgent{project: "/some/project.git", heard: filepath.Join(home, "heard")}, Queue: noChanges{}, Machines: badRun{},
-			Housekeeping: noPause{}, Documents: documents.New(func(string) string { return "" })}
+			Housekeeping: noPause{}, Documents: documents.New(noFolder)}
 		p.Tracker = tracker.New(nil, p.Agents, p.Documents,
 			func(a *storage.Act, n number.N) (number.State, bool) {
 				if item, ok := p.Tracker.Look(a, n); ok {
@@ -177,7 +177,7 @@ func TestASlipIsRefusedAndNothingIsDone(t *testing.T) {
 		if a := receive(t, p.call("", "builders", try.n)); a != want {
 			t.Errorf("core builders %s by %s gave %+v", try.n, try.who, a)
 		}
-		if a := receive(t, p.call("", "projects")); a != (answer{fmt.Sprintf("/some/project.git: /some/folder (not there now), builders: %d\n", n), 0}) {
+		if a := receive(t, p.call("", "projects")); a != (answer{fmt.Sprintf("/some/project.git: /some/folder (is not there now), builders: %d\n", n), 0}) {
 			t.Errorf("after core builders %s by %s, core projects gave %+v", try.n, try.who, a)
 		}
 	}

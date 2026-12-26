@@ -27,7 +27,7 @@ func (namedForRole) Look(_ *storage.Act, name string) (agents.Report, bool) {
 // manager and the person.
 func TestTextStaysTheSameToTheLastLetter(t *testing.T) {
 	p := newProgram(t, func(home string) commands.Parts {
-		return commands.Parts{Agents: namedForRole{}, Documents: documents.New(func(string) string { return home })}
+		return commands.Parts{Agents: namedForRole{}, Documents: documents.New(func(string) (string, error) { return home, nil })}
 	})
 	t.Setenv("CORE_AGENT", "manager-1")
 	t.Setenv("CORE_PROJECT", "/some/project.git")
