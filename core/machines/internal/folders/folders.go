@@ -106,18 +106,27 @@ func (f *Folders) AsItIs(path string) (string, error) {
 }
 
 // Settings are what the project.json of a commit says of a run. Each is empty or 0
-// if the file does not name it or cannot be read.
+// if the file does not name it or is not there.
 type Settings struct {
 	Prepare string // the command that makes a machine ready for the project
 	Limit   int    // after so many seconds a run is ended
 	On      string // the kind of machine for checks, "linux" or "mac"; empty is any
 }
 
-func (f *Folders) Settings(project, commit string) (says Settings) {
-	if text, err := git(nil, "", "--git-dir", project, "cat-file", "blob", commit+":project.json"); err == nil {
-		json.Unmarshal([]byte(text), &says)
+func (f *Folders) Settings(project, commit string) (says Settings, err error) {
+	// Git ends with the same number for every failure of cat-file, also for a missing file.
+	there, err := git(nil, "", "--git-dir", project, "ls-tree", commit, "project.json")
+	if err != nil || there == "" {
+		return says, err
 	}
-	return says
+	text, err := git(nil, "", "--git-dir", project, "cat-file", "blob", commit+":project.json")
+	if err == nil {
+		err = json.Unmarshal([]byte(text), &says)
+	}
+	if err != nil {
+		err = fmt.Errorf("project.json of %s: %w", commit, err)
+	}
+	return says, err
 }
 
 // git runs one command, without hooks, and gives what it printed. A machine has no
