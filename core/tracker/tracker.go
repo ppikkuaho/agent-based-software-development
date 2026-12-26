@@ -56,6 +56,8 @@ type Door interface {
 	// reason. An answer with more than yes or no, such as a yes with a condition, he
 	// passes back to whoever asked and does not end it: whoever waits for the item
 	// hears only that it has ended.
+	// A reviewer or tester is every agent whose role has that as its last word, such as
+	// security-reviewer.
 	// An item that a reviewer or tester opened or gave back ends only with him, the
 	// person, or the coordinator, the manager or the QA lead of its project: if anybody
 	// else ends it, it goes on to him.
@@ -171,7 +173,7 @@ func (t *door) Open(a *storage.Act, project, by, to, text string, after After) (
 	if err := t.waiting.Refuse(a, after.Numbers); err != nil {
 		return 0, err
 	}
-	n := t.items.Open(a, project, by, to, text, after, false)
+	n := t.items.Open(a, project, by, to, text, after)
 	t.items.Fill(a)
 	return n, nil
 }
