@@ -25,8 +25,8 @@ var Roles = turn.Names
 // Door is all that the other parts know of Agents.
 type Door interface {
 	// Tell brings a message, between two commands or by waking the agent. who is
-	// an agent or a role. Of manager, planner, architect, coordinator and
-	// test-engineer a project has one agent, made with the first message; any other
+	// an agent or a role. Of manager, planner, architect, coordinator, qa-lead and
+	// test-architect a project has one agent, made with the first message; any other
 	// role, such as "builder", gets a new agent each time. It gives the agent that
 	// has the message. If who is neither a role nor an agent, it gives "" and
 	// records nothing.

@@ -1,0 +1,132 @@
+package commands_test
+
+import (
+	"errors"
+	"io/fs"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"core/commands"
+	"core/documents"
+	"core/number"
+	"core/storage"
+	"core/tracker"
+)
+
+// firstItem answers with whatever the first item of a project is.
+type firstItem struct{ tracker.Door }
+
+func (firstItem) Open(_ *storage.Act, project, by, to, text string, _ tracker.After) (number.N, error) {
+	return 0, errors.New(strings.Join([]string{filepath.Base(project), by, to, text}, "|"))
+}
+
+// The person's work is safe when a folder becomes a project: what is not committed
+// is named, and the folder stays as it was. A try that was cut off, here before the
+// entry, is finished by the same command, with the same commit in the folder and
+// in the repository, and nothing is committed twice.
+func TestNewProjectKeepsThePersonsWork(t *testing.T) {
+	p := newProgram(t, func(home string) commands.Parts {
+		return commands.Parts{
+			Documents: documents.New(nil, func(string) string { return "" }),
+			Tracker:   firstItem{},
+			Project:   func(string) string { return "" },
+			Enter: func(name, _ string, fill func(string) error) error {
+				if err := fill(filepath.Join(home, name+".git")); err != nil {
+					return err
+				}
+				if !exists(filepath.Join(home, "cut")) {
+					called(filepath.Join(home, "cut"))
+					os.Exit(3)
+				}
+				return nil
+			},
+		}
+	})
+	folder := filepath.Join(t.TempDir(), "mine")
+	git := func(words ...string) string {
+		t.Helper()
+		cmd := exec.Command("git", append([]string{"-C", folder, "-c", "user.name=test", "-c", "user.email=test@localhost"}, words...)...)
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("git %v: %v\n%s", words, err, out)
+		}
+		return string(out)
+	}
+	write := func(name, text string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(folder, name), []byte(text), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// stands is every file of the folder, but for Git's, and the last commit.
+	stands := func() string {
+		t.Helper()
+		all := git("rev-parse", "HEAD")
+		err := filepath.WalkDir(folder, func(path string, e fs.DirEntry, err error) error {
+			if err == nil && e.Name() == ".git" {
+				return fs.SkipDir
+			}
+			if err != nil || e.IsDir() {
+				return err
+			}
+			text, err := os.ReadFile(path)
+			all += path + ": " + string(text) + "\n"
+			return err
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return all
+	}
+	if err := os.Mkdir(folder, 0700); err != nil {
+		t.Fatal(err)
+	}
+	git("init", "-q", "-b", "main")
+	write("kept", "first")
+	write(".gitignore", "docs\n")
+	git("add", ".")
+	git("commit", "-q", "-m", "first")
+	p.start(t)
+
+	refused := func(files string) {
+		t.Helper()
+		before := stands()
+		got := receive(t, p.call("wanted", "new", folder))
+		if got.exit != 1 || !strings.Contains(got.text, "Not committed:\n"+files+"\nSettle") {
+			t.Errorf("not refused with the name of the file: %+v", got)
+		}
+		if after := stands(); after != before {
+			t.Errorf("the folder was\n%s\nand is\n%s", before, after)
+		}
+	}
+	write("kept", "changed")
+	write("new", "mine")
+	refused(" M kept\n?? new")
+	git("add", ".")
+	git("commit", "-q", "-m", "second")
+	if err := os.Mkdir(filepath.Join(folder, "docs"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	write("docs/principles.md", "the person's own, which Git does not name")
+	refused("!! docs/principles.md")
+	if err := os.Remove(filepath.Join(folder, "docs/principles.md")); err != nil {
+		t.Fatal(err)
+	}
+
+	cut := p.call("wanted", "new", folder)
+	p.running.Wait()
+	receive(t, cut)
+	p.start(t)
+	if got := receive(t, p.call("wanted,\nto the letter", "new", folder)); got.text != "mine.git|person|manager|wanted,\nto the letter\n" {
+		t.Errorf("the second try gave %+v", got)
+	}
+	if got, want := git("--git-dir", filepath.Join(p.home, "mine.git"), "rev-parse", "main"), git("rev-parse", "main"); got != want {
+		t.Errorf("the repository is at %s, the folder at %s", got, want)
+	}
+	if got := git("rev-list", "--count", "main") + git("status", "--porcelain") + git("show", "main:kept"); got != "3\nchanged" {
+		t.Errorf("the folder has commits, changes and work: %s", got)
+	}
+}

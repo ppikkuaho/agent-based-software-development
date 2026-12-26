@@ -44,14 +44,15 @@ type Door interface {
 	// whom the item was going, otherwise done; never back to by, and never dropped.
 	// If a number in after turns bad, the item goes to by, who passed it, with the
 	// reason. Whoever has the item may pass it, whoever opened it, the coordinator,
-	// the manager, and while it waits whoever passed it on; whoever gets it later may
-	// not yet. An item for the person stays with the person, and the manager is told.
-	// He ends it with the answer: done, and what waited for it goes on; dropped, and
-	// that comes back with the reason. An answer with more than yes or no, such as a
-	// yes with a condition, he passes back to whoever asked and does not end it:
-	// whoever waits for the item hears only that it has ended.
+	// the manager, the QA lead, and while it waits whoever passed it on; whoever gets
+	// it later may not yet. An item for the person stays with the person, and the
+	// manager is told. He ends it with the answer: done, and what waited for it goes
+	// on; dropped, and that comes back with the reason. An answer with more than yes
+	// or no, such as a yes with a condition, he passes back to whoever asked and does
+	// not end it: whoever waits for the item hears only that it has ended.
 	// An item that a reviewer or tester opened or gave back ends only with him, the
-	// coordinator or the manager: if anybody else ends it, it goes on to him.
+	// coordinator, the manager or the QA lead: if anybody else ends it, it goes on to
+	// him.
 	// Whoever ends an item with done, it first waits for all open items opened by the
 	// reviewers and testers who have had it, but for those that wait for it. One who
 	// opened the item itself does not count.
@@ -83,6 +84,10 @@ type Door interface {
 	// being counted.
 	Whenever(a *storage.Act, w Automation)
 
+	// Automations gives every automation that is set up in the project, as it now
+	// stands, and "main is red", which comes with the program, but none that is gone.
+	Automations(a *storage.Act, project string) []Automation
+
 	// Look gives one item. False: item is no item.
 	Look(a *storage.Act, item number.N) (Item, bool)
 
@@ -94,7 +99,7 @@ type Door interface {
 
 	// Changed is called by main.go when something that has a number has news. A
 	// number that nothing waits for is ignored. If it is a change and main is red,
-	// test-engineer gets an item with main's output, unless the last one is still
+	// test-architect gets an item with main's output, unless the last one is still
 	// open. That one goes back to whoever passed it on, with the output, if it waits
 	// for n or has waited for half an hour. It needs no place. Nobody has to set
 	// that up. A change that is on main counts for the automations when its news comes.
@@ -184,6 +189,10 @@ func (t *door) Wake(a *storage.Act, who, text string, after After) error {
 func (t *door) Whenever(a *storage.Act, w Automation) {
 	t.automations.Whenever(a, w)
 	t.items.Fill(a)
+}
+
+func (t *door) Automations(a *storage.Act, project string) []Automation {
+	return automations.Of(a, project)
 }
 
 func (t *door) Look(a *storage.Act, item number.N) (Item, bool) { return t.items.Look(a, item) }

@@ -21,7 +21,8 @@ var (
 	roles = map[string]Role{
 		"manager":        {true, true, opus, "high", "1h", 400_000},
 		"planner":        {true, false, opus, "high", "1h", 400_000},
-		"test-engineer":  {true, false, opus, "high", "1h", 400_000},
+		"qa-lead":        {true, false, opus, "high", "1h", 400_000},
+		"test-architect": {true, false, opus, "high", "1h", 400_000},
 		"architect":      {true, false, opus, "xhigh", "1h", 400_000},
 		"coordinator":    {true, false, opus, "medium", "1h", 400_000},
 		"design-planner": {false, false, opus, "high", "1h", 0},

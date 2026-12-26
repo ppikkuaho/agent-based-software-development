@@ -9,6 +9,7 @@ import io
 import json
 import os
 import pwd
+import re
 import signal
 import subprocess
 import sys
@@ -277,21 +278,48 @@ class ClaudeProgram(unittest.TestCase):
                           for b in m["content"] if b["type"] == "image"], [png])
 
     def test_several_calls_in_one_answer(self):
-        # Protects that no call is lost: the program leaves one pending and refuses the others.
+        # Protects that no call is lost or made twice: the program leaves one pending and refuses the others, and what the
+        # agent reads at each has to be true, also when Freehand died or was stopped in one of them.
         agent = self.agent()
         self.answers = [call("echo first", "echo second", "echo third"), say("done")]
         self.assertEqual(self.turn(agent, "go")[1], "done")
         self.assertEqual(agent.provider.open_calls(agent.items), [])
-        self.assertNotIn("Make it again", str(agent.items))
         self.assertEqual([b["type"] for b in agent.items[1]["content"]], ["tool_use"] * 3)
         self.assertEqual(self.flags(), ["--resume"])
         journal = [json.loads(line) for line in (agent.log_dir / "journal.jsonl").read_text().splitlines()]
         self.assertEqual([json.loads(e["args"])["command"] for e in journal if e["kind"] == "tool_call"],
                          ["echo first", "echo second", "echo third"])
-        heard = self.heard(self.asked[-1])
-        self.assertLess(heard.index("[1]\\nfirst"), heard.index("[2]\\nsecond"))
-        self.assertIn("[3]\\nthird", heard)
         self.assertEqual(len(self.asked), 2)
+        others = ["PreToolUse:mcp__freehand__bash hook error: This is no error. The call is run together with the first one "
+                  "of this answer, and its result stands there. Do not make it again."] * 2
+
+        def results():
+            return [text(b["content"]) for m in self.asked[-1]["messages"] if isinstance(m["content"], list)
+                    for b in m["content"] if b["type"] == "tool_result"]
+        *refused, first = results()
+        self.assertEqual(refused, others)
+        ran = "\n\n".join(f"[{n}]\n{r}\n[exit 0, 0.0s]" for n, r in enumerate(("first", "second", "third"), 1))
+        self.assertEqual(re.sub(r"\d\.\ds", "0.0s", first), "[All 3 calls of your answer were run, one after the other. Their "
+                         f"results, in the order of the calls:]\n\n{ran}")
+
+        stopped = "[interrupted by the user before this finished]"
+        for end, read in ((SystemExit, [freehand.NO_RESULT] * 3), (freehand.Cancelled, ["ran", stopped, stopped])):
+            with self.subTest(end.__name__):
+                agent, ran = self.agent(), []
+
+                def breaks(_, command):
+                    ran.append(command)
+                    if command == "two":
+                        raise end
+                self.answers = [call("one", "two", "three"), say("done")]
+                with self.tool(breaks):
+                    with self.assertRaises(end):
+                        self.turn(agent, "go")
+                    if end is freehand.Cancelled:
+                        agent.interrupted()                 # as the window does
+                    self.assertEqual(self.turn(turn.Worker(agent.h), "go on")[1], "done")
+                self.assertEqual(ran, ["one", "two"])
+                self.assertEqual(results(), [*others, "\n\n".join(f"[{n}]\n{r}" for n, r in enumerate(read, 1))])
 
     def test_mistaken_call_does_not_end_the_turn(self):
         # Protects a long conversation from a slip of Claude's. A tool that does not exist is answered by the program,
@@ -532,7 +560,7 @@ class ClaudeProgram(unittest.TestCase):
                 self.assertEqual(len(self.asked), 3)
                 self.assertEqual([heard.count(t) for t in ("exec sleep 60", "this tool call has no result",
                                                            "2 tool call(s) had no result", "were run")],
-                                 [1, 1, 1, 0] if where == "tool" else [0, 0, 0, 0])
+                                 [1, 2, 1, 0] if where == "tool" else [0, 0, 0, 0])
                 self.assertEqual(self.flags(), ["--resume", "--resume-session-at"] if where == "answer" else ["--resume"])
 
     def test_compaction_leaves_no_session(self):

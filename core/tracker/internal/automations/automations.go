@@ -83,9 +83,10 @@ func (x Automations) Whenever(a *storage.Act, w Automation) {
 	}
 }
 
-// of gives the automations of the project, with the one that comes with the program.
-func of(a *storage.Act, project string) []Automation {
-	list := []Automation{{Project: project, Name: mainIsRed, When: When{Red: true}, To: items.TestEngineer, Text: red}}
+// Of gives the automations of the project, with the one that comes with the program,
+// without those that are gone.
+func Of(a *storage.Act, project string) []Automation {
+	list := []Automation{{Project: project, Name: mainIsRed, When: When{Red: true}, To: items.TestArchitect, Text: red}}
 	for _, w := range automations.All(a) {
 		if w.Project != project {
 			continue
@@ -104,7 +105,7 @@ func (x Automations) Changed(a *storage.Act, n number.N) {
 	if !ok {
 		return
 	}
-	for _, w := range of(a, change.Project) {
+	for _, w := range Of(a, change.Project) {
 		if w.When.Red && change.Main.Is == number.Bad {
 			x.red(a, w, n, change.Main.Why)
 		}

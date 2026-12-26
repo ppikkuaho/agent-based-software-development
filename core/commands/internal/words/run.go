@@ -24,7 +24,7 @@ const (
 var _ = command("run", `core run 'COMMAND' [limit 2h]
                                                on a copy of your folder; it ends after the limit in project.json, or 300 seconds.
                                                A longer test names its own limit, and never runs on this Mac
-core run stop N`, run)
+core run stop N`, forAgents(run))
 
 // run is `core run 'COMMAND' [limit 2h]` and `core run stop N`. While the command waits, it
 // asks with `run wait N SINCE COMMAND`, so the program keeps nothing about it.

@@ -49,6 +49,9 @@ func readText(a *storage.Act, p Parts, by caller, words []string, _ string) (way
 	if err != nil {
 		return way.Answer{}, err
 	}
+	if version == 0 && slices.Contains(words, "version") {
+		return way.Answer{}, errForm // Read would give the newest, and not that one
+	}
 	text, ok := p.Documents.Read(a, by.project, name, version)
 	if !ok {
 		return way.Answer{}, fmt.Errorf("There is no text called %s here.", strings.Join(words, " "))
@@ -74,11 +77,11 @@ func withNote(do func(a *storage.Act, p Parts, by caller, words []string, text s
 	}
 }
 
-// parseText reads `NAME [version N]`; without a version it gives 0. A number is no
-// name, because `core read` would never find that text.
+// parseText reads `NAME [version N]`; without a version it gives 0, the version of a
+// text as it comes with core. A number is no name, because `core read` would never find that text.
 func parseText(words []string) (name string, version int, err error) {
 	if i := slices.Index(words, "version"); i >= 0 {
-		if i != len(words)-2 || parseNumber(words[i+1]) == 0 {
+		if i != len(words)-2 || parseNumber(words[i+1]) == 0 && words[i+1] != "0" {
 			return "", 0, errForm
 		}
 		words, version = words[:i], int(parseNumber(words[i+1]))

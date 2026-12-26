@@ -62,12 +62,13 @@ const Person = "person"
 
 // The roles that the Tracker treats in a way of their own.
 const (
-	Coordinator  = "coordinator"
-	Manager      = "manager"
-	Builder      = "builder"
-	Reviewer     = "reviewer"
-	Tester       = "tester"
-	TestEngineer = "test-engineer"
+	Coordinator   = "coordinator"
+	Manager       = "manager"
+	Builder       = "builder"
+	Reviewer      = "reviewer"
+	Tester        = "tester"
+	QALead        = "qa-lead"
+	TestArchitect = "test-architect"
 )
 
 // Waiting is what this part needs of internal/waiting. Until and Changed may call
@@ -123,8 +124,8 @@ type record struct {
 	Next string
 
 	// GaveBack is the reviewer or tester who last passed the item to somebody else.
-	// It is empty again once the coordinator or the manager has given it to another
-	// one, as after a reviewer that stopped.
+	// It is empty again once one who directs has given it to another one, as after a
+	// reviewer that stopped.
 	GaveBack string
 
 	// Checked is every reviewer and tester who has had the item, but for its opener.
@@ -474,11 +475,11 @@ func (t Items) checks(a *storage.Act, who string) bool {
 	return who == Reviewer || who == Tester || role == Reviewer || role == Tester
 }
 
-// directs says whether who is the coordinator or the manager, who may move and end
-// every item. A review waits for its findings also if one of them ends it.
+// directs says whether who is the coordinator, the manager or the QA lead, who may
+// move and end every item. A review waits for its findings also if one of them ends it.
 func (t Items) directs(a *storage.Act, who string) bool {
 	role := t.role(a, who)
-	return role == Coordinator || role == Manager
+	return role == Coordinator || role == Manager || role == QALead
 }
 
 // waits says whether nobody has the item yet: it waits for numbers, for a time or
