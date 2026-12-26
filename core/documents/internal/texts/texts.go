@@ -59,14 +59,9 @@ type latest struct {
 //go:embed roles drafts
 var files embed.FS
 
-// everyRole is the paragraph that ends every role's text that comes with the program,
-// before the names of its files.
-//
-//go:embed every-role.md
-var everyRole string
-
 // others has the texts that a new project begins with, all of steering among them,
-// the one that says how it begins, and the one that says what project.json looks like.
+// the one that says how it begins, the one that says what project.json looks like, and
+// the paragraph for the agents of every role.
 var others = map[string]string{
 	"charter":           "drafts/charter.md",
 	"current work":      "drafts/current-work.md",
@@ -74,6 +69,7 @@ var others = map[string]string{
 	"practice examples": "drafts/practice-examples.md",
 	"new project":       "drafts/new-project.md",
 	"checks":            "drafts/checks.md",
+	"every role":        "drafts/every-role.md",
 }
 
 // Texts is the door of Documents; what it does is described there.
@@ -204,12 +200,7 @@ func shipped(name string) (Text, bool) {
 	if err != nil {
 		return Text{}, false // no text of that name comes with the program
 	}
-	text := string(raw)
-	if is {
-		end := strings.Index(text+"\n## Files\n", "\n## Files\n")
-		text = text[:end] + "\n" + everyRole + text[end:]
-	}
-	return Text{Text: text}, true
+	return Text{Text: string(raw)}, true
 }
 
 // key quotes both, so that no two pairs of project and name have the same one.

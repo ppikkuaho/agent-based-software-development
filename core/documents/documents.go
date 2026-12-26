@@ -45,8 +45,10 @@ type Door interface {
 	// comes with the program, as version 0: "charter" and "current work",
 	// which are drafts to begin with, "practice" and "practice examples", by which the
 	// manager designs with the user, "new project", which says how one begins,
-	// "checks", which says what project.json looks like, and
-	// "role builder" and the other files in internal/texts/roles. Reading it records nothing. False: there is none.
+	// "checks", which says what project.json looks like, "every role", the paragraph
+	// that Agents gives the agents of all roles, and "role builder" and the other
+	// files in internal/texts/roles, without that paragraph. Reading it records
+	// nothing. False: there is none.
 	Read(a *storage.Act, project, name string, version int) (Text, bool)
 
 	// Look says which version is the newest, since when and by whom, without its
