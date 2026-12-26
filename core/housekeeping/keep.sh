@@ -14,10 +14,15 @@
 #     find . -maxdepth 2 -name '*.packed.txz' -execdir tar -xJpf {} ';' -delete
 #     find . -path '*/.git/left-out' -execdir sh -c 'cd .. && git checkout-index -f -z --stdin < .git/left-out && rm .git/left-out' ';'
 #   4. Freehand's Python is ~/.local/share/gui2/inputs/python. `sh inputs.sh ~/.local/share/gui2/inputs` makes it, in a
-#   clone of ~/.local/share/gui2/core/projects/gui2.git; it needs python3.14 and the network. 5. install.
+#   clone of ~/.local/share/gui2/core/projects/gui2.git; it needs python3.14 and the network. 5. install. Make
+#   anew what lies outside: ~/.local/bin/core, executable, with the lines `#!/bin/sh` and
+#   `exec "$(cat ~/.local/share/gui2/core/housekeeping/current)/core" "$@"`; and from the clone of step 4
+#   core/commands/outside.md as ~/.claude/skills/gui2/SKILL.md. The session that speaks for the user puts the barrier back:
+#   the head of core/commands/barrier.py says how.
 #   6. The user's own folder of each project is in no copy; projects.json names it. `git clone
-#   ~/.local/share/gui2/core/projects/NAME.git FOLDER` puts it back, and it follows main again. What lay there and was not
-#   on main is lost.
+#   ~/.local/share/gui2/core/projects/NAME.git FOLDER` puts it back. A clone has no mark, so once core runs, say that it is
+#   the project's folder: `core projects move ~/.local/share/gui2/core/projects/NAME.git FOLDER`, with the full path of
+#   FOLDER. From then on it follows main again. What lay there and was not on main is lost.
 # A version has spoilt the records: 1. remove. 2. `pkill -f ~/.local/share/gui2/core/machines/` ends the turns, or they
 #   would go on beside new ones. 3. records.db and records.db-wal together into a new folder housekeeping/spoilt/DATE: the
 #   second has what was recorded last. They stay there until GUI 2 has looked what is missing. Delete records.db-shm.
