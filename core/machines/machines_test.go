@@ -431,6 +431,20 @@ func TestMachinesAreAskedAsTheSettingSays(t *testing.T) {
 	f.letGo()
 	f.ended(long1, long2, long3)
 
+	// The place on the first machine is gone. It is asked for another, although the next has one free.
+	f.must(exec.Command("pkill", "-KILL", "-f", "--", `holder\.py .*`+f.home+"/old").Run())
+	test = run("test", "", "true")
+	f.ended(test)
+	if r := f.look(test); r.Where != "new" {
+		t.Errorf("a test should be on the next machine when the first has lost its place: %+v", r)
+	}
+	for end := time.Now().Add(30 * time.Second); f.look(test).Where != "old"; f.ended(test) {
+		if time.Now().After(end) {
+			t.Fatal("the first machine never gets a test again")
+		}
+		test = run("test", "", "true")
+	}
+
 	// None begins here, also when no other machine answers.
 	f.must(os.WriteFile(filepath.Join(f.home, "offload"), []byte("#!/bin/sh\n"), 0700))
 	f.must(exec.Command("pkill", "-KILL", "-f", "--", `holder\.py .*`+f.home+"/(old|new)").Run())
