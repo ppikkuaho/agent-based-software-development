@@ -45,8 +45,9 @@ type Door interface {
 	// version stays. If the project has no text of that name, 0 gives the one that
 	// comes with the program, as version 0. So it does once the project's newest is the
 	// same to the letter: whoever asks for the newest then has that recorded, and the
-	// program's counts, with its later changes, until somebody writes again. For
-	// "charter" and "current work" the file goes on counting.
+	// program's counts, with its later changes, until somebody writes again. Only while
+	// the program has the very text that the project's was written over, the project's
+	// counts. For "charter" and "current work" the file goes on counting.
 	//
 	// With the program come "charter" and "current work", which are drafts to begin
 	// with, "practice" and "practice examples", by which the manager designs with the

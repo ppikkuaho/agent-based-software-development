@@ -3,6 +3,7 @@
 package texts
 
 import (
+	"crypto/sha256"
 	"embed"
 	"fmt"
 	"log"
@@ -51,7 +52,8 @@ var (
 type latest struct {
 	Project, Name string
 	Version       int
-	Shipped       bool // it was the same as the text that comes with the program, which counts since
+	Shipped       bool   // it was the same as the text that came with the program
+	Over          string // the mark of the program's text when it was written; "": from a version that kept none
 }
 
 // files has the texts that come with the program: "role builder" is
@@ -145,19 +147,23 @@ func (t Texts) takeUp(a *storage.Act, project, name string) (Text, bool, error) 
 
 // recorded gives the newest version in the records, or else the text that comes
 // with the program. Once the two are the same, the program's counts until the next
-// write: otherwise the project's own would hide every later change of it.
+// write: otherwise the project's own would hide every later change of it. But not the
+// text that the project's own was written over: that is no later one, somebody has gone
+// back to an older version of the program.
 func recorded(a *storage.Act, project, name string) (Text, bool) {
 	last, written := newest.Get(a, key(project, name))
 	program, ships := shipped(name)
-	if !written || last.Shipped && ships {
+	if !written || last.Shipped && ships && mark(program.Text) != last.Over {
 		return program, ships
 	}
 	own, ok := versions.Get(a, versionKey(project, name, last.Version))
 	if _, isFile := steering[name]; isFile || !ships || own.Text != program.Text {
 		return own, ok
 	}
-	last.Shipped = true
-	newest.Put(a, key(project, name), last)
+	if !last.Shipped { // or every look would write
+		last.Shipped = true
+		newest.Put(a, key(project, name), last)
+	}
 	return program, true
 }
 
@@ -167,9 +173,13 @@ func record(a *storage.Act, project, name string, text Text) Text {
 	last, _ := newest.Get(a, key(project, name))
 	text.Version = last.Version + 1
 	versions.Put(a, versionKey(project, name, text.Version), text)
-	newest.Put(a, key(project, name), latest{Project: project, Name: name, Version: text.Version})
+	program, _ := shipped(name)
+	newest.Put(a, key(project, name), latest{Project: project, Name: name, Version: text.Version, Over: mark(program.Text)})
 	return text
 }
+
+// mark tells one text of the program from another.
+func mark(text string) string { return fmt.Sprintf("%.8x", sha256.Sum256([]byte(text))) }
 
 func (t Texts) Find(a *storage.Act, project, words string) []Found {
 	wanted := strings.Fields(strings.ToLower(words))
