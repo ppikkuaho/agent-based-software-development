@@ -133,14 +133,14 @@ func (w *world) look(agent string) (r agents.Report) {
 	return r
 }
 
-// end ends the last turn. With exchanged it ends while the program is exchanged,
-// and only Start can find it.
-func (w *world) end(is number.Is, took time.Duration, exchanged bool) {
+// end ends the last turn, which ran for an hour. With exchanged it ends while the
+// program is exchanged, and only Start can find it.
+func (w *world) end(is number.Is, exchanged bool) {
 	r := &w.runs[len(w.runs)-1]
 	if exchanged {
 		w.store.Close()
 	}
-	r.Is, r.Used.Took, r.Output = is, took, "last words\n"
+	r.Is, r.Used.Took, r.Output = is, time.Hour, "last words\n"
 	if exchanged {
 		w.open()
 		w.act(w.door.Start)
@@ -226,11 +226,11 @@ func TestMessageThatATurnMissedBeginsTheNext(t *testing.T) {
 					t.Errorf("at work, and a message is not heard: %+v", r)
 				}
 				w.stands(builder, 1, 0)
-				w.end(number.Good, time.Hour, exchanged)
+				w.end(number.Good, exchanged)
 				w.stands(builder, 2, 0)
 
 				w.hear(builder, "just before the end")
-				w.end(number.Good, time.Hour, exchanged)
+				w.end(number.Good, exchanged)
 				w.stands(builder, 2, 1)
 				if r := w.look(builder); r.AtWork || r.Waiting || r.Ended != "last words" {
 					t.Errorf("at rest: %+v", r)
@@ -251,11 +251,10 @@ func TestTurnThatBrokeOffIsBegunAgainOnce(t *testing.T) {
 		builder := w.tell("builder", "the order")
 		w.begins(builder, "text of role builder\n\nthe order")
 		w.tell(builder, "second")
-		w.end(number.Bad, time.Second, false)
+		w.end(number.Bad, false)
 		w.stands(builder, 2, 0)
 
-		time.Sleep(time.Hour) // it waits for its machine, which does not count
-		w.end(number.Bad, 59*time.Second, false)
+		w.end(number.Bad, false)
 		time.Sleep(time.Hour)
 		w.stands(builder, 2, 1)
 		if r := w.look(builder); r.AtWork || !r.Waiting {
@@ -264,6 +263,12 @@ func TestTurnThatBrokeOffIsBegunAgainOnce(t *testing.T) {
 
 		w.tell(builder, "third")
 		w.stands(builder, 3, 1)
+		w.end(number.Bad, false)
+		w.stands(builder, 4, 1)
+		w.end(number.Good, false) // it counts anew; the next begins for the messages
+		w.stands(builder, 5, 1)
+		w.end(number.Bad, false)
+		w.stands(builder, 6, 1)
 		w.hear(builder, "second", "third")
 	})
 }
@@ -351,7 +356,7 @@ func TestManagerHearsOfEachEditOnce(t *testing.T) {
 		second()
 		begins(3, 1)
 		stands(1, 0)
-		w.end(number.Good, time.Hour, false)
+		w.end(number.Good, false)
 		second()
 		stands(1, 1) // at rest, though the notice is not heard
 
