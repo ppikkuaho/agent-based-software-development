@@ -53,6 +53,9 @@ const tests = "tests"
 // and in runs. Only a test sets it.
 var Beat = time.Second
 
+// Full is full, which measures this Mac. Only a test sets it.
+var Full = full
+
 const (
 	here  = "here"
 	turns = "turns" // the place for turns; those for copies are 1, 2, ...

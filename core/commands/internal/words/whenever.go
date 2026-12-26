@@ -28,22 +28,20 @@ func whenever(a *storage.Act, p Parts, by caller, words []string, text string) (
 		if !slices.ContainsFunc(p.Tracker.Automations(a, by.project), func(w tracker.Automation) bool { return w.Name == words[1] }) {
 			return "", fmt.Errorf("No automation here is called %s. Nothing was done.", words[1])
 		}
-		p.Tracker.Whenever(a, tracker.Automation{Project: by.project, Name: words[1]})
-		return words[1] + ": dropped", nil
+		return words[1] + ": dropped", p.Tracker.Whenever(a, tracker.Automation{Project: by.project, Name: words[1]})
 	}
 	w, err := parseAutomation(words)
 	if err != nil {
 		return "", err
 	}
+	if w.To == "" {
+		return "", errNoName
+	}
 	if err := needText(text); err != nil {
 		return "", err
 	}
-	if err := exists(a, p, by.project, w.To); err != nil {
-		return "", err
-	}
 	w.Project, w.Text = by.project, text
-	p.Tracker.Whenever(a, w)
-	return holds(w), nil
+	return holds(w), p.Tracker.Whenever(a, w)
 }
 
 // allAutomations has an empty line between two.

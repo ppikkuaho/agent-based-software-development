@@ -193,7 +193,7 @@ asking:
 			ready = true
 			by, taken := has[place.ID]
 			if machine == here && !taken {
-				if why = full(percent, used, needs); why != "" {
+				if why = Full(percent, used, needs); why != "" {
 					continue
 				}
 			}

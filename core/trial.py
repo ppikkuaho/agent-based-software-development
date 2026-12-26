@@ -132,7 +132,7 @@ def another_at_its_place():
     core("write", "charter", "version", "0", text="the project's")
     mine.rename(top / "own")
     made = sh("git init -q -b main mine; cd mine; mkdir .gui2; echo theirs | tee .gui2/charter.md both.txt staged > open;"
-              "git add .gui2 both.txt; git -c user.name=t -c user.email=t@localhost commit -qm theirs; git branch other; git add staged")
+              "git add .gui2 both.txt; git -c maintenance.auto=false -c user.name=t -c user.email=t@localhost commit -qm theirs; git branch other; git add staged")
     assert made.returncode == 0, made.stderr
     stands = lambda: {f: f.read_bytes() for f in mine.rglob("*") if f.is_file()}  # Git's own files too
     before = stands()

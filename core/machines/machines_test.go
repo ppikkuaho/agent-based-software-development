@@ -31,7 +31,11 @@ type fixture struct {
 	news    chan number.N
 }
 
-func init() { places.Beat = 50 * time.Millisecond }
+// No test hangs on what else the machine does that it runs on.
+func init() {
+	places.Beat = 50 * time.Millisecond
+	places.Full = func(percent, ours, needs int) string { return "" }
+}
 
 // TestMain has df say that 100 GB are free: no test depends on the disk of the
 // machine that it runs on. The program that a test starts and kills has it already.

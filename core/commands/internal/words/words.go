@@ -69,6 +69,10 @@ const errForm slip = "Nothing was done"
 // isNo is errForm where one word is to blame.
 func isNo(what, word string) error { return errForm + slip(": "+word+" is no "+what) }
 
+// errNoName is errForm for an empty WHO, as "$WHO" gives if it is not set. To the Tracker an
+// empty name means whoever is next, or nobody any more, and only the command knows that it was typed.
+const errNoName = errForm + ": WHO is empty"
+
 const length = "length of time, such as 90m or 2h"
 
 // explained has what more than one command has in its lines, and what it means.
@@ -144,10 +148,10 @@ func (by caller) leads() bool {
 // projectHere is the project whose folder the caller is in, or below.
 func projectHere(p Parts, r way.Request) (string, error) {
 	project, err := p.Projects.Of(r.Dir)
-	if project == "" && err == nil {
-		err = fmt.Errorf("%s belongs to no project. Go to the project's folder and say core %s there.", r.Dir, r.Words[0])
+	if err != nil {
+		return "", fmt.Errorf("%w Go to the project's folder and say core %s there.", err, r.Words[0])
 	}
-	return project, err
+	return project, nil
 }
 
 // whoCalls takes the project of an agent from Agents. Whoever names neither himself
@@ -208,6 +212,14 @@ func refused(r way.Request, why error) way.Answer {
 		said = why.Error() + ". This is how it goes:\n" + help(r.Words[0])
 	}
 	return way.Answer{Text: said, Exit: 1}
+}
+
+// nothing says what was not done because of err. Nobody says that itself.
+func nothing(did string, err error) error {
+	if errors.As(err, new(tracker.Nobody)) {
+		return err
+	}
+	return fmt.Errorf("Nothing was %s: %w", did, err)
 }
 
 // line ends text with a new line, if it does not already.

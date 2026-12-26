@@ -15,7 +15,7 @@ On each machine our program `internal/holder/holder.py`, the *holder*, keeps a *
 | Copies that may last over five minutes, by the command or project.json, leave checks a place on each kind of machine, unless the setting has only one. After five minutes a check takes the place of such a copy. It changes hands only when the check begins there. | `TestMachinesAreAskedAsTheSettingSays` |
 | Holders outlive the program's version. So each version and the one before understand each other's holders, or turns under way never end. | `core/trial.py`, only if given the code of the version in use |
 | Only words in the log of `offload`, which asks the pool for places, tell that a copy used up its memory. If they change, such a check is made again for ever, and main is shut. | The regular look; the test has words of its own |
-| 10 GB of disk stay free on each machine, and of this Mac what `LeaveFree` says. Tests always have room on the disk, and checks run on Linux, without `internal/places/room_darwin.go`. | The regular look, with a try on this Mac |
+| 10 GB of disk stay free on each machine, and of this Mac what `LeaveFree` says. Tests always have room, on the disk too, and never ask `internal/places/room_darwin.go`. | The regular look, with a try on this Mac |
 
 ## Why it is so
 - **No place is kept free for checks,** except from copies that may last over five minutes. In a replay with two places, one kept saved a change 3 seconds, and builders waited 249, not 62.

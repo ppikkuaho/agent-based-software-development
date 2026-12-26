@@ -6,6 +6,7 @@ import (
 
 	"core/agents"
 	"core/storage"
+	"core/tracker"
 )
 
 var _ = textCommand("tell", always, "core tell AGENT|ROLE                           the message on stdin", inOneAct(tell))
@@ -21,7 +22,7 @@ func tell(a *storage.Act, p Parts, by caller, words []string, text string) (stri
 	began := time.Now()
 	agent := p.Agents.Tell(a, by.project, by.name, words[0], message)
 	if agent == "" {
-		return "", nobody(words[0])
+		return "", tracker.Nobody(words[0])
 	}
 	p.Tracker.Asked(a, by.name)
 	if now, _ := p.Agents.Look(a, agent); !now.Since.Before(began) { // a message alone does not change since when one is at rest or at work

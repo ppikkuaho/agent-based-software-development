@@ -49,8 +49,6 @@ func runInFull(n number.N, r machines.Report) string {
 	return said + below(r.Output)
 }
 
-func nobody(who string) error { return fmt.Errorf("Nobody is called %s here. Nothing was done.", who) }
-
 func needText(text string) error {
 	if strings.TrimSpace(text) == "" {
 		return errors.New("The text on stdin is empty. Nothing was done.")

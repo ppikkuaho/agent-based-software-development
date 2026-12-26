@@ -16,7 +16,6 @@ import (
 
 	"core/agents"
 	"core/commands"
-	"core/documents"
 	"core/housekeeping"
 	"core/machines"
 	"core/number"
@@ -135,12 +134,6 @@ type noAgents struct{ agents.Door }
 
 func (noAgents) Look(*storage.Act, string) (agents.Report, bool) { return agents.Report{}, false }
 
-type anyRole struct{ documents.Door }
-
-func (anyRole) Read(*storage.Act, string, string, int) (documents.Text, bool) {
-	return documents.Text{}, true
-}
-
 const deadly = "the program ends before it answers this"
 
 // orders writes each order that is opened into a file, which stays also when the
@@ -169,7 +162,7 @@ func (o orders) Open(a *storage.Act, _, _, _, text string, _ tracker.After) (num
 // out once, and if its answer is lost, it is not sent again.
 func TestCallIsCarriedOutOnce(t *testing.T) {
 	p := newProgram(t, func(home string) commands.Parts {
-		return commands.Parts{Agents: noAgents{}, Documents: anyRole{}, Tracker: orders{file: filepath.Join(home, "opened")}}
+		return commands.Parts{Agents: noAgents{}, Tracker: orders{file: filepath.Join(home, "opened")}}
 	})
 	t.Setenv("CORE_AGENT", "person")
 	t.Setenv("CORE_PROJECT", "/some/project.git")
@@ -236,7 +229,7 @@ func exists(file string) bool {
 // program. A caller who says nothing does not hold up the end.
 func TestCommandInHandIsAnsweredAtTheEnd(t *testing.T) {
 	p := newProgram(t, func(home string) commands.Parts {
-		return commands.Parts{Agents: noAgents{}, Documents: anyRole{}, Tracker: slow{home: home}}
+		return commands.Parts{Agents: noAgents{}, Tracker: slow{home: home}}
 	})
 	t.Setenv("CORE_AGENT", "person")
 	t.Setenv("CORE_PROJECT", "/some/project.git")

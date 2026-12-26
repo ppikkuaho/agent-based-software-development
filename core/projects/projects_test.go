@@ -332,10 +332,11 @@ func TestTwoBeginAtTheSameTime(t *testing.T) {
 	}
 }
 
-// git runs one command of Git in folder.
+// git runs one command of Git in folder. After a commit Git would go on in the background and
+// change its files while a test compares them.
 func (w *world) git(folder string, words ...string) string {
 	w.t.Helper()
-	return w.run(folder, "git", append([]string{"-c", "user.name=t", "-c", "user.email=t@localhost"}, words...)...)
+	return w.run(folder, "git", append([]string{"-c", "maintenance.auto=false", "-c", "user.name=t", "-c", "user.email=t@localhost"}, words...)...)
 }
 
 func (w *world) run(folder, program string, words ...string) string {
@@ -488,12 +489,45 @@ func TestPlaceAndMarkTogetherAreTheProject(t *testing.T) {
 		t.Parallel()
 		w, _, folder, project := shop(t)
 		moved := filepath.Join(t.TempDir(), "shop")
+		lost := func(want string) {
+			t.Helper()
+			if of, err := w.Of(moved); of != "" || err == nil || err.Error() != want {
+				t.Errorf("%s belongs to %q, %v, not: %s", moved, of, err, want)
+			}
+		}
+		lost(moved + " belongs to no project.")
 		w.move(folder, moved)
+		lost(moved + " belongs to no project.\nThe project " + project + " has no folder now: " + folder + " is not there now. " +
+			"If this is it, moved, which the user knows: core projects move '" + project + "' '" + moved + "'\nIf not, it belongs to none.")
 		if err := w.begin(moved, nothing); err == nil || !strings.Contains(err.Error(), "core projects move") || !strings.Contains(err.Error(), "Give the new folder another name") {
 			t.Errorf("Begin gave %v", err)
 		}
 		if err := w.Move(project, moved); err != nil || w.at(project) != moved || w.of(folder) != "" {
 			t.Errorf("Move gave %v, and the project has %q", err, w.at(project))
+		}
+	})
+
+	t.Run("through a link", func(t *testing.T) {
+		t.Parallel()
+		w, _, folder, project := shop(t)
+		below := filepath.Join(folder, "below")
+		if err := os.Mkdir(below, 0700); err != nil {
+			t.Fatal(err)
+		}
+		for name, to := range map[string]string{"alias": folder, "alias below": below} {
+			link := filepath.Join(t.TempDir(), name)
+			if err := os.Symlink(to, link); err != nil {
+				t.Fatal(err)
+			}
+			if of, err := w.Of(link); of != project {
+				t.Errorf("%s belongs to %q, %v", name, of, err)
+			}
+			if err := w.begin(link, nothing); err == nil || !strings.Contains(err.Error(), "belongs to the project "+project) {
+				t.Errorf("%s: Begin gave %v", name, err)
+			}
+			if at, err := w.Folder(project); at != folder || len(w.List()) != 1 {
+				t.Errorf("%s: the project has the folder %q, %v, and the projects are %v", name, at, err, w.List())
+			}
 		}
 	})
 

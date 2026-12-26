@@ -23,6 +23,10 @@ type Item = items.Item
 // Done and Dropped end an item in place of somebody who gets it. Person is the person.
 const Done, Dropped, Person = items.Done, items.Dropped, items.Person
 
+// Nobody is the error for a name that is no agent and no role of the project. It says so
+// in full, and that nothing was done.
+type Nobody = items.Nobody
+
 // Automation opens an item by itself, each time its When is met.
 type Automation = automations.Automation
 
@@ -41,7 +45,7 @@ type Door interface {
 	// Open makes an item: to owes this now, or once after is good. to is an agent,
 	// a role or the person. If a number in after turns bad, the item goes to by, who
 	// opened it, with the reason. It returns an error if one is bad already or does
-	// not exist; the caller then takes the act back.
+	// not exist, and Nobody if to is none of these; the caller then takes the act back.
 	Open(a *storage.Act, project, by, to, text string, after After) (number.N, error)
 
 	// Pass hands an item on, or ends it: done or dropped. An empty to means on to
@@ -66,7 +70,7 @@ type Door interface {
 	// opened the item itself does not count.
 	// Once an item is dropped, whoever opened it is told by whom and why, unless he
 	// did it himself; for the person the manager is told, unless he did it.
-	// It returns an error if by is nobody of these, if there is no such item, if it
+	// It returns Nobody if the project of the item has no such to, and an error if by is nobody of these, if there is no such item, if it
 	// has ended, for a number in after as Open does, or if one of them waits for the
 	// item itself, also through others. That the item is already
 	// handed in is no error: the new after takes the place of the old one.
@@ -99,8 +103,8 @@ type Door interface {
 	// Whenever sets up an automation, in place of the one that has the same name
 	// in the project. Without To, that one is gone. While its last item is open,
 	// it opens no other; for changes that holds in each folder alone, and they go on
-	// being counted.
-	Whenever(a *storage.Act, w Automation)
+	// being counted. It returns Nobody as Open does.
+	Whenever(a *storage.Act, w Automation) error
 
 	// Automations gives every automation that is set up in the project, as it now
 	// stands, and "main is red", which comes with the program, but none that is gone.
@@ -178,6 +182,9 @@ func (t *door) met(a *storage.Act, id number.N, bad string) {
 }
 
 func (t *door) Open(a *storage.Act, project, by, to, text string, after After) (number.N, error) {
+	if err := t.items.Known(a, project, to); err != nil {
+		return 0, err
+	}
 	if err := t.waiting.Refuse(a, after.Numbers); err != nil {
 		return 0, err
 	}
@@ -225,9 +232,15 @@ func (t *door) Asked(a *storage.Act, who string) {
 	}
 }
 
-func (t *door) Whenever(a *storage.Act, w Automation) {
+func (t *door) Whenever(a *storage.Act, w Automation) error {
+	if w.To != "" {
+		if err := t.items.Known(a, w.Project, w.To); err != nil {
+			return err
+		}
+	}
 	t.automations.Whenever(a, w)
 	t.items.Fill(a)
+	return nil
 }
 
 func (t *door) Automations(a *storage.Act, project string) []Automation {

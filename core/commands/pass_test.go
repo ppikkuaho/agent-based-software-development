@@ -32,6 +32,8 @@ func (x anyAgent) Look(_ *storage.Act, name string) (agents.Report, bool) {
 	return agents.Report{Project: x.project, Role: role}, name != "bilder"
 }
 
+func (anyAgent) Knows(_ *storage.Act, _, who string) bool { return who != "bilder" }
+
 func (x anyAgent) Tell(_ *storage.Act, _, _, who, text string) string {
 	before, _ := os.ReadFile(x.heard)
 	if err := os.WriteFile(x.heard, append(before, who+" hears: "+text+"\n"...), 0600); err != nil {
@@ -65,7 +67,8 @@ func (badRun) Look(_ *storage.Act, n number.N) (machines.Report, bool) {
 // stay red unnoticed: what looks at it cannot be set to count changes instead. And
 // the number of builders, which the user pays for, only he and the manager set.
 // Whoever slips in the form of any command reads how that one goes, and not the
-// whole list. Whoever opened an item reads why it was dropped.
+// whole list. An empty name, as "$WHO" that is not set, does not end an item or an
+// automation. Whoever opened an item reads why it was dropped.
 func TestASlipIsRefusedAndNothingIsDone(t *testing.T) {
 	p := newProgram(t, func(home string) commands.Parts {
 		p := commands.Parts{Agents: anyAgent{project: "/some/project.git", heard: filepath.Join(home, "heard")}, Queue: noChanges{}, Machines: badRun{},
@@ -129,6 +132,16 @@ func TestASlipIsRefusedAndNothingIsDone(t *testing.T) {
 	}
 	if a := receive(t, p.call("an order", "open", "bilder")); a != (answer{"Nobody is called bilder here. Nothing was done.\n", 1}) {
 		t.Errorf("an order for nobody gave %+v", a)
+	}
+	for _, words := range [][]string{{"open", ""}, {"pass", "1", ""}, {"hand-in", ""}, {"hand-in", "1", ""},
+		{"whenever", "main is red", "to", ""}, {"whenever", "looks", "5", "changes", "to", ""}} {
+		_, how, _ := strings.Cut(receive(t, p.call("", words[0], "--help")).text, "\n")
+		if a := receive(t, p.call("a text", words...)); a != (answer{"Nothing was done: WHO is empty. This is how it goes:\n" + how, 1}) {
+			t.Errorf("%q gave %+v", words, a)
+		}
+		if after := receive(t, p.call("", "read", "1")); after != before {
+			t.Errorf("%q changed %+v to %+v", words, before, after)
+		}
 	}
 	for n, why := range map[string]string{"41": "41 is bad (exit 1)", "42": "there is no 42"} {
 		for did, words := range map[string][]string{"opened": {"open", "builder-1"}, "passed": {"pass", "1", "done"}, "done": {"wake"}} {

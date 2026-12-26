@@ -26,14 +26,18 @@ type Edit struct {
 	Notice   string // tells an agent of it that has not read it
 }
 
+// IsRole says whether the project has a role of that name, its own or one that comes with
+// the program.
+func IsRole(a *storage.Act, d documents.Door, project, name string) bool {
+	_, ok := d.Read(a, project, "role "+name, 0)
+	return ok
+}
+
 // Of puts together the text of the role and, if it is there, the order, behind them the
-// texts of Documents that they name, and last the steering texts of the role. Every other
-// name is a path in Files. False: there is no such role.
-func Of(a *storage.Act, d documents.Door, project, role string, order ...string) (Beginning, bool) {
-	text, ok := roleText(a, d, project, role)
-	if !ok {
-		return Beginning{}, false
-	}
+// texts of Documents that they name, and last the steering texts of the role, which
+// the project has to have. Every other name is a path in Files.
+func Of(a *storage.Act, d documents.Door, project, role string, order ...string) Beginning {
+	text := roleText(a, d, project, role)
 	x := Beginning{Role: text.Text, Known: map[string]int{"role " + role: text.Version}}
 	texts := append([]string{text.Text}, order...)
 	x.Front = strings.Join(texts, "\n\n")
@@ -57,22 +61,19 @@ func Of(a *storage.Act, d documents.Door, project, role string, order ...string)
 			x.Known[s.Name] = text.Version
 		}
 	}
-	return x, true
+	return x
 }
 
 // roleText gives what every agent of that role is told: the text of the role, and before
 // its "## Files" the paragraph "every role". Its version grows with each
-// edit of either. False: there is no such role.
-func roleText(a *storage.Act, d documents.Door, project, name string) (documents.Text, bool) {
-	role, ok := d.Read(a, project, "role "+name, 0)
-	if !ok {
-		return documents.Text{}, false
-	}
+// edit of either.
+func roleText(a *storage.Act, d documents.Door, project, name string) documents.Text {
+	role, _ := d.Read(a, project, "role "+name, 0)
 	every, _ := d.Read(a, project, "every role", 0) // it comes with the program
 	end := strings.Index(role.Text+"\n## Files\n", "\n## Files\n")
 	role.Text = role.Text[:end] + "\n" + every.Text + role.Text[end:]
 	role.Version += every.Version
-	return role, true
+	return role
 }
 
 // Newest gives the versions that Known of a beginning would have now, and the last edit

@@ -150,10 +150,24 @@ func (t Items) open(a *storage.Act, r record, to, text string, after After) numb
 	return r.N
 }
 
+// Known refuses a name that nobody has in the project. What is to be given to him may start
+// much later, and would then lie unnoticed.
+func (t Items) Known(a *storage.Act, project, who string) error {
+	if who == Person || t.agents.Knows(a, project, who) {
+		return nil
+	}
+	return Nobody(who)
+}
+
 func (t Items) Pass(a *storage.Act, item number.N, by, to, text string, after After) error {
 	r, err := t.movable(a, item, by)
 	if err != nil {
 		return err
+	}
+	if to != "" && to != Done && to != Dropped {
+		if err := t.Known(a, r.Project, to); err != nil {
+			return err
+		}
 	}
 	for _, n := range after.Numbers {
 		if slices.Contains(t.withWaitedFor(a, []number.N{n}), item) {

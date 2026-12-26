@@ -55,6 +55,11 @@ func (w *world) Tell(_ *storage.Act, _, by, who, text string) string {
 	return who
 }
 
+// Knows: nobody is called bilder, and only the project elsewhere has the role painter.
+func (w *world) Knows(_ *storage.Act, in, who string) bool {
+	return who != "bilder" && (who != "painter" || in == elsewhere)
+}
+
 func (d itsDocuments) Read(_ *storage.Act, _, name string, _ int) (documents.Text, bool) {
 	text, ok := d.w.texts[name]
 	return text, ok
@@ -233,6 +238,52 @@ func TestOnlyWhoMayMovesAnItem(t *testing.T) {
 		w.end(second, number.Good, "")
 		refused(item, "builder-2", fmt.Sprintf("%d is done", item))
 		refused(item, "planner-1", fmt.Sprintf("%d is done", item))
+	})
+}
+
+// Nothing lies unnoticed with a name that nobody has, also if only the project of the caller
+// has it and not that of the item. A refusal changes nothing.
+func TestNobodyIsGivenAnything(t *testing.T) {
+	bothWays(t, func(w *world) {
+		item := w.order("planner-1", "builder", "order", nil, "builder-1 hears: # from planner-1\n\norder")
+		w.pass(item, "builder-1", "builder-elsewhere", "", nil,
+			fmt.Sprintf("builder-elsewhere hears: %d from builder-1, opened by planner-1\n\norder", item))
+		look := tracker.Automation{Project: project, Name: "look", To: "tester", Text: "Look at it.", When: tracker.When{Changes: 3}}
+		w.step(func(a *storage.Act) {
+			if err := w.tracker.Whenever(a, look); err != nil {
+				t.Error(err)
+			}
+		})
+		for _, who := range []string{"bilder", "painter"} {
+			w.step(func(a *storage.Act) {
+				items, automations := w.tracker.List(a, project), w.tracker.Automations(a, project)
+				_, opened := w.tracker.Open(a, project, "builder-elsewhere", who, "order", tracker.After{})
+				misspelled := look
+				misspelled.To = who
+				for what, err := range map[string]error{
+					"Open":     opened,
+					"Pass":     w.tracker.Pass(a, item, "builder-elsewhere", who, "report", tracker.After{}),
+					"Whenever": w.tracker.Whenever(a, misspelled),
+				} {
+					if err != tracker.Nobody(who) || err.Error() != "Nobody is called "+who+" here. Nothing was done." {
+						t.Errorf("%s to %s gave %v", what, who, err)
+					}
+				}
+				if now := w.tracker.List(a, project); !reflect.DeepEqual(now, items) {
+					t.Errorf("the refusals of %s changed %+v to %+v", who, items, now)
+				}
+				if now := w.tracker.Automations(a, project); !reflect.DeepEqual(now, automations) {
+					t.Errorf("the refusals of %s changed %+v to %+v", who, automations, now)
+				}
+			})
+		}
+
+		var theirs number.N
+		w.step(func(a *storage.Act) {
+			theirs, _ = w.tracker.Open(a, elsewhere, "person", "builder-1", "order", tracker.After{})
+		}, fmt.Sprintf("builder-1 hears: %d from person\n\norder", item+1))
+		w.pass(theirs, "builder-1", "painter", "", nil,
+			fmt.Sprintf("painter-1 hears: %d from builder-1, opened by person\n\norder", theirs))
 	})
 }
 
