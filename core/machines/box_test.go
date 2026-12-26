@@ -172,7 +172,7 @@ exec "$@"
 	stands("written", writing)
 
 	write(file, fmt.Sprintf(`{"read": [], "b": {"read": [%q], "write": []}}`, home+"/not/there"))
-	base := []string{"CORE", "~/.gitconfig", "~/.config/git"}
+	base := []string{"~/.gitconfig", "~/.config/git", "CORE"}
 	check("a", "deny file-read*", "~", account, "/Volumes")
 	check("a", "allow file-read*", append(append(base[:3:3], "~/work/a/.gui2"), always("a")...)...)
 	check("b", "allow file-read*", append(append(base[:3:3], always("b")...), "~/not/there")...)
@@ -213,14 +213,18 @@ exec "$@"
 	} {
 		os.Symlink(filepath.Dir(home), home+"/toHome")
 		write(file, strings.NewReplacer("HOME", home, "ACCOUNT", account).Replace(slip))
-		check("a", "allow file-write*", always("a")...)
+		// Nobody knows what was to be shut: no conversation of another, no pages.
+		begin := always("a")[:len(always("a"))-1]
+		check("a", "allow file-write*", begin...)
 		check("a", "deny file-read*", "~", account, "/Volumes")
-		if !strings.Contains(said.String(), "opens nothing") {
+		check("a", "allow file-read*", append(append(base[:2:2], "CORE/housekeeping/versions", "CORE/projects", "CORE/agents/ssh"), begin...)...)
+		shuts()
+		if !strings.Contains(said.String(), "only what a command needs to begin is open") {
 			t.Errorf("%s: the log says %q", slip, said.String())
 		}
 		said.Reset()
 		stands("written read", both)
-		if got := door.BoxStands(); !strings.Contains(got, "box.json cannot be understood and opens nothing: ") || strings.Contains(got, "\n") {
+		if got := door.BoxStands(); !strings.Contains(got, "box.json cannot be understood, so only what a command needs to begin is open: ") || strings.Contains(got, "\n") {
 			t.Errorf("%s: core use says %q", slip, got)
 		}
 	}

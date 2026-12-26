@@ -92,6 +92,7 @@ const (
 	nothing shut = iota
 	writing
 	reading // and writing
+	most    // and what is always open otherwise, but for what a command needs to begin
 )
 
 func (b *Box) words(project string, own []string, set lists, shut shut) []string {
@@ -113,16 +114,23 @@ func (b *Box) words(project string, own []string, set lists, shut shut) []string
 	in := func(path string) string { return filepath.Join(b.home, path) }
 
 	write := append([]string{"/dev", "/private/tmp", "/private/var/folders", in("Library/Caches/go-build"), in("go")}, own...)
-	read := []string{b.core, in(".gitconfig"), in(".config/git")}
-	if project != "" {
-		write = append(write, b.projects.Pages(project))
-		if folder, err := b.projects.At(project); err == nil { // One that is away is simply not open.
-			read = append(read, filepath.Join(folder, ".gui2")) // The rest of it is the person's; agents have clones.
+	read := []string{in(".gitconfig"), in(".config/git")}
+	if shut == most { // The programs, the repositories that clones borrow from, and the settings of ssh.
+		for _, needed := range []string{"housekeeping/versions", "projects", "agents/ssh"} {
+			read = append(read, filepath.Join(b.core, needed))
+		}
+	} else {
+		read = append(read, b.core)
+		if project != "" {
+			write = append(write, b.projects.Pages(project))
+			if folder, err := b.projects.At(project); err == nil { // One that is away is simply not open.
+				read = append(read, filepath.Join(folder, ".gui2")) // The rest of it is the person's; agents have clones.
+			}
 		}
 	}
 	write = append(write, set.Write...)
 	profile := "(version 1) (allow default) (deny file-write*) (allow file-write*" + places(write...) + ")"
-	if shut == reading {
+	if shut >= reading {
 		users := places(b.home, b.account, "/Volumes")
 		profile += " (deny file-read*" + users + ") (allow file-read-metadata" + users + ")" +
 			" (allow file-read*" + places(append(append(read, write...), set.Read...)...) + ")"
@@ -160,7 +168,8 @@ func (b *Box) words(project string, own []string, set lists, shut shut) []string
 }
 
 // setting is read anew each time, so a change holds from the next turn on. With an error
-// it opens nothing and shuts both: that is never more than the user has allowed.
+// nobody knows what the user wanted shut, so only what a command needs to begin is open:
+// that is never more than they have allowed.
 func (b *Box) setting(project string) (lists, shut, error) {
 	text, err := os.ReadFile(b.file())
 	if !Mac || errors.Is(err, fs.ErrNotExist) {
@@ -171,7 +180,7 @@ func (b *Box) setting(project string) (lists, shut, error) {
 		said, err = b.understand(text)
 	}
 	if err != nil {
-		return lists{}, reading, fmt.Errorf("%s cannot be understood and opens nothing: %w", b.file(), err)
+		return lists{}, most, fmt.Errorf("%s cannot be understood, so only what a command needs to begin is open: %w", b.file(), err)
 	}
 	all, its, shut := said[""], said[b.called(project)], writing
 	if all.Read != nil { // One under a project alone would shut reading for the others too.
@@ -278,7 +287,7 @@ func (b *Box) Stands() string {
 	os.Remove(tried)
 	said := "The box holds for writing"
 	switch got := string(out); {
-	case err == nil && got == "ran\n" && shut == reading:
+	case err == nil && got == "ran\n" && shut >= reading:
 		said += " and reading"
 	case err == nil && got == "read\nran\n" && shut == writing:
 	default:
