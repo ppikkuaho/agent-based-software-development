@@ -2,7 +2,6 @@ package words
 
 import (
 	"fmt"
-	"slices"
 	"strings"
 
 	"core/commands/internal/way"
@@ -17,14 +16,13 @@ func list(a *storage.Act, p Parts, by caller, words []string, _ string) (string,
 	if len(words) != 0 {
 		return "", errForm
 	}
-	others := func(pause housekeeping.Pause) bool { return pause.Project != "" && pause.Project != by.project }
-	return listed(slices.DeleteFunc(p.Housekeeping.Look(a).Pauses, others), p.Tracker.List(a, by.project)), nil
+	return listed(pausesOf(a, p, by.project), p.Tracker.List(a, by.project)), nil
 }
 
 func listed(pauses []housekeeping.Pause, items []tracker.Item) string {
 	var lines []string
 	for _, pause := range pauses {
-		lines = append(lines, paused(pause)+firstLine(pause.Why))
+		lines = append(lines, pausedInOneLine(pause))
 	}
 	for _, i := range items {
 		lines = append(lines, inOneLine(i))

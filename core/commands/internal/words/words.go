@@ -76,6 +76,7 @@ var explained = []struct{ word, means string }{
 	{"WHO", "WHO is an agent, person, or one of the roles " + strings.Join(agents.Roles, ", ") + "."},
 	{"after [N...]", "after N: once N has ended well; N can be a run or a change too. If it ends badly, the item comes back to whoever passed it on."},
 	{"[DATE]", "a DATE is 2026-12-27; a TIME is 09:40, without a DATE the next time the clock shows it"},
+	{"[person]", "person at the end: the user has said so. Only the manager adds it."},
 }
 
 // help gives the lines of these commands, and what the words in them mean.
@@ -119,7 +120,11 @@ func called(words []string) (c entry, ok bool) {
 }
 
 // caller is who calls, and for which project.
-type caller struct{ name, project string }
+type caller struct {
+	name, project string
+	role          string // "" for the person, and for an agent that is none of ours
+	isUser        bool   // what he says is the user's word; only spoken sets it
+}
 
 // elsewhere ends the answer to a command that did something in project: it names the
 // project if it is not that of the caller, so that whoever typed a wrong number sees it.
@@ -131,9 +136,8 @@ func (by caller) elsewhere(project string) string {
 }
 
 // leads says if the caller is the person or the manager, who alone may do some things.
-func (by caller) leads(a *storage.Act, p Parts) bool {
-	agent, _ := p.Agents.Look(a, by.name)
-	return by.name == tracker.Person || agent.Role == "manager"
+func (by caller) leads() bool {
+	return by.name == tracker.Person || by.role == "manager"
 }
 
 // projectHere is the project whose folder the caller is in, or below.
@@ -150,24 +154,26 @@ func projectHere(p Parts, r way.Request) (string, error) {
 func whoCalls(a *storage.Act, p Parts, r way.Request) (caller, error) {
 	if r.Agent == "" && r.Project == "" {
 		project, err := projectHere(p, r)
-		return caller{tracker.Person, project}, err
+		return caller{name: tracker.Person, project: project}, err
 	}
 	if r.Agent == "" {
 		return caller{}, errors.New("CORE_AGENT is missing: it has the name of who calls.")
 	}
 	if agent, ok := p.Agents.Look(a, r.Agent); ok {
-		return caller{r.Agent, agent.Project}, nil
+		return caller{name: r.Agent, project: agent.Project, role: agent.Role}, nil
 	}
 	if r.Project == "" {
 		return caller{}, fmt.Errorf("CORE_PROJECT is missing: %s is no agent here, so it has to name the project, by the path of its bare repository.", r.Agent)
 	}
-	return caller{r.Agent, r.Project}, nil
+	return caller{name: r.Agent, project: r.Project}, nil
 }
 
-// inOneAct makes a command of do, which gets the words after the first one and
-// the text, without the line breaks at its end: what is said behind it stands on
-// the same line. If do returns an error, nothing is recorded, and the caller reads it.
-func inOneAct(do func(a *storage.Act, p Parts, by caller, words []string, text string) (string, error)) func(Parts, way.Request) way.Answer {
+// act is what a command does in one act. It gets the words after the first one, and the
+// text without the line breaks at its end: what is said behind it stands on the same line.
+type act = func(a *storage.Act, p Parts, by caller, words []string, text string) (string, error)
+
+// inOneAct makes a command of do. If do returns an error, nothing is recorded, and the caller reads it.
+func inOneAct(do act) func(Parts, way.Request) way.Answer {
 	return func(p Parts, r way.Request) way.Answer {
 		var said string
 		err := p.Store.Act(func(a *storage.Act) error {

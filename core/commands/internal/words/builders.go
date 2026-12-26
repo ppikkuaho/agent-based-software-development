@@ -23,7 +23,7 @@ func setBuilders(a *storage.Act, p Parts, by caller, words []string, _ string) (
 	if len(words) != 1 {
 		return "", errForm
 	}
-	if !by.leads(a, p) {
+	if !by.leads() {
 		return "", errors.New("Only the user and the manager set the number of builders. Tell the manager. Nothing was done.")
 	}
 	n, err := strconv.Atoi(words[0])

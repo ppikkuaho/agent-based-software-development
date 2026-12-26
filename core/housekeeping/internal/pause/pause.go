@@ -5,7 +5,6 @@
 package pause
 
 import (
-	"slices"
 	"time"
 
 	"core/storage"
@@ -17,6 +16,7 @@ type Pause struct {
 	By      string // who set it last; "": an older version, which does not record it
 	Why     string // begins with By, because older versions show only this
 	Since   time.Time
+	ByUser  bool // Look finds it out; in a record it is always false
 }
 
 type record struct {
@@ -32,33 +32,58 @@ var (
 	ofOne = storage.Of[record]("housekeeping", "pause of one") // by project
 )
 
+// ofUser has each pause that the user has set or ended, with their words that ended it. The
+// key has its beginning: one that an older version has begun since is not in here.
+var ofUser = storage.Of[string]("housekeeping", "pause of the user")
+
+func (p Pause) key() string { return p.Since.UTC().Format(time.RFC3339Nano) + " " + p.Project }
+
 // Look gives every pause that is on, that of all first.
 func Look(a *storage.Act) (on []Pause) {
 	for _, r := range append(ofAll.All(a), ofOne.All(a)...) {
 		if r.On && !r.ForOlder {
+			_, r.ByUser = ofUser.Get(a, r.key())
 			on = append(on, r.Pause)
 		}
 	}
 	return on
 }
 
-func Begin(a *storage.Act, project, by, why string) {
-	r := record{On: true, Pause: Pause{project, by, by + ": " + why, time.Now()}}
-	on := Look(a)
-	if i := slices.IndexFunc(on, func(p Pause) bool { return p.Project == project }); i >= 0 {
-		r.Since = on[i].Since
+// Of gives the pause of project alone, or that of all if it is "". False: it is not on.
+func Of(a *storage.Act, project string) (Pause, bool) {
+	for _, p := range Look(a) {
+		if p.Project == project {
+			return p, true
+		}
 	}
-	put(a, r)
+	return Pause{}, false
 }
 
-func End(a *storage.Act, project string) { put(a, record{Pause: Pause{Project: project}}) }
+func Begin(a *storage.Act, project, by string, byUser bool, why string) {
+	r := record{On: true, Pause: Pause{Project: project, By: by, Why: by + ": " + why, Since: time.Now()}}
+	if before, on := Of(a, project); on {
+		r.Since = before.Since
+	}
+	put(a, r)
+	if byUser {
+		ofUser.Put(a, r.key(), "")
+	}
+}
+
+// End ends the pause of project, and keeps said, the words of the user that end it.
+func End(a *storage.Act, project, said string) {
+	if p, on := Of(a, project); on && said != "" {
+		ofUser.Put(a, p.key(), said)
+	}
+	put(a, record{Pause: Pause{Project: project}})
+}
 
 // Start ends the pauses of single projects if an older version has resumed: it empties
 // the record of all, and does not know the others.
 func Start(a *storage.Act) {
 	if r, _ := ofAll.Get(a, only); !r.On {
 		for _, p := range Look(a) {
-			End(a, p.Project)
+			End(a, p.Project, "")
 		}
 	}
 }

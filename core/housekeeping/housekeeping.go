@@ -35,12 +35,17 @@ type Door interface {
 	// of the manager. What runs goes on to its end, tests still start, and results wait.
 	Paused(a *storage.Act, project string) bool
 
-	// Pause pauses project, or all if it is "", and records who has set it and why. In
-	// that same pause it only replaces the two.
-	Pause(a *storage.Act, project, by, why string)
+	// Pause pauses project, or all if it is "", and records who has set it, whether that
+	// was the user, and why. In that same pause it only replaces these, but one of the user
+	// stays theirs. Who may replace or end it, the caller decides.
+	Pause(a *storage.Act, project, by string, byUser bool, why string)
+
+	// PauseOf gives the pause of project alone, or that of all if it is "". False: it is not on.
+	PauseOf(a *storage.Act, project string) (Pause, bool)
 
 	// Resume ends the pause of project, or that of all if it is "". Neither ends the other.
-	Resume(a *storage.Act, project string)
+	// said is kept with it: the words of the user that end it, "" if there are none.
+	Resume(a *storage.Act, project, said string)
 
 	// Look says how the program stands.
 	Look(a *storage.Act) Report
@@ -77,9 +82,13 @@ func (d *door) Paused(a *storage.Act, project string) bool {
 	return slices.ContainsFunc(pause.Look(a), func(p Pause) bool { return p.Project == "" || p.Project == project })
 }
 
-func (d *door) Pause(a *storage.Act, project, by, why string) { pause.Begin(a, project, by, why) }
+func (d *door) Pause(a *storage.Act, project, by string, byUser bool, why string) {
+	pause.Begin(a, project, by, byUser, why)
+}
 
-func (d *door) Resume(a *storage.Act, project string) { pause.End(a, project) }
+func (d *door) PauseOf(a *storage.Act, project string) (Pause, bool) { return pause.Of(a, project) }
+
+func (d *door) Resume(a *storage.Act, project, said string) { pause.End(a, project, said) }
 
 func (d *door) Look(a *storage.Act) (r Report) {
 	r.Pauses = pause.Look(a)

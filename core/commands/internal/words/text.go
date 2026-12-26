@@ -20,7 +20,7 @@ func write(a *storage.Act, p Parts, by caller, words []string, text string) (way
 		return way.Answer{}, err
 	}
 	// All later work is held against this text.
-	if name == "agreed" && !by.leads(a, p) {
+	if name == "agreed" && !by.leads() {
 		return way.Answer{}, errors.New("Only the manager writes agreed. Nothing was written; tell him what should change, with core tell manager.")
 	}
 	// The word version was forgotten, and this would become a text of its own.
