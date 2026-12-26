@@ -98,7 +98,7 @@ def exchange(version):
     """Another version comes in with core use, while a builder's turn, his test and a check are at work. Gives the command,
     which goes on for the ten seconds until the version counts as up."""
     g = f"{version}{len(main_has())}"
-    order(f"echo {g}c > gate; " + change(f"{g}c"))
+    n = order(f"echo {g}c > gate; " + change(f"{g}c"))
     order(gate(f"{g}t") + "; " + change(f"{g}t"))
     order(f"core run '{gate(g + 'r')}; echo over'; " + change(f"{g}r"))
     until("a turn, a test and a check are at work", lambda: all(times(g + x) for x in "ctr"))
@@ -113,6 +113,7 @@ def exchange(version):
     until("all three are on main", lambda: all(g + x in main_has() for x in "ctr"))
     until("nothing is open", lambda: core("list") == "Nothing is open.")
     assert times(g + "t") == times(g + "r") == 1, "a turn or a test was done twice"
+    assert "A trial" in core("read", n), "the text of an order from before is not found"
     return command
 
 
@@ -201,6 +202,19 @@ def trial(before):
     assert len(words) == len(set(words)), f"twice on main: {words}"
     until("the person's folder has followed", lambda: sh("cat mine/*.txt").stdout.split() == words)
     assert not (home / "housekeeping/failed").exists(), "a version counts as failed"
+
+    # A version that ends at once: core use says why, and the one before goes on.
+    (builds / "broken").mkdir()
+    for program in "core", "core-freehand":
+        (builds / "broken" / program).write_text("#!/bin/sh\necho broken on purpose\nexit 1\n")
+        (builds / "broken" / program).chmod(0o755)
+    said = "a version that ends at once has come into use"
+    try:
+        core("use", str(builds / "broken"))
+    except AssertionError as why:
+        said = str(why)
+    assert "broken on purpose" in said, said
+    until("the version before a broken one is back", lambda: serving() and core("list"))
 
 
 def run(what, before=None):

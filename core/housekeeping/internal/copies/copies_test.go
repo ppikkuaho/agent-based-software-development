@@ -5,6 +5,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -75,6 +76,13 @@ func TestOneCopyEachNightAndSevenStay(t *testing.T) {
 	f.must(os.WriteFile(far, nil, 0600)) // in the way
 	f.step()
 	f.must(os.Remove(far))
+	torn := filepath.Join(f.home, "projects", "torn.git") // its main is a commit that is not there
+	f.must(exec.Command("git", "init", "-q", "--bare", "-b", "main", torn).Run())
+	f.must(os.WriteFile(filepath.Join(torn, "refs/heads/main"), []byte(strings.Repeat("1", 40)+"\n"), 0600))
+	f.now = f.now.Add(10 * time.Minute)
+	f.step()
+	f.nights()
+	f.must(os.RemoveAll(torn))
 	f.now = f.now.Add(10 * time.Minute)
 	f.step()
 	f.nights("2026-01-01")

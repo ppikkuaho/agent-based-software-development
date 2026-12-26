@@ -281,6 +281,9 @@ func TestRedCountsAgainstWhoeverCausedIt(t *testing.T) {
 		if f.has(commit, "silent") {
 			return red(" \n")
 		}
+		if strings.Contains(f.pool.given[len(f.pool.given)-1], "main cannot pass it") {
+			return red("its own check")
+		}
 		if f.has(commit, "fault") || f.has(commit, "needs repair") && !f.has(commit, "repair") {
 			return red("red at " + commit)
 		}
@@ -293,6 +296,10 @@ func TestRedCountsAgainstWhoeverCausedIt(t *testing.T) {
 	n = f.handIn(f.commit(first, "silent", "silent"))[0]
 	if r := f.next(n); r.Is != number.Bad || r.Why != "test: exit 1" {
 		t.Errorf("red without a word: %+v", r)
+	}
+	n = f.handIn(f.commit(first, "project.json", `{"checks": [{"run": "main cannot pass it"}]}`))[0]
+	if r := f.next(n); r.Is != number.Bad || r.Why != "its own check" {
+		t.Errorf("red with a check that main cannot pass: %+v", r)
 	}
 
 	main := f.commit(first, "needs repair", "somebody else")
@@ -450,5 +457,18 @@ func TestFolderFollowsMainAndKeepsThePersonsWork(t *testing.T) {
 
 	f.git("-C", f.folder, "checkout", "-q", "--", "a")
 	getsIn("b", "three")
-	is(f.git("rev-parse", "main"), "two", "")
+	three := f.git("rev-parse", "main")
+	is(three, "two", "")
+
+	ignored := filepath.Join(f.folder, "ignored")
+	for file, text := range map[string]string{ignored: "mine", filepath.Join(f.folder, ".git/info/exclude"): "ignored\n"} {
+		if err := os.WriteFile(file, []byte(text), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	getsIn("ignored", "main's")
+	is(three, "two", "")
+	if text, err := os.ReadFile(ignored); string(text) != "mine" {
+		t.Errorf("a file that Git ignores has become %q, %v", text, err)
+	}
 }

@@ -303,6 +303,11 @@ func TestOneArchitectButADesignerForEachOrder(t *testing.T) {
 			t.Errorf("its conversation would grow until the model's window is full: %s", line)
 		}
 		w.begins(architect, "text of role architect")
+		w.act(func(a *storage.Act) { // as a new version that has another text of the role
+			w.texts["role architect"] = documents.Text{Text: "new text"}
+			w.door.Start(a)
+		})
+		w.begins(architect, "new text")
 		w.hear(architect, "first", "second", "third", "fourth")
 
 		var elsewhere string
@@ -349,6 +354,9 @@ func TestManagerHearsOfEachEditOnce(t *testing.T) {
 		edit("current work", "")
 		manager = w.tell("manager", "first")
 		begins(1, 1)
+		if line := w.runs[0].line; !strings.Contains(line, " 'CORE_WINDOW=1' ") {
+			t.Errorf("a turn has other tools than the window, and each change between them reads the whole conversation anew: %s", line)
+		}
 		w.hear(manager, "first")
 
 		first := notice("charter")
