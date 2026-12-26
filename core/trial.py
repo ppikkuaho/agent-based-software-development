@@ -1,0 +1,198 @@
+"""trial.py [BEFORE]: the whole program at work, in a home of its own that it removes again. Builders bring changes to main
+while there is a conflict, a red check, a pause, a kill and a new version. BEFORE is a folder with the code of core of the
+version in use: the trial begins with it, goes on with the one from here, back, and there again. Without it both are from here.
+Everything is real but the agents: in place of core-freehand a script does the steps that stand in its order, one for each
+turn. What an agent of Claude does with a message is not tried here; the check of core/agents/internal/turn/freehand has it."""
+import json
+import os
+import shutil
+import signal
+import subprocess
+import sys
+import tempfile
+import time
+from pathlib import Path
+
+AGENT = r'''#!/usr/bin/env python3
+import os, pathlib, subprocess, sys
+h = pathlib.Path(os.environ["FREEHAND_HOME"], "sessions", os.environ["CORE_AGENT"])
+news = sorted((f for f in (h / "inbox").glob("*") if f.name.isdigit()), key=lambda f: int(f.name))
+if not os.environ["CORE_AGENT"].startswith("builder-"):
+    sys.exit()  # its messages quote the orders of others
+with open(h / "heard", "a") as heard:
+    for f in news:
+        heard.write(f.read_text() + "\n"); f.rename(f"{f}.heard")
+steps = (h / "front").read_text().split("\nSTEP\n")[1:]
+done = h / "done"; k = len(done.read_text()) if done.exists() else 0
+if (news or not k) and k < len(steps):
+    done.write_text("x" * (k + 1))
+    who = {f"GIT_{x}_{y}": "t@localhost" for x in ("AUTHOR", "COMMITTER") for y in ("NAME", "EMAIL")}
+    sys.exit(subprocess.run(["bash", "-ec", steps[k].split("\nEND\n")[0]], env={**os.environ, **who}).returncode)
+'''
+here = Path(__file__).resolve().parent
+top = Path(tempfile.mkdtemp(prefix="trial")).resolve()
+home, gates, project = top / "h", top / "gates", top / "p.git"
+versions = home / "housekeeping/versions"
+env = {**os.environ, "CORE_HOME": str(home), "CORE_AGENT": "person", "CORE_PROJECT": str(project), "PAUSE": "0.1",
+       "PATH": f"{top / 'tools'}:{os.environ['PATH']}"}
+began = time.time()
+
+
+def sh(line, **more):
+    return subprocess.run(["bash", "-ec", line], env=env, cwd=top, text=True, capture_output=True, **more)
+
+
+def core(*words, text=""):
+    done = subprocess.run([versions / "new/core", *words], env=env, cwd=top, input=text, text=True, capture_output=True)
+    assert done.returncode == 0, f"core {' '.join(words)}: {done.stdout}{done.stderr}"
+    return done.stdout.strip()
+
+
+def order(*steps, after=()):
+    text = "A trial" + "".join(f"\nSTEP\n{s}\nEND\n" for s in steps)
+    return core("open", "builder", *(["after", *after] if after else []), text=text).split(":")[0]
+
+
+def change(line, file=""):
+    """Steps of a shell: a line more in a file, its own if none is named, committed and handed in."""
+    return f"echo {line} >> {file or line}.txt; git add -A; git commit -qm {line}; echo {line} | core hand-in"
+
+
+def main_has():
+    return sh(f"git --git-dir={project} grep -h '' main -- '*.txt'").stdout.split()
+
+
+def until(what, true, limit=60):
+    end = time.time() + limit
+    while not true():
+        assert time.time() < end, f"not within {limit} s: {what}"
+        time.sleep(0.05)
+    print(f"{time.time() - began:5.1f} s  {what}", flush=True)
+
+
+def times(name):
+    """How often a gate was reached."""
+    file = gates / f"{name}.reached"
+    return len(file.read_text().split()) if file.exists() else 0
+
+
+def gate(name):
+    """A line of a shell that says it is there, once each time, and waits until the trial opens the gate."""
+    return f"echo x >> {gates}/{name}.reached; until test -e {gates}/{name}; do sleep 0.05; done"
+
+
+def let(name):
+    (gates / name).touch()
+
+
+def serving():
+    return sh(f"pgrep -f '^{versions}/[a-z]*/core serve$'").stdout.split()
+
+
+def use(version):
+    """As keep.sh and core share it: `next` is there, and the program that runs ends."""
+    old = serving()
+    (home / "housekeeping/next").write_text(f"{versions / version}\n")
+    for p in old:
+        os.kill(int(p), signal.SIGTERM)
+    until(f"the version {version} answers", lambda: serving() not in ([], old) and core("list"))
+
+
+def prepare():
+    for folder in (gates, top / "tools", versions / "new", versions / "old", home / "machines"):
+        folder.mkdir(parents=True)
+    home.chmod(0o700)
+    for version, code in ("new", here), ("old", Path(*sys.argv[1:] or [here]).resolve()):
+        built = sh(f"cd {code} && go build -o {versions}/{version}/core .")
+        assert built.returncode == 0, built.stderr
+    (top / "tools/df").write_text("#!/bin/sh\necho /dev/x 1 1 104857600 1% /\n")  # the trial does not hang on the disk here
+    for file in (versions / "new/core-freehand", versions / "old/core-freehand"):
+        file.write_text(AGENT)
+    for file in (top / "tools/df", versions / "new/core-freehand", versions / "old/core-freehand"):
+        file.chmod(0o755)
+    shutil.copy(here / "housekeeping/keep.sh", home / "housekeeping")
+    (home / "housekeeping/current").write_text(f"{versions / 'old'}\n")
+    (home / "machines/machines.json").write_text('{"here": {"places": 3, "processors": 1}}')
+    (home / "projects.json").write_text(json.dumps({str(project): {"folder": str(top / "mine"), "orders": 8}}))
+    work = top / "work"
+    work.mkdir()
+    (work / "both.txt").write_text("first\n")
+    (work / "check.sh").write_text(f"""if test -e red; then echo 'red on purpose'; exit 1; fi
+for g in $(cat gate 2> /dev/null); do echo x >> {gates}/$g.reached; until test -e {gates}/$g; do sleep 0.05; done; done
+""")
+    (work / "project.json").write_text('{"limit": 120, "checks": [{"run": "sh check.sh"}]}')
+    made = sh(f"cd work; git init -q -b main; git add .; git -c user.name=t -c user.email=t@localhost commit -qm first;"
+              f"git clone -q --bare . {project}; git clone -q {project} {top}/mine")
+    assert made.returncode == 0, made.stderr
+
+
+def trial():
+    subprocess.Popen(["sh", home / "housekeeping/keep.sh"], env=env, cwd=top, start_new_session=True,
+                     stdout=open(top / "keep.log", "w"), stderr=subprocess.STDOUT)
+    until("core answers", lambda: serving() and core("list") == "Nothing is open.")
+
+    # Two builders change the same line, a third one's check is red at first, and a fourth waits for the first.
+    again = "git fetch -q; git reset -q --hard origin/main; "
+    a, d = (order(f"{gate('both')}; {change(x, 'both')}", again + change(x, "both")) for x in "ad")
+    r = order("touch red; " + change("r"), "rm red; git commit -qam mended; echo r | core hand-in")
+    b = order(change("b"), after=[a])
+    until("both builders have begun", lambda: times("both") == 2)
+    let("both")
+    until("four orders are on main, after a conflict and a red check", lambda: sorted(main_has()) == ["a", "b", "d", "first", "r"])
+    until("nothing is open", lambda: core("list") == "Nothing is open.")
+    assert "red on purpose" in (heard := (home / "agents/sessions" / f"builder-{int(r) + 1}/heard").read_text()), heard
+
+    # A pause, and in it core is killed: the check goes on, and main stands still.
+    order("echo pause > gate; " + change("p"))
+    until("a check is at work", lambda: times("pause"))
+    core("pause", text="a trial")
+    let("pause")
+    old = serving()
+    os.kill(int(old[0]), signal.SIGKILL)
+    until("core is back after a kill", lambda: serving() not in ([], old) and core("list"))
+    time.sleep(1.5)
+    assert "p" not in main_has(), "main has moved in the pause"
+    core("resume")
+    until("the change is on main after the pause", lambda: "p" in main_has())
+
+    # Another version, there and back, while a builder's turn, his test and a check are at work.
+    for version in ("new", "old", "new") if sys.argv[1:] else ("new",):
+        g = f"{version}{len(main_has())}"
+        order(f"echo {g}c > gate; " + change(f"{g}c"))
+        order(gate(f"{g}t") + "; " + change(f"{g}t"))
+        order(f"core run '{gate(g + 'r')}; echo over'; " + change(f"{g}r"))
+        until("a turn, a test and a check are at work", lambda: all(times(g + x) for x in "ctr"))
+        use(version)
+        time.sleep(0.5)
+        for x in "ctr":
+            assert times(g + x) == 1, f"{g + x} has begun again with the other version"
+            let(g + x)
+        until("all three are on main", lambda: all(g + x in main_has() for x in "ctr"))
+        until("nothing is open", lambda: core("list") == "Nothing is open.")
+        assert times(g + "t") == times(g + "r") == 1, "a turn or a test was done twice"
+
+    words = main_has()
+    assert len(words) == len(set(words)), f"twice on main: {words}"
+    until("the person's folder has followed", lambda: sh("cat mine/*.txt").stdout.split() == words)
+    if sys.argv[1:]:  # it takes ten seconds
+        until("the version is in use", lambda: (home / "housekeeping/current").read_text().strip() == str(versions / "new"))
+    assert not (home / "housekeeping/failed").exists(), "a version counts as failed"
+
+
+good = False
+try:
+    prepare()
+    print(f"{time.time() - began:5.1f} s  built", flush=True)
+    trial()
+    good = True
+except AssertionError as why:
+    print("FAILED:", why)
+    for line in ("cat keep.log h/housekeeping/said h/housekeeping/ended | tail -40", "h/housekeeping/versions/new/core list",
+                 "git --git-dir=p.git log --format='%h [%p] %s' main | head -20", "tail -n 12 h/machines/output/* | tail -80", "tail -n 25 h/agents/sessions/*/heard | cut -c1-300"):
+        print("--", line, "\n" + sh(line + " 2>&1").stdout)
+finally:
+    while sh(f"pkill -KILL -f {top}/").returncode == 0:
+        time.sleep(0.1)
+    shutil.rmtree(top, ignore_errors=True)
+print("the whole program works" if good else "FAILED")
+sys.exit(not good)
