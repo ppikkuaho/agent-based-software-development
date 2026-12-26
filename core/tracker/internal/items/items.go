@@ -305,22 +305,19 @@ func (t Items) Met(a *storage.Act, id number.N, bad string) bool {
 	return true
 }
 
-// hand gives the item to r.With and tells him from whom or what it comes. It is recorded before too, because
-// Tell may lead back here.
+// hand gives the item to r.With and tells him from whom or what it comes.
 func (t Items) hand(a *storage.Act, r record, from string) {
 	r.Since = waiting.Now()
-	records.Put(a, r.N, r)
 	if agent := t.tell(a, r.Project, r.speaker(), r.With, message(r, from, r.From, t.text(a, r))); agent != "" {
 		r.With = agent
 		if checks(t.role(a, agent)) && agent != r.Opener && !slices.Contains(r.Checked, agent) {
 			r.Checked = append(r.Checked, agent)
 		}
-		records.Put(a, r.N, r)
 	}
+	records.Put(a, r.N, r)
 }
 
 // Fill begins the orders that may begin, in every project. Nothing else begins one.
-// It reads all anew for each, because Tell may lead back here.
 func (t Items) Fill(a *storage.Act) {
 	var projects []string
 	for _, r := range records.All(a) {
