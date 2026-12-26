@@ -13,8 +13,9 @@ import (
 // Report is how a change stands. Good: it is on main, and Main is the commit that
 // was checked and has it, the same for all that were checked together. Files are
 // then those that it touched itself, and empty before. Bad: Why names the files in
-// conflict, or is the output of the check that failed. Project is the one it was
-// handed in for, however it stands.
+// conflict, or is the output of the check that failed. Open: Why is what its check
+// or main keeps it waiting for, if anything does. Project is the one it was handed in
+// for, however it stands.
 type Report = line.Report
 
 // Door is all that the other parts know of the merge queue.
@@ -25,8 +26,9 @@ type Door interface {
 	// is good comes once.
 	HandIn(a *storage.Act, project, commit string) number.N
 
-	// Look says how a change stands. While main itself is red with the same check,
-	// a change stays open and is tried again by itself. False: n is no change.
+	// Look says how a change stands. While its check waits for a place, Why begins with
+	// the reason that Machines gives. While main itself is red with the same check, a
+	// change stays open and is tried again by itself. False: n is no change.
 	Look(a *storage.Act, n number.N) (Report, bool)
 
 	// Main is bad while a change waits because of main itself: main fails the same

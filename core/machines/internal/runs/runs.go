@@ -318,7 +318,7 @@ func (r *Runs) round(here map[number.N]waiting) {
 }
 
 // begin has the place begin the run. What Git says against its folder, or
-// a project.json that cannot be read, ends it, because it would be so each time.
+// a project.json with a fault, ends it, because it would be so each time.
 func (r *Runs) begin(x run, place places.Place) error {
 	job := holder.Job{N: x.N, Project: x.Project, Command: x.Command}
 	from := x.Project // It has the commit of a check, for which no folder is laid out.

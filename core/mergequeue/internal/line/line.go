@@ -19,8 +19,9 @@ import (
 // Report is how a change stands. Good: it is on main, and Main is the commit that
 // was checked and has it, the same for all that were checked together. Files are
 // then those that it touched itself, and empty before. Bad: Why names the files in
-// conflict, or is the output of the check that failed. Project is the one it was
-// handed in for, however it stands.
+// conflict, or is the output of the check that failed. Open: Why is what its check
+// or main keeps it waiting for, if anything does. Project is the one it was handed in
+// for, however it stands.
 type Report struct {
 	number.State
 	Project string
@@ -49,6 +50,9 @@ type round struct {
 	Run, OnMain  number.N // the check of Joined, 0 if it needs none; once that is red, the same on Main alone
 	Red          string   // the output of Run, while OnMain runs
 }
+
+// check is the run that the round waits for, 0 if there is none.
+func (r round) check() number.N { return max(r.Run, r.OnMain) } // OnMain is the later one.
 
 var (
 	changes = storage.Of[change]("mergequeue", "change")
@@ -95,6 +99,10 @@ func (l *Line) Look(a *storage.Act, n number.N) (Report, bool) {
 		r.Files = c.Touched
 	case slices.Contains(tried.Changes, n):
 		r.Why = tried.Red
+		// The reason comes first, because a list shows only the first line.
+		if check, _ := l.machines.Look(a, tried.check()); check.Is == number.Open && check.Why != "" {
+			r.Why = strings.TrimSpace(check.Why + "\n" + tried.Red)
+		}
 	case c.State.Is == number.Open && c.Waits != "":
 		r.Why = "waits because of main, not because of this change\n" + c.Waits
 	}
@@ -193,7 +201,7 @@ func (l *Line) turns() (turns []turn, open bool) {
 			}
 			t.changes = slices.DeleteFunc(line, func(c change) bool { return !slices.Contains(t.Changes, c.N) })
 			t.result.Is = number.Good
-			if run := max(t.Run, t.OnMain); run != 0 { // OnMain is the later one.
+			if run := t.check(); run != 0 {
 				report, _ := l.machines.Look(a, run)
 				t.result = result(report, t.Command)
 			}

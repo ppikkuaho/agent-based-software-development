@@ -2,6 +2,7 @@ package mergequeue_test
 
 import (
 	"errors"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -188,6 +189,30 @@ func (f *fixture) good(n number.N) mergequeue.Report {
 	return r
 }
 
+// checkWaits waits until Look of n says why while the last run waits, has the run
+// begin, when Look has to say only begun, and end as check says. It gives its commit.
+func (f *fixture) checkWaits(n number.N, why, begun string, check func(commit string) machines.Report) (commit string) {
+	f.Helper()
+	var r mergequeue.Report
+	for end := time.Now().Add(20 * time.Second); r.Why != why; time.Sleep(5 * time.Millisecond) {
+		if time.Now().After(end) {
+			f.Fatalf("while its check waits, the change never says %q: %+v", why, r)
+		}
+		f.act(func(a *storage.Act) { r, _ = f.queue.Look(a, n) })
+	}
+	f.act(func(a *storage.Act) {
+		run := slices.Max(slices.Collect(maps.Keys(f.pool.runs)))
+		f.pool.runs[run] = machines.Report{Where: "srv1"}
+		if r, _ = f.queue.Look(a, n); r.Is != number.Open || r.Why != begun {
+			f.Errorf("once its check has begun, the change says %+v, not %q", r, begun)
+		}
+		commit = f.pool.checked[len(f.pool.checked)-1]
+		f.pool.runs[run] = check(commit)
+		f.queue.Changed(a, run)
+	})
+	return commit
+}
+
 func never() bool { return false }
 
 // Only what was checked together with the newest main gets in.
@@ -246,8 +271,9 @@ func TestChangeGetsTheChecksItsFilesNeed(t *testing.T) {
 	}
 }
 
-// Nobody is refused for another's fault, the way to main stays open, and whoever
-// is told of a change learns whether main itself is red.
+// Nobody is refused for another's fault, the way to main stays open, whoever is
+// told of a change learns whether main itself is red, and whoever looks at one learns
+// what its check waits for.
 func TestRedCountsAgainstWhoeverCausedIt(t *testing.T) {
 	f := setUp(t, never)
 	first := f.git("rev-parse", "main")
@@ -271,7 +297,16 @@ func TestRedCountsAgainstWhoeverCausedIt(t *testing.T) {
 
 	main := f.commit(first, "needs repair", "somebody else")
 	f.git("update-ref", "refs/heads/main", main)
+	const noPlace = "waits for a place on linux: srv1 does not answer"
+	check := f.pool.check
+	f.pool.check = func(string) machines.Report {
+		return machines.Report{State: number.State{Why: noPlace}}
+	}
 	waits := f.handIn(f.commit(first, "a", "innocent"))[0]
+	// The check of the change waits, begins and is red, and then that of main alone.
+	joined := f.checkWaits(waits, noPlace, "", check)
+	f.checkWaits(waits, noPlace+"\nred at "+joined, "red at "+joined, check)
+	f.act(func(*storage.Act) { f.pool.check = check })
 	r, is := f.nextWithMain(waits)
 	if r.Is != number.Open || r.Why != "waits because of main, not because of this change\nred at "+main || r.Main != "" || r.Project != f.project() {
 		t.Errorf("red, and main alone red: %+v", r)
