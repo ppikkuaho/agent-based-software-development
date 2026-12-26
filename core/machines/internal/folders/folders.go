@@ -14,6 +14,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 )
@@ -129,23 +130,35 @@ func (f *Folders) AsItIs(path string) (string, error) {
 	return strings.TrimSpace(commit), err
 }
 
-// Settings are what the project.json of a commit says of a run. Each is empty or 0
-// if the file does not name it or is not there.
+// Settings are what the project.json of a commit says of a run. A file that is not
+// there is like one that names nothing.
 type Settings struct {
-	Prepare string // the command that makes a machine ready for the project
-	Limit   int    // after so many seconds a run is ended
-	On      string // the kind of machine for checks, "linux" or "mac"; empty is any
+	Prepare string // the command that makes a machine ready for the project, or empty
+	Limit   int    // after so many seconds a run is ended; never 0, so that none runs for ever
+	On      string // the kind of machine for checks, one of kinds
 }
+
+// kinds are the words for On. Empty is any machine.
+var kinds = []string{"", "linux", "mac"}
 
 func (f *Folders) Settings(project, commit string) (says Settings, err error) {
 	// Git ends with the same number for every failure of cat-file, also for a missing file.
 	there, err := git(nil, "", "--git-dir", project, "ls-tree", commit, "project.json")
-	if err != nil || there == "" {
+	if err != nil {
 		return says, err
 	}
-	text, err := git(nil, "", "--git-dir", project, "cat-file", "blob", commit+":project.json")
+	text := "{}"
+	if there != "" {
+		text, err = git(nil, "", "--git-dir", project, "cat-file", "blob", commit+":project.json")
+	}
 	if err == nil {
 		err = json.Unmarshal([]byte(text), &says)
+	}
+	if err == nil && !slices.Contains(kinds, says.On) { // No machine would ever be of that kind.
+		err = fmt.Errorf(`"on" is %q, not one of %q`, says.On, kinds)
+	}
+	if says.Limit <= 0 { // To the holder 0 is no limit, and less than 0 a hundred years.
+		says.Limit = 300
 	}
 	if err != nil {
 		err = fmt.Errorf("project.json of %s: %w", commit, err)
