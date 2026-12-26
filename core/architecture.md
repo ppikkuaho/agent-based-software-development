@@ -11,13 +11,14 @@ This page says how the parts fit together. What one part promises stands in its 
 4. **Whoever gets a message has something to do.**
 5. **It goes on by itself** after an interruption or a new version: the same conversation, the same order.
 
-## The eight parts
+## The nine parts
 | Part | Knows, and nobody else does | So this can change without another part noticing |
 |---|---|---|
 | **Tracker** | What is open, who has it, and what it waits for | When a review comes due, who is reminded and when, how many orders are under way at once |
 | **Agents** | Which program and model an agent is, and how its conversation goes on | Another model or maker, how a long conversation is shortened |
 | **Merge queue** | How changes are joined, ordered and checked together | How many are checked at once, which checks a change needs |
 | **Machines** | On which machine something runs, and where a folder lies | Another machine or pool, how much of the Mac stays free |
+| **Projects** | Which projects there are, where the folder of each one is, and how a folder becomes one | Where the list is kept, what a folder needs to begin |
 | **Documents** | Every version of every text | How texts are kept and searched |
 | **Interface** (`commands`) | Who is calling, for which project, and what the commands are called | The commands, and one day a window in place of the terminal |
 | **Housekeeping** | The pause, the version in use, the backup | How a new version comes in, and goes back if it does not start |
@@ -30,7 +31,7 @@ This page says how the parts fit together. What one part promises stands in its 
 - Merge queue: Machines, Housekeeping.
 - Everybody: Storage. The others call nobody.
 
-A lower part says "number 44 has news" without knowing who listens. `main.go` is the only place where the parts are put together and where such news is passed on.
+A lower part says "number 44 has news" without knowing who listens. `main.go` is the only place where the parts are put together and where such news is passed on. Through it the Tracker also asks how anything with a number stands, and of a change which files it touched and whether main is red; and three parts get the folder of a project, or its number of orders.
 
 ## Three ideas that carry the rest
 **Whatever takes time has a number:** an item, a run on a machine, a change that was handed in. It is open, good or bad, and says why. An item can wait for any number. So a new thing to wait for needs nothing new in the Tracker.
@@ -68,7 +69,7 @@ The regular look: a new reviewer holds a part against its page after 15 changes 
 | Decided | Compared with | Because |
 |---|---|---|
 | An item waits for numbers | The Tracker knows the merge queue and the machines, and waits for each in its own way | Each new thing to wait for would change the Tracker |
-| Agents decide, the program carries out | Rules in the program for each kind of ticket, review and finding | Whoever sees the case judges it better than a rule made beforehand, and each new case would ask for another rule |
+| Agents decide, the program carries out | Rules in the program for each kind of ticket, review and finding | Whoever sees the case judges it better than a rule made beforehand, and each new case would ask for another rule. The few rules that the Tracker has all the same, for reviews, places and a red main, stand on its page |
 | An agent's folder is a name, and only Machines knows where it is | A path on this Mac, known to three parts | Large projects, or models that have to work closed in, may need folders elsewhere one day |
 | A part tells who asked for its news | One list of everything that happens, which all read | Every part would come to hang on that list |
 | One reminder, then somebody else has the item | A case of its own for each way in which an agent can stop | It also carries a crash and a service that does not answer |

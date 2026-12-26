@@ -14,7 +14,8 @@ import (
 	"core/storage"
 )
 
-// world is Projects with real records in a home of its own.
+// world is Projects with real records in a home of its own. Nothing closes them: Close
+// waits for the act, and a test of one that never ends could not say so.
 type world struct {
 	t    *testing.T
 	home string
@@ -28,7 +29,6 @@ func newWorld(t *testing.T) world {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(store.Close)
 	return world{t, home, projects.New(store), store}
 }
 
@@ -93,34 +93,35 @@ func TestBeginKeepsAllOtherProjects(t *testing.T) {
 	}
 
 	// refused does one Begin that has to fail and to leave the file alone.
-	refused := func(why, name string, first func(*storage.Act, string) error) (folder string) {
+	refused := func(why, folder string, first func(*storage.Act, string) error) {
 		t.Helper()
-		before, folder := w.read(), w.folder(name)
+		before := w.read()
 		if err := w.Begin(folder, first); err == nil {
 			t.Errorf("%s: not refused", why)
 		}
 		if after := w.read(); after != before {
 			t.Errorf("%s: the file became %s", why, after)
 		}
-		return folder
 	}
 	// untouched is refused before anything is done in the folder or recorded.
 	untouched := func(why, name string) {
 		t.Helper()
-		folder := refused(why, name, func(_ *storage.Act, project string) error { t.Errorf("%s was begun", project); return nil })
+		folder := w.folder(name)
+		refused(why, folder, func(_ *storage.Act, project string) error { t.Errorf("%s was begun", project); return nil })
 		if files, err := os.ReadDir(folder); err != nil || len(files) > 0 {
 			t.Errorf("%s: the folder has %v (%v)", why, files, err)
 		}
 	}
 	untouched("the name of another folder", "old")
 	untouched("the same name on the disk of a Mac", "OLD")
-	refused("what comes first was not recorded", "third", func(*storage.Act, string) error { return errors.New("no") })
-	if err := w.Begin(w.folder("third"), func(*storage.Act, string) error { w.write(`{"half`); return nil }); err == nil || w.read() != `{"half` {
+	third := w.folder("third")
+	refused("what comes first was not recorded", third, func(*storage.Act, string) error { return errors.New("no") })
+	if err := w.Begin(third, func(*storage.Act, string) error { w.write(`{"half`); return nil }); err == nil || w.read() != `{"half` {
 		t.Errorf("the file broke while first ran: Begin gave %v, and the file became %s", err, w.read())
 	}
-	untouched("a file that is cut off", "third")
+	untouched("a file that is cut off", "fourth")
 	w.write(`{"/a.git": "/the/folder"}`)
-	untouched("an entry that is none", "third")
+	untouched("an entry that is none", "fourth")
 }
 
 // A project and what it begins with come together. While first runs, the folder is
@@ -187,7 +188,7 @@ func TestTwoBeginAtTheSameTime(t *testing.T) {
 				t.Error(err)
 			}
 		case <-limit:
-			panic("they wait for each other") // Fatal would wait for the act in Close
+			t.Fatal("they wait for each other")
 		}
 	}
 	for _, folder := range folders {
