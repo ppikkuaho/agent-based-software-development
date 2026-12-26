@@ -1,3 +1,4 @@
 #!/bin/sh
-# The user's settings share a connection through a socket that is shut in the box, and ssh gives up over that.
-exec /usr/bin/ssh -o ControlPath=none "$@"
+# The user's settings are shut where reading is, and turn.py names others. Where they are open, they share a connection
+# through a socket that is shut in the box, and ssh gives up over that.
+exec /usr/bin/ssh ${CORE_SSH_CONFIG:+-F "$CORE_SSH_CONFIG"} -o ControlPath=none "$@"
