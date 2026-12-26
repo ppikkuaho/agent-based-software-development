@@ -3,10 +3,9 @@ package words
 import (
 	"errors"
 	"fmt"
-	"os/exec"
-	"strings"
 
 	"core/commands/internal/way"
+	"core/mergequeue"
 	"core/number"
 	"core/storage"
 	"core/tracker"
@@ -22,18 +21,18 @@ func handIn(p Parts, r way.Request) way.Answer {
 	if len(r.Words) > 3 || len(r.Words) == 3 && parseNumber(r.Words[1]) == 0 {
 		return refused(errForm)
 	}
-	commit, err := committed(r.Dir)
-	if err != nil {
-		return refused(err)
-	}
-	// The queue looks for the commit in the project's repository, and the ref keeps it there.
 	var by caller
-	if err = p.Store.Act(func(a *storage.Act) (err error) { by, err = whoCalls(a, p, r); return err }); err == nil {
-		_, err = git(r.Dir, "push", "--quiet", by.project, commit+":refs/changes/"+commit)
-		err = notHandedIn(err)
-	}
+	err := p.Store.Act(func(a *storage.Act) (err error) { by, err = whoCalls(a, p, r); return err })
 	if err != nil {
 		return refused(err)
+	}
+	commit, err := p.Queue.Take(by.project, r.Dir)
+	var open mergequeue.Uncommitted
+	if errors.As(err, &open) {
+		return refused(errors.New("Not committed, nothing was handed in:\n" + string(open)))
+	}
+	if err != nil {
+		return refused(fmt.Errorf("Nothing was handed in: %w", err))
 	}
 	return inOneAct(func(a *storage.Act, p Parts, by caller, words []string, report string) (string, error) {
 		var item number.N
@@ -59,44 +58,6 @@ func handIn(p Parts, r way.Request) way.Answer {
 		i, _ := p.Tracker.Look(a, item)
 		return fmt.Sprintf("%d: %s%s", item, i.With, waits(" after ", after)), nil
 	})(p, r)
-}
-
-// committed gives the commit of folder, if everything there is in it. It asks Git,
-// which is slow, so it is called before the act.
-func committed(folder string) (string, error) {
-	open, err := git(folder, "status", "--porcelain")
-	if err != nil {
-		return "", notHandedIn(err)
-	}
-	if open != "" {
-		return "", errors.New("Not committed, nothing was handed in:\n" + open)
-	}
-	commit, err := git(folder, "rev-parse", "HEAD")
-	return strings.TrimSpace(commit), notHandedIn(err)
-}
-
-// notHandedIn is nil if err is.
-func notHandedIn(err error) error {
-	if err == nil {
-		return nil
-	}
-	return fmt.Errorf("Nothing was handed in: %w", err)
-}
-
-// git runs one command in folder, without the hooks there, and gives what it
-// printed. No setting of the user hides a new file from it. A commit that it makes is
-// by GUI 2.
-func git(folder string, words ...string) (string, error) {
-	cmd := exec.Command("git", append([]string{"-c", "core.hooksPath=/dev/null",
-		"-c", "status.showUntrackedFiles=normal", "-c", "user.name=GUI 2", "-c", "user.email=gui2@localhost"}, words...)...)
-	cmd.Dir = folder
-	var why strings.Builder
-	cmd.Stderr = &why
-	out, err := cmd.Output()
-	if err != nil {
-		return "", fmt.Errorf("git %s in %s: %w\n%s", words[0], folder, err, why.String())
-	}
-	return string(out), nil
 }
 
 // openItem is the one item that the caller can mean: it is with him, or it waits,

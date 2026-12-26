@@ -498,3 +498,56 @@ func TestFolderFollowsMainAndKeepsThePersonsWork(t *testing.T) {
 		t.Errorf("a file that Git ignores has become %q, %v", text, err)
 	}
 }
+
+// No file is forgotten at a hand-in, whatever the folder's own config and hooks are.
+// The names that keep the commits do not pile up, which would make each hand-in
+// slower, and work that is not on main keeps its name.
+func TestTakenCommitIsKeptUntilMainHasIt(t *testing.T) {
+	f := setUp(t, never)
+	first := f.git("rev-parse", "main")
+	const names = "refs/changes/"
+	f.git("update-ref", names+first, first) // left from before
+	folder := f.TempDir()
+	in := func(args ...string) string { return f.git(append([]string{"-C", folder}, args...)...) }
+	write := func(name, text string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(folder, name), []byte(text), 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	in("clone", "-q", f.project(), ".")
+	in("config", "status.showUntrackedFiles", "no")
+	in("config", "core.hooksPath", ".git")
+	write(".git/pre-push", "#!/bin/sh\nexit 1\n")
+	write("a", "mine")
+	in("add", "a")
+	in("commit", "-qm", "mine")
+	write("forgotten", "")
+
+	_, err := f.queue.Take(f.project(), folder)
+	if open, ok := err.(mergequeue.Uncommitted); !ok || open != "?? forgotten\n" {
+		t.Errorf("with a new file Take says %v", err)
+	}
+	if kept := f.git("for-each-ref", "--format=%(refname)", names); kept != names+first {
+		t.Errorf("with a new file these are kept: %s", kept)
+	}
+	in("add", "forgotten")
+	in("commit", "-qm", "all")
+	mine, err := f.queue.Take(f.project(), folder)
+	if err != nil || mine != in("rev-parse", "HEAD") || f.git("rev-parse", names+mine) != mine {
+		t.Fatalf("taken was %q, %v", mine, err)
+	}
+
+	refused := f.commit(first, "project.json", "no checks")
+	if _, err := f.queue.Take(f.project(), f.work); err != nil {
+		t.Fatal(err)
+	}
+	f.next(f.handIn(refused)[0])
+	// The conflict is refused after the names of what main has are gone.
+	all := f.handIn(mine, f.commit(first, "a", "conflict"))
+	f.good(all[0])
+	f.next(all[1])
+	if kept := f.git("for-each-ref", "--format=%(refname)", names); kept != names+refused {
+		t.Errorf("one change is on main and one was refused, and these are kept: %s", kept)
+	}
+}

@@ -6,6 +6,7 @@ import (
 	"core/housekeeping"
 	"core/machines"
 	"core/mergequeue/internal/line"
+	"core/mergequeue/internal/repository"
 	"core/number"
 	"core/storage"
 )
@@ -18,13 +19,22 @@ import (
 // for, however it stands.
 type Report = line.Report
 
+// Uncommitted is the error of Take for a folder in which something is not committed.
+// As a string it is the lines of git status that name it.
+type Uncommitted = repository.Uncommitted
+
 // Door is all that the other parts know of the merge queue.
 type Door interface {
-	// HandIn puts a commit in line and gives the change a number at once. News of
+	// Take gives the commit of folder, if everything there is in it, and keeps it in
+	// the project's repository. The folder can be any that is one of Git's. If something
+	// is not committed the error is Uncommitted, otherwise it has Git's words; nothing
+	// is kept then. It is slow, so it is called outside an act.
+	Take(project, folder string) (commit string, err error)
+
+	// HandIn puts a commit that Take has given in line and gives the change a number at once. News of
 	// it comes through changed. The same commit again has the same number only
 	// while it is still in line; otherwise it is tried anew. The news that a change
-	// is good comes once. The commit is in the project's repository already, under a
-	// name that keeps it there; the caller sees to that.
+	// is good comes once.
 	HandIn(a *storage.Act, project, commit string) number.N
 
 	// Look says how a change stands. While its check waits for a place, Why begins with
