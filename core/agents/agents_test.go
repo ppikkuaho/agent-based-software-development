@@ -33,7 +33,7 @@ type world struct {
 	rested []string
 	paused bool
 	alarms []string
-	texts  map[string]documents.Text // the charter and the current work
+	texts  map[string]documents.Text // the charter, the current work and roles of the project
 }
 
 type run struct {
@@ -84,7 +84,7 @@ func (d itsDocuments) Read(_ *storage.Act, _, name string, _ int) (documents.Tex
 	if text, ok := d.w.texts[name]; ok {
 		return text, true
 	}
-	roles := []string{"role builder", "role architect", "role designer", "role manager"}
+	roles := []string{"role builder", "role architect", "role designer", "role manager", "every role"}
 	return documents.Text{Text: "text of " + name}, slices.Contains(roles, name)
 }
 
@@ -222,7 +222,7 @@ func TestMessageThatATurnMissedBeginsTheNext(t *testing.T) {
 				if r := w.look(builder); !r.AtWork || r.Waiting || r.Role != "builder" || r.Project != project {
 					t.Errorf("with its order in front it stands so: %+v", r)
 				}
-				w.begins(builder, "text of role builder\n\nthe order")
+				w.begins(builder, "text of role builder\ntext of every role\n\nthe order")
 
 				w.tell(builder, "just before the end")
 				if r := w.look(builder); !r.AtWork || !r.Waiting {
@@ -252,7 +252,7 @@ func TestMessageThatATurnMissedBeginsTheNext(t *testing.T) {
 func TestTurnThatBrokeOffIsBegunAgainOnce(t *testing.T) {
 	inWorld(t, func(w *world) {
 		builder := w.tell("builder", "the order")
-		w.begins(builder, "text of role builder\n\nthe order")
+		w.begins(builder, "text of role builder\ntext of every role\n\nthe order")
 		w.tell(builder, "second")
 		w.end(number.Bad, false)
 		w.stands(builder, 2, 0)
@@ -302,12 +302,12 @@ func TestOneArchitectButADesignerForEachOrder(t *testing.T) {
 		if line := w.runs[0].line; !strings.Contains(line, " 'CORE_SHORTEN_AT=400000' ") {
 			t.Errorf("its conversation would grow until the model's window is full: %s", line)
 		}
-		w.begins(architect, "text of role architect")
+		w.begins(architect, "text of role architect\ntext of every role")
 		w.act(func(a *storage.Act) { // as a new version that has another text of the role
 			w.texts["role architect"] = documents.Text{Text: "new text"}
 			w.door.Start(a)
 		})
-		w.begins(architect, "new text")
+		w.begins(architect, "new text\ntext of every role")
 		w.hear(architect, "first", "second", "third", "fourth")
 
 		var elsewhere string
@@ -318,6 +318,11 @@ func TestOneArchitectButADesignerForEachOrder(t *testing.T) {
 		if one, two := both("designer"); one == "" || one == two {
 			t.Errorf("two orders reached the designers %q and %q", one, two)
 		}
+
+		w.act(func(*storage.Act) { // a role that the project has written
+			w.texts["role optimizer"] = documents.Text{Text: "its own text\n\n## Files\na.md\n"}
+		})
+		w.begins(w.tell("optimizer", "the order"), "its own text\n\ntext of every role\n## Files\na.md\n\n\nthe order")
 	})
 }
 
@@ -339,7 +344,7 @@ func TestManagerHearsOfEachEditOnce(t *testing.T) {
 		var manager string
 		begins := func(charter, work int) {
 			t.Helper()
-			w.begins(manager, fmt.Sprintf("text of role manager\n\ncharter, version %d\ncharter %[1]d"+
+			w.begins(manager, fmt.Sprintf("text of role manager\ntext of every role\n\ncharter, version %d\ncharter %[1]d"+
 				"\n\ncurrent work, version %d\ncurrent work %[2]d", charter, work))
 		}
 		stands := func(runs, rested int) {

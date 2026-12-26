@@ -80,7 +80,7 @@ func New(s *storage.Store, m machines.Door, d documents.Door, h housekeeping.Doo
 func (c *Crew) Tell(a *storage.Act, project, who, text string) string {
 	to, there := agents.Get(a, who)
 	if !there {
-		role, ok := c.documents.Read(a, project, "role "+who, 0)
+		role, ok := c.role(a, project, who)
 		if !ok {
 			return ""
 		}
@@ -88,7 +88,7 @@ func (c *Crew) Tell(a *storage.Act, project, who, text string) string {
 			to, there = one(a, project, who)
 		}
 		if !there {
-			begins := []string{role.Text}
+			begins := []string{role}
 			if !turn.One(who) { // else an order from days ago would stand in front for ever
 				begins, text = append(begins, text), ""
 			}
@@ -102,6 +102,18 @@ func (c *Crew) Tell(a *storage.Act, project, who, text string) string {
 	agents.Put(a, to.Name, to)
 	a.After(c.look)
 	return to.Name
+}
+
+// role gives what every agent of that role is told: the text of the role, and before
+// its "## Files" the paragraph "every role". False: there is no such role.
+func (c *Crew) role(a *storage.Act, project, name string) (string, bool) {
+	role, ok := c.documents.Read(a, project, "role "+name, 0)
+	if !ok {
+		return "", false
+	}
+	every, _ := c.documents.Read(a, project, "every role", 0) // it comes with the program
+	end := strings.Index(role.Text+"\n## Files\n", "\n## Files\n")
+	return role.Text[:end] + "\n" + every.Text + role.Text[end:], true
 }
 
 // fresh is a new agent, whose conversation begins with the texts.
@@ -118,8 +130,8 @@ func (c *Crew) anew(a *storage.Act, x *agent) {
 	if x.Front == "" && !c.turns.HasFront(x.Name) {
 		return
 	}
-	if role, ok := c.documents.Read(a, x.Project, "role "+x.Role, 0); ok {
-		c.front(a, x, role.Text)
+	if role, ok := c.role(a, x.Project, x.Role); ok {
+		c.front(a, x, role)
 	}
 }
 
@@ -203,11 +215,11 @@ func (c *Crew) Talk(a *storage.Act, project, role string) (attach []string, ok b
 	}
 	x, there := one(a, project, role)
 	if !there {
-		text, ok := c.documents.Read(a, project, "role "+role, 0)
+		text, ok := c.role(a, project, role)
 		if !ok {
 			return nil, false
 		}
-		x = c.fresh(a, project, role, text.Text)
+		x = c.fresh(a, project, role, text)
 		agents.Put(a, x.Name, x)
 		a.After(c.look)
 	}
