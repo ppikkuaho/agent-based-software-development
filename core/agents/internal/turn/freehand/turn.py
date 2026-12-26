@@ -4,7 +4,6 @@ import contextlib
 import fcntl
 import json
 import os
-import shlex
 import subprocess
 import sys
 import time
@@ -14,7 +13,7 @@ from pathlib import Path
 here = Path(__file__).resolve().parent                  # the unpacked Freehand, see core/build.sh
 sys.path[:0] = [str(here), str(here / "src")]
 from freehand import session  # noqa: E402
-from freehand.runtime import agent as freehand, auth, compaction  # noqa: E402
+from freehand.runtime import agent as freehand, auth, compaction, shellenv  # noqa: E402
 import makers  # noqa: E402
 import shorten  # noqa: E402
 
@@ -29,14 +28,34 @@ NOT_SHARED = {"subscription_sharing_user_not_eligible", "subscription_sharing_un
 # What stands before each command of the agent, so that it reaches only its own places. Nothing: no box. The Claude program
 # and its login stay outside. In Freehand's agent only the shell is started with Popen.
 BOX = json.loads(os.environ.pop("CORE_BOX", "[]"))
+# What goes through of all that the login shell sets. One env of an agent shows whatever is there, and the person's profile
+# can have a key in it.
+FROM_LOGIN = {"include_only": ["PATH", "LANG", "LC_*", "TMPDIR"]}
+
+
+def from_login():
+    """What a command gets from the login shell, which is asked once and outside the box: inside its files can be shut."""
+    try:                                                # the first \0 ends what the profile itself prints
+        said = subprocess.run(["bash", "-lc", r"printf '\0'; exec /usr/bin/env -0"], stdin=subprocess.DEVNULL,
+                              stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, start_new_session=True, timeout=30,
+                              check=True).stdout
+    except subprocess.SubprocessError:                  # its text could have a key in it, so nobody sees it
+        print("The login shell fails, so commands do without what it sets.", flush=True)
+        said = b""
+    pairs = dict(os.fsdecode(pair).partition("=")[::2] for pair in said.split(b"\0")[1:])
+    env = {"PATH": os.environ["PATH"], **shellenv.filter_env(pairs, FROM_LOGIN)}
+    # In front is in-box: what works in the box, under the names that agents know.
+    return {**env, "PATH": f"{here / 'in-box'}:{env['PATH']}"}
+
+
+LOGIN = from_login() if BOX else {}
 
 
 def shell(argv, **how):
-    """Starts the shell of one command. In the box it finds in-box first: what works there, under the names that agents know.
-    That stands in the command itself, because a login shell puts the folders of the system in front of what it is given."""
+    """Starts the shell of one command. In the box it is no login shell: that would complain about its files each time."""
     if BOX:
-        *begin, command = argv
-        argv = [*BOX, *begin, f"PATH={shlex.quote(str(here / 'in-box'))}:\"$PATH\"; {command}"]
+        program, _, command = argv
+        argv, how["env"] = [*BOX, program, "-c", command], {**how["env"], **LOGIN}
     return subprocess.Popen(argv, **how)
 
 

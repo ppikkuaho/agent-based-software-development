@@ -112,7 +112,11 @@ func (b *Box) words(project string, own []string, opened lists, shut shut) []str
 	if shut == reading {
 		users := places(b.home, "/Volumes")
 		profile += " (deny file-read*" + users + ") (allow file-read-metadata" + users + ")" +
-			" (allow file-read*" + places(append(append(read, write...), opened.Read...)...) + ")"
+			" (allow file-read*" + places(append(append(read, write...), opened.Read...)...) + ")" +
+			// Behind what is open, so that no entry opens it. The programs named here answer for
+			// files that are shut: cfprefsd for the settings of all programs, and the clipboard.
+			` (deny file-read* (subpath "/Library/Keychains"))` +
+			` (deny mach-lookup (global-name "com.apple.cfprefsd.agent") (global-name "com.apple.cfprefsd.daemon") (global-name "com.apple.pasteboard.1"))`
 	}
 	// Whoever was started outside the box carries out there what it is asked for: a tmux, the
 	// user's ssh-agent, this Mac by ssh, and macOS itself, which starts what launchctl and

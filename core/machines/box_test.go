@@ -125,7 +125,7 @@ exec "$@"
 	write(file, fmt.Sprintf(`{"write": [%q, "%s"], "a": {"write": [%q]}}`, home+"/link", quoted, core+"/housekeeping/brought-in"))
 	check("a", "allow file-write*", append(always("a"), "~/real", odd, "CORE/housekeeping/brought-in")...)
 	check("b", "allow file-write*", append(always("b"), "~/real", odd)...)
-	if got := open(words("/r/a.git"), "deny file-read*"); got != "" {
+	if got := words("/r/a.git"); strings.Contains(got[len(got)-1], "file-read") || strings.Contains(got[len(got)-1], "mach-lookup") {
 		t.Errorf("without read in it reading is shut: %s", got)
 	}
 	for _, word := range words("/r/a.git") {
@@ -157,6 +157,10 @@ exec "$@"
 	check("a", "deny file-read*", "~", "/Volumes")
 	check("a", "allow file-read*", append(append(base[:3:3], "~/work/a/.gui2"), always("a")...)...)
 	check("b", "allow file-read*", append(append(base[:3:3], always("b")...), "~/not/there")...)
+	if got := words("/r/a.git"); !strings.Contains(got[len(got)-1], `)) (deny file-read* (subpath "/Library/Keychains"))`+
+		` (deny mach-lookup (global-name "com.apple.cfprefsd.agent") (global-name "com.apple.cfprefsd.daemon") (global-name "com.apple.pasteboard.1")) (deny network`) {
+		t.Errorf("the system's keychain or a program that answers for shut files is open: %s", got)
+	}
 	stands("written read", both)
 	stands("written", not)
 
