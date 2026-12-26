@@ -17,6 +17,7 @@ import os
 import signal
 import sys
 import threading
+import time
 
 
 TOGETHER = ("This is no error. The call is run together with the first one of this answer, and its result stands there. "
@@ -55,26 +56,37 @@ def serve(plan: dict) -> None:
 
 
 def hook(plan: dict) -> None:
-    """Allow only the call that Freehand has run, and add what came in for Claude meanwhile. Of the calls in a new answer
-    the first waits. The program asks about one after the other."""
-    event = json.load(sys.stdin)
-    ours, answer = event["tool_use_id"] == plan["call"], {"hookEventName": event["hook_event_name"]}
-    if event["hook_event_name"] == "PreToolUse":
-        if ours:
-            answer["permissionDecision"] = "allow"
-        elif not os.path.exists(plan["waits"]):
-            open(plan["waits"], "x").close()
-            answer["permissionDecision"] = "defer"
-        else:
-            answer |= {"permissionDecision": "deny", "permissionDecisionReason": TOGETHER}
-    elif ours and plan["context"]:
-        answer["additionalContext"] = plan["context"]
+    """Allow only the call that Freehand has run. Of the calls in a new answer the first waits. The program asks about one
+    after the other."""
+    answer = {"hookEventName": "PreToolUse"}
+    if json.load(sys.stdin)["tool_use_id"] == plan["call"]:
+        answer["permissionDecision"] = "allow"
+    elif not os.path.exists(plan["waits"]):
+        open(plan["waits"], "x").close()
+        answer["permissionDecision"] = "defer"
+    else:
+        answer |= {"permissionDecision": "deny", "permissionDecisionReason": TOGETHER}
     print(json.dumps({"hookSpecificOutput": answer}))
+
+
+def add(plan: dict, n: str) -> None:
+    """Give Claude piece *n* of what came in meanwhile, beside the result. The program starts the hooks of all pieces at
+    once and passes them on in the order in which they end, so each waits until the program has seen the one before end."""
+    os.symlink(str(os.getpid()), plan["piece"] + n)             # a link is there whole or not at all
+    while int(n) and os.getppid() != 1:                         # 1: the program is gone
+        try:
+            os.kill(int(os.readlink(plan["piece"] + str(int(n) - 1))), 0)
+        except ProcessLookupError:
+            break
+        except FileNotFoundError:                               # not yet begun
+            pass
+        time.sleep(0.005)
+    print(json.dumps({"hookSpecificOutput": {"hookEventName": "PostToolUse", "additionalContext": plan["context"][int(n)]}}))
 
 
 if __name__ == "__main__":
     with open(sys.argv[2], encoding="utf-8") as f:
-        {"serve": serve, "hook": hook}[sys.argv[1]](json.load(f))
+        {"serve": serve, "hook": hook, "add": add}[sys.argv[1]](json.load(f), *sys.argv[3:])
     sys.exit()
 
 # ---- in Freehand ------------------------------------------------------------------------------------------------- #
@@ -85,7 +97,6 @@ import re  # noqa: E402
 import shlex  # noqa: E402
 import subprocess  # noqa: E402
 import tempfile  # noqa: E402
-import time  # noqa: E402
 import uuid  # noqa: E402
 from pathlib import Path  # noqa: E402
 from types import SimpleNamespace  # noqa: E402
@@ -95,7 +106,7 @@ from freehand.runtime import auth, compaction, imagefiles, providers  # noqa: E4
 
 PREFIX = "mcp__freehand__"
 CONTINUE = "Continue from where you left off."          # the program's own words after each resumed tool call
-CONTEXT_MAX = 10_000                                    # the program cuts a hook's additionalContext beyond this
+CONTEXT_MAX = 10_000                                    # UTF-16 units; the program cuts a hook's additionalContext beyond
 RESULT_MAX = 500_000                                    # the most a tool may declare; without it 50,000 go to a file
 INTERRUPTED = "[interrupted by the user before this finished]"  # a literal in stock Freehand, Agent.interrupted()
 EARLIER = "This is our conversation so far, as text. Continue it from its end.\n\n"
@@ -189,9 +200,9 @@ class Claude(providers.Anthropic):
         if not calls:
             return {"prompt": parted(rest) or [{"type": "text", "text": CONTINUE}]}
         given, context = [b["content"] for b in results], "\n\n".join(b.get("text", "") for b in rest)
-        if any(b["type"] != "text" for b in rest) or len(context) > CONTEXT_MAX or not all(isinstance(r, str) for r in given):
+        if any(b["type"] != "text" for b in rest) or not all(isinstance(r, str) for r in given):
             return None
-        return {"call": held["call"], "result": joined(given), "context": context}
+        return {"call": held["call"], "result": joined(given), "context": pieces(context)}
 
     def branches(self, agent: Any) -> bool:
         """Whether a session fits this request, so that the agent itself can be asked at its end."""
@@ -289,10 +300,14 @@ class Claude(providers.Anthropic):
             tools = [{"name": t["name"], "description": t["description"], "inputSchema": t["parameters"],
                       "_meta": {"anthropic/maxResultSizeChars": RESULT_MAX}} for t in agent.tools]
             plan = put("plan.json", {"tools": tools, "alive": str(folder / "alive"), "waits": str(folder / "waits"),
-                                     "call": new.get("call"), "result": new.get("result"), "context": new.get("context")})
+                                     "piece": str(folder / "piece-"), "call": new.get("call"), "result": new.get("result"),
+                                     "context": new.get("context")})
             child = [sys.executable, "-I", "-S", os.path.abspath(__file__)]
-            hooks = [{"matcher": "", "hooks": [{"type": "command", "command": shlex.join([*child, "hook", plan])}]}]
-            settings["hooks"] = {"PreToolUse": hooks, "PostToolUse": hooks}
+
+            def hooks(*does: list[str]) -> list[dict[str, Any]]:
+                return [{"matcher": "", "hooks": [{"type": "command", "command": "exec " + shlex.join([*child, *d])} for d in does]}]
+            settings["hooks"] = {"PreToolUse": hooks(["hook", plan]), "PostToolUse": hooks(
+                *(["add", plan, str(n)] for n in range(len(new.get("context", [])))))}
             argv += ["--mcp-config", put("mcp.json", {"mcpServers": {"freehand": {
                          "type": "stdio", "command": child[0], "args": [*child[1:], "serve", plan]}}}),
                      "--allowedTools", ",".join(PREFIX + t["name"] for t in agent.tools)]
@@ -316,6 +331,18 @@ def parted(blocks: list[dict[str, Any]]) -> list[dict[str, Any]]:
     later one, so that the first stays as it is."""
     return blocks[:1] + [{**b, "text": "\n\n" + b["text"]} if b["type"] == before["type"] == "text" else b
                          for before, b in zip(blocks, blocks[1:])]
+
+
+def pieces(context: str) -> list[str]:
+    """What one hook each can add, cut behind the end of a line where there is one."""
+    rest, out = context.encode("utf-16-le"), []
+    while rest:
+        piece = rest[:2 * CONTEXT_MAX].decode("utf-16-le", "ignore")    # without half a character at the end
+        if len(rest) > 2 * CONTEXT_MAX:
+            piece = piece[:piece.rfind("\n") + 1] or piece
+        out.append(piece)
+        rest = rest[len(piece.encode("utf-16-le")):]
+    return out
 
 
 def joined(results: list[str]) -> str:
@@ -345,7 +372,8 @@ class Run:
         self.said: dict[str, Any] = {}                  # the one of them that is being read
         self.last, self.error = "", ""                  # the API's id of the message being read; its kind of failure
         self.cut = ""                                   # why the answer ends too early
-        self.ready = self.given = self.told = self.open = self.limited = False
+        self.told: list[str] = []                       # the pieces of the messages that the program has taken
+        self.ready = self.given = self.open = self.limited = False
         self.result: dict[str, Any] | None = None
         self.usage: dict[str, Any] = {}
 
@@ -434,12 +462,12 @@ class Run:
             self.result = e
 
     def delivery(self, e: dict[str, Any]) -> None:
-        """A resumed run first takes our result, then what the hook adds. From here on the session holds both."""
+        """A resumed run first takes our result, then what the hooks add. From here on the session holds both."""
         extra = e.get("attachment") or {}
         if extra.get("type") == "hook_additional_context":
-            if self.told or "".join(extra["content"]).strip() != str(self.new.get("context")).strip():
+            self.told += extra["content"]
+            if self.told != self.new.get("context", [])[:len(self.told)]:
                 raise Unknown("it did not take the messages for Claude as they were given")
-            self.told = True
         unknown = []
         for b in e["message"]["content"] if e["type"] == "user" else []:
             if self.given or b.get("tool_use_id") != self.new.get("call") or b.get("is_error"):
@@ -460,7 +488,7 @@ class Run:
         if self.own - {"EndConversation"} or ours - set(e["tools"]):
             raise Unknown(f"it offers Claude the tools {sorted(e['tools'])} instead of {sorted(ours)}")
         if self.new.get("call"):
-            if not self.given or self.told != bool(self.new["context"]):
+            if not self.given or self.told != self.new["context"]:
                 raise Unknown("it asks Claude without our tool result or without the messages that belong to it")
             agent = self.agent
             agent.meta["claude"] = {"id": self.session, "items": len(agent.items), "call": None, "at": self.at,
