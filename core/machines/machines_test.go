@@ -348,22 +348,16 @@ func TestCheckGetsAPlaceBeforeBuilders(t *testing.T) {
 	}
 }
 
-// Protects the way to main from a check that uses up the memory of its place: it
-// would be made again for ever, and nobody told. The pool is played by an offload
-// and an ssh of the test. It takes the first place back; the second goes over its memory.
-func TestCopyThatUsesUpTheMemoryIsBad(t *testing.T) {
-	f := setUp(t)
-	t.Setenv("PATH", f.home+":"+os.Getenv("PATH")) // so it does not run beside the others
-	f.must(os.WriteFile(filepath.Join(f.home, "machines/machines.json"), []byte(`{"far": {"places": 1, "processors": 2}}`), 0600))
-	f.must(os.Mkdir(filepath.Join(f.home, "far"), 0700))
+// pool plays the pool with an offload and an ssh of the test. A machine is a folder in
+// f.home; after is what offload does there once the holder is gone.
+func (f *fixture) pool(setting, after string) {
+	f.Setenv("PATH", f.home+":"+os.Getenv("PATH")) // so the test does not run beside the others
+	f.must(os.WriteFile(filepath.Join(f.home, "machines/machines.json"), []byte(setting), 0600))
 	f.must(os.WriteFile(filepath.Join(f.home, "offload"), []byte(`#!/bin/bash
-cd "${0%/*}/far"; base=$PWD; cp "$OLDPWD/holder.py" .
+mkdir -p "${0%/*}/$1"; cd "${0%/*}/$1"; base=$PWD; cp "$OLDPWD/holder.py" .
 printf 'offload: start\ncore has a place in %s\n' "$base"
 python3 holder.py "$base" "${@: -2:1}" "${@: -1}" 1800
-[ -e second ] && echo "offload: x held-removed (Error from far: Job has gone over cgroup memory limit of 1024 megabytes.)"
-touch second
-echo "offload: removed x"
-`), 0700))
+`+after), 0700))
 	f.must(os.WriteFile(filepath.Join(f.home, "ssh"), []byte(`#!/bin/bash
 while [ $# -gt 2 ]; do
 	[ "$1" = -L ] && exec ln -sf "${2#*:}" "${2%%:*}"
@@ -371,6 +365,57 @@ while [ $# -gt 2 ]; do
 done
 exec sh -c "$2"
 `), 0700))
+}
+
+// Protects the way to main from a machine that is too slow for a check, and builders
+// from waiting for a check that cannot use the place.
+func TestMachinesAreAskedAsTheSettingSays(t *testing.T) {
+	f := setUp(t)
+	f.pool(`{"here": {"places": 1, "processors": 2}, "old": {"places": 1, "processors": 2, "for": "tests"},
+		"new": {"places": 1, "processors": 2}}`, "")
+	commit, err := exec.Command("git", "--git-dir", f.project, "rev-parse", "main").Output()
+	f.must(err)
+	f.start()
+	run := func(name, commit, command string) (n number.N) {
+		f.act(func(a *storage.Act) {
+			n = f.door.Run(a, f.door.Folder(a, f.project, name, strings.TrimSpace(commit)), command, machines.OnCopy)
+		})
+		return n
+	}
+	check1, check2 := run("check1", string(commit), f.waiting()), run("check2", string(commit), f.waiting())
+	f.until(check1, "under way", saysWaiting)
+	f.until(check2, "under way", saysWaiting)
+	check3 := run("check3", string(commit), "true")
+	f.until(check3, "waiting for a place", func(r machines.Report) bool { return r.Why == "waits for a place" })
+	if _, err := os.Stat(filepath.Join(f.home, "old")); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("a check has asked for a place on the machine for tests: %v", err)
+	}
+	test := run("test", "", "true")
+	f.ended(test) // check3 still waits.
+	f.letGo()
+	f.ended(check1, check2, check3)
+
+	// Now each machine has a free place, before each of these.
+	check := run("check", string(commit), "true")
+	f.ended(check)
+	next := run("next", "", "true")
+	f.ended(next)
+	for n, where := range map[number.N]string{test: "old", check: "new", next: "old"} {
+		if r := f.look(n); r.Is != number.Good || r.Where != where {
+			t.Errorf("run %d should be on %s: %+v", n, where, r)
+		}
+	}
+}
+
+// Protects the way to main from a check that uses up the memory of its place: it
+// would be made again for ever, and nobody told. The pool takes the first place back;
+// the second goes over its memory.
+func TestCopyThatUsesUpTheMemoryIsBad(t *testing.T) {
+	f := setUp(t)
+	f.pool(`{"far": {"places": 1, "processors": 2}}`, `[ -e second ] && echo "offload: x held-removed (Error from far: Job has gone over cgroup memory limit of 1024 megabytes.)"
+touch second
+echo "offload: removed x"
+`)
 	f.start()
 	n := f.run(f.waiting(), machines.OnCopy)
 	next := f.run("echo next", machines.OnCopy) // Its request for a place must not empty the log.

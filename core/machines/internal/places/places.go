@@ -4,13 +4,13 @@
 package places
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
 	"log"
-	"maps"
 	"os"
 	"os/exec"
 	"path"
@@ -30,7 +30,6 @@ import (
 // in the same place has another, because it knows nothing of the runs before.
 type Place struct {
 	ID, Machine, Socket string
-	Kind                string  // of the machine, "linux" or "mac"
 	Repository          string  // on that machine, with the commit that Bring was last called for
 	folder              string  // what our places on that machine share
 	free                float64 // GB of disk there
@@ -40,11 +39,23 @@ type Place struct {
 type Places struct {
 	folder   string // all in it can be made again
 	machines map[string]machine
+	order    []string // the names of the machines, as they are asked for a place
 	starting sync.Mutex
 }
 
 // machine is what the setting says of a machine, for copies.
-type machine struct{ Places, Processors int }
+type machine struct {
+	Places, Processors int
+	For                string // tests: no check runs there; empty: all do
+}
+
+const tests = "tests"
+
+// Need is what a copy needs of a machine.
+type Need struct {
+	On    string // the kind of machine, "linux" or "mac", or any if it is empty
+	Check bool
+}
 
 const (
 	here  = "here"
@@ -71,23 +82,20 @@ func kind(machine string) string {
 	return "linux"
 }
 
-// of gives the machines of this kind, or all if it is empty, in the order of their
-// names, but `here` last: it serves only when no other has a place.
-func (p *Places) of(on string) []string {
-	names := slices.DeleteFunc(slices.Sorted(maps.Keys(p.machines)), func(machine string) bool { return on != "" && kind(machine) != on })
-	if i := slices.Index(names, here); i >= 0 {
-		names = append(slices.Delete(names, i, i+1), here)
-	}
-	return names
+// Serves says whether a copy with this need can run on the machine.
+func (p *Places) Serves(machine string, need Need) bool {
+	return (need.On == "" || need.On == kind(machine)) && !(need.Check && p.machines[machine].For == tests)
 }
 
-// New reads the setting machines.json in folder, which is the part's own.
+// New reads the setting machines.json in folder, which is the part's own. Machines are
+// asked in the order in which they stand there, but `here` last: it serves only when
+// no other has a place.
 func New(folder string) (*Places, error) {
 	p := &Places{folder: filepath.Join(folder, "cache"), machines: map[string]machine{
 		// Not the laptop: whether a check of ours ends there in time has never been measured.
 		"srv1": {Places: 2, Processors: 2},
 		here:   {Places: 3, Processors: 2},
-	}}
+	}, order: []string{"srv1", here}}
 	measure()
 	setting := filepath.Join(folder, "machines.json")
 	text, err := os.ReadFile(setting)
@@ -101,20 +109,43 @@ func New(folder string) (*Places, error) {
 	if err := json.Unmarshal(text, &p.machines); err != nil {
 		return nil, fmt.Errorf("%s: %w", setting, err)
 	}
+	for name, machine := range p.machines {
+		if machine.For != "" && machine.For != tests {
+			return nil, fmt.Errorf(`%s: "for" of %s is %q, not %q`, setting, name, machine.For, tests)
+		}
+	}
+	p.order = keys(text)
+	if i := slices.Index(p.order, here); i >= 0 {
+		p.order = append(slices.Delete(p.order, i, i+1), here)
+	}
 	return p, nil
+}
+
+// keys gives the keys of an object in the order of the text, which a map does not
+// keep. The text has been read without a fault before.
+func keys(object []byte) (names []string) {
+	words := json.NewDecoder(bytes.NewReader(object))
+	words.Token() // {
+	for words.More() {
+		name, _ := words.Token()
+		names = append(names, name.(string))
+		var value json.RawMessage
+		words.Decode(&value)
+	}
+	return names
 }
 
 // Here is the place for turns, always the same one, for any number of them, however
 // little disk is free: without a turn no agent could make room.
 func (p *Places) Here() (Place, error) { return p.hold(ours(turns), 0) }
 
-// Free gives a place where a copy can begin now, on a machine of the kind on, or of
-// any if it is empty. percent of this Mac is to stay free, and the places with the
-// IDs in taken are given away. If there is none, its ID is empty, and why says what is
-// in the way, or nothing if all are taken. Then, and also if the place is here, or no
-// other machine would be asked while this Mac has room, each machine is asked for one
-// more, if the setting allows it and its disk is not nearly full.
-func (p *Places) Free(on string, percent int, taken map[string]bool) (found Place, why string) {
+// Free gives a place where a copy with this need can begin now. percent of this Mac
+// is to stay free, and the places with the IDs in taken are given away. If there is
+// none, its ID is empty, and why says what is in the way, or nothing if all are taken.
+// Then, and also if the place is here, or no other machine would be asked while this
+// Mac has room, each machine that serves the need is asked for one more, if the setting
+// allows it and its disk is not nearly full.
+func (p *Places) Free(need Need, percent int, taken map[string]bool) (found Place, why string) {
 	// Not one that is given away, also when it is gone: a new one in the same place
 	// would empty the log that says why.
 	given, used, needs := map[string]bool{}, 0, p.machines[here].Processors
@@ -126,7 +157,10 @@ func (p *Places) Free(on string, percent int, taken map[string]bool) (found Plac
 	}
 	ready, more := false, map[string]string{} // whether any has room on its disk; the name of the next on each machine
 	var reasons, silent []string
-	for _, machine := range p.of(on) {
+	for _, machine := range p.order {
+		if !p.Serves(machine, need) {
+			continue
+		}
 		free := -1.0 // until one answers
 		for i := 1; i <= p.machines[machine].Places; i++ {
 			name := ours(strconv.Itoa(i))
@@ -177,7 +211,7 @@ func (p *Places) Free(on string, percent int, taken map[string]bool) (found Plac
 	} else if last == 0 {
 		reasons = append(reasons, silent[0]+" does not answer")
 	}
-	if len(reasons) == 0 && on != "" {
+	if len(reasons) == 0 {
 		return Place{}, "no machine is of that kind"
 	}
 	return Place{}, strings.Join(reasons, ", ")
@@ -213,7 +247,7 @@ func (p *Place) Bring(project, from, commit string) error {
 // at gives the place with this name on the machine, if its holder answers within
 // that time. If one of the pool does not, it is connected for the next time.
 func (p *Places) at(machine, name string, within time.Duration) (Place, error) {
-	place := Place{Machine: machine, Kind: kind(machine), Socket: filepath.Join(p.folder, machine, name+".sock")}
+	place := Place{Machine: machine, Socket: filepath.Join(p.folder, machine, name+".sock")}
 	if machine != here {
 		var err error
 		if place.folder, err = p.given(machine, name); err != nil {
