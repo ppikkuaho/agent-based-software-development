@@ -122,11 +122,11 @@ def in_use(command):
     assert command.returncode == 0 and " is in use. " in said, f"core use: exit {command.returncode}: {said}"
 
 
-def prepare():
+def prepare(before):
     for folder in (gates, top / "tools", builds / "new", builds / "old", home / "machines", home / "housekeeping/versions"):
         folder.mkdir(parents=True)
     home.chmod(0o700)
-    for version, code in ("new", here), ("old", Path(*sys.argv[1:] or [here]).resolve()):
+    for version, code in ("new", here), ("old", Path(before or here).resolve()):
         built = sh(f"cd {code} && go build -o {builds}/{version}/core .")
         assert built.returncode == 0, built.stderr
     (top / "tools/df").write_text("#!/bin/sh\necho /dev/x 1 1 104857600 1% /\n")  # the trial does not hang on the disk here
@@ -151,11 +151,14 @@ for g in $(cat gate 2> /dev/null); do echo x >> {gates}/$g.reached; until test -
     assert made.returncode == 0, made.stderr
 
 
-def trial():
+def start():
     subprocess.Popen(["sh", home / "housekeeping/keep.sh"], env=env, cwd=top, start_new_session=True,
                      stdout=open(top / "keep.log", "w"), stderr=subprocess.STDOUT)
-    until("core answers", lambda: serving() and core("list") == "Nothing is open.")
+    until("core answers", lambda: serving() and core("list"))
 
+
+def trial(before):
+    start()
     command = exchange("new")
     # Two builders change the same line, a third one's check is red at first, and a fourth waits for the first.
     again = "git fetch -q; git reset -q --hard origin/main; "
@@ -182,7 +185,7 @@ def trial():
     core("resume")
     until("the change is on main after the pause", lambda: "p" in main_has())
 
-    for version in ("old", "new") if sys.argv[1:] else ():
+    for version in ("old", "new") if before else ():
         in_use(exchange(version))
 
     words = main_has()
@@ -191,20 +194,27 @@ def trial():
     assert not (home / "housekeeping/failed").exists(), "a version counts as failed"
 
 
-good = False
-try:
-    prepare()
-    print(f"{time.time() - began:5.1f} s  built")
-    trial()
-    good = True
-except AssertionError as why:
-    print("FAILED:", why)
-    for line in ("cat keep.log h/housekeeping/said h/housekeeping/ended | tail -40", "cat h/housekeeping/current h/housekeeping/next",
-                 "git --git-dir=p.git log --format='%h [%p] %s' main | head -20", "tail -n 12 h/machines/output/* | tail -80", "tail -n 25 h/agents/sessions/*/heard | cut -c1-300"):
-        print("--", line, "\n" + sh(line + " 2>&1").stdout)
-finally:
-    while sh(f"pkill -KILL -f {top}/").returncode == 0:
-        time.sleep(0.1)
-    shutil.rmtree(top, ignore_errors=True)
-print("the whole program works" if good else "FAILED")
-sys.exit(not good)
+def run(what, before=None):
+    """Does what in the home made for it, says why if it fails, and removes everything. Gives the exit code."""
+    good = False
+    try:
+        prepare(before)
+        print(f"{time.time() - began:5.1f} s  built")
+        what(before)
+        good = True
+    except AssertionError as why:
+        print("FAILED:", why)
+        for line in ("cat keep.log h/housekeeping/said h/housekeeping/ended | tail -40", "cat h/housekeeping/current h/housekeeping/next",
+                     "git --git-dir=p.git log --format='%h [%p] %s' main | head -20", "tail -n 12 h/machines/output/* | tail -80",
+                     "tail -n 25 h/agents/sessions/*/heard | cut -c1-300"):
+            print("--", line, "\n" + sh(line + " 2>&1").stdout)
+    finally:
+        while sh(f"pkill -KILL -f {top}/").returncode == 0:
+            time.sleep(0.1)
+        shutil.rmtree(top, ignore_errors=True)
+    print("the whole program works" if good else "FAILED")
+    return not good
+
+
+if __name__ == "__main__":
+    sys.exit(run(trial, *sys.argv[1:]))
