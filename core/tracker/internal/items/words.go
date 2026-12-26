@@ -47,6 +47,13 @@ func stands(n number.N, how string) string { return fmt.Sprintf("%d is %s", n, h
 // about is why something still waits for a number.
 func about(n number.N, fact string) string { return fmt.Sprintf("%d: %s", n, fact) }
 
+// Nobody refuses a name that is no agent and no role of the project.
+type Nobody string
+
+func (n Nobody) Error() string {
+	return fmt.Sprintf("Nobody is called %s here. Nothing was done.", string(n))
+}
+
 // noItem refuses to move what is no item.
 func noItem(n number.N) error { return fmt.Errorf("There is no item %d.", n) }
 

@@ -17,6 +17,9 @@ func open(a *storage.Act, p Parts, by caller, words []string, text string) (stri
 	if len(words) == 0 {
 		return "", errForm
 	}
+	if words[0] == "" {
+		return "", errNoName
+	}
 	after, err := parseAfter(words[1:], time.Now())
 	if err != nil {
 		return "", err
@@ -24,12 +27,9 @@ func open(a *storage.Act, p Parts, by caller, words []string, text string) (stri
 	if err := needText(text); err != nil {
 		return "", err
 	}
-	if err := exists(a, p, by.project, words[0]); err != nil {
-		return "", err
-	}
 	n, err := p.Tracker.Open(a, by.project, by.name, words[0], text, after)
 	if err != nil {
-		return "", fmt.Errorf("Nothing was opened: %w", err)
+		return "", nothing("opened", err)
 	}
 	if after.Time.IsZero() {
 		return fmt.Sprint(n), nil
@@ -49,19 +49,19 @@ func pass(a *storage.Act, p Parts, by caller, words []string, text string) (stri
 	if item == 0 {
 		return "", isNo("number", words[0])
 	}
+	if to == "" {
+		return "", errNoName
+	}
 	if err != nil {
 		return "", err
 	}
 	if to == tracker.Dropped { // whoever opened it has to hear why
-		err = needText(text)
-	} else if to != tracker.Done {
-		err = exists(a, p, by.project, to)
-	}
-	if err != nil {
-		return "", err
+		if err := needText(text); err != nil {
+			return "", err
+		}
 	}
 	if err := p.Tracker.Pass(a, item, by.name, to, text, after); err != nil {
-		return "", fmt.Errorf("Nothing was passed: %w", err)
+		return "", nothing("passed", err)
 	}
 	i, _ := p.Tracker.Look(a, item) // it may go on to a reviewer, or wait for his findings
 	return fmt.Sprintf("%d: %s%s%s", item, i.With, waits(" after ", i.After), by.elsewhere(i.Project)) + withdrawn(a, p, i), nil
@@ -112,19 +112,4 @@ func change(a *storage.Act, p Parts, by caller, words []string, text string) (st
 		said += waits("\nit already waits for ", item.After)
 	}
 	return said, nil
-}
-
-// exists refuses a slip of the pen at once. An item may start much later, and
-// would then be given to nobody.
-func exists(a *storage.Act, p Parts, project, who string) error {
-	if who == tracker.Person {
-		return nil
-	}
-	if _, ok := p.Agents.Look(a, who); ok {
-		return nil
-	}
-	if _, ok := p.Documents.Read(a, project, "role "+who, 0); ok {
-		return nil
-	}
-	return nobody(who)
 }

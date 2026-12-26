@@ -3,10 +3,10 @@
 ## What it is for
 The Tracker knows what is open and who is next. Whatever somebody owes is an *item*: an order, a review, a finding, a question. Once its wait is over, the Tracker hands it on.
 
-It hides how waiting works, also across a restart; who may move an item; where it goes if something fails; when an order gets a *place*, one of the few for orders under way, whose number `core builders` sets; who is reminded when. What it promises the other parts stands in the comments of its `Door`, in `tracker.go`.
+It hides how waiting works, also across a restart; who may move an item; where it goes if something fails; when an order gets a *place*, one of the few for orders under way, whose number `core builders` sets; who is reminded when. Its promises stand at `Door` in `tracker.go`.
 
 ## What is fixed
-"The regular look" is the review of this part after every 15 changes; no test checks those lines.
+"The regular look" is the review of this part after every 15 changes.
 
 | Fixed | Who checks it |
 |---|---|
@@ -15,6 +15,7 @@ It hides how waiting works, also across a restart; who may move an item; where i
 | If what an item waits for fails, it goes back only through `Met` in `internal/items`. A second way would lose why, and whom it was going to. | `TestARepairOfMainBeginsAndComesBackUntilMainIsGreen` for a failing main; otherwise the regular look |
 | An item's text keeps what was said about the task, and why it came back. What is true only now, as "the agent stopped again", is a message of its own. | `TestAnAgentThatStopsIsRemindedOnce` |
 | Whether an item still waits is asked of `Waits`, never worked out from `After`, which is empty while an order waits for a place. | The regular look |
+| Nothing is given to a name that nobody has in the project of the item: it would lie unnoticed. | `TestNobodyIsGivenAnything` |
 | Of the orders that wait only for a place, the oldest begins first. | `TestTheOldestOrderBeginsWhenAPlaceIsFree` |
 
 ## Why it is so

@@ -32,8 +32,8 @@ type Door interface {
 	// an agent or a role. Of manager, planner, architect, coordinator, qa-lead and
 	// test-architect a project has one agent, made with the first message; any other
 	// role, such as "builder", gets a new agent each time. It gives the agent that
-	// has the message. If who is neither a role nor an agent, it gives "" and
-	// records nothing. An agent's conversation begins with the text of its role, also
+	// has the message. If nobody is found by Knows, it gives "" and records nothing.
+	// An agent's conversation begins with the text of its role, also
 	// one that the project has written, and in it, before its "## Files", the text
 	// "every role". Behind them a new agent has in full the files that its role and its
 	// order name below "## Files"; a text of Documents goes before a file of that name.
@@ -46,6 +46,10 @@ type Door interface {
 	// with whom he can Talk begins its turn, and that brings it all that waits for it.
 	// Tell only records. It calls nobody back within the act.
 	Tell(a *storage.Act, project, by, who, text string) (agent string)
+
+	// Knows says whether who is an agent, of whatever project, or a role that this project
+	// has: whom Tell reaches.
+	Knows(a *storage.Act, project, who string) bool
 
 	// Look says how an agent stands. False: there is no such agent.
 	Look(a *storage.Act, agent string) (Report, bool)

@@ -3,6 +3,7 @@ package words
 import (
 	"errors"
 	"fmt"
+	"slices"
 
 	"core/commands/internal/way"
 	"core/mergequeue"
@@ -23,6 +24,9 @@ func handIn(p Parts, r way.Request) way.Answer {
 	}
 	if len(r.Words) == 3 && parseNumber(r.Words[1]) == 0 {
 		return refused(r, isNo("number", r.Words[1]))
+	}
+	if slices.Contains(r.Words, "") {
+		return refused(r, errNoName)
 	}
 	var by caller
 	err := p.Store.Act(func(a *storage.Act) (err error) { by, err = whoCalls(a, p, r); return err })
@@ -50,13 +54,13 @@ func handIn(p Parts, r way.Request) way.Answer {
 		to := "" // a second commit does not take it from the reviewer
 		if len(words) > 0 {
 			to = words[0]
-			if err := exists(a, p, by.project, to); err != nil {
-				return "", err
+			if to == tracker.Done || to == tracker.Dropped { // without WHO it ends by itself, and a change does not drop its item
+				return "", tracker.Nobody(to)
 			}
 		}
 		after := tracker.After{Numbers: []number.N{p.Queue.HandIn(a, by.project, commit, item)}}
 		if err := p.Tracker.Pass(a, item, by.name, to, report, after); err != nil {
-			return "", fmt.Errorf("Nothing was handed in: %w", err) // the act takes the change back too
+			return "", nothing("handed in", err) // the act takes the change back too
 		}
 		i, _ := p.Tracker.Look(a, item)
 		return fmt.Sprintf("%d: %s%s%s", item, i.With, waits(" after ", after), by.elsewhere(i.Project)), nil
