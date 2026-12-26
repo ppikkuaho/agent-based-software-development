@@ -35,6 +35,13 @@ func New(s *storage.Store) *Copies {
 	return &Copies{s, s.Folder("housekeeping"), time.Now, 11 << 20}
 }
 
+// Last is the day of the last good copy; zero: there is none.
+func Last(a *storage.Act) time.Time {
+	r, _ := done.Get(a, only)
+	day, _ := time.ParseInLocation(time.DateOnly, r.Day, time.Local) // without a record the zero time
+	return day
+}
+
 // Step makes the copy if one is due. When it is called, and what it returns, is
 // said at the loop of Housekeeping. It always asks for ten minutes later, not for
 // the next night: a timer stands still while the Mac sleeps.

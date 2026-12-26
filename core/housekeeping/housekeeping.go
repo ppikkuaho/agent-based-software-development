@@ -10,6 +10,18 @@ import (
 	"core/storage"
 )
 
+// Report is how the program stands.
+type Report struct {
+	Paused         bool
+	Why            string // what Pause was given
+	Since          time.Time
+	Version        string    // the folder of the program that answers, also while it is on trial
+	Commit         string    // what it was built from, and whether files were changed; "" if the build does not say
+	Copied         time.Time // the day of the last good nightly copy; zero: there is none
+	Coming         string    // a version whose exchange is still going on
+	Failed, Reason string    // the last one, if it did not come into use, and what it said
+}
+
 // Door is all that the other parts know of Housekeeping.
 type Door interface {
 	// Paused is asked before an agent's turn begins and before main moves. In a
@@ -21,6 +33,9 @@ type Door interface {
 
 	// Resume ends the pause.
 	Resume(a *storage.Act)
+
+	// Look says how the program stands.
+	Look(a *storage.Act) Report
 
 	// Use brings the version in folder into use, once the act is recorded; the
 	// program ends for it. If the new version does not come up, the one before goes
@@ -45,11 +60,22 @@ func New(s *storage.Store, end func()) Door {
 	return &door{copies.New(s), versions.New(s, end), make(chan struct{}, 1)}
 }
 
-func (d *door) Paused(a *storage.Act) bool { return pause.Paused(a) }
+func (d *door) Paused(a *storage.Act) bool {
+	on, _, _ := pause.Look(a)
+	return on
+}
 
 func (d *door) Pause(a *storage.Act, why string) { pause.Pause(a, why) }
 
 func (d *door) Resume(a *storage.Act) { pause.Resume(a) }
+
+func (d *door) Look(a *storage.Act) (r Report) {
+	r.Paused, r.Why, r.Since = pause.Look(a)
+	r.Version, r.Commit = versions.Own()
+	r.Copied = copies.Last(a)
+	r.Coming, r.Failed, r.Reason = versions.Look(a)
+	return r
+}
 
 func (d *door) Use(a *storage.Act, folder string) error {
 	if err := d.versions.Use(a, folder); err != nil {

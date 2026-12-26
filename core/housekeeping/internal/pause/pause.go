@@ -17,9 +17,10 @@ const only = "only" // the key of the record
 
 var pauses = storage.Of[record]("housekeeping", "pause")
 
-func Paused(a *storage.Act) bool {
+// Look says if there is a pause, why and since when.
+func Look(a *storage.Act) (on bool, why string, since time.Time) {
 	r, _ := pauses.Get(a, only)
-	return r.On
+	return r.On, r.Why, r.Since
 }
 
 func Pause(a *storage.Act, why string) {

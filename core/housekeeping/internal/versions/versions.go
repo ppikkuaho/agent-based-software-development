@@ -16,6 +16,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"runtime/debug"
 	"strings"
 	"time"
 
@@ -52,6 +53,30 @@ type Versions struct {
 
 func New(s *storage.Store, end func()) *Versions {
 	return &Versions{store: s, end: end, folder: s.Folder("housekeeping")}
+}
+
+// Own is the folder of the program that runs, and the commit it was built from, as
+// go build has put it in.
+func Own() (folder, commit string) {
+	program, err := os.Executable()
+	if err != nil {
+		panic(err)
+	}
+	about, _ := debug.ReadBuildInfo()
+	for _, s := range about.Settings { // the revision comes first
+		if s.Key == "vcs.revision" {
+			commit = s.Value
+		} else if s.Key == "vcs.modified" && s.Value == "true" {
+			commit += ", files were changed when it was built"
+		}
+	}
+	return filepath.Dir(program), commit
+}
+
+// Look says what the latest exchange has come to. All is empty once its version is up.
+func Look(a *storage.Act) (coming, failed, reason string) {
+	r, _ := exchanges.Get(a, only)
+	return r.Coming, r.Failed, r.Reason
 }
 
 // Use records that the version in folder is to come into use. A Step follows once

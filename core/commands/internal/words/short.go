@@ -121,11 +121,15 @@ func list(a *storage.Act, p Parts, by caller, words []string, _ string) (string,
 		return "", errForm
 	}
 	var lines []string
-	for _, i := range p.Tracker.List(a, by.project) {
+	if r := p.Housekeeping.Look(a); r.Paused {
+		lines = append(lines, paused(r)+firstLine(r.Why))
+	}
+	items := p.Tracker.List(a, by.project)
+	for _, i := range items {
 		lines = append(lines, inOneLine(i))
 	}
-	if lines == nil {
-		return "Nothing is open.", nil
+	if len(items) == 0 {
+		lines = append(lines, "Nothing is open.")
 	}
 	return strings.Join(lines, "\n"), nil
 }
