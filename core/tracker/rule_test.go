@@ -666,6 +666,24 @@ func TestALookComesAfterChanges(t *testing.T) {
 		clock(nine.Add(23 * time.Hour))
 		clock(nine.Add(24*time.Hour), heard(seven+2, fmt.Sprintf("core/agents: %d", agents)))
 		clock(nine.Add(72 * time.Hour))
+
+		w.step(func(a *storage.Act) {
+			for _, set := range []tracker.Automation{
+				{Project: project, Name: "gone", To: "tester", When: tracker.When{Changes: 2}},
+				{Project: project, Name: "look", To: "reviewer", When: tracker.When{Changes: 5}},
+				{Project: project, Name: "gone"},
+				{Project: "/projects/b.git", Name: "elsewhere", To: "tester", When: tracker.When{Changes: 2}},
+			} {
+				w.tracker.Whenever(a, set)
+			}
+			got := ""
+			for _, w := range w.tracker.Automations(a, project) {
+				got += fmt.Sprintf("%s, %d changes, red %t, to %s\n", w.Name, w.When.Changes, w.When.Red, w.To)
+			}
+			if want := "main is red, 0 changes, red true, to test-engineer\nlook, 5 changes, red false, to reviewer\n"; got != want {
+				t.Errorf("the automations are %q, not %q", got, want)
+			}
+		})
 	})
 }
 

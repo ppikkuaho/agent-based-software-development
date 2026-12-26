@@ -3,6 +3,7 @@ package words
 import (
 	"fmt"
 	"path"
+	"slices"
 	"strings"
 	"time"
 
@@ -10,7 +11,8 @@ import (
 	"core/tracker"
 )
 
-var _ = textCommand("whenever", func(words []string) bool { return !drops(words) }, `core whenever NAME N changes [in FOLDER] [latest 24h] to WHO
+var _ = textCommand("whenever", func(words []string) bool { return len(words) > 0 && !drops(words) }, `core whenever                                  what runs by itself in the project
+core whenever NAME N changes [in FOLDER] [latest 24h] to WHO
                                                the text on stdin; "core/*" is each folder in core; quote it, and a NAME of several words
 core whenever drop NAME`, inOneAct(whenever))
 
@@ -18,7 +20,13 @@ core whenever drop NAME`, inOneAct(whenever))
 func drops(words []string) bool { return len(words) == 2 && words[0] == "drop" }
 
 func whenever(a *storage.Act, p Parts, by caller, words []string, text string) (string, error) {
+	if len(words) == 0 {
+		return allAutomations(p.Tracker.Automations(a, by.project))
+	}
 	if drops(words) {
+		if !slices.ContainsFunc(p.Tracker.Automations(a, by.project), func(w tracker.Automation) bool { return w.Name == words[1] }) {
+			return "", fmt.Errorf("No automation here is called %s. Nothing was done.", words[1])
+		}
 		p.Tracker.Whenever(a, tracker.Automation{Project: by.project, Name: words[1]})
 		return words[1] + ": dropped", nil
 	}
@@ -35,6 +43,18 @@ func whenever(a *storage.Act, p Parts, by caller, words []string, text string) (
 	w.Project, w.Text = by.project, text
 	p.Tracker.Whenever(a, w)
 	return holds(w), nil
+}
+
+// allAutomations has an empty line between two.
+func allAutomations(list []tracker.Automation) (string, error) {
+	if len(list) == 0 {
+		return "Nothing runs by itself.", nil
+	}
+	var all []string
+	for _, w := range list {
+		all = append(all, strings.TrimRight(holds(w), "\n"))
+	}
+	return strings.Join(all, "\n\n"), nil
 }
 
 // parseAutomation reads `NAME N changes [in FOLDER] [latest 24h] to WHO`.
@@ -64,9 +84,12 @@ func parseAutomation(words []string) (w tracker.Automation, err error) {
 	return w, nil
 }
 
-// holds says what an automation of changes does, with its text.
+// holds says what an automation does, with its text.
 func holds(w tracker.Automation) string {
 	said := fmt.Sprintf("%s: after %d changes", w.Name, w.When.Changes)
+	if w.When.Red {
+		said = w.Name + ": each time main is red"
+	}
 	if w.When.In != "" {
 		said += " in " + w.When.In
 	}
