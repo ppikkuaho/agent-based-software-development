@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"math"
 	"os"
 	"path/filepath"
@@ -83,11 +84,16 @@ type Runs struct {
 	waits   chan waiting
 }
 
+// Patience is how long a check waits before it takes the place of a long run: a place that
+// has ended because it was idle is back sooner. Only a test sets it.
+var Patience = 5 * time.Minute
+
 // waiting is a copy that waits for a place. over is closed once it has one or is stopped.
 type waiting struct {
-	n    number.N
-	need places.Need
-	over chan bool
+	n     number.N
+	need  places.Need
+	since time.Time
+	over  chan bool
 }
 
 func New(s *storage.Store, changed func(a *storage.Act, n number.N)) (*Runs, error) {
@@ -241,7 +247,7 @@ func (r *Runs) path(x run) (string, error) {
 // await returns when serve has given the copy a place, or when it is stopped. A check
 // can use only what its project says, all others any place.
 func (r *Runs) await(x run) {
-	w := waiting{n: x.N, need: places.Need{Check: x.Check, Long: x.Limit != 0}, over: make(chan bool)}
+	w := waiting{n: x.N, need: places.Need{Check: x.Check, Long: x.Limit != 0}, since: time.Now(), over: make(chan bool)}
 	if x.Check {
 		says, err := r.folders.Settings(x.Project, x.Commit)
 		if err != nil {
@@ -270,11 +276,13 @@ func (r *Runs) serve() {
 }
 
 // round goes once through the copies that wait, checks before all others, those with
-// a limit of their own last, and among each the lower number first. Whoever need not
-// wait any longer leaves here.
+// a limit of their own last, and among each the lower number first. A check for which
+// there has been no place for as long as Patience gets that of a long run, which waits
+// anew. Whoever need not wait any longer leaves here.
 func (r *Runs) round(here map[number.N]waiting) {
 	var checks, others, long []run
 	taken, percent := map[string]bool{}, 0
+	begun := map[string]number.N{} // the long runs that a check can end, by their places
 	r.act(func(a *storage.Act) {
 		percent, _ = free.Get(a, "") // 0 until somebody has said it
 		for _, x := range all.All(a) {
@@ -282,6 +290,9 @@ func (r *Runs) round(here map[number.N]waiting) {
 			case x.State.Is != number.Open || x.How != OnCopy:
 			case x.Place != "":
 				taken[x.Place] = x.Limit != 0
+				if x.Limit != 0 && !x.Since.IsZero() { // One that is just beginning would end the check.
+					begun[x.Place] = x.N
+				}
 			case x.Limit != 0:
 				long = append(long, x)
 			case x.Check:
@@ -299,6 +310,11 @@ func (r *Runs) round(here map[number.N]waiting) {
 		}
 		if !x.Stopped && nothing[w.need] == "" {
 			place, why := r.places.Free(w.need, percent, taken)
+			if place.ID == "" && x.Check && len(begun) > 0 && time.Since(w.since) >= Patience {
+				others := maps.Clone(taken)
+				maps.DeleteFunc(others, func(id string, _ bool) bool { return begun[id] != 0 })
+				place, _ = r.places.Free(w.need, percent, others)
+			}
 			// One that has come only since another was refused is for that one, if it serves it.
 			held := false
 			for refused := range nothing {
@@ -306,7 +322,8 @@ func (r *Runs) round(here map[number.N]waiting) {
 			}
 			if place.ID != "" && !held {
 				taken[place.ID], x.Place = w.need.Long, place.ID
-				r.record(x.N, func(x *run) { x.Place = place.ID })
+				r.give(x.N, place, begun[place.ID])
+				delete(begun, place.ID)
 			} else {
 				nothing[w.need] = "waits for a place"
 				if w.need.On != "" {
@@ -323,6 +340,22 @@ func (r *Runs) round(here map[number.N]waiting) {
 		} else if x.State.Why != nothing[w.need] {
 			r.record(x.N, func(x *run) { x.State.Why = nothing[w.need] })
 		}
+	}
+}
+
+// give records that the copy has the place, and that the long run in it, if any, waits anew.
+func (r *Runs) give(n number.N, place places.Place, long number.N) {
+	r.act(func(a *storage.Act) {
+		if x, ok := all.Get(a, long); ok && x.State.Is == number.Open {
+			x.waitAnew()
+			all.Put(a, long, x)
+		}
+		x, _ := all.Get(a, n)
+		x.Place = place.ID
+		all.Put(a, n, x)
+	})
+	if long != 0 {
+		holder.Stop(place.Socket, long) // If this fails, the next copy in the place ends it.
 	}
 }
 
@@ -370,12 +403,16 @@ func (r *Runs) begin(x run, place places.Place) error {
 	return nil
 }
 
+// follow records the end of the run, unless a check has taken its place meanwhile.
 func (r *Runs) follow(n number.N, place places.Place) error {
 	end, err := holder.Follow(place.Socket, n, r.output(n))
 	if err != nil {
 		return err
 	}
 	r.record(n, func(x *run) {
+		if x.Place != place.ID {
+			return
+		}
 		x.State, x.Exit, x.Used = number.State{Is: number.Good}, end.Exit, end.Used
 		if end.Exit != 0 {
 			x.State = number.State{Is: number.Bad, Why: fmt.Sprint("exit ", end.Exit)}
@@ -391,8 +428,10 @@ func (r *Runs) lost(x run) {
 		r.end(x.N, "broken off")
 		return
 	}
-	r.record(x.N, func(x *run) { x.Place, x.Where, x.Since = "", "", time.Time{} })
+	r.record(x.N, (*run).waitAnew)
 }
+
+func (x *run) waitAnew() { x.Place, x.Where, x.Since = "", "", time.Time{} }
 
 // usedUp ends a copy that took its place with it. It would do so in every place.
 func (r *Runs) usedUp(n number.N) error {

@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"core/machines"
+	"core/machines/internal/runs"
 	"core/number"
 	"core/storage"
 )
@@ -374,6 +375,8 @@ func TestMachinesAreAskedAsTheSettingSays(t *testing.T) {
 	f := setUp(t)
 	f.pool(`{"here": {"places": 1, "processors": 2}, "old": {"places": 1, "processors": 2, "for": "tests"},
 		"new": {"places": 2, "processors": 2}}`, "")
+	defer func(before time.Duration) { runs.Patience = before }(runs.Patience)
+	runs.Patience = 3 * time.Second
 	commit, err := exec.Command("git", "--git-dir", f.project, "rev-parse", "main").Output()
 	f.must(err)
 	f.start()
@@ -428,8 +431,32 @@ func TestMachinesAreAskedAsTheSettingSays(t *testing.T) {
 	if r := f.look(check); r.Where != "new" {
 		t.Errorf("the check should be on the place that no long run gets: %+v", r)
 	}
+
+	// That place goes away and does not come back. A check waits for it a while, and then
+	// takes that of the long run, which goes there again once both places answer.
+	offload := filepath.Join(f.home, "offload")
+	pool, err := os.ReadFile(offload)
+	f.must(err)
+	f.must(os.WriteFile(offload, []byte("#!/bin/sh\n"), 0700))
+	f.must(exec.Command("pkill", "-KILL", "-f", "--", `holder\.py .*`+f.home+"/new 2-").Run())
+	test = run("test", "", f.waiting()) // It has the place on this Mac.
+	f.until(test, "under way", saysWaiting)
+	check = run("check", string(commit), "true")
+	f.until(check, "waiting for a place", func(r machines.Report) bool { return r.Why == "waits for a place" })
+	if r := f.look(long2); r.Where != "new" {
+		t.Errorf("a check has taken the place of the long run at once: %+v", r)
+	}
+	f.ended(check)
+	if r := f.look(long2); r.Is != number.Open || r.Where != "" || r.Starts != 1 {
+		t.Errorf("the long run should wait anew: %+v", r)
+	}
+	f.must(os.WriteFile(offload, pool, 0700))
+	f.until(long2, "under way again", func(r machines.Report) bool { return r.Starts == 2 && saysWaiting(r) })
 	f.letGo()
-	f.ended(long1, long2, long3)
+	f.ended(long1, long2, long3, test)
+	if r := f.look(long2); r.Is != number.Good || r.Where != "new" || r.Starts != 2 {
+		t.Errorf("the long run that had to wait anew: %+v", r)
+	}
 
 	// The place on the first machine is gone. It is asked for another, although the next has one free.
 	f.must(exec.Command("pkill", "-KILL", "-f", "--", `holder\.py .*`+f.home+"/old").Run())

@@ -96,11 +96,13 @@ class Caller(socketserver.StreamRequestHandler):
                     for run in self.runs.values():
                         run.stop()
                         run.ended.wait()
+                    self.runs.clear()  # A long run that a check has ended may come back here, to begin anew.
                 self.runs[job["N"]] = Run(job)
         self.say()
 
     def do_stop(self, asked):
-        self.runs[asked["N"]].stop()
+        if asked["N"] in self.runs:  # Otherwise a later copy has ended it.
+            self.runs[asked["N"]].stop()
         self.say()
 
     def do_follow(self, asked):

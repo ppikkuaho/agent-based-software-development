@@ -144,8 +144,8 @@ func (p *Places) Here() (Place, error) { return p.hold(ours(turns), 0) }
 // Free gives a place where a copy with this need can begin now. percent of this Mac
 // is to stay free, and the places with the IDs in taken are given away, true to a
 // long run. A long run gets one that a check can use only if another such place answers
-// that no long run has: a check never waits for the end of a long one. If there is
-// none, its ID is empty, and why says what is in the way, or nothing if all are taken.
+// that no long run has: a check gets that one. If there is none, its ID is empty, and
+// why says what is in the way, or nothing if all are taken.
 // Whichever machine is asked before the one that gives the place, and lacks one, is asked
 // for one more, unless its disk is nearly full; if none gives a place, that is all of them.
 func (p *Places) Free(need Need, percent int, taken map[string]bool) (found Place, why string) {
