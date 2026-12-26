@@ -97,6 +97,7 @@ PREFIX = "mcp__freehand__"
 CONTINUE = "Continue from where you left off."          # the program's own words after each resumed tool call
 CONTEXT_MAX = 10_000                                    # the program cuts a hook's additionalContext beyond this
 RESULT_MAX = 500_000                                    # the most a tool may declare; without it 50,000 go to a file
+INTERRUPTED = "[interrupted by the user before this finished]"  # a literal in stock Freehand, Agent.interrupted()
 EARLIER = "This is our conversation so far, as text. Continue it from its end.\n\n"
 SETTINGS = {  # everything of the program's own that would reach Claude, repeat a request or change the program
     "CLAUDE_CODE_MAX_RETRIES": "0", "CLAUDE_CODE_DISABLE_NONSTREAMING_FALLBACK": "1",
@@ -323,8 +324,9 @@ def joined(results: list[str]) -> str:
 
     if len(results) == 1:
         return results[0]
+    # Where Freehand died or was stopped in one of them, it says so itself.
     all_run = [f"[All {len(results)} calls of your answer were run, one after the other. Their results, in the order of "
-               "the calls:]"] if NO_RESULT not in results else []       # Freehand died in one of them and says so itself
+               "the calls:]"] if {NO_RESULT, INTERRUPTED}.isdisjoint(results) else []
     return "\n\n".join(all_run + [f"[{n}]\n{r}" for n, r in enumerate(results, 1)])
 
 

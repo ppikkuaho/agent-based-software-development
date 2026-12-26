@@ -279,7 +279,7 @@ class ClaudeProgram(unittest.TestCase):
 
     def test_several_calls_in_one_answer(self):
         # Protects that no call is lost or made twice: the program leaves one pending and refuses the others, and what the
-        # agent reads at each has to be true, also when Freehand died in one of them.
+        # agent reads at each has to be true, also when Freehand died or was stopped in one of them.
         agent = self.agent()
         self.answers = [call("echo first", "echo second", "echo third"), say("done")]
         self.assertEqual(self.turn(agent, "go")[1], "done")
@@ -302,19 +302,24 @@ class ClaudeProgram(unittest.TestCase):
         self.assertEqual(re.sub(r"\d\.\ds", "0.0s", first), "[All 3 calls of your answer were run, one after the other. Their "
                          f"results, in the order of the calls:]\n\n{ran}")
 
-        agent, ran = self.agent(), []
+        stopped = "[interrupted by the user before this finished]"
+        for end, read in ((SystemExit, [freehand.NO_RESULT] * 3), (freehand.Cancelled, ["ran", stopped, stopped])):
+            with self.subTest(end.__name__):
+                agent, ran = self.agent(), []
 
-        def dies(_, command):
-            ran.append(command)
-            if command == "two":
-                raise SystemExit
-        self.answers = [call("one", "two", "three"), say("done")]
-        with self.tool(dies):
-            with self.assertRaises(SystemExit):
-                self.turn(agent, "go")
-            self.assertEqual(self.turn(turn.Worker(agent.h))[1], "done")
-        self.assertEqual(ran, ["one", "two"])
-        self.assertEqual(results(), [*others, "\n\n".join(f"[{n}]\n{freehand.NO_RESULT}" for n in (1, 2, 3))])
+                def breaks(_, command):
+                    ran.append(command)
+                    if command == "two":
+                        raise end
+                self.answers = [call("one", "two", "three"), say("done")]
+                with self.tool(breaks):
+                    with self.assertRaises(end):
+                        self.turn(agent, "go")
+                    if end is freehand.Cancelled:
+                        agent.interrupted()                 # as the window does
+                    self.assertEqual(self.turn(turn.Worker(agent.h), "go on")[1], "done")
+                self.assertEqual(ran, ["one", "two"])
+                self.assertEqual(results(), [*others, "\n\n".join(f"[{n}]\n{r}" for n, r in enumerate(read, 1))])
 
     def test_mistaken_call_does_not_end_the_turn(self):
         # Protects a long conversation from a slip of Claude's. A tool that does not exist is answered by the program,
