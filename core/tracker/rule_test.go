@@ -378,7 +378,8 @@ func TestAnAgentThatAsksKeepsItsItemForAWhile(t *testing.T) {
 }
 
 // A stage that needs a yes of the person does not stand still unnoticed: the
-// manager hears of it, and with his answer it goes on.
+// manager hears of it, and with his answer it goes on. What he puts to the person
+// himself he hears only once it has waited.
 func TestTheManagerAnswersForThePerson(t *testing.T) {
 	bothWays(t, func(w *world) {
 		change := w.change()
@@ -391,6 +392,27 @@ func TestTheManagerAnswersForThePerson(t *testing.T) {
 		w.rested("manager-1")
 		w.pass(yes, "manager-1", "done", "yes", nil,
 			fmt.Sprintf("tester-1 hears: %d from coordinator-1 after %d\n\ntest", test, yes))
+
+		withPerson := func(item number.N) {
+			t.Helper()
+			w.step(func(a *storage.Act) {
+				if list := w.tracker.List(a, project); len(list) != 1 || list[0].N != item || list[0].With != "person" {
+					t.Errorf("List does not show %d with the person: %+v", item, list)
+				}
+			})
+		}
+		w.pass(test, "coordinator-1", "person", "", nil,
+			fmt.Sprintf("manager-1 hears: %d from coordinator-1 for person\n\ntest", test),
+			fmt.Sprintf("tester-1 hears: Ticket %d was taken from you: “”. Nothing more is needed on it.", test))
+		withPerson(test)
+		w.pass(test, "manager-1", "person", "", nil)
+		withPerson(test)
+		late := w.change()
+		w.pass(test, "manager-1", "person", "", []number.N{late})
+		withPerson(test)
+		w.end(late, number.Good, "", fmt.Sprintf(
+			"manager-1 hears: %d from manager-1 after %d for person, opened by coordinator-1\n\ntest", test, late))
+		withPerson(test)
 	})
 }
 

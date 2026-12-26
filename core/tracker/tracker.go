@@ -46,10 +46,12 @@ type Door interface {
 	// reason. Whoever has the item may pass it, whoever opened it, the coordinator,
 	// the manager, the QA lead, and while it waits whoever passed it on; whoever gets
 	// it later may not yet. An item for the person stays with the person, and the
-	// manager is told. He ends it with the answer: done, and what waited for it goes
-	// on; dropped, and that comes back with the reason. An answer with more than yes
-	// or no, such as a yes with a condition, he passes back to whoever asked and does
-	// not end it: whoever waits for the item hears only that it has ended.
+	// manager is told. Whoever hands an item to himself, or as the manager to the
+	// person, is told only if it has waited. The manager ends it with the answer:
+	// done, and what waited for it goes on; dropped, and that comes back with the
+	// reason. An answer with more than yes or no, such as a yes with a condition, he
+	// passes back to whoever asked and does not end it: whoever waits for the item
+	// hears only that it has ended.
 	// An item that a reviewer or tester opened or gave back ends only with him, the
 	// coordinator, the manager or the QA lead: if anybody else ends it, it goes on to
 	// him.
