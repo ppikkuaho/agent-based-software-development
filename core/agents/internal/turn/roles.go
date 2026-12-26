@@ -26,7 +26,7 @@ var (
 		"architect":      {true, false, opus, "xhigh", "1h", 400_000},
 		"coordinator":    {true, false, opus, "medium", "1h", 400_000},
 		"design-planner": {false, false, opus, "high", "1h", 0},
-		"builder":        {false, false, opus, "medium", "1h", 0},
+		"builder":        {false, false, opus, "medium", "5m", 0},
 		"designer":       {false, false, opus, "high", "5m", 0},
 		"reviewer":       {false, false, opus, "high", "5m", 0},
 		"tester":         {false, false, opus, "high", "5m", 0},

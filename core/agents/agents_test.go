@@ -201,7 +201,7 @@ func (w *world) stands(agent string, runs, rested int) {
 	}
 	line := `env -i 'HOME=/home/it'\''s me' 'USER=local' 'LOGNAME=local' 'CORE_HOME=` + w.home +
 		`' 'PATH=/its folder:/bin' 'CORE_AGENT=` + agent + `' 'FREEHAND_HOME=` + w.home +
-		`/agents' 'CLAUDE_CODE_PROMPT_CACHE_TTL=1h' 'core-freehand' 'claude-opus-5-6' 'medium'`
+		`/agents' 'CLAUDE_CODE_PROMPT_CACHE_TTL=5m' 'core-freehand' 'claude-opus-5-6' 'medium'`
 	for _, r := range w.runs {
 		if r.line != line || r.folder != machines.Folder(project+" "+agent) {
 			w.t.Fatalf("a turn began in %q with\n%s\nnot with\n%s", r.folder, r.line, line)

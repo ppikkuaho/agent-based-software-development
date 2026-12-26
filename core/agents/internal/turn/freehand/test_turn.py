@@ -71,7 +71,7 @@ class Conversation(unittest.TestCase):
             stdin=stdin, stdout=stdout, stderr=subprocess.STDOUT, env={
                 "HOME": str(self.dir / "home"), "USER": "local", "LOGNAME": "local", "CORE_HOME": str(self.dir / "core"),
                 "PATH": f"{BUILD}:{os.environ['PATH']}", "CORE_AGENT": "builder-43",
-                "FREEHAND_HOME": str(self.dir / "core/agents"), "CLAUDE_CODE_PROMPT_CACHE_TTL": "1h", **more})
+                "FREEHAND_HOME": str(self.dir / "core/agents"), "CLAUDE_CODE_PROMPT_CACHE_TTL": "5m", **more})
         if turn.stdout:
             self.addCleanup(turn.stdout.close)
         self.addCleanup(turn.wait)
