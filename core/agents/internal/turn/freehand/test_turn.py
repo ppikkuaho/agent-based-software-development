@@ -141,8 +141,8 @@ class Turn(Conversation):
 
     def test_goes_on_with_a_conversation_of_another_maker(self):
         # Protects the work of an agent whose role had another maker's model: a text, a call or a result that is lost or
-        # doubled on the way to Claude's form, also after a break, and nobody notices. And the plan: the model of its
-        # role, not the other one, goes on.
+        # doubled on the way to Claude's form, also after a break or from a file in two forms, and nobody notices. And
+        # the plan: the model of its role, not the other one, goes on.
         def message(role, kind, text):
             return {"type": "message", "role": role, "content": [{"type": kind, "text": text}]}
 
@@ -191,6 +191,12 @@ class Turn(Conversation):
             self.assertNotIn("thinking.", asked)
         config = json.loads((self.talk / "config.json").read_text())
         self.assertEqual([config[k] for k in ("provider", "model", "reasoning_effort")], ["claude", "claude-opus-5-6", "medium"])
+
+        both = json.dumps({"items": [*old, *files()[1]]})
+        transcript.write_text(both)
+        self.tell(3, "message number 3.")
+        self.ends(self.start(), 1, "The conversation is in a form that Freehand cannot convert.\n")
+        self.assertEqual((transcript.read_text(), len(self.asked)), (both, 2))
 
     def test_a_used_up_plan_costs_nothing(self):
         # Protects the owner's money: paid credits are used after a used-up plan, or a key instead of the plan, and only
