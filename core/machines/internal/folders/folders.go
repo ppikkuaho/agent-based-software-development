@@ -56,7 +56,14 @@ func Forward(project, path string) {
 		return
 	}
 	// By itself Git overwrites ignored files, and may be set to stash.
-	git(nil, "", "-C", path, "merge", "--quiet", "--ff-only", "--no-autostash", "--no-overwrite-ignore", "refs/remotes/origin/main")
+	_, err := git(nil, "", "-C", path, "merge", "--quiet", "--ff-only", "--no-autostash", "--no-overwrite-ignore", "refs/remotes/origin/main")
+	if err == nil {
+		return
+	}
+	// With commits of its own a folder stays behind before every turn; that is no news.
+	if _, own := git(nil, "", "-C", path, "merge-base", "--is-ancestor", "HEAD", "refs/remotes/origin/main"); own == nil {
+		log.Printf("the folder %s stays behind main: %v", path, err)
+	}
 }
 
 // lay makes the folder beside its place and moves it there in one step. So a
@@ -74,10 +81,10 @@ func lay(project, commit, ours, path string) error {
 	}
 	defer os.RemoveAll(beside)
 	for _, args := range [][]string{
-		{"clone", "--quiet", "--shared", "--no-checkout", "--branch", "main", project, "."},
+		{"clone", "--quiet", "--shared", "--no-checkout", "--single-branch", "--branch", "main", project, "."},
 		{"checkout", "--quiet", "--detach", commit},
 		{"branch", "--quiet", "-D", "main"},
-		{"remote", "remove", "origin"},
+		{"remote", "set-url", "--push", "origin", "none"},
 	} {
 		if _, err := git(nil, "", append([]string{"-C", beside}, args...)...); err != nil {
 			return err

@@ -31,8 +31,9 @@ type Used = holder.Used
 // Door is all that the other parts know of Machines.
 type Door interface {
 	// Folder gives a folder of the project to work in, from commit, or from the
-	// newest main if commit is empty. It is a clone without a branch main and
-	// without a remote, so no work in it moves the project's main.
+	// newest main if commit is empty. It is a clone without a branch main.
+	// git fetch there brings the newest main as origin/main, also during a run, and
+	// git push leads nowhere, so no work in it moves the project's main.
 	Folder(a *storage.Act, project, name, commit string) Folder
 
 	// Run has command run in f and gives the run a number at once. News of it

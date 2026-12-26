@@ -9,14 +9,16 @@ import (
 	"core/number"
 	"core/storage"
 	"core/tracker/internal/items"
+	"core/tracker/internal/waiting"
 )
 
 // wake is a message that an agent gets when id no longer waits. Without Text, the
-// agent is only left alone until then.
+// agent is only left alone until then, or until End if that is not zero. Time is
+// what it waits for, zero if only for numbers; records up to ac013ee have neither.
 type wake struct {
 	ID        number.N
 	Who, Text string
-	Asked     time.Time // zero in a record from before there was this field: it excuses nothing
+	Time, End time.Time
 }
 
 // wakes has one record, the list of the open wakes, the oldest first.
@@ -35,11 +37,18 @@ type Reminders struct {
 }
 
 // Wake records that who gets text once, and gives the number under which Met is
-// to be called for it.
-func (r Reminders) Wake(a *storage.Act, who, text string) number.N {
+// to be called for it. One for the time at, not zero, takes over the End of one
+// that is open: a later message does not move it.
+func (r Reminders) Wake(a *storage.Act, who, text string, at time.Time) number.N {
 	id := a.Number()
 	list, _ := wakes.Get(a, all)
-	wakes.Put(a, all, append(list, wake{id, who, text, time.Now()}))
+	end := at
+	for _, w := range list {
+		if w.Who == who && w.Text == "" && !w.End.IsZero() && !at.IsZero() {
+			end = w.End
+		}
+	}
+	wakes.Put(a, all, append(list, wake{id, who, text, at, end}))
 	return id
 }
 
@@ -73,25 +82,36 @@ func (r Reminders) Open(a *storage.Act, who string) []number.N {
 	return open
 }
 
-// Rested is called when the agent's turn has ended. What the agent had when it asked
-// for a wake that is still open is left alone. It is reminded once of each other item; one
-// that it was reminded of before goes to the coordinator, and from the coordinator
-// to the manager, in the agent's name, so that the agent is not told and woken. The
-// manager keeps his own.
+// Rested is called when the agent's turn has ended. While a wake without a text is
+// open for the agent, it is left alone until its End. If it has asked again by then,
+// it is reminded, keeps all, and is left alone until the newest wake is met; this
+// does not count. Otherwise it is reminded once of each item; one that
+// it was reminded of before goes to the coordinator, and from the coordinator to the
+// manager, in the agent's name, so that the agent is not told and woken. The manager
+// keeps his own.
 func (r Reminders) Rested(a *storage.Act, agent string) {
 	list, _ := wakes.Get(a, all)
+	asked, now := false, waiting.Now()
+	for i, w := range list {
+		if w.Who == agent && w.Text == "" {
+			if w.End.IsZero() || w.End.After(now) {
+				return
+			}
+			list[i].End, asked = w.Time, asked || w.Time.After(now)
+		}
+	}
+	wakes.Put(a, all, list) // before anybody is told, as below
 	report, _ := r.Agents.Look(a, agent)
 	var remind, again []number.N
 	for _, item := range r.Items.Held(a, agent) {
-		if slices.ContainsFunc(list, func(w wake) bool { return w.Who == agent && !w.Asked.Before(item.Since) }) {
-			continue
-		}
-		if since, ok := reminded.Get(a, item.N); ok && since.Equal(item.Since) {
+		if since, ok := reminded.Get(a, item.N); !asked && ok && since.Equal(item.Since) {
 			again = append(again, item.N)
 			continue
 		}
 		remind = append(remind, item.N)
-		reminded.Put(a, item.N, item.Since) // before anybody is told: Tell may end in another Rested
+		if !asked {
+			reminded.Put(a, item.N, item.Since) // before anybody is told: Tell may end in another Rested
+		}
 	}
 	next := items.Coordinator
 	if report.Role == items.Coordinator {

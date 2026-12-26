@@ -53,9 +53,11 @@ type Door interface {
 	// An item that a reviewer or tester opened or gave back ends only with him, the
 	// coordinator or the manager: if anybody else ends it, it goes on to him. If he
 	// ends one that he did not open with done, it first waits for all open items that
-	// he opened, but for those that wait for it.
+	// he opened, but for those that wait for it; so it does if he passed it on and the
+	// coordinator or the manager ends it.
 	// It returns an error if by is nobody of these, if there is no such item, if it
-	// has ended, or for a number in after as Open does. That the item is already
+	// has ended, for a number in after as Open does, or if one of them waits for the
+	// item itself, also through others. That the item is already
 	// handed in is no error: the new after takes the place of the old one.
 	Pass(a *storage.Act, item number.N, by, to, text string, after After) error
 
@@ -66,9 +68,13 @@ type Door interface {
 
 	// Wake brings the agent who one message, when all in after is met, also if
 	// it is already, or a number turns bad: text, and below it the bad number with
-	// its reason. Nothing is owed. It returns an error for a number as Open does.
+	// its reason. Nothing is owed, and nobody is left alone for it. It returns an
+	// error for a number as Open does.
 	// Without a text it brings no message: who is only left alone until then, and
 	// after that, if it is at rest with no turn about to begin, looked at as by Rested.
+	// Another one for a time does not make that longer: at the end of the first, who is
+	// reminded and keeps its items, and is left alone anew until the newest is met.
+	// Of two wakes that are met by the same news, the one asked for first comes first.
 	Wake(a *storage.Act, who, text string, after After) error
 
 	// Whenever sets up an automation, in place of the one that has the same name
@@ -96,8 +102,7 @@ type Door interface {
 
 	// Rested is called by main.go when an agent's turn has ended. If an item is
 	// still with the agent, it is reminded once; then the coordinator has the item.
-	// While an agent waits to be woken, also without a text, it is left alone with
-	// the items that it had when it asked for that, not with any that came later. The
+	// While a Wake without a text is open for the agent, it is left alone, as Wake says. The
 	// coordinator is reminded once too, then the manager has it. He is reminded once
 	// and keeps the item. Nobody is reminded of what the person has.
 	Rested(a *storage.Act, agent string)
@@ -163,7 +168,7 @@ func (t *door) Wake(a *storage.Act, who, text string, after After) error {
 	if err := t.waiting.Refuse(a, after.Numbers); err != nil {
 		return err
 	}
-	t.waiting.Until(a, t.reminders.Wake(a, who, text), after.Numbers, after.Time)
+	t.waiting.Until(a, t.reminders.Wake(a, who, text, after.Time), after.Numbers, after.Time)
 	return nil
 }
 
