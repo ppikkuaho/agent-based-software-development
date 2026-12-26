@@ -332,10 +332,11 @@ func TestTwoBeginAtTheSameTime(t *testing.T) {
 	}
 }
 
-// git runs one command of Git in folder.
+// git runs one command of Git in folder. After a commit Git would go on in the background and
+// change its files while a test compares them.
 func (w *world) git(folder string, words ...string) string {
 	w.t.Helper()
-	return w.run(folder, "git", append([]string{"-c", "user.name=t", "-c", "user.email=t@localhost"}, words...)...)
+	return w.run(folder, "git", append([]string{"-c", "maintenance.auto=false", "-c", "user.name=t", "-c", "user.email=t@localhost"}, words...)...)
 }
 
 func (w *world) run(folder, program string, words ...string) string {
