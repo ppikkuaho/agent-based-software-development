@@ -14,10 +14,12 @@ type Uncommitted string
 
 func (u Uncommitted) Error() string { return "not committed:\n" + string(u) }
 
-// Take gives the commit of folder, if everything there is in it, and keeps it here.
-func (r Repository) Take(folder string) (string, error) {
+// Take gives the commit of folder, if everything there is in it, and keeps it here. The
+// settings of the folder can name programs that Git starts, so whatever goes by them runs
+// behind box, the words that Machines gives for it.
+func (r Repository) Take(folder string, box []string) (string, error) {
 	in := func(args ...string) (string, error) {
-		out, words, err := run(folder, "", args...)
+		out, words, err := run(box, folder, "", args...)
 		if err != nil {
 			return "", fmt.Errorf("git %s in %s: %w\n%s", args[0], folder, err, words)
 		}
@@ -31,15 +33,18 @@ func (r Repository) Take(folder string) (string, error) {
 	if open != "" {
 		return "", Uncommitted(open)
 	}
-	head, err := in("rev-parse", "HEAD")
+	said, err := in("rev-parse", "HEAD", "--absolute-git-dir")
 	if err != nil {
 		return "", err
 	}
-	commit := strings.TrimSpace(head)
-	if _, err := in("push", "--quiet", r.path, commit+":"+changeRefs+commit); err != nil {
-		return "", err
+	commit, its, _ := strings.Cut(strings.TrimSpace(said), "\n")
+	var reads string // the half of Git that reads the folder, for a shell
+	for _, word := range append(box[:len(box):len(box)], "git-upload-pack") {
+		reads += "'" + strings.ReplaceAll(word, "'", `'\''`) + "' "
 	}
-	return commit, nil
+	_, err = git([]string{"--git-dir", r.path, "-c", "protocol.version=2"}, "fetch", "--quiet", "--no-tags", "--no-write-fetch-head",
+		"--upload-pack", reads, its, commit+":"+changeRefs+commit)
+	return commit, err
 }
 
 // Forget removes the refs of the commits that main has, because main keeps those.
@@ -48,7 +53,7 @@ func (r Repository) Forget() error {
 	if err != nil {
 		return err
 	}
-	_, words, err := run("", deletes, "--git-dir", r.path, "update-ref", "--stdin")
+	_, words, err := run(nil, "", deletes, "--git-dir", r.path, "update-ref", "--stdin")
 	if err != nil {
 		return fmt.Errorf("git update-ref: %w: %s", err, words)
 	}
