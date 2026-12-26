@@ -59,17 +59,34 @@ func New(s *storage.Store, look func(a *storage.Act, n number.N) (number.State, 
 	return Waiting{s, &clock{}, look, met}
 }
 
+// Refuse gives an error if one of the numbers is bad or does not exist: what waits
+// for it would come straight back to the caller, who would take it for passed on.
+func (w Waiting) Refuse(a *storage.Act, numbers []number.N) error {
+	for _, n := range numbers {
+		state, exists := w.look(a, n)
+		switch {
+		case !exists:
+			return fmt.Errorf("there is no %d", n)
+		case state.Is == number.Bad && state.Why == "":
+			return fmt.Errorf("%d is bad", n)
+		case state.Is == number.Bad:
+			return fmt.Errorf("%d is bad (%s)", n, state.Why)
+		}
+	}
+	return nil
+}
+
 // Until has id wait for these numbers and until at, and no longer for what an
 // earlier call said. An at that is zero or has passed counts as met. The answer
 // comes once: inside this call if all is met or a number is bad already, otherwise
 // inside a later Changed or Due. So the caller records all that met needs before
-// the call, and nothing after it that met may have changed. A number that does not
-// exist is bad, with an empty Why: nobody would ever bring news of it.
+// the call, and nothing after it that met may have changed. All numbers
+// have to exist, which Refuse sees to: nobody would ever bring news of another.
 func (w Waiting) Until(a *storage.Act, id number.N, numbers []number.N, at time.Time) {
 	var left []number.N
 	for _, n := range numbers {
-		state, exists := w.look(a, n)
-		if !exists || state.Is == number.Bad {
+		state, _ := w.look(a, n)
+		if state.Is == number.Bad {
 			w.End(a, id, fmt.Sprintf("%d: %s", n, state.Why))
 			return
 		}

@@ -68,7 +68,7 @@ type wakes struct {
 	file string
 }
 
-func (w wakes) Wake(_ *storage.Act, who, text string, after tracker.After) {
+func (w wakes) Wake(_ *storage.Act, who, text string, after tracker.After) error {
 	f, err := os.OpenFile(w.file, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0600)
 	if err != nil {
 		panic(err)
@@ -77,6 +77,7 @@ func (w wakes) Wake(_ *storage.Act, who, text string, after tracker.After) {
 	if _, err := fmt.Fprintln(f, who, text, after.Numbers); err != nil {
 		panic(err)
 	}
+	return nil
 }
 
 // An agent that waits for a run is never left without news of it: it reads how

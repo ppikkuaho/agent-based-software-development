@@ -31,10 +31,10 @@ func open(a *storage.Act, p Parts, by caller, words []string, text string) (stri
 	if err := exists(a, p, by.project, words[0]); err != nil {
 		return "", err
 	}
-	if err := needNoneBad(a, p, after); err != nil {
+	n, err := p.Tracker.Open(a, by.project, by.name, words[0], text, after)
+	if err != nil {
 		return "", fmt.Errorf("Nothing was opened: %w", err)
 	}
-	n := p.Tracker.Open(a, by.project, by.name, words[0], text, after)
 	if after.Time.IsZero() {
 		return fmt.Sprint(n), nil
 	}
@@ -63,9 +63,6 @@ func pass(a *storage.Act, p Parts, by caller, words []string, text string) (stri
 	}
 	if err != nil {
 		return "", err
-	}
-	if err := needNoneBad(a, p, after); err != nil {
-		return "", fmt.Errorf("Nothing was passed: %w", err)
 	}
 	if err := p.Tracker.Pass(a, item, by.name, to, text, after); err != nil {
 		return "", fmt.Errorf("Nothing was passed: %w", err)
@@ -109,7 +106,7 @@ func tell(a *storage.Act, p Parts, by caller, words []string, text string) (stri
 		return "", nobody(words[0])
 	}
 	if _, ok := p.Agents.Look(a, by.name); ok { // it may stop until the answer is there; 99 of 100 come in this time
-		p.Tracker.Wake(a, by.name, "", tracker.After{Time: time.Now().Add(15 * time.Minute)})
+		return agent, p.Tracker.Wake(a, by.name, "", tracker.After{Time: time.Now().Add(15 * time.Minute)})
 	}
 	return agent, nil
 }
@@ -190,27 +187,6 @@ func nobody(who string) error { return fmt.Errorf("Nobody is called %s here. Not
 func needText(text string) error {
 	if strings.TrimSpace(text) == "" {
 		return errors.New("The text on stdin is empty. Nothing was done.")
-	}
-	return nil
-}
-
-// needNoneBad refuses to wait for what can never be good: the item would come
-// straight back to the caller, who would take it for passed on.
-func needNoneBad(a *storage.Act, p Parts, after tracker.After) error {
-	for _, n := range after.Numbers {
-		var state number.State
-		if i, ok := p.Tracker.Look(a, n); ok {
-			state = i.State
-		} else if c, ok := p.Queue.Look(a, n); ok {
-			state = c.State
-		} else if r, ok := p.Machines.Look(a, n); ok {
-			state = r.State
-		} else {
-			return fmt.Errorf("there is no %d", n)
-		}
-		if state.Is == number.Bad {
-			return fmt.Errorf("%d is bad%s", n, because(state))
-		}
 	}
 	return nil
 }

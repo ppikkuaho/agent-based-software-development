@@ -1,6 +1,7 @@
 package tracker_test
 
 import (
+	"fmt"
 	"slices"
 	"testing"
 
@@ -26,7 +27,8 @@ func (x *told) Tell(a *storage.Act, project, who, text string) string {
 }
 
 // Whoever asked to be woken is told exactly once, also when the program is
-// exchanged between any two steps.
+// exchanged between any two steps. If a number is bad from the start he is refused
+// at once, and never told.
 func TestWakeBringsOneMessage(t *testing.T) {
 	type news struct {
 		of int // which of the three numbers
@@ -40,10 +42,11 @@ func TestWakeBringsOneMessage(t *testing.T) {
 		then   []news
 		at     int // after how many news the message is there
 		want   string
+		err    string // of Wake
 	}{
-		{"all good", good, []news{{1, number.State{}}, {1, good}, {2, good}, {0, good}, {2, good}}, 3, text},
-		{"one turns bad", good, []news{{1, bad}, {2, bad}, {1, bad}}, 1, text + "\n\n2: exit 1"},
-		{"one was bad", bad, []news{{1, good}, {2, good}, {0, bad}}, 0, text + "\n\n1: exit 1"},
+		{"all good", good, []news{{1, number.State{}}, {1, good}, {2, good}, {0, good}, {2, good}}, 3, text, ""},
+		{"one turns bad", good, []news{{1, bad}, {2, bad}, {1, bad}}, 1, text + "\n\n2: exit 1", ""},
+		{"one was bad", bad, []news{{1, good}, {2, good}, {0, bad}}, 0, "", "1 is bad (exit 1)"},
 	} {
 		for _, restart := range []bool{false, true} {
 			name := c.name
@@ -85,11 +88,16 @@ func TestWakeBringsOneMessage(t *testing.T) {
 						numbers, states[n] = append(numbers, n), number.State{}
 					}
 					states[numbers[0]] = c.before
-					d.Wake(a, "builder-50", "the three have ended", tracker.After{Numbers: numbers})
 				})
+				err := s.Act(func(a *storage.Act) error {
+					return d.Wake(a, "builder-50", "the three have ended", tracker.After{Numbers: numbers})
+				})
+				if (err != nil || c.err != "") && fmt.Sprint(err) != c.err {
+					t.Fatalf("Wake gave %v, not %q", err, c.err)
+				}
 				for i := 0; ; i++ {
 					var want []string
-					if i >= c.at {
+					if i >= c.at && c.err == "" {
 						want = []string{c.want}
 					}
 					if !slices.Equal(x.messages, want) {

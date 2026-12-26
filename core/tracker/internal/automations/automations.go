@@ -57,9 +57,6 @@ func (c count) key() string { return c.Project + "\n" + c.Name + "\n" + c.Folder
 
 var counts = storage.Of[count]("tracker", "count")
 
-// counted has every change that has got onto main, so that none counts twice.
-var counted = storage.Of[bool]("tracker", "counted")
-
 // mainIsRed is the name of the automation that every project has from the start.
 // Its items are from this name.
 const mainIsRed = "main is red"
@@ -109,16 +106,11 @@ func (x Automations) Changed(a *storage.Act, n number.N) {
 	if !ok {
 		return
 	}
-	before, _ := counted.Get(a, n)
-	isNew := change.OnMain && !before
-	if isNew {
-		counted.Put(a, n, true)
-	}
 	for _, w := range of(a, change.Project) {
 		if w.When.Red && change.Main.Is == number.Bad {
 			x.red(a, w, n, change.Main.Why)
 		}
-		if w.When.Changes > 0 && isNew {
+		if w.When.Changes > 0 && change.OnMain {
 			x.count(a, w, n, change.Files)
 		}
 	}
@@ -131,8 +123,7 @@ func (x Automations) red(a *storage.Act, w Automation, n number.N, output string
 	key := w.Project + "\n" + w.Name
 	c, _ := counts.Get(a, key)
 	if last, ok := x.Items.Look(a, c.Last); ok && last.State.Is == number.Open {
-		waits := len(last.After.Numbers) > 0 || !last.After.Time.IsZero() || last.With == "builder" // for a place
-		if slices.Contains(last.After.Numbers, n) || waits && time.Since(last.Since) >= long {
+		if slices.Contains(last.After.Numbers, n) || last.Waits && time.Since(last.Since) >= long {
 			x.Waiting.End(a, last.N, fmt.Sprintf("%d: %s", n, output))
 		}
 		return

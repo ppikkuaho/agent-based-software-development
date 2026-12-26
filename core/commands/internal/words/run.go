@@ -80,12 +80,11 @@ func wait(p Parts, r way.Request, n number.N, since time.Time, command string) (
 			answer = way.Answer{Ask: r.Words}
 			return nil
 		}
-		p.Tracker.Wake(a, r.Agent, fmt.Sprintf("%d: core run '%s'", n, command), tracker.After{Numbers: []number.N{n}})
 		answer = way.Answer{
 			Text: fmt.Sprintf("%d goes on. You will be told when it ends; core read %d shows it.\n", n, n),
 			Exit: goesOn,
 		}
-		return nil
+		return p.Tracker.Wake(a, r.Agent, fmt.Sprintf("%d: core run '%s'", n, command), tracker.After{Numbers: []number.N{n}})
 	})
 	if err != nil {
 		return refused(err)

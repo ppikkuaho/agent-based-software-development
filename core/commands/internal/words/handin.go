@@ -35,27 +35,19 @@ func handIn(p Parts, r way.Request) way.Answer {
 		} else if item, err = openItem(a, p, by); err != nil {
 			return "", err
 		}
-		to := "done"
+		to := "" // a second commit does not take it from the reviewer
 		if len(words) > 0 {
 			to = words[0]
 			if err := exists(a, p, by.project, to); err != nil {
 				return "", err
-			}
-		} else {
-			i, _ := p.Tracker.Look(a, item)
-			next := i.Next
-			if isWaiting(i) {
-				next = i.With
-			}
-			if next != "" && next != by.name && next != "dropped" {
-				to = next // a second commit does not take it from the reviewer
 			}
 		}
 		after := tracker.After{Numbers: []number.N{p.Queue.HandIn(a, by.project, commit)}}
 		if err := p.Tracker.Pass(a, item, by.name, to, report, after); err != nil {
 			return "", fmt.Errorf("Nothing was handed in: %w", err) // the act takes the change back too
 		}
-		return fmt.Sprintf("%d: %s%s", item, to, waits(" after ", after)), nil
+		i, _ := p.Tracker.Look(a, item)
+		return fmt.Sprintf("%d: %s%s", item, i.With, waits(" after ", after)), nil
 	})(p, r)
 }
 
@@ -93,14 +85,14 @@ func openItem(a *storage.Act, p Parts, by caller) (number.N, error) {
 	for _, i := range p.Tracker.List(a, by.project) {
 		holder := i.With
 		line := "\n" + inOneLine(i)
-		if isWaiting(i) {
+		if i.Waits {
 			if i.With != "done" && i.With != i.From {
 				if i.From == by.name {
 					passedOn += line
 				}
 				continue // it waits for somebody else
 			}
-			holder = i.From // With is only who gets it afterwards
+			holder = i.From
 		}
 		if holder == by.name {
 			his = append(his, i)
@@ -118,6 +110,3 @@ func openItem(a *storage.Act, p Parts, by caller) (number.N, error) {
 	}
 	return 0, errors.New("Nothing was handed in. Say which item is meant, with core hand-in N:" + lines)
 }
-
-// isWaiting: nobody has i yet, and With is only who gets it afterwards.
-func isWaiting(i tracker.Item) bool { return len(i.After.Numbers) > 0 || !i.After.Time.IsZero() }
