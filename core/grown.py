@@ -1,11 +1,14 @@
 """grown.py [RUNS]: how quick core is in a home that has grown, by default to 10,000 runs, some 2,000 agents and 6,500 items.
 A few orders go to main as in trial.py, and their ended records are multiplied, in the proportions of the first hour of
-26 December 2026. A long test, for the pool: 15 seconds on srv1. It is red if somebody would have to wait for core."""
+26 December 2026. A long test, for the pool: 40 seconds. It is red if somebody would have to wait for core, or
+if core is busy while nothing happens."""
 import contextlib
 import json
+import os
 import random
 import sqlite3
 import statistics
+import subprocess
 import sys
 import time
 
@@ -15,6 +18,7 @@ import trial  # noqa: E402
 RUNS = int(sys.argv[1]) if sys.argv[1:] else 10_000
 FOR_EACH_RUN = {"item": 0.65, "agent": 0.19, "change": 0.09}
 START, ANSWER, FIND = 1.0, 0.5, 1.0  # seconds; find reads every text
+AT_REST = 8  # percent of a processor, with 10,000 runs
 
 
 def grow(path):
@@ -64,11 +68,17 @@ def grow(path):
     print(f"grown to {count}, the last number is {n}")
 
 
-def at_work():
-    """The runs that are open, and agents with a turn."""
+def records(kind):
     with contextlib.closing(sqlite3.connect(f"file:{trial.home}/records.db?mode=ro", uri=True)) as db:
-        values = [json.loads(v) for v, in db.execute("select value from record where kind in ('agent', 'run')")]
-    return [v for v in values if v.get("Run") or v.get("State", {}).get("Is") == 0]
+        return [json.loads(v) for v, in db.execute("select value from record where kind = ?", (kind,))]
+
+
+def open_runs():
+    return [r for r in records("run") if r["State"]["Is"] == 0]
+
+
+def turns():
+    return [a for a in records("agent") if a["Run"]]
 
 
 def took(*words, text=""):
@@ -84,14 +94,57 @@ def quick(what, limit, seconds):
         slow.append(f"{what} takes {middle:.2f} s, and {limit} s is the most")
 
 
+def copy(agent, command):
+    """core run by this agent. Its number is enough: core is not asked any more how the run stands."""
+    asking = subprocess.Popen([trial.builds / "new/core", "run", command], env={**trial.env, "CORE_AGENT": agent},
+                              cwd=trial.top, text=True, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE)
+    said = asking.stdout.readline()
+    asking.kill()
+    asking.wait()
+    assert said.strip().isdigit(), f"core run by {agent}: {said}"
+    return int(said)
+
+
+def processor_time():
+    """Seconds that the process that serves has had a processor, without the programs that it starts."""
+    pid, = trial.serving()
+    with open(f"/proc/{pid}/stat") as stat:
+        utime, stime = stat.read().rpartition(")")[2].split()[11:13]
+    return (int(utime) + int(stime)) / os.sysconf("SC_CLK_TCK")
+
+
+def at_rest(agent):
+    """What core does by itself, once a second, while a copy waits for a place and there is a lasting agent."""
+    trial.core("tell", "architect", text="an agent that stays")
+    for _ in range(3):  # as many as the home has places
+        copy(agent, trial.gate("places"))
+    trial.until("three copies have the places", lambda: trial.times("places") == 3)
+    last = copy(agent, "true")
+    waits = lambda: any(r["N"] == last and not r["Place"] and r["State"]["Why"].startswith("waits for a place") for r in open_runs())
+    trial.until("a fourth waits", waits)
+    trial.until("no turn is at work", lambda: not turns())
+    assert any(a["Role"] == "architect" for a in records("agent")), "there is no lasting agent"
+    time.sleep(1)  # what the turn left to do
+    began, before = time.monotonic(), processor_time()
+    time.sleep(10)
+    share = (processor_time() - before) / (time.monotonic() - began) * 100
+    assert waits(), "the fourth copy has not waited all the time"
+    print(f"core is at work {share:.1f} percent of the time while nothing happens")
+    if share > AT_REST:
+        slow.append(f"core is at work {share:.1f} percent of the time while nothing happens, and {AT_REST} is the most")
+    trial.let("places")
+    trial.until("the copies have ended", lambda: not open_runs())
+
+
 def grown(_):
     trial.start()
-    for word in "abc":
+    first = trial.order(trial.change("a"))
+    for word in "bc":
         trial.order(trial.change(word))
     trial.order("touch red; " + trial.change("r"), "rm red; git commit -qam mended; echo r | core hand-in")
     trial.until("four orders are on main", lambda: {"a", "b", "c", "r"} <= set(trial.main_has()))
     trial.until("nothing is open", lambda: trial.core("list") == "Nothing is open.")
-    trial.until("no turn is at work", lambda: not at_work())
+    trial.until("no turn is at work", lambda: not open_runs() and not turns())
     trial.stop()
     grow(trial.home / "records.db")
 
@@ -103,6 +156,7 @@ def grown(_):
     quick("core open", ANSWER, [seconds for seconds, _ in opened])
     quick("core pass", ANSWER, [took("pass", n, "done", text="fine")[0] for _, n in opened])
     quick("core find", FIND, [took("find", "word", "and")[0] for _ in range(5)])
+    at_rest(f"builder-{int(first) + 1}")
     trial.order(trial.change("last"))
     trial.until("an order gets to main", lambda: "last" in trial.main_has())
     assert not slow, "; ".join(slow)

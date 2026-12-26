@@ -68,6 +68,7 @@ type run struct {
 var (
 	named = storage.Of[folder]("machines", "folder")
 	all   = storage.Of[run]("machines", "run")
+	open  = all.Where(func(x run) bool { return x.State.Is == number.Open })
 	free  = storage.Of[int]("machines", "leave free")     // one, with the key "": percent of this Mac
 	freed = storage.Of[Free]("machines", "who left free") // one, with the key "", beside free: an older version knows only that
 )
@@ -174,10 +175,8 @@ func (r *Runs) Free(a *storage.Act) Free {
 }
 
 func (r *Runs) Start(a *storage.Act) {
-	for _, x := range all.All(a) {
-		if x.State.Is == number.Open {
-			a.After(func() { r.forward(x.N) })
-		}
+	for _, x := range open.All(a) {
+		a.After(func() { r.forward(x.N) })
 	}
 }
 
@@ -321,8 +320,8 @@ func (r *Runs) round(here map[number.N]waiting) {
 	says, percent := map[number.N]string{}, 0 // why each of them waits, as it is recorded
 	r.act(func(a *storage.Act) {
 		percent = r.Free(a).Percent
-		for _, x := range all.All(a) {
-			if x.State.Is != number.Open || x.How != OnCopy {
+		for _, x := range open.All(a) {
+			if x.How != OnCopy {
 				continue
 			}
 			from, _ := named.Get(a, x.Folder)
@@ -394,8 +393,8 @@ func (r *Runs) begin(x run, place places.Place) error {
 	}
 	if x.How == OnCopy { // The holder ends a long run that is still there, and that is not to count as its end.
 		r.act(func(a *storage.Act) {
-			for _, other := range all.All(a) {
-				if other.State.Is == number.Open && other.Place == x.Place && other.N != x.N {
+			for _, other := range open.All(a) {
+				if other.Place == x.Place && other.N != x.N {
 					other.waitAnew()
 					all.Put(a, other.N, other)
 				}

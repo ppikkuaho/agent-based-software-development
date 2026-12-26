@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"math/rand/v2"
 	"net"
 	"os"
 	"os/exec"
@@ -97,6 +98,79 @@ func TestRecordsAreThereAfterRestart(t *testing.T) {
 			t.Errorf("Number gave %v, and %d after the restart", before, n)
 		}
 	})
+}
+
+// A Selection gives what All gives with the condition behind it, whatever has happened: a
+// record that it leaves out would be work that stands still, and nobody would notice.
+func TestSelectionIsAllWithTheConditionBehind(t *testing.T) {
+	type work struct {
+		N         int
+		Open, Big bool
+		Unkept    bool `json:"-"`
+	}
+	type workBefore struct { // as a version before writes it, to the same drawer
+		N    int
+		Open bool
+	}
+	all, before := storage.Of[work]("machines", "work"), storage.Of[workBefore]("machines", "work")
+	conditions := []func(x work) bool{
+		func(x work) bool { return x.Open || x.Unkept },
+		func(x work) bool { return x.Big },
+	}
+	var selections []*storage.Selection[work]
+	for _, fits := range conditions {
+		selections = append(selections, all.Where(fits))
+	}
+	random := rand.New(rand.NewPCG(1, 2))
+	one := func(of int) bool { return random.IntN(of) == 0 }
+	step := 0
+	compare := func(a *storage.Act) {
+		for i, fits := range conditions {
+			want := slices.DeleteFunc(all.All(a), func(x work) bool { return !fits(x) })
+			if got := selections[i].All(a); !slices.Equal(got, want) {
+				t.Fatalf("step %d, condition %d: %v, not %v", step, i, got, want)
+			}
+		}
+	}
+	change := func(a *storage.Act) { // a new one, or one that ends, comes back or stays as it is
+		n := len(all.All(a)) + 1
+		if n > 1 && !one(3) {
+			n = 1 + random.IntN(n-1)
+		}
+		if one(4) {
+			before.Put(a, n, workBefore{n, one(2)})
+		} else {
+			all.Put(a, n, work{n, one(2), one(2), one(2)})
+		}
+	}
+	folders := []string{t.TempDir(), t.TempDir()}
+	homes := []*storage.Store{open(t, folders[0]), open(t, folders[1])}
+	defer func() { homes[0].Close(); homes[1].Close() }()
+	refused := errors.New("refused")
+	for ; step < 300; step++ {
+		i := random.IntN(2)
+		if one(8) {
+			homes[i].Close()
+			homes[i] = open(t, folders[i])
+		}
+		var end error
+		if one(3) {
+			end = refused
+		}
+		err := homes[i].Act(func(a *storage.Act) error {
+			for range 1 + random.IntN(3) {
+				if one(2) {
+					compare(a)
+				}
+				change(a)
+			}
+			return end
+		})
+		if err != end {
+			t.Fatalf("step %d: the act gave %v, not %v", step, err, end)
+		}
+		act(t, homes[i], compare)
+	}
 }
 
 // Two programs never share the records.

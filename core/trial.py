@@ -19,11 +19,11 @@ AGENT = r'''#!/usr/bin/env python3
 import os, pathlib, subprocess, sys
 h = pathlib.Path(os.environ["FREEHAND_HOME"], "sessions", os.environ["CORE_AGENT"])
 news = sorted((f for f in (h / "inbox").glob("*") if f.name.isdigit()), key=lambda f: int(f.name))
-if not os.environ["CORE_AGENT"].startswith("builder-"):
-    sys.exit()  # its messages quote the orders of others
 with open(h / "heard", "a") as heard:
     for f in news:
         heard.write(f.read_text() + "\n"); f.rename(f"{f}.heard")
+if not os.environ["CORE_AGENT"].startswith("builder-"):
+    sys.exit()  # its messages quote the orders of others
 steps = (h / "front").read_text().split("\nSTEP\n")[1:]
 done = h / "done"; k = len(done.read_text()) if done.exists() else 0
 if (news or not k) and k < len(steps):
