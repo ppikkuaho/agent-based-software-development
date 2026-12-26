@@ -48,8 +48,8 @@ type Door interface {
 	List() []Project
 
 	// Of gives the project whose folder is the absolute path folder, or else the
-	// nearest one above it. The error says why there is none, and what to do if a project
-	// has moved there.
+	// nearest one above it, also through a link. The error says why there is none, and
+	// what to do if a project has moved there.
 	Of(folder string) (string, error)
 
 	// Folder gives the person's own folder of a project. The error says why it has none

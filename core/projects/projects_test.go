@@ -507,6 +507,30 @@ func TestPlaceAndMarkTogetherAreTheProject(t *testing.T) {
 		}
 	})
 
+	t.Run("through a link", func(t *testing.T) {
+		t.Parallel()
+		w, _, folder, project := shop(t)
+		below := filepath.Join(folder, "below")
+		if err := os.Mkdir(below, 0700); err != nil {
+			t.Fatal(err)
+		}
+		for name, to := range map[string]string{"alias": folder, "alias below": below} {
+			link := filepath.Join(t.TempDir(), name)
+			if err := os.Symlink(to, link); err != nil {
+				t.Fatal(err)
+			}
+			if of, err := w.Of(link); of != project {
+				t.Errorf("%s belongs to %q, %v", name, of, err)
+			}
+			if err := w.begin(link, nothing); err == nil || !strings.Contains(err.Error(), "belongs to the project "+project) {
+				t.Errorf("%s: Begin gave %v", name, err)
+			}
+			if at, err := w.Folder(project); at != folder || len(w.List()) != 1 {
+				t.Errorf("%s: the project has the folder %q, %v, and the projects are %v", name, at, err, w.List())
+			}
+		}
+	})
+
 	t.Run("another at the place", func(t *testing.T) {
 		t.Parallel()
 		w, _, folder, project := shop(t)
