@@ -58,10 +58,15 @@ func (l *list) Folder(name string) (string, error) {
 
 func (l *list) Of(folder string) (string, error) {
 	all := l.get()
-	for at := filepath.Clean(folder); ; at = filepath.Dir(at) {
+	// The way upwards from a link leads past the project that its target lies in.
+	at, err := filepath.EvalSymlinks(folder)
+	if err != nil { // a folder that is not there is known by its path
+		at = filepath.Clean(folder)
+	}
+	for ; ; at = filepath.Dir(at) {
 		var none error
 		for _, p := range all { // two can have the same place, and the mark says whose folder it is
-			if filepath.Clean(p.Folder) != at {
+			if !same(filepath.Clean(p.Folder), at) {
 				continue
 			}
 			if none = p.none(); none == nil {
