@@ -19,6 +19,10 @@ func write(a *storage.Act, p Parts, by caller, words []string, text string) (way
 	if err != nil {
 		return way.Answer{}, err
 	}
+	// All later work is held against this text.
+	if name == "agreed" && !by.leads(a, p) {
+		return way.Answer{}, errors.New("Only the manager writes agreed. Nothing was written; tell him what should change, with core tell manager.")
+	}
 	// The word version was forgotten, and this would become a text of its own.
 	// And the text of an item, "item N", is changed only by core change, which tells who has it.
 	if _, err := strconv.Atoi(name[strings.LastIndex(name, " ")+1:]); err == nil {
@@ -53,14 +57,8 @@ func readText(a *storage.Act, p Parts, by caller, words []string, _ string) (way
 	if err != nil {
 		return way.Answer{}, err
 	}
-	switch version {
-	case 0:
-		return way.Answer{}, errForm // Read would give the newest, and not that one
-	case unsaid:
-		version = 0
-	}
-	text, ok := p.Documents.Read(a, by.project, name, version)
-	if !ok {
+	text, ok := p.Documents.Read(a, by.project, name, max(version, 0))
+	if !ok || version == 0 && text.Version != 0 { // Read gives the newest for 0
 		return way.Answer{}, fmt.Errorf("There is no text called %s here.", strings.Join(words, " "))
 	}
 	return way.Answer{Text: text.Text, Note: about(name, text)}, nil
@@ -78,7 +76,7 @@ func withNote(do func(a *storage.Act, p Parts, by caller, words []string, text s
 			return err
 		})
 		if err != nil {
-			return way.Answer{Note: line(err.Error()), Exit: 1}
+			return way.Answer{Note: refused(r, err).Text, Exit: 1}
 		}
 		return answer
 	}
@@ -92,8 +90,11 @@ const unsaid = -1
 func parseText(words []string) (name string, version int, err error) {
 	version = unsaid
 	if i := slices.Index(words, "version"); i >= 0 {
-		if i != len(words)-2 || parseNumber(words[i+1]) == 0 && words[i+1] != "0" {
+		if i != len(words)-2 {
 			return "", 0, errForm
+		}
+		if parseNumber(words[i+1]) == 0 && words[i+1] != "0" {
+			return "", 0, isNo("number", words[i+1])
 		}
 		words, version = words[:i], int(parseNumber(words[i+1]))
 	}

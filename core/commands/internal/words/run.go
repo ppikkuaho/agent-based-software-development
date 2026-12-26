@@ -22,8 +22,9 @@ const (
 )
 
 var _ = command("run", `core run 'COMMAND' [limit 2h]
-                                               on a copy of your folder; it ends after the limit in project.json, or 300 seconds.
-                                               A longer test names its own limit, and never runs on this Mac
+                                               on a copy of your folder; the first line of the answer is the number of the run.
+                                               It ends after the limit in project.json, or 300 seconds. A longer test
+                                               names its own limit, and never runs on this Mac
 core run stop N`, run)
 
 // run is `core run 'COMMAND' [limit 2h]`, which needs the folder of an agent, and
@@ -46,13 +47,14 @@ func runCommand(p Parts, r way.Request) way.Answer {
 		if limit, err := time.ParseDuration(words[2]); err == nil && limit > 0 {
 			return begin(p, r, words[0], limit)
 		}
+		return refused(r, isNo(length, words[2]))
 	case len(words) == 4 && words[0] == "wait":
 		since, err := strconv.ParseInt(words[2], 10, 64)
 		if n := parseNumber(words[1]); n != 0 && err == nil {
 			return wait(p, r, n, time.Unix(since, 0), words[3])
 		}
 	}
-	return refused(errForm)
+	return refused(r, errForm)
 }
 
 func begin(p Parts, r way.Request, command string, limit time.Duration) way.Answer {
@@ -70,7 +72,7 @@ func begin(p Parts, r way.Request, command string, limit time.Duration) way.Answ
 		return nil
 	})
 	if err != nil {
-		return refused(err)
+		return refused(r, err)
 	}
 	return way.Answer{
 		Text: fmt.Sprintln(n),
@@ -105,7 +107,7 @@ func wait(p Parts, r way.Request, n number.N, since time.Time, command string) (
 		return p.Tracker.Wait(a, r.Agent, fmt.Sprintf("%d: core run '%s'", n, command), n)
 	})
 	if err != nil {
-		return refused(err)
+		return refused(r, err)
 	}
 	return answer
 }
@@ -130,7 +132,7 @@ func ended(n number.N, report machines.Report) way.Answer {
 func stop(a *storage.Act, p Parts, by caller, words []string, _ string) (string, error) {
 	n := parseNumber(words[1])
 	if n == 0 {
-		return "", errForm
+		return "", isNo("number", words[1])
 	}
 	report, ok := p.Machines.Look(a, n)
 	if !ok {
