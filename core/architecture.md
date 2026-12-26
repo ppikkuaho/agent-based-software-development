@@ -56,8 +56,8 @@ A review goes the same way: it is an item that waits for the change. A finding i
 | Nothing slow inside an act: Git, machines and programs come after it, because all others wait meanwhile | the regular look |
 | What follows from news is recorded in the same act as the news: the test has ended, the change is good, the item is done | the regular look |
 | Starting and going on are the same code. A part looks in its records for what is open and takes the next step, so a step has to bear being begun twice | `TestEndArrivesOnceAcrossARestart`, `TestEndAfterTheMoveGetsInOnce`; `core/trial.py` ends the program in the middle |
-| The version before can read what a new one records: a field keeps its type and meaning and is not taken out, what is new gets a new field. Otherwise there is no way back | `core/trial.py` with the version in use, before a new one replaces it |
-| A kind of record keeps its name, and the key by which a record is found stays as it is. Otherwise what was recorded is still there, and nobody finds it | `core/trial.py` with the version in use, for the items and their texts; otherwise the regular look |
+| The version before can read what a new one records: a field keeps its type and meaning and is not taken out, what is new gets a new field. Otherwise there is no way back | `core/bring-in.sh` tries it with the version in use, before a new one replaces it |
+| A kind of record keeps its name, and the key by which a record is found stays as it is. Otherwise what was recorded is still there, and nobody finds it | `core/bring-in.sh`, for the items and their texts; otherwise the regular look |
 | Only the merge queue moves main | `TestFolderFollowsMainAndNeverMovesIt` |
 | Agents talk to Claude only on the user's Mac. What runs on other machines gets no login, and none lies in the program's own folder, the *home*, which is copied to another machine each night | the regular look |
 | A part keeps its own records and files, and no other reads them | the regular look |

@@ -14,7 +14,8 @@ It hides how a version is tried and turned back, how macOS keeps the program run
 | `failed` counts only if it names the `Folder` of this exchange. Nothing clears it, and the same build may come again. | `TestUse` |
 | `keep.sh` works when `core` cannot: it turns a version back by itself and needs no records. | `try-keep.sh` for turning back; otherwise the regular look |
 | `keep.sh` and `internal/versions/versions.go` mean the same by `current`, `next` and `failed`. Each is tested with a stand-in for the other. Differ about `failed`, and a version that cannot start is tried for ever. | `core/trial.py` |
-| `core use` brings in only the build; `keep.sh` and `tell` change only with `keep.sh install`. So a new `core` has to work with the older two. | The regular look |
+| `core use` brings in only the build; `keep.sh` and `tell` change only with `keep.sh install`. So a new `core` has to work with the older two. | `core/bring-in.sh` says when they differ; otherwise the regular look |
+| A version comes in with `core/bring-in.sh`, after a trial; `core use` alone is the way back. | Whoever brings it in |
 | The pause outlives the program. | `TestPauseLastsUntilResume` |
 | Only `keep.sh install` says where copies go. A place in the code, and every trial writes among the real ones. | The regular look |
 | Whatever the loop calls ends by itself: a copy that hangs holds up every new version. | The regular look |
