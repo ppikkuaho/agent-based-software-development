@@ -13,6 +13,7 @@ Our foundations are Agile development, the practices of Extreme Programming (XP)
 | **YAGNI** | Build what a present need justifies. Ask of everything what would happen without it. | Old work folders: Git removes them, planned at about 100 lines. The first version took 1,050, for every interruption one could think of. |
 | **Simple Design** (Beck) | It works, says what it means, repeats nothing and has nothing unnecessary. | A ticket without a design is a normal order with a reason. It needs no command and no table. |
 | **Deep modules** (Ousterhout), **information hiding** (Parnas) | Much function behind a small interface. Callers do not know how it is done. | How a check runs can change without a change to the planner. |
+| **Strategic programming** (Ousterhout) | An addition starts from the design of the whole, not from the smallest change. Ask how the part would look if it had always done this, and build that. | |
 | **High cohesion, loose coupling** | What changes together stays together. The rest knows little of it. | Every automatic message is in one file. |
 | **Single source of truth** | Each rule and each fact has one owner. Others ask it. | The status page has to ask whether a project is finished, not work it out itself. |
 | **Design it twice** (Ousterhout) | Compare two designs of an important interface on the same scenarios. | The architect has two proposals made independently. |
@@ -21,7 +22,7 @@ Our foundations are Agile development, the practices of Extreme Programming (XP)
 | **Vertical slicing, rolling-wave planning** | Deliver something usable through all the parts it needs. Plan the next work in detail and later work roughly. | |
 | **Continuous refactoring** | Simplify within your task and say what you changed. Larger rebuilding is work of its own. | |
 | **Continuous integration** | Every change is tested together with the current main before it is merged. | |
-| **Behavior-based testing** | Test what users or other parts rely on, through the public interface. Before writing a permanent test, name the requirement it protects. | |
+| **Behavior-based testing** | Test what users or other parts rely on, through the public interface. Before writing a permanent test, name the requirement it protects. Test a part through its interface, and see its tests as a whole: change what is there before you add one. A permanent test protects data, work, the way to main, or what would go unnoticed for days. Try everything else once and say so in your report. | |
 
 We do not do speculative generality, and we do not do defensive programming inside our own code. Of XP, we have not adopted test-driven development or pair programming as a rule.
 
