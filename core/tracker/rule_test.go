@@ -273,7 +273,7 @@ func TestAnAgentThatWaitsIsRemindedOfWhatCameLater(t *testing.T) {
 			"If you need an answer first, ask with core tell. If you cannot go on, tell the coordinator why.", later))
 		w.rested("coordinator-1",
 			fmt.Sprintf("manager-1 hears: The agent on %d stopped again before it was finished. Nobody else has been started.", later),
-			fmt.Sprintf("manager-1 hears: %d from coordinator-1\n\nI give up", later))
+			fmt.Sprintf("manager-1 hears: %d from coordinator-1, opened by builder-1\n\nI give up", later))
 		w.rested("coordinator-1")
 		if with := w.item(had).With; with != "coordinator-1" {
 			t.Errorf("the item from before the wake is with %s", with)
