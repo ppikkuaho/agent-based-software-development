@@ -35,12 +35,15 @@ FILES = "\n\nThese files are here in full, as they are at the start of your work
 def form(items):
     """The provider in whose form the conversation is written. Only the conversation says it: config.json is written
     before the lock, so after a break it can name another."""
-    kinds, own = {i.get("type") for i in items}, {"function_call", "function_call_output", "reasoning"}
-    if kinds == {"message"} or kinds & own and kinds <= {*own, "message", None}:
+    kinds = {i.get("type") for i in items}
+    if kinds and kinds <= {"message", "function_call", "function_call_output", "reasoning"}:
         return providers.RESPONSES
-    if any("tool_calls" in i or i.get("role") == "tool" for i in items):
+    chat = any("tool_calls" in i or i.get("role") == "tool" for i in items)
+    claude = any(isinstance(b, dict) and b.get("type") in ("tool_use", "tool_result")
+                 for i in items for b in i.get("content") or [])
+    if kinds == {None} and chat and not claude:
         return providers.CHAT
-    if all("role" in i and "content" in i for i in items):
+    if kinds <= {None} and not chat and all("role" in i and "content" in i for i in items):
         return providers.ANTHROPIC
     sys.exit("The conversation is in a form that Freehand cannot convert.")
 
@@ -70,7 +73,7 @@ def setting(h, model, effort):
     summary = next((compaction.fingerprint(i) for i in items[:2]
                     if compaction.text(i["content"]).startswith(compaction.PREFIX)), "")
     before = freehand.read_json(h / "config.json", {})
-    if items is written and before.get("model") and before.get("summary", "") == summary:
+    if items is written and before.get("provider") == "claude" and before.get("summary", "") == summary:
         model, effort = before["model"], before["reasoning_effort"]
     limit = os.environ.get("CORE_SHORTEN_AT")           # without one it is the model's window
     return {"model": model, "reasoning_effort": effort, "summary": summary,
@@ -82,15 +85,16 @@ class Agent(freehand.Agent):
     unfinished = False                                  # Freehand's own way has a summary, but not yet what belongs to it
     converted = False                                   # the files still have the form of another maker
 
-    def load_state(self):
-        """Changes no file, for the window reads without the lock. The first save, under the lock, has the new form."""
-        resumed, old = super().load_state(), form(self.items)
-        self.converted = old != providers.ANTHROPIC
-        if self.converted:                              # an image that is only a path would not come over
-            self.items = for_claude(imagefiles.capture(SimpleNamespace(
-                h=self.h, items=self.items, provider=providers.get(old), cfg={"workdir": os.getcwd()})))
-            self.saved_len = len(self.items)
-        return resumed
+    def _transcript_items(self, raw):
+        """Freehand reads every file of the conversation with this, also one that somebody has edited. It changes none,
+        for the window reads without the lock. The first save, under the lock, has the new form."""
+        items = super()._transcript_items(raw)
+        old = form(items)
+        if old == providers.ANTHROPIC:
+            return items
+        self.converted = True                           # an image that is only a path would not come over
+        return for_claude(imagefiles.capture(SimpleNamespace(
+            h=self.h, items=items, provider=providers.get(old), cfg={"workdir": os.getcwd()})))
 
     def compact_context(self, *, force=False):
         opts, tokens = compaction.settings(self.cfg), compaction.context_tokens(self)
