@@ -4,8 +4,9 @@
 # `keep.sh install` puts it beside itself in the real home. A trial, or a copy of that home elsewhere, tells nobody.
 cd "$(dirname "$0")" && test "$PWD" = "$HOME/.local/share/gui2/core/housekeeping" || exit 0
 # A process of an hour remembers it, and no file: on a full disk none can be written, and just then core keeps crashing.
+# Its name has the place of this home, or a trial with the same text would silence the real one.
 # The `:` keeps sh from turning into sleep, which would not have the name.
-told="told the person $(printf %s "$1" | cksum | cut -d ' ' -f 1)"
+told="told the person from $PWD $(printf %s "$1" | cksum | cut -d ' ' -f 1)"
 pgrep -f "$told\$" > /dev/null && exit 0
 sh -c 'sleep 3600; :' "$told" < /dev/null > /dev/null 2>&1 &
 osascript -e 'on run {t}' -e 'display notification t with title "GUI 2"' -e 'end run' "$1" & # if it hangs, Telegram has it all the same
