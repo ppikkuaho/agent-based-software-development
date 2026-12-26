@@ -466,6 +466,7 @@ func TestTheOldestOrderBeginsWhenAPlaceIsFree(t *testing.T) {
 		w.pass(fourth, "reviewer-1", "done", "", []number.N{run})
 		w.end(run, number.Good, "", fmt.Sprintf("builder-6 hears: %d from reviewer-1\n\na fault", finding))
 
+		w.order("planner-1", "builder", "ten", nil)
 		w.orders = 6 // projects.json was changed
 		w.step(func(a *storage.Act) { w.tracker.Start(a) }, fmt.Sprintf("builder-7 hears: %d from planner-1\n\nsix", sixth))
 	})
@@ -575,10 +576,10 @@ func TestAPromiseForATimeIsKeptOnce(t *testing.T) {
 			waiting.Now = func() time.Time { return now }
 			w.step(func(a *storage.Act) { w.tracker.Start(a) }, want...)
 		}
-		open := func(text string, at time.Time, numbers ...number.N) (n number.N) {
+		open := func(by, text string, at time.Time, numbers ...number.N) (n number.N) {
 			t.Helper()
 			w.step(func(a *storage.Act) {
-				n, _ = w.tracker.Open(a, project, "planner-1", "tester-1", text, tracker.After{Numbers: numbers, Time: at})
+				n, _ = w.tracker.Open(a, project, by, "tester-1", text, tracker.After{Numbers: numbers, Time: at})
 			})
 			return n
 		}
@@ -604,8 +605,8 @@ func TestAPromiseForATimeIsKeptOnce(t *testing.T) {
 
 		clock(nine.Add(-12 * time.Hour))
 		early, late, bad := w.change(), w.change(), w.change()
-		alone, first := open("only the time", nine), open("the number first", nine, early)
-		last, back := open("the number last", nine, late), open("a bad number", nine, bad)
+		alone, first := open("tester-1", "only the time", nine), open("planner-1", "the number first", nine, early)
+		last, back := open("planner-1", "the number last", nine, late), open("planner-1", "a bad number", nine, bad)
 		w.step(func(a *storage.Act) {
 			w.tracker.Wake(a, "builder-1", "it is nine", tracker.After{Time: nine})
 		})
@@ -619,7 +620,7 @@ func TestAPromiseForATimeIsKeptOnce(t *testing.T) {
 		waits(last, nine, late)
 
 		clock(nine,
-			fmt.Sprintf("tester-1 hears: %d from planner-1\n\nonly the time", alone),
+			fmt.Sprintf("tester-1 hears: %d from tester-1\n\nonly the time", alone),
 			fmt.Sprintf("tester-1 hears: %d from planner-1 after %d\n\nthe number first", first, early),
 			"builder-1 hears: it is nine")
 		clock(nine.Add(time.Hour))
