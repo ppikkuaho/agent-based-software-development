@@ -321,11 +321,6 @@ func TestAnAgentThatAsksKeepsItsItemForAWhile(t *testing.T) {
 			"ask with core tell. If you cannot go on, tell the coordinator why.", item)
 
 		asks()
-		w.atWork = true
-		later(15)
-		w.atWork = false
-
-		asks()
 		w.rested("builder-1")
 		later(14)
 		w.rested("builder-1")
@@ -356,6 +351,24 @@ func TestAnAgentThatAsksKeepsItsItemForAWhile(t *testing.T) {
 		w.rested("builder-1")
 		later(1, reminder)
 		w.rested("builder-1",
+			fmt.Sprintf("coordinator-1 hears: The agent on %d stopped again before it was finished. Nobody else has been started.", item),
+			fmt.Sprintf("coordinator-1 hears: %d from builder-1, opened by planner-1\n\nbuild it", item))
+
+		// The time runs out during a turn, and the item was reminded of before.
+		w.pass(item, "coordinator-1", "builder-1", "", nil,
+			fmt.Sprintf("builder-1 hears: %d from coordinator-1, opened by planner-1\n\nbuild it", item))
+		w.rested("builder-1", reminder)
+		asks()
+		w.rested("builder-1")
+		later(14)
+		w.atWork = true
+		later(2)
+		asks()
+		later(1)
+		w.atWork = false
+		w.rested("builder-1", reminder)
+		later(13)
+		later(1,
 			fmt.Sprintf("coordinator-1 hears: The agent on %d stopped again before it was finished. Nobody else has been started.", item),
 			fmt.Sprintf("coordinator-1 hears: %d from builder-1, opened by planner-1\n\nbuild it", item))
 	})

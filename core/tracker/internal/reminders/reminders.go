@@ -54,13 +54,20 @@ func (r Reminders) Wake(a *storage.Act, who, text string, at time.Time) number.N
 
 // Met brings the message of the wake id, which is then gone. bad is empty, or the
 // number that turned bad and why. A wake without a text brings none: its agent is
-// looked at as after a turn, unless a turn is under way or about to come.
+// looked at as after a turn, unless a turn is under way or about to come. One for a
+// time then stays until Rested, so that a later message in that turn finds its End.
 func (r Reminders) Met(a *storage.Act, id number.N, bad string) {
 	list, _ := wakes.Get(a, all)
 	i := slices.IndexFunc(list, func(w wake) bool { return w.ID == id })
+	if i < 0 {
+		return // Rested came first, after the time but before the clock
+	}
 	w := list[i]
-	wakes.Put(a, all, slices.Delete(list, i, i+1))
 	agent, _ := r.Agents.Look(a, w.Who)
+	if w.Text == "" && !w.Time.IsZero() && agent.AtWork {
+		return
+	}
+	wakes.Put(a, all, slices.Delete(list, i, i+1))
 	if w.Text == "" {
 		if !agent.AtWork {
 			r.Rested(a, w.Who)
@@ -82,7 +89,8 @@ func (r Reminders) Open(a *storage.Act, who string) []number.N {
 	return open
 }
 
-// Rested is called when the agent's turn has ended. While a wake without a text is
+// Rested is called when the agent's turn has ended. It clears away the wakes without
+// a text whose time is over: only this look ends them, not the clock. While a wake without a text is
 // open for the agent, it is left alone until its End. If it has asked again by then,
 // it is reminded, keeps all, and is left alone until the newest wake is met; this
 // does not count. Otherwise it is reminded once of each item; one that
@@ -92,12 +100,16 @@ func (r Reminders) Open(a *storage.Act, who string) []number.N {
 func (r Reminders) Rested(a *storage.Act, agent string) {
 	list, _ := wakes.Get(a, all)
 	asked, now := false, waiting.Now()
+	list = slices.DeleteFunc(list, func(w wake) bool {
+		return w.Who == agent && w.Text == "" && !w.Time.IsZero() && !w.Time.After(now)
+	})
+	wakes.Put(a, all, list) // also if the agent is left alone
 	for i, w := range list {
 		if w.Who == agent && w.Text == "" {
 			if w.End.IsZero() || w.End.After(now) {
 				return
 			}
-			list[i].End, asked = w.Time, asked || w.Time.After(now)
+			list[i].End, asked = w.Time, true
 		}
 	}
 	wakes.Put(a, all, list) // before anybody is told, as below
