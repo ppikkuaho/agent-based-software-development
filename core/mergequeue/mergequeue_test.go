@@ -319,7 +319,8 @@ func TestRedCountsAgainstWhoeverCausedIt(t *testing.T) {
 }
 
 // Of several that were red together only the one at fault is refused, nobody hears
-// of that round, and the others are on main.
+// of that round, and the others are on main. If main is at fault, its repair does not
+// wait until each of them has been tried.
 func TestRedRoundCountsAgainstTheOneAtFault(t *testing.T) {
 	f := setUp(t, never)
 	first := f.git("rev-parse", "main")
@@ -339,6 +340,38 @@ func TestRedRoundCountsAgainstTheOneAtFault(t *testing.T) {
 	f.good(all[3])
 	if len(f.pool.checked) != 5 { // all, the first, the second, main alone, the rest
 		t.Errorf("checked were %v, so the rest did not go together again", f.pool.checked)
+	}
+
+	f.git("update-ref", "refs/heads/main", f.commit("main", "needs repair", "somebody else"))
+	const noPlace = "waits for a place"
+	f.pool.checked = nil
+	f.pool.check = func(commit string) machines.Report {
+		if len(f.pool.checked) == 1 { // The repair comes while this one waits.
+			return machines.Report{State: number.State{Why: noPlace}}
+		}
+		if !f.has(commit, "repair") {
+			return red("red")
+		}
+		return green
+	}
+	all = f.handIn(f.commit(first, "d", "five"), f.commit(first, "e", "six"), f.commit(first, "f", "seven"))
+	f.checkWaits(all[0], noPlace, "", func(string) machines.Report {
+		return machines.Report{State: number.State{Why: noPlace}}
+	})
+	repair := f.handIn(f.commit(first, "repair", "repair"))[0]
+	f.checkWaits(all[0], noPlace, "", func(string) machines.Report { return red("red") })
+	if r, main := f.nextWithMain(all[0]); r.Is != number.Open || main.Is != number.Bad {
+		t.Errorf("the first, when main is at fault: %+v, and Main says %+v", r, main)
+	}
+	var r mergequeue.Report
+	for _, n := range []number.N{all[1], all[2], repair} {
+		if r = f.next(n); r.Is != number.Good {
+			t.Fatalf("%d is not on main together with the repair: %+v", n, r)
+		}
+	}
+	f.good(all[0])
+	if len(f.pool.checked) != 5 || f.pool.checked[3] != r.Main { // all, the first, main alone, the rest; the first
+		t.Errorf("checked were %v, and the repair is on main with %s, not after 4", f.pool.checked, r.Main)
 	}
 }
 
