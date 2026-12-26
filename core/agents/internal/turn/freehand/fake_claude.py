@@ -150,11 +150,14 @@ class Claude:
                 out.append(json.loads(done.stdout)["hookSpecificOutput"])
         return out
 
-    def take(self, call: dict[str, Any]) -> bool:
-        """Run a call that the hooks allow, or that nothing stops. False when they defer it."""
-        word = [d.get("permissionDecision") for d in self.hook("PreToolUse", call)]
+    def take(self, call: dict[str, Any]) -> str:
+        """Run a call that the hooks allow, or that nothing stops. Otherwise "defer", or what Claude reads of a denial."""
+        said = self.hook("PreToolUse", call)
+        word = [d.get("permissionDecision") for d in said]
+        if "deny" in word:                      # seen on 2026-12-26
+            return f"PreToolUse:{call['name']} hook error: {said[word.index('deny')]['permissionDecisionReason']}"
         if "defer" in word:
-            return False
+            return "defer"
         about = {"toolUseID": call["id"], "hookName": f"PreToolUse:{call['name']}"}
         self.add(self.emit("hook_success", attachment=about))
         server, tool = self.tools[call["name"]]
@@ -170,7 +173,7 @@ class Claude:
             extra = [t if len(t) <= 10_000 else f"(saved to a file) {t[:2000]}" for t in extra]     # DOCUMENTED
             self.say("system", f"{about['hookName']} hook additional context: " + "".join(extra),
                      self.emit("hook_additional_context", attachment={**about, "content": extra}))
-        return True
+        return ""
 
     # ---- the cache ---- #
     def keeps_cache(self, system: str, tools: list[dict[str, Any]]) -> None:
@@ -272,11 +275,11 @@ class Claude:
             call = calls[-1]
             if call["name"] not in [*self.tools, *self.built_in()]:             # DOCUMENTED, before any hook
                 refusal = f"<tool_use_error>Error: No such tool available: {call['name']}</tool_use_error>"
-            elif waiting:
-                refusal = RECORDED["refused"]["message"]["content"][0]["content"]
-            elif self.take(call):
+            elif not (refusal := self.take(call)):
                 return
-            else:
+            elif refusal == "defer" and waiting:
+                refusal = RECORDED["refused"]["message"]["content"][0]["content"]
+            elif refusal == "defer":
                 waiting = call
                 return
             block = {"type": "tool_result", "content": refusal, "is_error": True, "tool_use_id": call["id"]}
@@ -326,7 +329,7 @@ class Claude:
         if not prompts:
             if answered:                                # also when a run that took the result was killed or refused
                 return
-            if not self.take(waiting):
+            if self.take(waiting):
                 self.end("deferred", deferred_tool_use=waiting)
             self.say("user", CONTINUE)
         self.emit("init", tools=[*self.tools, *self.built_in()], model=self.o.model, cwd=os.getcwd(),

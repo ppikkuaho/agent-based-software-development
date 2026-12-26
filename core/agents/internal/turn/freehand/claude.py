@@ -2,7 +2,8 @@
 
 Freehand runs the loop. Each model call is one run of `claude -p`, and no Claude process lives between two calls. When
 Claude calls a tool, a hook defers the call and the program ends. Freehand runs the tool. The next run resumes the
-session, the hook allows the call, and the tool server in this file returns Freehand's result.
+session, the hook allows the call, and the tool server in this file returns Freehand's result. Only one call of an answer
+can wait like this. The hook denies the others, and their results come with that of the first.
 
 Freehand's transcript is the truth and Claude's saved session a copy of it. meta["claude"] says which session holds how
 much of the transcript, and at which entry. A session that does not match is not repaired: a new one starts with the
@@ -16,6 +17,10 @@ import os
 import signal
 import sys
 import threading
+
+
+TOGETHER = ("This is no error. The call is run together with the first one of this answer, and its result stands there. "
+            "Do not make it again.")
 
 
 def watch(alive: str, program: int) -> None:
@@ -50,11 +55,18 @@ def serve(plan: dict) -> None:
 
 
 def hook(plan: dict) -> None:
-    """Allow only the call that Freehand has run, and add what came in for Claude meanwhile."""
+    """Allow only the call that Freehand has run, and add what came in for Claude meanwhile. Of the calls in a new answer
+    the first waits. The program asks about one after the other."""
     event = json.load(sys.stdin)
     ours, answer = event["tool_use_id"] == plan["call"], {"hookEventName": event["hook_event_name"]}
     if event["hook_event_name"] == "PreToolUse":
-        answer["permissionDecision"] = "allow" if ours else "defer"
+        if ours:
+            answer["permissionDecision"] = "allow"
+        elif not os.path.exists(plan["waits"]):
+            open(plan["waits"], "x").close()
+            answer["permissionDecision"] = "defer"
+        else:
+            answer |= {"permissionDecision": "deny", "permissionDecisionReason": TOGETHER}
     elif ours and plan["context"]:
         answer["additionalContext"] = plan["context"]
     print(json.dumps({"hookSpecificOutput": answer}))
@@ -275,8 +287,8 @@ class Claude(providers.Anthropic):
         if agent.tools:
             tools = [{"name": t["name"], "description": t["description"], "inputSchema": t["parameters"],
                       "_meta": {"anthropic/maxResultSizeChars": RESULT_MAX}} for t in agent.tools]
-            plan = put("plan.json", {"tools": tools, "alive": str(folder / "alive"), "call": new.get("call"),
-                                     "result": new.get("result"), "context": new.get("context")})
+            plan = put("plan.json", {"tools": tools, "alive": str(folder / "alive"), "waits": str(folder / "waits"),
+                                     "call": new.get("call"), "result": new.get("result"), "context": new.get("context")})
             child = [sys.executable, "-I", "-S", os.path.abspath(__file__)]
             hooks = [{"matcher": "", "hooks": [{"type": "command", "command": shlex.join([*child, "hook", plan])}]}]
             settings["hooks"] = {"PreToolUse": hooks, "PostToolUse": hooks}
@@ -309,11 +321,11 @@ def joined(results: list[str]) -> str:
     """The program takes the result of one call. It carries the results of the others in the same answer."""
     from freehand.runtime.agent import NO_RESULT
 
-    if len(results) == 1 or NO_RESULT in results:       # Freehand died in one of the calls and says so itself
+    if len(results) == 1:
         return results[0]
-    return "\n\n".join([f"[All {len(results)} calls of your answer were run, also those reported as not run. "
-                         "Do not make them again. Their results, in the order of the calls:]",
-                         *(f"[{n}]\n{r}" for n, r in enumerate(results, 1))])
+    all_run = [f"[All {len(results)} calls of your answer were run, one after the other. Their results, in the order of "
+               "the calls:]"] if NO_RESULT not in results else []       # Freehand died in one of them and says so itself
+    return "\n\n".join(all_run + [f"[{n}]\n{r}" for n, r in enumerate(results, 1)])
 
 
 class Run:
@@ -482,7 +494,7 @@ class Run:
                 {"type": "tool_result", "tool_use_id": i, "content": t, "is_error": True} for i, t in bad.items()]})
 
     def settled(self, final: bool, waiting: str | None = None) -> list[str]:
-        """The calls that are Freehand's to run: the one that waits, and with it all that were refused only because one
+        """The calls that are Freehand's to run: the one that waits, and with it all that the hook denied because one
         waits. Claude Code may ask Claude again in the same run only after rejecting a call before any hook saw it, for
         example of a tool that does not exist."""
         calls = [b["id"] for i in self.items if i["role"] == "assistant" for b in i["content"] if b["type"] == "tool_use"]
