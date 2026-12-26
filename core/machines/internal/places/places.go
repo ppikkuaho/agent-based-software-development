@@ -145,8 +145,8 @@ func (p *Places) Here() (Place, error) { return p.hold(ours(turns), 0) }
 // long run. A long run gets one that a check can use only if another such place answers
 // that no long run has: a check gets that one. If there is none, its ID is empty, and
 // why says what is in the way, or nothing if all are taken.
-// Whichever machine is asked before the one that gives the place, and lacks one, is asked
-// for one more, unless its disk is nearly full; if none gives a place, that is all of them.
+// Every machine that the search has gone through, and that lacks a place, is asked for
+// one more, unless its disk is nearly full.
 func (p *Places) Free(need Need, percent int, taken map[string]bool) (found Place, why string) {
 	// Not one that is given away, also when it is gone: a new one in the same place
 	// would empty the log that says why.
@@ -157,7 +157,7 @@ func (p *Places) Free(need Need, percent int, taken map[string]bool) (found Plac
 			used += needs
 		}
 	}
-	ready, more := false, map[string]string{} // whether any has room on its disk; the name of the next on each machine
+	ready := false // whether any has room on its disk
 	var reasons, silent []string
 	var spare Place // for a long run, once forChecks is more than one
 	forChecks := 0  // the places that a check can use and no long run has
@@ -166,13 +166,13 @@ asking:
 		if !p.Serves(machine, need) {
 			continue
 		}
-		free := -1.0 // until one answers
+		free, lacks := -1.0, "" // until one answers; the name of the next place
 		for i := 1; i <= p.machines[machine].Places; i++ {
 			name := ours(strconv.Itoa(i))
 			place, err := p.at(machine, name, now)
 			if err != nil {
-				if more[machine] == "" && !given[machine+"/"+name] {
-					more[machine] = name
+				if lacks == "" && !given[machine+"/"+name] {
+					lacks = name
 				}
 				continue
 			}
@@ -208,35 +208,32 @@ asking:
 		if free < 0 {
 			silent = append(silent, machine)
 		} else if free < least {
-			delete(more, machine)
 			reasons = append(reasons, fmt.Sprintf("%s has %d GB free", machine, int(free)))
+			continue
 		}
-	}
-	for _, machine := range p.order {
-		if machine == found.Machine {
-			break
-		}
-		name, lacks := more[machine]
-		if !lacks {
+		if lacks == "" {
 			continue
 		}
 		var err error
 		if processors := p.machines[machine].Processors; machine == here {
-			_, err = p.hold(name, processors)
+			_, err = p.hold(lacks, processors)
 		} else {
-			err = p.request(machine, name, processors)
+			err = p.request(machine, lacks, processors)
 		}
 		if err != nil {
 			log.Printf("one more place on %s: %v", machine, err)
 		}
 	}
 	if ready {
+		if found.ID == "" && spare.ID != "" {
+			why = "the last one is kept for checks"
+		}
 		return found, why
 	}
 	if last := len(silent) - 1; last > 0 {
-		reasons = append(reasons, strings.Join(silent[:last], ", ")+" and "+silent[last]+" do not answer")
+		reasons = append(reasons, strings.Join(silent[:last], ", ")+" and "+silent[last]+" have no place ready yet")
 	} else if last == 0 {
-		reasons = append(reasons, silent[0]+" does not answer")
+		reasons = append(reasons, silent[0]+" has no place ready yet")
 	}
 	if len(reasons) == 0 {
 		return Place{}, "no machine is of that kind"

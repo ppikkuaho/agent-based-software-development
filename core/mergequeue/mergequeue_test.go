@@ -304,7 +304,7 @@ func TestRedCountsAgainstWhoeverCausedIt(t *testing.T) {
 
 	main := f.commit(first, "needs repair", "somebody else")
 	f.git("update-ref", "refs/heads/main", main)
-	const noPlace = "waits for a place on linux: srv1 does not answer"
+	const noPlace = "waits for a place on linux: srv1 has no place ready yet"
 	check := f.pool.check
 	f.pool.check = func(string) machines.Report {
 		return machines.Report{State: number.State{Why: noPlace}}

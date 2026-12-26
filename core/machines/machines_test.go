@@ -426,7 +426,9 @@ func TestMachinesAreAskedAsTheSettingSays(t *testing.T) {
 			t.Errorf("the long run %d should be on %s: %+v", n, where, r)
 		}
 	}
-	f.until(long3, "waiting for a place", func(r machines.Report) bool { return r.Why == "waits for a place" })
+	f.until(long3, "waiting for a place", func(r machines.Report) bool {
+		return r.Why == "waits for a place: the last one is kept for checks"
+	})
 	check = run("check", string(commit), "true")
 	f.ended(check) // long3 still waits.
 	if r := f.look(check); r.Where != "new" {
@@ -488,7 +490,7 @@ func TestMachinesAreAskedAsTheSettingSays(t *testing.T) {
 	f.must(os.WriteFile(filepath.Join(f.home, "offload"), []byte("#!/bin/sh\n"), 0700))
 	f.must(exec.Command("pkill", "-KILL", "-f", "--", `holder\.py .*`+f.home+"/(old|new)").Run())
 	long4 := long()
-	f.until(long4, "without a machine", func(r machines.Report) bool { return r.Why == "waits for a place: old and new do not answer" })
+	f.until(long4, "without a machine", func(r machines.Report) bool { return r.Why == "waits for a place: old and new have no place ready yet" })
 	test = run("test", "", "true")
 	f.ended(test) // long4 still waits.
 	if r := f.look(test); r.Where != "here" {

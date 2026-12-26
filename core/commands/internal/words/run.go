@@ -87,8 +87,12 @@ func wait(p Parts, r way.Request, n number.N, since time.Time, command string) (
 			answer = way.Answer{Ask: r.Words}
 			return nil
 		}
+		stands := "goes on"
+		if report.Where == "" {
+			stands = "has not begun" + because(report.State)
+		}
 		answer = way.Answer{
-			Text: fmt.Sprintf("%d goes on. You will be told when it ends; core read %d shows it.\n", n, n),
+			Text: fmt.Sprintf("%d %s. You will be told when it ends; core read %d shows it.\n", n, stands, n),
 			Exit: goesOn,
 		}
 		after := tracker.After{Numbers: []number.N{n}}

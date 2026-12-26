@@ -46,7 +46,7 @@ func (m oneRun) Run(a *storage.Act, f machines.Folder, command string, how machi
 func (m oneRun) Look(_ *storage.Act, n number.N) (machines.Report, bool) {
 	m.set(fmt.Sprint("asked for ", n))
 	if !m.has("ended") {
-		return machines.Report{Where: "srv1"}, true
+		return machines.Report{State: number.State{Why: "waits for a place"}}, true
 	}
 	return machines.Report{State: number.State{Is: number.Bad}, Where: "srv1", Exit: 3, Output: "one is red",
 		Used: machines.Used{Took: 12 * time.Second}}, true
@@ -118,7 +118,7 @@ func TestRunNeverLeavesAnAgentWaiting(t *testing.T) {
 		t.Error("a run whose end was read made a Wake")
 	}
 
-	if a := exchanged(2, "message"); a != (answer{"2\n2 goes on. You will be told when it ends; core read 2 shows it.\n", 75}) {
+	if a := exchanged(2, "message"); a != (answer{"2\n2 has not begun (waits for a place). You will be told when it ends; core read 2 shows it.\n", 75}) {
 		t.Errorf("with a message waiting the answer was %+v", a)
 	}
 	if got, _ := os.ReadFile(filepath.Join(p.home, "wakes")); string(got) != "ann 2: core run 'go test' [2]\nann  [2]\n" {
