@@ -17,6 +17,7 @@ import (
 	"core/agents"
 	"core/commands"
 	"core/documents"
+	"core/housekeeping"
 	"core/number"
 	"core/storage"
 	"core/tracker"
@@ -279,6 +280,11 @@ func TestCommandInHandIsAnsweredAtTheEnd(t *testing.T) {
 	}
 }
 
+// noPause has nothing to say but that there is no pause.
+type noPause struct{ housekeeping.Door }
+
+func (noPause) Look(*storage.Act) housekeeping.Report { return housekeeping.Report{} }
+
 type nothingOpen struct{ tracker.Door }
 
 func (nothingOpen) List(*storage.Act, string) []tracker.Item { return nil }
@@ -287,7 +293,7 @@ func (nothingOpen) List(*storage.Act, string) []tracker.Item { return nil }
 // that takes no text.
 func TestCommandWithoutTextDoesNotWaitForStdin(t *testing.T) {
 	p := newProgram(t, func(string) commands.Parts {
-		return commands.Parts{Agents: noAgents{}, Tracker: nothingOpen{}}
+		return commands.Parts{Agents: noAgents{}, Tracker: nothingOpen{}, Housekeeping: noPause{}}
 	})
 	t.Setenv("CORE_AGENT", "person")
 	t.Setenv("CORE_PROJECT", "/some/project.git")

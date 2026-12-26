@@ -51,13 +51,8 @@ func TestMain(m *testing.M) {
 	os.Exit(m.Run())
 }
 
-// exchange is what the record says; the version before has to understand it too.
-type exchange struct{ Coming, Folder, Failed, Reason string }
-
-var exchanges = storage.Of[exchange]("housekeeping", "version")
-
-// standIn answers each line on stdin with a line of JSON: `look` with the record,
-// any other with what Use says to it. It ends as core does.
+// standIn answers each line on stdin with a line of JSON: `look` with what
+// Look says, any other with what Use says to it. It ends as core does.
 func standIn(home string) {
 	versions.Trial = time.Second
 	s, err := storage.Open(home)
@@ -80,7 +75,7 @@ func standIn(home string) {
 			var answer any
 			if err := s.Act(func(a *storage.Act) error {
 				if line == "look" {
-					answer, _ = exchanges.Get(a, "only")
+					answer = d.Look(a)
 					return nil
 				}
 				return d.Use(a, line)
@@ -135,11 +130,11 @@ func (p *program) use(folder string) (refused string) {
 	return refused
 }
 
-// over waits until no version is coming any more, and gives what the record says.
-func (p *program) over() (e exchange) {
+// over waits until no version is coming any more, and gives what Look says.
+func (p *program) over() (e housekeeping.Report) {
 	p.t.Helper()
 	for limit := time.Now().Add(20 * time.Second); time.Now().Before(limit); time.Sleep(10 * time.Millisecond) {
-		e = exchange{}
+		e = housekeeping.Report{}
 		p.ask("look", &e)
 		if e.Coming == "" {
 			return e
@@ -217,8 +212,8 @@ func TestUse(t *testing.T) {
 	comesUp := func(version string) {
 		t.Helper()
 		p := start(t, home)
-		if e := p.over(); e != (exchange{}) {
-			t.Errorf("it is up, and the record says %+v", e)
+		if e := p.over(); e != (housekeeping.Report{Version: filepath.Dir(p.cmd.Path)}) {
+			t.Errorf("it is up, and Look says %+v", e)
 		}
 		is(version, "")
 		p.kill()
@@ -250,7 +245,7 @@ func TestUse(t *testing.T) {
 	must(err)
 	must(os.WriteFile(filepath.Join(back, "records.db"), text, 0600))
 	p = start(t, back)
-	if e := p.over(); e != (exchange{}) {
+	if e := p.over(); e != (housekeeping.Report{Version: filepath.Dir(p.cmd.Path)}) {
 		t.Errorf("the copy says %+v", e)
 	}
 	p.kill()
@@ -281,8 +276,8 @@ func TestUse(t *testing.T) {
 		write("failed", begin(third, want)+"\n"+reason)
 		remove("next")
 		p := start(t, home)
-		if e := p.over(); e != (exchange{Failed: build, Reason: reason}) {
-			t.Errorf("turned back, and the record says %+v", e)
+		if e := p.over(); e != (housekeeping.Report{Version: filepath.Dir(p.cmd.Path), Failed: build, Reason: reason}) {
+			t.Errorf("turned back, and Look says %+v", e)
 		}
 		is(third, "")
 		p.kill()
@@ -296,7 +291,7 @@ func TestUse(t *testing.T) {
 		t.Fatal(refused)
 	}
 	if e := p.over(); e.Failed != build || e.Reason == "" {
-		t.Errorf("without a copy the record says %+v", e)
+		t.Errorf("without a copy Look says %+v", e)
 	}
 	is(third, "")
 	p.kill()
