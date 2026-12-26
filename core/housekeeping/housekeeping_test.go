@@ -216,8 +216,8 @@ func (p *program) ends() {
 
 // A new version comes into use only when the records are safe, stays only when it
 // has shown that it runs, and wherever the program is broken off, the exchange goes
-// on. Old versions and copies go meanwhile, but none from which a process runs. The
-// test does with the files what keep.sh does between two programs.
+// on. No version and no copy goes meanwhile, however old. The test does with the
+// files what keep.sh does between two programs.
 func TestUse(t *testing.T) {
 	home, build := t.TempDir(), t.TempDir()
 	in := func(name string) string { return filepath.Join(home, "housekeeping", name) }
@@ -242,7 +242,7 @@ func TestUse(t *testing.T) {
 	}
 	must(os.WriteFile(filepath.Join(build, "core"), nil, 0700))
 	// ready looks at what has to be there when a program has ended for next.
-	// want is how many versions of today there are, each with its copy: all stay.
+	// want is how many versions there are, each with its copy: none goes.
 	ready := func(current string, want int) (next string) {
 		t.Helper()
 		next = read("next")
@@ -317,57 +317,25 @@ func TestUse(t *testing.T) {
 	p.kill()
 	comesUp(first)
 
-	// Two old versions, one of them named by keep.sh install and with a process that
-	// runs from it, and something that is not ours.
-	const runs, idle, other = "19990101-000000", "19990102-000000.000", "1999"
-	for _, name := range []string{runs, idle, other} {
-		must(os.MkdirAll(in("versions/"+name+"/freehand"), 0700))
-		write("cache/before/"+name+".db", "")
-	}
-	turn := exec.Command("sh", "-c", "read end", in("versions/"+runs+"/core"))
-	hold, err := turn.StdinPipe()
-	must(err)
-	must(turn.Start())
-	defer hold.Close()
-	stay := func(folder, ending string, want ...string) {
-		t.Helper()
-		var got []string
-		for _, path := range named(folder + "/1*") {
-			got = append(got, strings.TrimSuffix(filepath.Base(path), ending))
-		}
-		if want = append([]string{other}, want...); !slices.Equal(got, want) {
-			t.Errorf("of the old ones in %s %q are there, wanted %q", folder, got, want)
-		}
-	}
+	// How long they stay is for the user to say, and they have not said it.
+	must(os.MkdirAll(in("versions/20000101-000000"), 0700))
+	write("cache/before/20000101-000000.db", "")
 
 	// Broken off between the steps of a version that is up: with next still there,
 	// and with next gone.
-	second := begin(first, 2)
+	second := begin(first, 3)
 	write("current", second)
 	comesUp(second)
-	third := begin(second, 3)
+	third := begin(second, 4)
 	write("current", third)
 	remove("next")
 	comesUp(third)
-	// The five newest stay, however old.
-	stay("versions", "", runs, idle)
-	stay("cache/before", ".db", runs, idle)
 
 	// A version that ends on trial, three times the same build: keep.sh writes failed,
 	// removes next and starts the one before. The reason is always that of this time.
-	for i, old := range []struct{ versions, copies []string }{
-		{[]string{runs, idle}, []string{idle}},
-		{[]string{runs}, nil},
-		{nil, nil}, // its process has ended
-	} {
-		if old.versions == nil {
-			hold.Close()
-			turn.Wait()
-		}
+	for i := range 3 {
 		reason := fmt.Sprintf("panic: no such column\nthe %d. time", i+1)
-		write("failed", begin(third, 4+i)+"\n"+reason)
-		stay("versions", "", old.versions...)
-		stay("cache/before", ".db", old.copies...)
+		write("failed", begin(third, 5+i)+"\n"+reason)
 		remove("next")
 		p := start(t, home)
 		if e := p.over(); !reflect.DeepEqual(e, housekeeping.Report{Version: filepath.Dir(p.cmd.Path), Failed: build, Reason: reason}) {
