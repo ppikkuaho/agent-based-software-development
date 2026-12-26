@@ -64,8 +64,8 @@ const mainIsRed = "main is red"
 // long is how long an item may wait while main stays red.
 const long = 30 * time.Minute
 
-// Automations opens items and does nothing else. Change gives a change, false if
-// n is none.
+// Automations opens items, and ends the waiting of the one for a red main. It does
+// nothing else. Change gives a change, false if n is none.
 type Automations struct {
 	Items   items.Items
 	Waiting waiting.Waiting
