@@ -98,7 +98,7 @@ type oneProject struct {
 
 func (o oneProject) Of(folder string) (string, error) {
 	if filepath.Base(folder) != "below" {
-		return "", nil
+		return "", errors.New(folder + " belongs to no project.")
 	}
 	return o.project, nil
 }

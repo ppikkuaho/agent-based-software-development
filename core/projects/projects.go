@@ -48,8 +48,8 @@ type Door interface {
 	List() []Project
 
 	// Of gives the project whose folder is the absolute path folder, or else the
-	// nearest one above it. "": there is none. The error says why if the nearest recorded
-	// place is not the folder of its project now.
+	// nearest one above it. The error says why there is none, and what to do if a project
+	// has moved there.
 	Of(folder string) (string, error)
 
 	// Folder gives the person's own folder of a project. The error says why it has none
@@ -93,8 +93,8 @@ func New(s *storage.Store, orders func() Orders) Door {
 func (d *door) Begin(folder string, own bool, first func(a *storage.Act, project string) error) ([]Project, error) {
 	d.changing.Lock()
 	defer d.changing.Unlock()
-	// Without a project an error changes nothing: another folder at a recorded place can begin.
-	if project, _ := d.Of(folder); project != "" {
+	// Why it has none does not matter: another folder at a recorded place can begin.
+	if project, err := d.Of(folder); err == nil {
 		return nil, fmt.Errorf("%s belongs to the project %s. Nothing was done, and your text was not handed over. To bring it to the manager, run core open manager in that folder.", folder, project)
 	}
 	akin := d.akin(folder)
