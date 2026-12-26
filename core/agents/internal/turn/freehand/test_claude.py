@@ -208,6 +208,40 @@ class ClaudeProgram(unittest.TestCase):
                 said = [text(m["content"]) for m in self.asked[-1]["messages"]]
                 self.assertEqual(sum("\n\n".join(texts) in t for t in said), 1, said)
 
+    def test_long_messages_stay_in_the_session(self):
+        # Protects what a long message in a turn costs, and that it is whole and in its order. The program takes 10,000
+        # UTF-16 units from one hook, and hooks end in any order. When it is killed between two pieces, all come again.
+        added = "PostToolUse:mcp__freehand__bash hook additional context: "
+        lines = [f"{n} " + "word " * 600 + "\n" for n in range(9)]
+        texts = ["".join(lines), "x" + "😀" * 12_000, "short"]
+        agent = self.agent()
+        self.answers = [call("true"), say("done"), say("after")]
+        with self.tool(lambda a, _: self.tell(a, *texts)):
+            self.turn(agent, "go")
+        self.assertEqual(self.flags(), ["--resume"])
+        said = self.asked[-1]["messages"][-1]["content"]
+        self.assertTrue(said.replace("\n\n" + added, "").endswith("\n\n".join(texts)), said[:300])
+        self.assertIn("word \n\n\n" + added + "3 word", said)       # cut behind a line
+        self.turn(agent, "go on")
+        self.assertIn(said, [m["content"] for m in self.asked[-1]["messages"]])
+
+        (self.gui2 / "anew").write_text("the run that carried them broke off")
+        source = FAKE.read_text()                           # and a program that dies behind the first piece
+        dies = 'self.emit("hook_additional_context", attachment={**about, "content": [t]}))'
+        self.assertIn(dies, source)
+        (self.dir / "fake_claude.py").write_text(source.replace(dies, dies + "; sys.exit(1)"))
+        (self.dir / "recorded_claude.json").write_text(FAKE.with_name("recorded_claude.json").read_text())
+        original = self.program.read_text()
+        self.program.write_text(original.replace(str(FAKE), str(self.dir / "fake_claude.py")))
+        agent = self.agent()
+        self.answers = [call("true"), say("done")]
+        with self.tool(lambda a, _: self.tell(a, *texts)):
+            self.assertEqual(self.turn(agent, "go")[0], "error")
+        self.program.write_text(original)
+        self.assertEqual(self.turn(agent, "go on")[1], "done")
+        for t in texts:
+            self.assertEqual(sum(text(m["content"]).count(t) for m in self.asked[-1]["messages"]), 1)
+
     def test_refused_user_message_is_not_doubled(self):
         # Protects the same for a message between turns: the program keeps a refused one in its session.
         agent = self.agent(request_max_retries=1)
@@ -229,20 +263,16 @@ class ClaudeProgram(unittest.TestCase):
 
         def died(a):                                        # an answer that Freehand never saved
             del a.items[-2:]                                # with Freehand's note about the turn behind it
-
-        def long(a):                                        # too long for the program to pass on whole beside a tool result
-            self.tell(a, "x" * (claude.CONTEXT_MAX + 1))
-        for change in (long, edited, lost, died):
+        for change in (edited, lost, died):
             with self.subTest(change.__name__):
                 agent = self.agent()
                 self.answers = [call("echo"), say("so far")]
-                with self.tool(lambda a, _: (change is long and long(a)) or "kept-result"):
+                with self.tool(lambda *_: "kept-result"):
                     self.turn(agent, "the beginning")
-                if change is not long:
-                    (self.gui2 / "anew").write_text(change.__name__)
-                    change(agent)
-                    agent.save_transcript()
-                    self.assertEqual(self.turn(agent, "next")[0], "done")
+                (self.gui2 / "anew").write_text(change.__name__)
+                change(agent)
+                agent.save_transcript()
+                self.assertEqual(self.turn(agent, "next")[0], "done")
                 self.assertEqual(self.flags(), ["--session-id"])
                 self.assertEqual(len([m for m in self.asked[-1]["messages"] if m["role"] == "user"]), 1)
                 self.assertEqual(self.heard(self.asked[-1]).count("[Tool result]: kept-result"), 1)
@@ -376,7 +406,7 @@ class ClaudeProgram(unittest.TestCase):
                 ("own tool offered", script("return BUILT_IN if", "return BUILT_IN if 1 or"), None),
                 ("own tool used", script('[t for t in self.o.tools.split(",") if t]', '["EndConversation"]'), [{
                     **call("true"), "content": [{"type": "tool_use", "id": "toolu_x", "name": "EndConversation", "input": {}}]}]),
-                ("message not passed on", script("if extra:", "if False:"), None),
+                ("message not passed on", script("for t in extra:", "for t in []:"), None),
                 ("silent end", script("a = self.ask()", "sys.exit(0)"), None),
                 ("unknown stop", lambda: None, [say("x", stop_reason="paused")]),
                 ("other model", lambda: None, [say("x", model="claude-haiku-5-5")]),

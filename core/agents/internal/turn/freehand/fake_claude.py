@@ -19,6 +19,7 @@ import os
 import re
 import subprocess
 import sys
+import threading
 import urllib.error
 import urllib.request
 import uuid
@@ -143,14 +144,23 @@ class Claude:
         return {} if id is None else json.loads(pipe.stdout.readline())["result"]
 
     def hook(self, event: str, call: dict[str, Any]) -> list[dict[str, Any]]:
+        """Seen on 2026-12-26: all start at once, and what they say counts in the order in which they end. Here the first
+        starts last, so that the order is not right by chance."""
         out = []
-        for h in (h for s in self.settings for g in s.get("hooks", {}).get(event, []) for h in g["hooks"]):
-            done = subprocess.run(["/bin/sh", "-c", h["command"]], text=True, capture_output=True, start_new_session=True,
+
+        def run(command: str) -> None:
+            done = subprocess.run(["/bin/sh", "-c", command], text=True, capture_output=True, start_new_session=True,
                                   input=json.dumps({"session_id": self.session, "hook_event_name": event, "cwd": os.getcwd(),
                                                     "tool_name": call["name"], "tool_input": call["input"],
                                                     "tool_use_id": call["id"]}))
             if done.returncode == 0:                                            # DOCUMENTED: a broken hook decides nothing
                 out.append(json.loads(done.stdout)["hookSpecificOutput"])
+        hooks = [threading.Thread(target=run, args=(h["command"],)) for s in self.settings
+                 for g in s.get("hooks", {}).get(event, []) for h in g["hooks"]]
+        for h in reversed(hooks):
+            h.start()
+        for h in hooks:
+            h.join()
         return out
 
     def take(self, call: dict[str, Any]) -> str:
@@ -171,11 +181,12 @@ class Claude:
         self.say("user", [block], self.emit("user", message={"role": "user", "content": [block]}))
         about["hookName"] = f"PostToolUse:{call['name']}"
         extra = [t for d in self.hook("PostToolUse", call) if (t := d.get("additionalContext"))]
-        self.add(self.emit("hook_success", attachment={**about, "hookEvent": "PostToolUse"}))
-        if extra:
-            extra = [t if len(t) <= 10_000 else f"(saved to a file) {t[:2000]}" for t in extra]     # DOCUMENTED
-            self.say("system", f"{about['hookName']} hook additional context: " + "".join(extra),
-                     self.emit("hook_additional_context", attachment={**about, "content": extra}))
+        for t in extra:                         # seen on 2026-12-26: one event for each, and one system message of all
+            self.add(self.emit("hook_success", attachment={**about, "hookEvent": "PostToolUse"}))
+            if len(t.encode("utf-16-le")) > 20_000:
+                t = f"<persisted-output>{t[:2000]}</persisted-output>"
+            self.say("system", f"{about['hookName']} hook additional context: {t}",
+                     self.emit("hook_additional_context", attachment={**about, "content": [t]}))
         return ""
 
     # ---- the cache ---- #
@@ -192,12 +203,8 @@ class Claude:
             said = [b.get("text", "") for e in self.entries[-3:] if "message" in e for b in e["message"]["content"] if isinstance(b, dict)]
             # Freehand's sentence stands in the first text, or in the second after an order that stays in front.
             anew = next((i for i, t in enumerate(said[:2]) if t.lstrip().startswith("This is our conversation so far")), None)
-            said = re.split(r"\n\n(?=\[(?:User|Assistant|Tool result)[^]\n]*\]:)", "".join(said[anew or 0:]))
-            asked = max((i for i, t in enumerate(said) if t.startswith("[Assistant")), default=0)
-            # More than the program passes on beside a tool result. Freehand has no other way yet.
-            long = sum(len(t) for t in said[asked + 1:] if not t.startswith("[Tool result]: ")) > 10_000
             changed = [k for k, v in front.items() if before[k] != v]
-            if changed or before["ended"] and not long and anew is not None:
+            if changed or before["ended"] and anew is not None:
                 (HERE / "refused").write_text(f"{self.last}: " + (f"other {' and '.join(changed)} than in the call before"
                                               if changed else "the conversation was sent anew as text"))
         if (HERE / "refused").exists():
@@ -234,6 +241,8 @@ class Claude:
                 # Recorded: what the user says next joins the last user message, before what a hook added to that.
                 blocks = [[{"type": "text", "text": c}] if isinstance(c, str) else c for c in (messages[-2]["content"], m["content"])]
                 messages[-2] = {"role": "user", "content": blocks[0] + blocks[1]}
+            elif m["role"] == "system" and messages[-1]["role"] == "system":
+                messages[-1] = {**m, "content": f"{messages[-1]['content']}\n\n{m['content']}"}
             else:
                 messages.append(m)
         body = {"model": self.o.model, "effort": self.o.effort,
