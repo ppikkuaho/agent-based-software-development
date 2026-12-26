@@ -28,7 +28,10 @@ func TestTextStaysTheSameToTheLastLetter(t *testing.T) {
 
 	const text = "# Charter\n\n\"Yes\", she said, 'no' <&>, and \\n is no new line.\n\tÄpfel, Öl, süß\n\nno new line at the end"
 	expect(answer{"", 1}, "", "read", "charter", "version", "0") // it would show the newest
-	expect(answer{"charter, version 1: a new text\n", 0}, text, "write", "charter", "version", "0")
+	draft := receive(t, p.call("", "read", "charter")).text
+	expect(answer{draft, 1}, "unseen", "write", "charter")
+	expect(answer{"", 1}, text, "write", "chatrer", "version", "0")
+	expect(answer{"charter, version 1\n", 0}, text, "write", "charter", "version", "0")
 	expect(answer{text, 1}, "unseen", "write", "charter", "version", "0")
 	expect(answer{"", 1}, "", "read", "charter", "version", "0")
 	expect(answer{text, 0}, "", "read", "charter")

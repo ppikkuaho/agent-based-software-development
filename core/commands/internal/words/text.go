@@ -27,17 +27,21 @@ func write(a *storage.Act, p Parts, by caller, words []string, text string) (way
 	if err := needText(text); err != nil {
 		return way.Answer{}, err
 	}
+	_, there := p.Documents.Read(a, by.project, name, 0)
+	if !there {
+		if seen != unsaid {
+			return way.Answer{}, fmt.Errorf("There is no text called %s here. Nothing was written; a new one is written without a version.", name)
+		}
+		seen = 0
+	}
 	version, err := p.Documents.Write(a, by.project, name, text, by.name, seen)
 	var newer documents.Newer
 	if !errors.As(err, &newer) {
 		said := fmt.Sprintf("%s, version %d", name, version)
-		if version == 1 { // a slip in the name shows
+		if !there { // a slip in the name shows
 			said += ": a new text"
 		}
 		return way.Answer{Text: said + "\n"}, err
-	}
-	if newer.Text == (documents.Text{}) {
-		return way.Answer{}, fmt.Errorf("There is no text called %s here. Nothing was written; a new one is written without a version.", name)
 	}
 	// No error: the refusal may have recorded an edit in the file, and that has to stay.
 	note := "Nothing was written. Read the newest first, it is on stdout: " + about(name, newer.Text)
@@ -49,8 +53,11 @@ func readText(a *storage.Act, p Parts, by caller, words []string, _ string) (way
 	if err != nil {
 		return way.Answer{}, err
 	}
-	if version == 0 && slices.Contains(words, "version") {
+	switch version {
+	case 0:
 		return way.Answer{}, errForm // Read would give the newest, and not that one
+	case unsaid:
+		version = 0
 	}
 	text, ok := p.Documents.Read(a, by.project, name, version)
 	if !ok {
@@ -77,9 +84,13 @@ func withNote(do func(a *storage.Act, p Parts, by caller, words []string, text s
 	}
 }
 
-// parseText reads `NAME [version N]`; without a version it gives 0, the version of a
-// text as it comes with core. A number is no name, because `core read` would never find that text.
+// unsaid is the version of whoever names none. No text has it, so he overwrites none.
+const unsaid = -1
+
+// parseText reads `NAME [version N]`; 0 is the version of a text as it comes with
+// core. A number is no name, because `core read` would never find that text.
 func parseText(words []string) (name string, version int, err error) {
+	version = unsaid
 	if i := slices.Index(words, "version"); i >= 0 {
 		if i != len(words)-2 || parseNumber(words[i+1]) == 0 && words[i+1] != "0" {
 			return "", 0, errForm
@@ -96,7 +107,7 @@ func parseText(words []string) (name string, version int, err error) {
 // about is the line on stderr that goes with a text.
 func about(name string, text documents.Text) string {
 	if text.Version == 0 {
-		return name + ", as it comes with core\n"
+		return name + ", version 0, as it comes with core\n"
 	}
 	by := text.By
 	if by == "" {

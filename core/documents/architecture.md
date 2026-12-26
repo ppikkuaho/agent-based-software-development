@@ -25,3 +25,4 @@ It hides where a text lies: in the records, in a file of the user's, or in the p
 |---|---|
 | An index for `core find`, which now reads the newest version of every text; 12 MB took 0.05 seconds in a trial | When it takes 0.3 seconds in use |
 | Refusing an agent that writes a role's text; the version has its name | When one has done so without the user's yes |
+| `core read NAME version 0`, the text as it comes with the program, once a project has written its own | When somebody has to compare the two |
