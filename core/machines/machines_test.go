@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"strconv"
 	"strings"
@@ -437,7 +438,7 @@ while [ $# -gt 2 ]; do
 	[ "$1" = -L ] && exec ln -sf "${2#*:}" "${2%%:*}"
 	shift
 done
-[[ "$2" = *git-receive-pack* && -e "${0%/*}/nopush" ]] && exit 1
+[[ "$2" = *receive-pack* && -e "${0%/*}/nopush" ]] && exit 1
 exec sh -c "$2"
 `), 0700))
 }
@@ -903,6 +904,51 @@ case $1 in fsmonitor) exit 1;; hook) shift; exec "$@";; *) cat;; esac
 	if !strings.Contains(strings.Join(f.door.BoxAt(f.project, clone+"/not/there"), "\n")+"\n", "="+clone+"\n") {
 		t.Errorf("for a folder below, its clone %s is not open", clone)
 	}
+}
+
+// Protects this Mac: tidying that Git does in the background loses its lock, so with large
+// files it piles up until the memory is full.
+func TestGitWaitsForItsTidying(t *testing.T) {
+	f := setUp(t)
+	f.pool(`{"far": {"places": 1, "processors": 2}}`, "")
+	f.start()
+	f.ended(f.run("echo mine > mine", machines.InIt))
+	f.commit("{}")
+	out, err := exec.Command("git", "-C", f.home+"/work", "push", "-q", f.project, "HEAD:main").CombinedOutput()
+	if err != nil {
+		t.Fatalf("%v: %s", err, out)
+	}
+	git, err := exec.LookPath("git")
+	f.must(err)
+	// Git itself notes what it starts: its own programs it does not look for in PATH.
+	noted := filepath.Join(f.home, "noted")
+	f.must(os.WriteFile(filepath.Join(f.home, "git"), []byte("#!/bin/sh\nGIT_TRACE="+noted+" exec "+git+" \"$@\"\n"), 0700))
+	tidied := func(what, trace string, want int) {
+		t.Helper()
+		starts := regexp.MustCompile("run_command: git (maintenance|gc) .*").FindAllString(trace, -1)
+		for _, start := range starts {
+			if !strings.Contains(start, " --no-detach") {
+				t.Errorf("%s: nobody waits for %s", what, start)
+			}
+		}
+		if len(starts) < want {
+			t.Errorf("%s: Git has tidied %d times and not %d, so nothing is tried: %s", what, len(starts), want, trace)
+		}
+	}
+	f.ended(f.run("true", machines.InIt))
+	text, _ := os.ReadFile(noted)
+	os.Remove(noted)
+	tidied("the fetch and merge before a turn", string(text), 2)
+	onCopy := f.run(`cat old mine; git init -q; GIT_TRACE=1 git -c user.name=a -c user.email=a@localhost commit -q --allow-empty -m x
+		git init -q "$TMPDIR/r"; cd "$TMPDIR/r"; GIT_TRACE=1 git fetch -q "$OLDPWD"`, machines.OnCopy)
+	f.ended(onCopy)
+	r := f.look(onCopy)
+	if r.Where != "far" || !strings.HasPrefix(r.Output, "old\nmine\n") {
+		t.Errorf("the copy: %+v", r)
+	}
+	text, _ = os.ReadFile(noted)
+	tidied("our fetch for a copy, and the other half of the push", string(text), 2)
+	tidied("commit and fetch by the command of a copy", r.Output, 2)
 }
 
 // folder is where the file `old` lies in the folder of the runs.

@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"slices"
 	"strings"
@@ -615,6 +616,45 @@ case $1 in fsmonitor) exit 1;; hook) shift; exec "$@";; *) cat;; esac
 	}
 	if in("rev-parse", "HEAD") != commit {
 		t.Errorf("%s is not the commit of the folder", commit)
+	}
+}
+
+// Protects this Mac: tidying that Git does in the background loses its lock, so with large
+// files it piles up until the memory is full.
+func TestGitWaitsForItsTidying(t *testing.T) {
+	f := setUp(t, never)
+	own := t.TempDir()
+	folder, noted := filepath.Join(own, "folder"), filepath.Join(own, "noted")
+	f.folder = filepath.Join(own, "persons")
+	f.git("clone", "-q", f.project(), f.folder)
+	f.git("clone", "-q", f.project(), folder)
+	f.git("-C", folder, "commit", "-q", "--allow-empty", "-m", "mine")
+	git, err := exec.LookPath("git")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Git itself notes what it starts: its own programs it does not look for in PATH.
+	if err := os.WriteFile(filepath.Join(own, "git"), []byte("#!/bin/sh\nGIT_TRACE="+noted+" exec "+git+" \"$@\"\n"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", own+":"+os.Getenv("PATH"))
+	commit, err := f.queue.Take(f.project(), folder)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.good(f.handIn(commit)[0])
+	// That of the hand-in, and those of the fetch and merge with which the person's folder follows.
+	var starts []string
+	for end := time.Now().Add(20 * time.Second); len(starts) < 3; time.Sleep(20 * time.Millisecond) {
+		text, _ := os.ReadFile(noted)
+		if starts = regexp.MustCompile("run_command: git (maintenance|gc) .*").FindAllString(string(text), -1); time.Now().After(end) {
+			t.Fatalf("Git has not tidied three times, so nothing is tried: %s", text)
+		}
+	}
+	for _, start := range starts {
+		if !strings.Contains(start, " --no-detach") {
+			t.Errorf("nobody waits for %s", start)
+		}
 	}
 }
 

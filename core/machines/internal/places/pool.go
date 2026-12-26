@@ -91,11 +91,12 @@ func (p *Places) connect(place Place, name string) error {
 }
 
 // push brings the commit into the project's repository on the machine and makes that
-// if there is none. Its branch there keeps the commit until this place gets another.
+// if there is none. Its branch there keeps the commit until this place gets another. Git
+// there waits for its tidying, as ours does here, and hears of that only by its own setting.
 func (p *Place) push(project, from, commit string) error {
 	p.Repository = path.Join(p.folder, fmt.Sprintf("%.6x.git", sha256.Sum256([]byte(project))))
 	out, err := exec.Command("git", "-c", "core.hooksPath=/dev/null", "-c", "core.sshCommand="+ssh, "--git-dir", from, "push", "--quiet", "--force",
-		"--receive-pack=git init --quiet --bare "+p.Repository+" && git-receive-pack",
+		"--receive-pack=git init --quiet --bare "+p.Repository+" && git -c maintenance.autoDetach=false receive-pack",
 		p.Machine+":"+p.Repository, commit+":refs/heads/place-"+p.name()).CombinedOutput()
 	if err != nil {
 		return fmt.Errorf("bring %s to %s: %w: %s", commit, p.Machine, err, out)

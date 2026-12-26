@@ -96,7 +96,8 @@ func (f *Folders) Kept(project, path, commit string, words []string) (string, er
 		return kept, nil
 	}
 	// As one pack: loose files could be broken off behind the commit, and it would count as there.
-	_, err := git("--git-dir", kept, "-c", "fetch.unpackLimit=1", "-c", "protocol.version=2", "fetch", "--quiet", "--no-tags",
+	// The strategy gc tidies after 50 packs, that of a newer Git at almost every copy.
+	_, err := git("--git-dir", kept, "-c", "fetch.unpackLimit=1", "-c", "maintenance.strategy=gc", "-c", "protocol.version=2", "fetch", "--quiet", "--no-tags",
 		"--no-write-fetch-head", "--upload-pack", box.Quoted(append(words[:len(words):len(words)], "git-upload-pack")...), path, commit)
 	return kept, err
 }
@@ -201,11 +202,12 @@ func (f *Folders) Settings(project, commit string) (says Settings, err error) {
 // git runs one command where no agent can write, and gives what it printed.
 func git(args ...string) (string, error) { return run(nil, nil, "", args...) }
 
-// run runs Git behind the words, without hooks, and gives what it printed. A machine has
-// no name for Git, so it comes along. A program that a folder's settings name gets the
+// run runs Git behind the words, without hooks, and gives what it printed. Git waits for
+// its own tidying: in the background that loses its lock, and piles up.
+// A machine has no name for Git, so it comes along. A program that a folder's settings name gets the
 // environment too, and in that of core can be logins of the user.
 func run(words, env []string, stdin string, args ...string) (string, error) {
-	line := slices.Concat(words, []string{"git", "-c", "core.hooksPath=/dev/null",
+	line := slices.Concat(words, []string{"git", "-c", "core.hooksPath=/dev/null", "-c", "maintenance.autoDetach=false",
 		"-c", "user.name=GUI 2", "-c", "user.email=gui2@localhost"}, args)
 	cmd := exec.Command(line[0], line[1:]...)
 	for _, name := range []string{"HOME", "PATH", "TMPDIR"} {
