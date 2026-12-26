@@ -111,8 +111,9 @@ type record struct {
 	// reviewer that stopped.
 	GaveBack string
 
-	// Checked is every reviewer and tester who has had the item, but for its opener.
-	Checked []string
+	// Found is what reviewers and testers have opened while they had the item, or had
+	// something found in it, but for its opener.
+	Found []number.N
 
 	Waited []number.N // as in Item
 
@@ -149,8 +150,24 @@ func (t Items) OpenWithPlace(a *storage.Act, project, by, to, text string) numbe
 func (t Items) open(a *storage.Act, r record, to, text string, after After) number.N {
 	r.N = a.Number()
 	t.write(a, r, r.Opener, text)
+	if checks(t.role(a, r.Opener)) {
+		t.found(a, r.Opener, r.N)
+	}
 	t.move(a, r, r.Opener, to, text, after)
 	return r.N
+}
+
+// found records n with each open item in which who has found it: he has that item, or
+// something found in it, whose correction he looks at. Not one that he opened himself.
+func (t Items) found(a *storage.Act, who string, n number.N) {
+	held := t.Held(a, who)
+	has := func(item number.N) bool { return slices.ContainsFunc(held, func(i Item) bool { return i.N == item }) }
+	for _, r := range open.All(a) {
+		if r.Opener != who && (has(r.N) || slices.ContainsFunc(r.Found, has)) {
+			r.Found = append(r.Found, n)
+			records.Put(a, r.N, r)
+		}
+	}
 }
 
 // Known refuses a name that nobody has in the project. What is to be given to him may start
@@ -324,9 +341,6 @@ func (t Items) hand(a *storage.Act, r record, from string) {
 	r.Since = waiting.Now()
 	if agent := t.tell(a, r.Project, r.speaker(), r.With, message(r, from, r.From, t.text(a, r))); agent != "" {
 		r.With = agent
-		if checks(t.role(a, agent)) && agent != r.Opener && !slices.Contains(r.Checked, agent) {
-			r.Checked = append(r.Checked, agent)
-		}
 	}
 	records.Put(a, r.N, r)
 }
@@ -392,18 +406,14 @@ func (t Items) withWaitedFor(a *storage.Act, all []number.N) []number.N {
 	return all
 }
 
-// findings gives what the item still has to wait for, whoever ends it: all open
-// items that anybody opened who has checked it. Not one that itself waits for this
-// item: they would wait for each other for ever.
+// findings gives what the item still has to wait for, whoever ends it: all that was
+// found in it and is open. Not one that itself waits for this item: they would wait
+// for each other for ever.
 func (t Items) findings(a *storage.Act, r record) []number.N {
-	var found []number.N
-	for _, f := range open.All(a) {
-		if f.Project == r.Project && slices.Contains(r.Checked, f.Opener) &&
-			!slices.Contains(t.withWaitedFor(a, []number.N{f.N}), r.N) {
-			found = append(found, f.N)
-		}
-	}
-	return found
+	return slices.DeleteFunc(slices.Clone(r.Found), func(n number.N) bool {
+		f, _ := records.Get(a, n)
+		return f.State.Is != number.Open || slices.Contains(t.withWaitedFor(a, []number.N{n}), r.N)
+	})
 }
 
 // judge gives the reviewer or tester to whom the item goes on when by would end it:

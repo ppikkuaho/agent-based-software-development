@@ -911,7 +911,7 @@ func TestALookComesAfterChanges(t *testing.T) {
 
 // A stage is not accepted while a finding of its review is open, also one that the
 // reviewer opened only when he looked at the correction of another. What he opened
-// to follow his review does not hold it up.
+// to follow his review does not hold it up, nor what he finds in another one meanwhile.
 func TestAReviewEndsWithItsFindings(t *testing.T) {
 	bothWays(t, func(w *world) {
 		review := w.order("coordinator-1", "reviewer", "review", nil, "reviewer-1 hears: # from coordinator-1\n\nreview")
@@ -919,6 +919,8 @@ func TestAReviewEndsWithItsFindings(t *testing.T) {
 		finding := w.order("reviewer-1", "builder", "a fault", nil, "builder-1 hears: # from reviewer-1\n\na fault")
 		later := w.order("reviewer-1", "tester", "test it", []number.N{review})
 		w.pass(review, "reviewer-1", "done", "", nil)
+		w.order("coordinator-1", "reviewer-1", "another review", nil, "reviewer-1 hears: # from coordinator-1\n\nanother review")
+		w.order("reviewer-1", "builder-9", "elsewhere", nil, "builder-9 hears: # from reviewer-1\n\nelsewhere")
 
 		w.pass(finding, "builder-1", "done", "", nil,
 			fmt.Sprintf("reviewer-1 hears: %d from builder-1, opened by reviewer-1\n\na fault", finding))
@@ -937,10 +939,12 @@ func TestAReviewEndsWithItsFindings(t *testing.T) {
 		w.pass(passed, "reviewer-2", "coordinator", "", nil,
 			fmt.Sprintf("coordinator-1 hears: %d from reviewer-2, opened by coordinator-1\n\nreview", passed))
 		w.pass(passed, "coordinator-1", "done", "", nil)
+		w.pass(third, "builder-3", "done", "", nil,
+			fmt.Sprintf("reviewer-2 hears: %d from builder-3, opened by reviewer-2\n\na third", third))
+		fourth := w.order("reviewer-2", "builder", "a fourth", nil, "builder-4 hears: # from reviewer-2\n\na fourth")
 		w.pass(third, "coordinator-1", "dropped", "no fault", nil,
 			fmt.Sprintf("coordinator-1 hears: %d from %d\n\nreview\n\n%[2]d: no fault", passed, third),
-			fmt.Sprintf("reviewer-2 hears: Ticket %d, which you opened, was dropped by coordinator-1: “no fault”.", third),
-			fmt.Sprintf("builder-3 hears: Ticket %d was taken from you: “no fault”. Nothing more is needed on it.", third))
+			fmt.Sprintf("reviewer-2 hears: Ticket %d, which you opened, was dropped by coordinator-1: “no fault”.", third))
 
 		stands := func(when string, want number.N) {
 			t.Helper()
@@ -950,7 +954,6 @@ func TestAReviewEndsWithItsFindings(t *testing.T) {
 		}
 		w.pass(passed, "coordinator-1", "reviewer", "", nil, fmt.Sprintf(
 			"reviewer-3 hears: %d from coordinator-1\n\nreview\n\n%d: no fault", passed, third))
-		fourth := w.order("reviewer-2", "builder", "a fourth", nil, "builder-4 hears: # from reviewer-2\n\na fourth")
 		w.pass(passed, "reviewer-3", "done", "", nil)
 		stands("ended by its second reviewer", fourth)
 		w.pass(passed, "coordinator-1", "done", "", nil)
