@@ -32,6 +32,11 @@ func taken(n number.N, reason string) string {
 	return fmt.Sprintf("Ticket %d was taken from you: “%s”. Nothing more is needed on it.", n, reason)
 }
 
+// dropped is what whoever opened an item is told when somebody else has dropped it.
+func dropped(r record) string {
+	return fmt.Sprintf("Ticket %d, which you opened, was dropped by %s: “%s”.", r.N, r.From, r.Reason)
+}
+
 // added is the text of an item with what somebody wrote when he passed it on,
 // below his name: a heading at its start stays one.
 func added(text, by, more string) string { return fmt.Sprintf("%s\n\n%s:\n%s", text, by, more) }

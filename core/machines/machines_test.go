@@ -16,7 +16,6 @@ import (
 
 	"core/machines"
 	"core/machines/internal/places"
-	"core/machines/internal/runs"
 	"core/number"
 	"core/storage"
 )
@@ -312,10 +311,11 @@ func TestCheckGetsAPlaceBeforeBuilders(t *testing.T) {
 	commit, err := exec.Command("git", "--git-dir", f.project, "rev-parse", "main").Output()
 	f.must(err)
 	f.start()
-	run := func(name, commit string) (n number.N) { // until there is a file with its name
+	// Each folder was given a commit, also those of the builders: that makes no check.
+	run := func(name string, how machines.How) (n number.N) { // until there is a file with its name
 		command := fmt.Sprintf("echo waiting; until [ -e %s/%s ]; do sleep 0.02; done", f.home, name)
 		f.act(func(a *storage.Act) {
-			n = f.door.Run(a, f.door.Folder(a, f.project, name, strings.TrimSpace(commit)), command, machines.OnCopy, 0)
+			n = f.door.Run(a, f.door.Folder(a, f.project, name, strings.TrimSpace(string(commit))), command, how, 0)
 		})
 		return n
 	}
@@ -329,16 +329,16 @@ func TestCheckGetsAPlaceBeforeBuilders(t *testing.T) {
 			}
 		}
 	}
-	check1, check2 := run("check1", string(commit)), run("check2", string(commit))
+	check1, check2 := run("check1", machines.Check), run("check2", machines.Check)
 	begins(check1)
 	begins(check2) // Now both places are there.
-	test1, test2 := run("test1", ""), run("test2", "")
+	test1, test2 := run("test1", machines.OnCopy), run("test2", machines.OnCopy)
 	end("check1")
 	begins(test1, test2)
 	end("check2")
 	begins(test2) // No check waits, so builders have the last place too.
-	test3 := run("test3", "")
-	check3, check4 := run("check3", string(commit)), run("check4", string(commit))
+	test3 := run("test3", machines.OnCopy)
+	check3, check4 := run("check3", machines.Check), run("check4", machines.Check)
 	end("test1") // test3 has waited longest.
 	begins(check3, check4, test3)
 	end("test2")
@@ -378,35 +378,35 @@ func TestMachinesAreAskedAsTheSettingSays(t *testing.T) {
 	f := setUp(t)
 	f.pool(`{"here": {"places": 1, "processors": 2}, "old": {"places": 1, "processors": 2, "for": "tests"},
 		"new": {"places": 2, "processors": 2}}`, "")
-	defer func(before time.Duration) { runs.Patience = before }(runs.Patience)
-	runs.Patience = time.Second
+	defer func(before time.Duration) { places.Patience = before }(places.Patience)
+	places.Patience = time.Second
 	commit, err := exec.Command("git", "--git-dir", f.project, "rev-parse", "main").Output()
 	f.must(err)
 	f.start()
-	run := func(name, commit, command string) (n number.N) {
+	run := func(name string, how machines.How, command string) (n number.N) {
 		f.act(func(a *storage.Act) {
-			n = f.door.Run(a, f.door.Folder(a, f.project, name, strings.TrimSpace(commit)), command, machines.OnCopy, 0)
+			n = f.door.Run(a, f.door.Folder(a, f.project, name, strings.TrimSpace(string(commit))), command, how, 0)
 		})
 		return n
 	}
-	check1, check2, check3 := run("check1", string(commit), f.waiting()), run("check2", string(commit), f.waiting()), run("check3", string(commit), f.waiting())
+	check1, check2, check3 := run("check1", machines.Check, f.waiting()), run("check2", machines.Check, f.waiting()), run("check3", machines.Check, f.waiting())
 	for _, n := range []number.N{check1, check2, check3} {
 		f.until(n, "under way", saysWaiting)
 	}
-	check4 := run("check4", string(commit), "true")
+	check4 := run("check4", machines.Check, "true")
 	f.until(check4, "waiting for a place", func(r machines.Report) bool { return r.Why == "waits for a place" })
 	if _, err := os.Stat(filepath.Join(f.home, "old")); !errors.Is(err, os.ErrNotExist) {
 		t.Errorf("a check has asked for a place on the machine for tests: %v", err)
 	}
-	test := run("test", "", "true")
+	test := run("test", machines.OnCopy, "true")
 	f.ended(test) // check4 still waits.
 	f.letGo()
 	f.ended(check1, check2, check3, check4)
 
 	// Now each machine has a free place, before each of these.
-	check := run("check", string(commit), "true")
+	check := run("check", machines.Check, "true")
 	f.ended(check)
-	next := run("next", "", "true")
+	next := run("next", machines.OnCopy, "true")
 	f.ended(next)
 	for n, where := range map[number.N]string{test: "old", check: "new", next: "old"} {
 		if r := f.look(n); r.Is != number.Good || r.Where != where {
@@ -431,7 +431,7 @@ func TestMachinesAreAskedAsTheSettingSays(t *testing.T) {
 	f.until(long3, "waiting for a place", func(r machines.Report) bool {
 		return r.Why == "waits for a place: the last one is kept for checks"
 	})
-	check = run("check", string(commit), "true")
+	check = run("check", machines.Check, "true")
 	f.ended(check) // long3 still waits.
 	if r := f.look(check); r.Where != "new" {
 		t.Errorf("the check should be on the place that no long run gets: %+v", r)
@@ -445,11 +445,11 @@ func TestMachinesAreAskedAsTheSettingSays(t *testing.T) {
 	f.must(err)
 	f.must(os.WriteFile(offload, []byte("#!/bin/sh\n"), 0700))
 	f.must(exec.Command("pkill", "-KILL", "-f", "--", `holder\.py .*`+f.home+"/new 2-").Run())
-	test = run("test", "", f.waiting()) // It has the place on this Mac.
+	test = run("test", machines.OnCopy, f.waiting()) // It has the place on this Mac.
 	f.until(test, "under way", saysWaiting)
 	nopush := filepath.Join(f.home, "nopush")
 	f.must(os.WriteFile(nopush, nil, 0600))
-	check = run("check", string(commit), "true")
+	check = run("check", machines.Check, "true")
 	f.until(check, "about to begin", func(r machines.Report) bool { return strings.HasPrefix(r.Why, "bring ") })
 	f.act(func(a *storage.Act) { f.door.Stop(a, check) })
 	f.ended(check)
@@ -457,7 +457,7 @@ func TestMachinesAreAskedAsTheSettingSays(t *testing.T) {
 		t.Errorf("the long run should go on when the check never began: %+v", r)
 	}
 	f.must(os.Remove(nopush))
-	check = run("check", string(commit), "true")
+	check = run("check", machines.Check, "true")
 	f.until(check, "waiting for a place", func(r machines.Report) bool { return r.Why == "waits for a place" })
 	if r := f.look(long2); r.Where != "new" {
 		t.Errorf("a check has taken the place of the long run at once: %+v", r)
@@ -476,7 +476,7 @@ func TestMachinesAreAskedAsTheSettingSays(t *testing.T) {
 
 	// The place on the first machine is gone. It is asked for another, although the next has one free.
 	f.must(exec.Command("pkill", "-KILL", "-f", "--", `holder\.py .*`+f.home+"/old").Run())
-	test = run("test", "", "true")
+	test = run("test", machines.OnCopy, "true")
 	f.ended(test)
 	if r := f.look(test); r.Where != "new" {
 		t.Errorf("a test should be on the next machine when the first has lost its place: %+v", r)
@@ -485,7 +485,7 @@ func TestMachinesAreAskedAsTheSettingSays(t *testing.T) {
 		if time.Now().After(end) {
 			t.Fatal("the first machine never gets a test again")
 		}
-		test = run("test", "", "true")
+		test = run("test", machines.OnCopy, "true")
 	}
 
 	// None begins here, also when no other machine answers.
@@ -493,7 +493,7 @@ func TestMachinesAreAskedAsTheSettingSays(t *testing.T) {
 	f.must(exec.Command("pkill", "-KILL", "-f", "--", `holder\.py .*`+f.home+"/(old|new)").Run())
 	long4 := long()
 	f.until(long4, "without a machine", func(r machines.Report) bool { return r.Why == "waits for a place: old and new have no place ready yet" })
-	test = run("test", "", "true")
+	test = run("test", machines.OnCopy, "true")
 	f.ended(test) // long4 still waits.
 	if r := f.look(test); r.Where != "here" {
 		t.Errorf("a test should be here when no other machine answers: %+v", r)
@@ -583,7 +583,8 @@ func (f *fixture) folder() string {
 }
 
 // Protects a machine against a loop that nobody ends, and whoever waits for a run
-// that was stopped before it began.
+// that was stopped before it began. A builder who is not told that his was stopped
+// begins it again.
 func TestStopEndsAllThatARunStarted(t *testing.T) {
 	if runtime.GOOS != "linux" {
 		t.Skip("macOS cannot adopt what a run leaves behind")
@@ -603,7 +604,7 @@ func TestStopEndsAllThatARunStarted(t *testing.T) {
 	}
 	f.act(func(a *storage.Act) { f.door.Stop(a, n) })
 	f.ended(n)
-	if r := f.look(n); r.Is != number.Bad {
+	if r := f.look(n); r.Is != number.Bad || r.Why != "stopped" || r.Exit == 0 || r.Used.Took == 0 {
 		t.Errorf("stopped: %+v", r)
 	}
 	if err := syscall.Kill(pid, 0); !errors.Is(err, syscall.ESRCH) {

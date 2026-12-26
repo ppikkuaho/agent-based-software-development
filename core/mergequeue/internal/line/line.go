@@ -16,12 +16,7 @@ import (
 	"core/storage"
 )
 
-// Report is how a change stands. Good: it is on main, and Main is the commit that
-// was checked and has it, the same for all that were checked together. Files are
-// then those that it touched itself, and empty before. Bad: Why names the files in
-// conflict, or is the output of the check that failed. Open: Why is what its check
-// or main keeps it waiting for, if anything does. Project is the one it was handed in
-// for, however it stands.
+// Report is how a change stands, as the door describes it.
 type Report struct {
 	number.State
 	Project string
@@ -265,14 +260,15 @@ func (l *Line) step(t turn) bool {
 }
 
 // begin joins the first change that is due with the newest main and each other on
-// top of the one before, and has the last commit checked, if that is needed. What Git
-// says against the first is its own fault. Another that cannot be joined stays in
+// top of the one before, and has the last commit checked, if that is needed. A main
+// that cannot be read is no change's fault, so all wait together. What Git says after
+// that against the first is its own fault. Another that cannot be joined stays in
 // line until it is the first, because what is before it is not on main yet.
 func (l *Line) begin(due []change) {
 	git := repository.At(due[0].Project)
 	main, err := git.Main()
 	if err != nil {
-		l.refuse(due[0], err.Error())
+		l.wait(due, err.Error())
 		return
 	}
 	var fit []change
@@ -460,7 +456,7 @@ func (l *Line) tell(a *storage.Act, round []change) {
 // commit, because Machines gives the same folder for the same name.
 func (l *Line) run(a *storage.Act, project, commit string, check repository.Check) number.N {
 	folder := l.machines.Folder(a, project, "check-"+commit, commit)
-	return l.machines.Run(a, folder, check.Run, machines.OnCopy, 0)
+	return l.machines.Run(a, folder, check.Run, machines.Check, 0)
 }
 
 func (l *Line) record(do func(a *storage.Act)) {

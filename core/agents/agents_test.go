@@ -305,11 +305,6 @@ func TestOneArchitectButADesignerForEachOrder(t *testing.T) {
 			t.Errorf("its conversation would grow until the model's window is full: %s", line)
 		}
 		w.begins(architect, "text of role architect\ntext of every role")
-		w.act(func(a *storage.Act) { // as a new version that has another text of the role
-			w.texts["role architect"] = documents.Text{Text: "new text"}
-			w.door.Start(a)
-		})
-		w.begins(architect, "new text\ntext of every role")
 		w.hear(architect, "first", "second", "third", "fourth")
 
 		var elsewhere string
@@ -445,6 +440,66 @@ func TestManagerHearsOfEachEditOnce(t *testing.T) {
 		w.hear(manager, notice("charter"))
 		w.act(w.door.Start)
 		w.hear(manager)
+	})
+}
+
+// Without this a lasting agent works for days by a text of its role that no longer counts,
+// and nobody notices.
+func TestLastingAgentHearsANewTextOfItsRoleOnce(t *testing.T) {
+	inWorld(t, func(w *world) {
+		second := func() { time.Sleep(time.Second); synctest.Wait() }
+		write := func(name, text string, version int) { // in an act, because the loop reads it in one
+			w.act(func(*storage.Act) { w.texts[name] = documents.Text{Text: text, Version: version} })
+			second()
+		}
+		exchange := func(role string) { // as a program that comes with this text
+			w.act(func(a *storage.Act) {
+				w.texts["role architect"] = documents.Text{Text: role}
+				w.door.Start(a)
+			})
+			second()
+		}
+		changed := func(text string) string {
+			return "[Message from GUI 2, not from an agent or the user]\nThe text of your role has changed. From now on " +
+				"this one counts, in place of the one that you began with:\n" + text
+		}
+		architect, builder := w.tell("architect", "first"), w.tell("builder", "the order")
+		w.hear(architect, "first")
+
+		exchange("shipped")
+		w.begins(architect, "shipped\ntext of every role")
+		w.hear(architect, changed("shipped\ntext of every role"))
+		exchange("shipped")
+		w.hear(architect)
+
+		write("role architect", "written 1", 1)
+		write("role builder", "written 1", 1)
+		write("role architect", "written 2", 2)
+		write("every role", "for all", 1)
+		w.begins(architect, "written 2\nfor all")
+		w.begins(builder, "text of role builder\ntext of every role\n\nthe order")
+		w.runs[0].Is = number.Good
+		w.act(func(a *storage.Act) { w.door.Changed(a, w.runs[0].n) })
+		time.Sleep(time.Minute)
+		if r := w.look(architect); len(w.runs) != 2 || r.AtWork || r.Waiting {
+			t.Errorf("a new text of its role began a turn, or counts as waiting: %d turns, %+v", len(w.runs), r)
+		}
+		w.hear(architect, changed("written 2\nfor all"))
+		w.hear(builder)
+		second()
+		w.hear(architect)
+
+		w.act(func(a *storage.Act) { // as a version that kept no mark writes the record
+			records := storage.Of[map[string]any]("agents", "agent")
+			record, _ := records.Get(a, architect)
+			delete(record, "Told")
+			records.Put(a, architect, record)
+		})
+		exchange("unmarked")
+		w.begins(architect, "unmarked\nfor all")
+		w.hear(architect)
+		exchange("marked")
+		w.hear(architect, changed("marked\nfor all"))
 	})
 }
 

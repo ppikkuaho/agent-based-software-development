@@ -1,16 +1,14 @@
-// Package runs has the records of all runs. It decides which one gets a place and
-// what it means when a place is gone.
+// Package runs has the records of all runs. It says who waits for a place, and decides
+// what it means when one is gone.
 package runs
 
 import (
 	"errors"
 	"fmt"
 	"io/fs"
-	"maps"
 	"math"
 	"os"
 	"path/filepath"
-	"slices"
 	"time"
 
 	"core/machines/internal/folders"
@@ -29,6 +27,7 @@ type How int
 const (
 	InIt   How = iota // where the folder is, and what it changes there stays
 	OnCopy            // on any machine with room, and nothing in the folder changes
+	Check             // on a copy too, but of the commit that the folder was given
 )
 
 // Report is how a run stands.
@@ -43,12 +42,8 @@ type Report struct {
 	Used    holder.Used
 }
 
-// folder is what Folder was asked for. Until somebody works in it, a copy of it is
-// a copy of Commit, and it need not be laid out here.
-type folder struct {
-	Project, Name, Commit string
-	Worked                bool
-}
+// folder is what Folder was asked for.
+type folder struct{ Project, Name, Commit string }
 
 // run is all that is recorded of one. It is under way, or has been, if Since is set.
 type run struct {
@@ -56,8 +51,8 @@ type run struct {
 	Project      string
 	Folder       Folder
 	Command      string
-	How          How
-	Check        bool   // a copy of the commit that its folder was given, where nobody has worked
+	How          How    // of a check OnCopy, because the version before knows no third
+	Check        bool   // a copy of the commit that its folder was given, which is not laid out
 	Commit       string // of a copy, the same each time that it is made again
 	Place, Where string // the ID and the machine
 	Since        time.Time
@@ -84,10 +79,6 @@ type Runs struct {
 	outputs string
 	waits   chan waiting
 }
-
-// Patience is how long a check waits before it takes the place of a long run: a place that
-// has ended because it was idle is back sooner. Only a test sets it.
-var Patience = 5 * time.Minute
 
 // waiting is a copy that waits for a place. over is closed once it has one or is stopped.
 type waiting struct {
@@ -120,11 +111,8 @@ func (r *Runs) Folder(a *storage.Act, project, name, commit string) Folder {
 func (r *Runs) Run(a *storage.Act, f Folder, command string, how How, limit time.Duration) number.N {
 	from, _ := named.Get(a, f)
 	x := run{N: a.Number(), Project: from.Project, Folder: f, Command: command, How: how, Limit: limit}
-	if how == InIt {
-		from.Worked = true
-		named.Put(a, f, from)
-	} else if !from.Worked {
-		x.Commit, x.Check = from.Commit, from.Commit != ""
+	if how == Check {
+		x.How, x.Check, x.Commit = OnCopy, true, from.Commit
 	}
 	all.Put(a, x.N, x)
 	a.After(func() { r.forward(x.N) })
@@ -133,7 +121,10 @@ func (r *Runs) Run(a *storage.Act, f Folder, command string, how How, limit time
 
 func (r *Runs) Look(a *storage.Act, n number.N) (Report, bool) {
 	x, ok := all.Get(a, n)
-	output, _ := os.ReadFile(r.output(n)) // There is none before it has begun.
+	output, err := os.ReadFile(r.output(n))
+	if err != nil && !errors.Is(err, fs.ErrNotExist) { // There is none before it has begun.
+		output = fmt.Appendf(output, "\ncore: %v\n", err)
+	}
 	return Report{x.State, x.Project, x.Where, x.Since, x.Starts, x.Exit, string(output), x.Used}, ok
 }
 
@@ -276,71 +267,35 @@ func (r *Runs) serve() {
 	}
 }
 
-// round goes once through the copies that wait, checks before all others, those with
-// a limit of their own last, and among each the lower number first. A check for which
-// there has been no place for as long as Patience gets that of a long run, which goes on
-// until the check begins there. Whoever need not wait any longer leaves here.
+// round asks once who of the copies that wait gets a place, and records each answer as it
+// comes. Whoever need not wait any longer leaves here.
 func (r *Runs) round(here map[number.N]waiting) {
-	var checks, others, long []run
-	taken, percent := map[string]bool{}, 0
-	begun := map[string]bool{} // the places of the long runs that a check can end
+	var copies []places.Copy
+	says, percent := map[number.N]string{}, 0 // why each of them waits, as it is recorded
 	r.act(func(a *storage.Act) {
 		percent, _ = free.Get(a, "") // 0 until somebody has said it
 		for _, x := range all.All(a) {
-			switch {
-			case x.State.Is != number.Open || x.How != OnCopy:
-			case x.Place != "":
-				_, two := taken[x.Place] // It is that of the check which is to begin there.
-				taken[x.Place] = x.Limit != 0 && !two
-				begun[x.Place] = taken[x.Place] && !x.Since.IsZero() // One that is just beginning would end the check.
-			case x.Limit != 0:
-				long = append(long, x)
-			case x.Check:
-				checks = append(checks, x)
-			default:
-				others = append(others, x)
+			if x.State.Is != number.Open || x.How != OnCopy {
+				continue
 			}
+			c := places.Copy{N: x.N, Need: places.Need{Check: x.Check, Long: x.Limit != 0}, Stopped: x.Stopped, Place: x.Place, Begun: !x.Since.IsZero()}
+			if w, ok := here[x.N]; ok { // Any other that waits is on its way here, or to its end.
+				c.Need, c.Since = w.need, w.since
+			}
+			copies, says[x.N] = append(copies, c), x.State.Why
 		}
 	})
-	nothing := map[places.Need]string{} // for each need that has given nothing: what waits for it says so
-	for _, x := range slices.Concat(checks, others, long) {
-		w, ok := here[x.N]
-		if !ok {
-			return // It is on its way here, or to its end, and no later one goes before it.
+	r.places.Round(copies, percent, func(c places.Copy, why string) {
+		if c.Place != "" {
+			r.record(c.N, func(x *run) { x.Place = c.Place })
 		}
-		if !x.Stopped && nothing[w.need] == "" {
-			place, why := r.places.Free(w.need, percent, taken)
-			if place.ID == "" && x.Check && time.Since(w.since) >= Patience {
-				others := maps.Clone(taken)
-				maps.DeleteFunc(others, func(id string, _ bool) bool { return begun[id] })
-				place, _ = r.places.Free(w.need, percent, others)
-			}
-			// One that has come only since another was refused is for that one, if it serves it.
-			held := false
-			for refused := range nothing {
-				held = held || r.places.Serves(place.Machine, refused)
-			}
-			if place.ID != "" && !held {
-				taken[place.ID], x.Place = w.need.Long, place.ID
-				delete(begun, place.ID)
-				r.record(x.N, func(x *run) { x.Place = place.ID })
-			} else {
-				nothing[w.need] = "waits for a place"
-				if w.need.On != "" {
-					nothing[w.need] += " on " + w.need.On
-				}
-				if why != "" {
-					nothing[w.need] += ": " + why
-				}
-			}
+		if c.Stopped || c.Place != "" {
+			close(here[c.N].over)
+			delete(here, c.N)
+		} else if says[c.N] != why {
+			r.record(c.N, func(x *run) { x.State.Why = why })
 		}
-		if x.Stopped || x.Place != "" {
-			delete(here, x.N)
-			close(w.over)
-		} else if x.State.Why != nothing[w.need] {
-			r.record(x.N, func(x *run) { x.State.Why = nothing[w.need] })
-		}
-	}
+	})
 }
 
 // begin has the place begin the run. What Git says against its folder, or
@@ -453,11 +408,15 @@ func (r *Runs) end(n number.N, why string) {
 }
 
 // record changes what is recorded of an open run now; Stop may have written since
-// it was read. Every end comes through here, and is told in the same act.
+// it was read. Every end comes through here, and is told in the same act. A bad one
+// that was stopped says only that: "exit 137" would look like a lack of memory.
 func (r *Runs) record(n number.N, change func(x *run)) {
 	r.act(func(a *storage.Act) {
 		x, _ := all.Get(a, n)
 		change(&x)
+		if x.Stopped && x.State.Is == number.Bad {
+			x.State.Why = "stopped"
+		}
 		all.Put(a, n, x)
 		if x.State.Is != number.Open {
 			r.changed(a, n)

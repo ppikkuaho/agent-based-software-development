@@ -23,18 +23,19 @@ type Door interface {
 	// HandIn puts a commit in line and gives the change a number at once. News of
 	// it comes through changed. The same commit again has the same number only
 	// while it is still in line; otherwise it is tried anew. The news that a change
-	// is good comes once.
+	// is good comes once. The commit is in the project's repository already, under a
+	// name that keeps it there; the caller sees to that.
 	HandIn(a *storage.Act, project, commit string) number.N
 
 	// Look says how a change stands. While its check waits for a place, Why begins with
-	// the reason that Machines gives. While main itself is red with the same check, a
+	// the reason that Machines gives. While it waits because of main, as Main says, a
 	// change stays open and is tried again by itself. False: n is no change.
 	Look(a *storage.Act, n number.N) (Report, bool)
 
 	// Main is bad while a change waits because of main itself: main fails the same
-	// check, or Git refuses to move it. Why is main's output, or Git's words. It is
-	// so already inside the changed that tells of it. Otherwise it is good, also if
-	// main is red and nobody waits.
+	// check, or Git cannot read it or refuses to move it. Why is main's output, or
+	// Git's words. It is so already inside the changed that tells of it. Otherwise it
+	// is good, also if main is red and nobody waits.
 	Main(a *storage.Act, project string) number.State
 
 	// Changed is called by main.go when something that has a number has news. A

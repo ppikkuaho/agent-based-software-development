@@ -56,7 +56,10 @@ func (p *pool) Folder(_ *storage.Act, _, name, commit string) machines.Folder {
 	return f
 }
 
-func (p *pool) Run(a *storage.Act, f machines.Folder, command string, _ machines.How, _ time.Duration) number.N {
+func (p *pool) Run(a *storage.Act, f machines.Folder, command string, how machines.How, _ time.Duration) number.N {
+	if how != machines.Check {
+		panic("a check that Machines is not told of waits among the builders' tests")
+	}
 	n := a.Number()
 	p.given = append(p.given, command)
 	p.checked = append(p.checked, p.folders[f])
@@ -323,6 +326,29 @@ func TestRedCountsAgainstWhoeverCausedIt(t *testing.T) {
 	}
 	f.good(f.handIn(f.commit(first, "repair", "repair"))[0])
 	f.good(waits)
+
+	two := []string{f.commit(first, "b", "innocent"), f.commit(first, "c", "innocent")}
+	third := f.commit(first, "d", "innocent")
+	away := f.project() + " away"
+	if err := os.Rename(f.project(), away); err != nil {
+		t.Fatal(err)
+	}
+	all := f.handIn(two...)
+	for _, n := range all {
+		r, is := f.nextWithMain(n)
+		var last mergequeue.Report // It waits as soon as anybody is told.
+		f.act(func(a *storage.Act) { last, _ = f.queue.Look(a, all[1]) })
+		if r.Is != number.Open || last.Why != r.Why || is.Is != number.Bad || !strings.Contains(is.Why, "not a git repository") ||
+			r.Why != "waits because of main, not because of this change\n"+is.Why {
+			t.Errorf("the repository is away: %+v, and Main says %+v", r, is)
+		}
+	}
+	if err := os.Rename(away, f.project()); err != nil {
+		t.Fatal(err)
+	}
+	f.good(f.handIn(third)[0])
+	f.good(all[0])
+	f.good(all[1])
 }
 
 // Of several that were red together only the one at fault is refused, nobody hears

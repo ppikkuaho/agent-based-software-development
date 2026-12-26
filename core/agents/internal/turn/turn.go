@@ -1,6 +1,6 @@
-// Package turn knows the harness: what each role runs with, what a turn finds
-// in its environment, and how a message gets into a conversation. The other side
-// of it is the program core-freehand.
+// Package turn knows the harness: what is special about each role, what a turn finds
+// in its environment, how a message gets into a conversation, and which login is
+// gone. The other side of it is the program core-freehand.
 package turn
 
 import (
@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"core/number"
 )
@@ -53,15 +54,21 @@ func quoted(words ...string) (line string) {
 }
 
 // Put lays a message into the agent's inbox, unless it has been there already.
-// The turn takes the lowest number first. A quiet one is heard like any other, but
-// it is no reason for a turn to begin or to go on.
-func (t Turns) Put(agent string, n number.N, text string, quiet bool) {
-	file := t.file(agent, n)
-	if quiet {
-		file += ".quiet"
-	}
+// The turn takes the lowest number first.
+func (t Turns) Put(agent string, n number.N, text string) {
+	t.put(t.file(agent, n), agent, n, text)
+}
+
+// PutQuiet is Put for a message that is heard like any other, but is no reason for a
+// turn to begin or to go on. Until it is heard, another text takes the place of the one there.
+func (t Turns) PutQuiet(agent string, n number.N, text string) {
+	t.put(t.file(agent, n)+".quiet", agent, n, text)
+}
+
+func (t Turns) put(file, agent string, n number.N, text string) {
 	// In this order: the turn may rename the file between the two questions.
-	if exists(file) || t.Heard(agent, n) {
+	before, err := os.ReadFile(file)
+	if err == nil && string(before) == text || err != nil && t.Heard(agent, n) {
 		return
 	}
 	place(file, text)
@@ -81,6 +88,23 @@ func (t Turns) Heard(agent string, n number.N) bool { return exists(t.file(agent
 
 func (t Turns) file(agent string, n number.N) string {
 	return filepath.Join(t.home, "sessions", agent, "inbox", fmt.Sprint(n))
+}
+
+// logins has for each login the file that turn.py renews about once a minute while the
+// maker refuses it, and what the person is told then, in words that the user approved.
+var logins = []struct{ file, gone string }{
+	{"no-login", "GUI 2's Claude login has run out, and its agents are waiting. Tell Claude Code to sign GUI 2 in again."},
+}
+
+// LoginsGone gives for each login that is gone what to tell the person.
+func (t Turns) LoginsGone() (words []string) {
+	for _, login := range logins {
+		file, err := os.Stat(filepath.Join(t.home, login.file))
+		if err == nil && time.Since(file.ModTime()) < 2*time.Minute { // nobody clears it away, it gets old
+			words = append(words, login.gone)
+		}
+	}
+	return words
 }
 
 // place puts a whole file at the path, never a part of one. The part lies beside

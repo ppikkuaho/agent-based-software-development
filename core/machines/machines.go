@@ -21,6 +21,7 @@ type How = runs.How
 const (
 	InIt   = runs.InIt   // where the folder is, and what it changes there stays
 	OnCopy = runs.OnCopy // on any machine with room, and nothing in the folder changes
+	Check  = runs.Check  // on a copy of the commit that the folder was given, before all others; only the merge queue says it
 )
 
 // Report is how a run stands.
@@ -38,8 +39,8 @@ type Door interface {
 	Folder(a *storage.Act, project, name, commit string) Folder
 
 	// Run has command run in f and gives the run a number at once. News of it
-	// comes through changed. The pool can take a place back at any moment: a run
-	// OnCopy then begins anew elsewhere, with its whole limit. That is limit, or what
+	// comes through changed. The pool can take a place back at any moment: a copy
+	// then begins anew elsewhere, with its whole limit. That is limit, or what
 	// the project says if limit is 0. A run with a limit of its own never runs on
 	// this Mac, and keeps no check from a place for longer than others do. A run InIt
 	// has no limit. Before it the newest main is there as origin/main, and f
@@ -50,7 +51,10 @@ type Door interface {
 	// it runs and since when, or how it ended, with its output. False: n is no run.
 	Look(a *storage.Act, n number.N) (Report, bool)
 
-	// Stop ends the run. All that a run has started ends with it, stopped or not.
+	// Stop ends the run. If it does not end well, its report says "stopped". When a
+	// copy has ended, stopped or not, nothing of it goes on; on this Mac only what it
+	// has put into a session of its own does. What a turn leaves running in a session of
+	// its own goes on, and is meant to.
 	Stop(a *storage.Act, n number.N)
 
 	// LeaveFree keeps 75, 50, 25 or 0 percent of this Mac free. Until it is

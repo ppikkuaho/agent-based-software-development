@@ -1,6 +1,6 @@
 // Package tracker knows what is open and who is next. An item is with exactly
-// one: an agent, the person, or what it waits for. Only whoever gets it hears of
-// it.
+// one: an agent, the person, or what it waits for. Whoever gets it
+// hears of it, and whoever opened it if somebody else drops it.
 package tracker
 
 import (
@@ -56,12 +56,16 @@ type Door interface {
 	// reason. An answer with more than yes or no, such as a yes with a condition, he
 	// passes back to whoever asked and does not end it: whoever waits for the item
 	// hears only that it has ended.
+	// A reviewer or tester is every agent whose role has that as its last word, such as
+	// security-reviewer.
 	// An item that a reviewer or tester opened or gave back ends only with him, the
 	// person, or the coordinator, the manager or the QA lead of its project: if anybody
 	// else ends it, it goes on to him.
 	// Whoever ends an item with done, it first waits for all open items opened by the
 	// reviewers and testers who have had it, but for those that wait for it. One who
 	// opened the item itself does not count.
+	// Once an item is dropped, whoever opened it is told by whom and why, unless he
+	// did it himself; for the person the manager is told, unless he did it.
 	// It returns an error if by is nobody of these, if there is no such item, if it
 	// has ended, for a number in after as Open does, or if one of them waits for the
 	// item itself, also through others. That the item is already
@@ -171,7 +175,7 @@ func (t *door) Open(a *storage.Act, project, by, to, text string, after After) (
 	if err := t.waiting.Refuse(a, after.Numbers); err != nil {
 		return 0, err
 	}
-	n := t.items.Open(a, project, by, to, text, after, false)
+	n := t.items.Open(a, project, by, to, text, after)
 	t.items.Fill(a)
 	return n, nil
 }

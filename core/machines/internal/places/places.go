@@ -1,6 +1,6 @@
 // Package places knows which machines there are and where on them something can
 // run. This file has the machine that the program itself runs on, `here`; pool.go
-// has the others, and room_darwin.go how full this Mac is.
+// has the others, room_darwin.go how full this Mac is, and round.go who gets a place.
 package places
 
 import (
@@ -10,10 +10,8 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
-	"log"
 	"os"
 	"os/exec"
-	"path"
 	"path/filepath"
 	"runtime"
 	"slices"
@@ -55,13 +53,6 @@ const tests = "tests"
 // and in runs. Only a test sets it.
 var Beat = time.Second
 
-// Need is what a copy needs of a machine.
-type Need struct {
-	On    string // the kind of machine, "linux" or "mac", or any if it is empty
-	Check bool
-	Long  bool // it has a limit of its own: it never runs here, and leaves checks a place
-}
-
 const (
 	here  = "here"
 	turns = "turns" // the place for turns; those for copies are 1, 2, ...
@@ -69,8 +60,7 @@ const (
 	now      = 2 * time.Second // for an answer when somebody only looks who is there
 	patience = time.Minute     // after that a place is gone
 
-	idle  = "1800" // seconds without a run, after which a holder ends
-	least = 11     // GB free where a copy begins: 10 stay free on every machine, and a run writes some
+	idle = "1800" // seconds without a run, after which a holder ends
 )
 
 // ours is the full name of a place. A version of this program with another holder
@@ -85,12 +75,6 @@ func kind(machine string) string {
 		return "mac"
 	}
 	return "linux"
-}
-
-// Serves says whether a copy with this need can run on the machine.
-func (p *Places) Serves(machine string, need Need) bool {
-	return (need.On == "" || need.On == kind(machine)) && !(need.Check && p.machines[machine].For == tests) &&
-		!(need.Long && machine == here)
 }
 
 // New reads the setting machines.json in folder, which is the part's own. Machines are
@@ -143,107 +127,6 @@ func keys(object []byte) (names []string) {
 // Here is the place for turns, always the same one, for any number of them, however
 // little disk is free: without a turn no agent could make room.
 func (p *Places) Here() (Place, error) { return p.hold(ours(turns), 0) }
-
-// Free gives a place where a copy with this need can begin now. percent of this Mac
-// is to stay free, and the places with the IDs in taken are given away, true to a
-// long run. A long run gets one that a check can use only if another such place answers
-// that no long run has: a check gets that one. If there is none, its ID is empty, and
-// why says what is in the way, or nothing if all are taken.
-// Every machine that the search has gone through, and that lacks a place, is asked for
-// one more, unless its disk is nearly full.
-func (p *Places) Free(need Need, percent int, taken map[string]bool) (found Place, why string) {
-	// Not one that is given away, also when it is gone: a new one in the same place
-	// would empty the log that says why.
-	given, used, needs := map[string]bool{}, 0, p.machines[here].Processors
-	for id := range taken {
-		given[path.Dir(id)] = true
-		if strings.HasPrefix(id, here+"/") {
-			used += needs
-		}
-	}
-	ready := false // whether any has room on its disk
-	var reasons, silent []string
-	var spare Place // for a long run, once forChecks is more than one
-	forChecks := 0  // the places that a check can use and no long run has
-asking:
-	for _, machine := range p.order {
-		if !p.Serves(machine, need) {
-			continue
-		}
-		free, lacks := -1.0, "" // until one answers; the name of the next place
-		for i := 1; i <= p.machines[machine].Places; i++ {
-			name := ours(strconv.Itoa(i))
-			place, err := p.at(machine, name, now)
-			if err != nil {
-				if lacks == "" && !given[machine+"/"+name] {
-					lacks = name
-				}
-				continue
-			}
-			if free = place.free; free < least {
-				continue
-			}
-			ready = true
-			long, isTaken := taken[place.ID]
-			if need.Long && p.machines[machine].For != tests {
-				if !long {
-					forChecks++
-				}
-				if !isTaken && spare.ID == "" {
-					spare = place
-				}
-				if spare.ID != "" && forChecks > 1 {
-					found = spare
-					break asking
-				}
-				continue
-			}
-			if isTaken {
-				continue
-			}
-			if machine == here {
-				why = full(percent, used, needs)
-			}
-			if why == "" {
-				found = place
-				break asking
-			}
-		}
-		if free < 0 {
-			silent = append(silent, machine)
-		} else if free < least {
-			reasons = append(reasons, fmt.Sprintf("%s has %d GB free", machine, int(free)))
-			continue
-		}
-		if lacks == "" {
-			continue
-		}
-		var err error
-		if processors := p.machines[machine].Processors; machine == here {
-			_, err = p.hold(lacks, processors)
-		} else {
-			err = p.request(machine, lacks, processors)
-		}
-		if err != nil {
-			log.Printf("one more place on %s: %v", machine, err)
-		}
-	}
-	if ready {
-		if found.ID == "" && spare.ID != "" {
-			why = "the last one is kept for checks"
-		}
-		return found, why
-	}
-	if last := len(silent) - 1; last > 0 {
-		reasons = append(reasons, strings.Join(silent[:last], ", ")+" and "+silent[last]+" have no place ready yet")
-	} else if last == 0 {
-		reasons = append(reasons, silent[0]+" has no place ready yet")
-	}
-	if len(reasons) == 0 {
-		return Place{}, "no machine is of that kind"
-	}
-	return Place{}, strings.Join(reasons, ", ")
-}
 
 // Find gives the place with this ID, and whether it is there. If not, usedUp says
 // whether it is gone because it used more memory than it had. If one of the pool does
