@@ -38,7 +38,7 @@ type change struct {
 	Touched         []string  // by this change, when it was last joined
 	Waits           string    // why it waits because of main, if it does
 	Again           time.Time // not before
-	Alone           bool      // was in a red round of several, and is tried by itself
+	Alone           bool      // was in a red round of several, and is tried by itself until the fault is found
 }
 
 // round is those changes of a project that are being tried. They get in together
@@ -372,11 +372,13 @@ func (l *Line) move(t turn) {
 }
 
 // wait lets the others go first, because the way to main is closed for no fault
-// of this round. It is tried again later, and together with all that wait.
+// of this round. It is tried again later, and together with all that wait. If it was
+// in a red round, that is explained: main is the fault.
 func (l *Line) wait(round []change, why string) {
 	again := time.Now().Add(later)
 	l.record(func(a *storage.Act) {
-		end(a, round, func(c *change) { c.Waits, c.Again, c.Alone = why, again, false })
+		end(a, round, func(c *change) { c.Waits, c.Again = why, again })
+		explained(a, round[0])
 		l.tell(a, round)
 	})
 }
@@ -392,15 +394,21 @@ func (l *Line) good(round []change, main string) {
 }
 
 // refuse takes a change out of the line for its own fault. If it was in a red round,
-// that is explained, and the others of it go together again.
+// that is explained: the change is the fault.
 func (l *Line) refuse(c change, why string) {
 	l.record(func(a *storage.Act) {
 		end(a, []change{c}, func(c *change) { c.State = number.State{Is: number.Bad, Why: why} })
-		if c.Alone {
-			eachOpen(a, c.Project, func(c *change) { c.Alone = false })
-		}
+		explained(a, c)
 		l.changed(a, c.N)
 	})
+}
+
+// explained has the changes of a red round go together again, once c, tried alone,
+// has shown the fault: itself or main.
+func explained(a *storage.Act, c change) {
+	if c.Alone {
+		eachOpen(a, c.Project, func(c *change) { c.Alone = false })
+	}
 }
 
 // follow brings the person's folder to the newest main, once it is recorded that
