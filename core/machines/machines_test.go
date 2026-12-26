@@ -162,6 +162,51 @@ func TestCopySeesTheFolderAndLeavesItAlone(t *testing.T) {
 	}
 }
 
+// Protects main from Git in a folder, which would get past every check or take
+// merged work off main, and an agent from code that is old without his knowing.
+// What is his own stays as he left it.
+func TestFolderFollowsMainAndNeverMovesIt(t *testing.T) {
+	f := setUp(t)
+	f.start()
+	in := func(name, command string) string {
+		t.Helper()
+		var n number.N
+		f.act(func(a *storage.Act) {
+			n = f.door.Run(a, f.door.Folder(a, f.project, name, ""), "export GIT_AUTHOR_NAME=a GIT_AUTHOR_EMAIL=a@localhost GIT_COMMITTER_NAME=a GIT_COMMITTER_EMAIL=a@localhost\n"+command, machines.InIt)
+		})
+		f.ended(n)
+		return f.look(n).Output
+	}
+	main := func() string {
+		t.Helper()
+		out, err := exec.Command("git", "--git-dir", f.project, "rev-parse", "main").Output()
+		f.must(err)
+		return string(out)
+	}
+	before := main()
+	in("idle", "true")
+	in("changed", "echo mine > old")
+	own := in("committed", "git checkout -q main || git checkout -q -b main; echo mine > own; git add own; git commit -qm own; git push -q; git push -q origin main; git rev-parse HEAD")
+	if main() != before {
+		t.Error("an agent has moved main")
+	}
+	out, err := exec.Command("sh", "-ec", `cd "$1/work"; echo new > old; git -c user.name=a -c user.email=a@localhost commit -qam second
+		git push -q "$2" main`, "sh", f.home, f.project).CombinedOutput()
+	if err != nil {
+		t.Fatalf("%v: %s", err, out)
+	}
+	const look = "git rev-parse HEAD origin/main; cat old; git status --short"
+	for name, want := range map[string]string{
+		"idle":      main() + main() + "new\n",
+		"changed":   before + main() + "mine\n M old\n",
+		"committed": own[strings.LastIndex(strings.TrimSpace(own), "\n")+1:] + main() + "old\n",
+	} {
+		if got := in(name, look); got != want {
+			t.Errorf("%s: %q, not %q", name, got, want)
+		}
+	}
+}
+
 // Protects: a turn or a check that nobody hears of.
 func TestEndArrivesOnceAcrossARestart(t *testing.T) {
 	if home := os.Getenv("MACHINES_TEST_HOME"); home != "" { // the program that ends

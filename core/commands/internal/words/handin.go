@@ -26,6 +26,14 @@ func handIn(p Parts, r way.Request) way.Answer {
 	if err != nil {
 		return refused(err)
 	}
+	// The queue looks for the commit in the project's repository, and the ref keeps it there.
+	var by caller
+	if err = p.Store.Act(func(a *storage.Act) (err error) { by, err = whoCalls(a, p, r); return err }); err == nil {
+		_, err = git(r.Dir, "push", "--quiet", "--no-verify", by.project, commit+":refs/changes/"+commit)
+	}
+	if err != nil {
+		return refused(err)
+	}
 	return inOneAct(func(a *storage.Act, p Parts, by caller, words []string, report string) (string, error) {
 		var item number.N
 		if len(words) > 0 {

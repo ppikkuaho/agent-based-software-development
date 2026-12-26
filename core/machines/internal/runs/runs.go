@@ -292,20 +292,24 @@ func (r *Runs) choose(me run) error {
 // begin has the place begin the run. What Git says against its folder, or
 // a project.json that cannot be read, ends it, because it would be so each time.
 func (r *Runs) begin(x run, place places.Place) error {
-	job := holder.Job{N: x.N, Command: x.Command}
-	if x.How == InIt {
+	job := holder.Job{N: x.N, Project: x.Project, Command: x.Command}
+	from := x.Project // It has the commit of a check, for which no folder is laid out.
+	if !x.Check {
 		path, err := r.path(x)
 		if err != nil {
 			r.end(x.N, err.Error())
 			return nil
 		}
-		job.Folder = path
+		job.Folder, from = path, folders.Repository(path)
+	}
+	if x.How == InIt {
+		folders.Forward(x.Project, job.Folder)
 	} else {
-		if err := place.Bring(x.Project, x.Commit); err != nil {
+		if err := place.Bring(x.Project, from, x.Commit); err != nil {
 			return err
 		}
 		job.Repository, job.Commit = place.Repository, x.Commit
-		says, err := r.folders.Settings(x.Project, x.Commit)
+		says, err := r.folders.Settings(from, x.Commit)
 		if err != nil {
 			r.end(x.N, err.Error())
 			return nil

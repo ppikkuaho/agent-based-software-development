@@ -31,12 +31,14 @@ type Used = holder.Used
 // Door is all that the other parts know of Machines.
 type Door interface {
 	// Folder gives a folder of the project to work in, from commit, or from the
-	// newest main if commit is empty.
+	// newest main if commit is empty. It is a clone without a branch main and
+	// without a remote, so no work in it moves the project's main.
 	Folder(a *storage.Act, project, name, commit string) Folder
 
 	// Run has command run in f and gives the run a number at once. News of it
 	// comes through changed. If its machine is taken back, the run is made again
-	// elsewhere.
+	// elsewhere. Before a run InIt the newest main is there as origin/main, and f
+	// goes on to it, unless Git refuses because of commits or changes in f.
 	Run(a *storage.Act, f Folder, command string, how How) number.N
 
 	// Look says of a run whether it waits and for what, where it runs and since

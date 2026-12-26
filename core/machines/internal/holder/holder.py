@@ -177,7 +177,7 @@ def copy(job):
     files, index = os.path.join(PLACE, "copy"), os.path.join(PLACE, "index")
     # A short path, because tests make sockets in it, and macOS allows them 103 characters.
     memory = ("/dev/shm" if os.path.isdir("/dev/shm") else "/tmp") + "/core-" + short(PLACE)
-    home = os.path.join(FOLDER, "home", short(job["Repository"]))
+    home = os.path.join(FOLDER, "home", short(job["Project"]))
     for folder in files, memory:
         clear(folder)
         os.mkdir(folder, 0o700)
