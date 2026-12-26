@@ -98,7 +98,7 @@ func handInParts(home string) commands.Parts {
 			}
 			change, ok := p.Queue.Look(a, n)
 			return change.State, ok
-		}, func(string) int { return 8 },
+		},
 		func(*storage.Act, number.N) (tracker.Change, bool) { return tracker.Change{}, false })}
 	return p
 }

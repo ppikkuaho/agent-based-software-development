@@ -1,6 +1,9 @@
 package commands_test
 
 import (
+	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -21,7 +24,8 @@ type anyAgent struct {
 }
 
 func (x anyAgent) Look(_ *storage.Act, name string) (agents.Report, bool) {
-	return agents.Report{Project: x.project}, name != "bilder"
+	role, _, _ := strings.Cut(name, "-")
+	return agents.Report{Project: x.project, Role: role}, name != "bilder"
 }
 
 func (anyAgent) Tell(_ *storage.Act, _, _, who, _ string) string { return who }
@@ -46,7 +50,8 @@ func (badRun) Look(_ *storage.Act, n number.N) (machines.Report, bool) {
 // and leaves the item as it is, also when it is to go to the caller himself. The
 // same holds for open and wake, and for a number that does not exist. Nor does a
 // test of another project end by a slip, or main
-// stay red unnoticed: what looks at it cannot be set to count changes instead.
+// stay red unnoticed: what looks at it cannot be set to count changes instead. And
+// the number of builders, which the user pays for, only he and the manager set.
 func TestASlipIsRefusedAndNothingIsDone(t *testing.T) {
 	p := newProgram(t, func(string) commands.Parts {
 		p := commands.Parts{Agents: anyAgent{project: "/some/project.git"}, Queue: noChanges{}, Machines: badRun{},
@@ -58,9 +63,13 @@ func TestASlipIsRefusedAndNothingIsDone(t *testing.T) {
 				}
 				run, ok := p.Machines.Look(a, n)
 				return run.State, ok
-			}, func(string) int { return 8 }, nil)
+			}, nil)
 		return p
 	})
+	byHand := `{"/some/project.git": {"folder": "/some/folder", "orders": 2}}`
+	if err := os.WriteFile(filepath.Join(p.home, "projects.json"), []byte(byHand), 0600); err != nil {
+		t.Fatal(err)
+	}
 	p.start(t)
 	t.Setenv("CORE_AGENT", "planner-1")
 	if a := receive(t, p.call("the order", "open", "builder-1")); a != (answer{"1\n", 0}) {
@@ -107,6 +116,27 @@ func TestASlipIsRefusedAndNothingIsDone(t *testing.T) {
 	_, command, _ := strings.Cut(woken.text, "say so with: core ")
 	if a := receive(t, p.call("", strings.Fields(command)...)); a != (answer{"1: builder-1 after " + second + ", 27 Dec 2099 09:40\n", 0}) {
 		t.Errorf("wake gave %+v, and its command %+v", woken, a)
+	}
+	for _, try := range []struct{ who, n, said string }{
+		{"builder-1", "3", "Only the user and the manager set the number of builders. Tell the manager. Nothing was done.\n"},
+		{"manager-1", "three", "\"three\" is no number of builders. Nothing was done.\n"},
+		{"manager-1", "-1", "A project has from 0 to 1000 builders at once, not -1. Nothing was done.\n"},
+		{"manager-1", "0", ""},
+	} {
+		t.Setenv("CORE_AGENT", try.who)
+		want, n := answer{try.said, 1}, 2
+		if try.said == "" {
+			want, n = answer{"Builders at once from now on: 0.\n", 0}, 0
+		}
+		if a := receive(t, p.call("", "builders", try.n)); a != want {
+			t.Errorf("core builders %s by %s gave %+v", try.n, try.who, a)
+		}
+		if a := receive(t, p.call("", "projects")); a != (answer{fmt.Sprintf("/some/project.git: /some/folder (not there now), builders: %d\n", n), 0}) {
+			t.Errorf("after core builders %s by %s, core projects gave %+v", try.n, try.who, a)
+		}
+	}
+	if text, err := os.ReadFile(filepath.Join(p.home, "projects.json")); !strings.Contains(string(text), `"orders": 0`) {
+		t.Errorf("a version before finds %s (%v)", text, err)
 	}
 	automations := receive(t, p.call("", "whenever"))
 	if a := receive(t, p.call("a text", "whenever", "main is red", "1", "changes", "to", "tester")); a.exit != 1 {
