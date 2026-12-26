@@ -11,24 +11,24 @@ from pathlib import Path
 here = Path(__file__).resolve().parent                  # the unpacked Freehand, see core/build.sh
 sys.path[:0] = [str(here), str(here / "src")]
 from freehand import session  # noqa: E402
-from freehand.runtime import agent as freehand, auth, compaction, providers  # noqa: E402
-import claude  # noqa: E402
+from freehand.runtime import agent as freehand, auth, compaction  # noqa: E402
+import makers  # noqa: E402
 import shorten  # noqa: E402
 
-providers.PROVIDERS["claude"] = claude.Claude           # the only one that a conversation here ever names
-GUI2 = Path.home() / ".local/share/gui2"
-AGAIN_S = 60
 DONE = "done", "idle"                                   # how a turn ends well, here and in the window
 # A failure with status 200 has only a code. These say that the request itself was refused, or that the Claude program
 # did what claude.py does not know. Both would happen again.
 REFUSED = {"invalid_request_error", "validation_error", "content_policy_violation", "model_not_found", "unknown_behavior"}
+# With these neither waiting nor signing in helps, whatever the status.
+NOT_SHARED = {"subscription_sharing_user_not_eligible", "subscription_sharing_unsupported_capability",
+              "subscription_sharing_route_not_supported", "subscription_sharing_invalid_user"}
 
 
 def nobody_answers(exc):
     """The plan is used up, the login is gone or the service fails, whatever the conversation says."""
     if isinstance(exc, auth.NeedLogin):
         return True
-    if compaction.overflow(exc):
+    if compaction.overflow(exc) or exc.code in NOT_SHARED:
         return False
     if exc.status == 200:
         return exc.code not in REFUSED
@@ -44,14 +44,6 @@ def in_full(name):
     if "\0" in text:
         return f"\n\n{name}: no such file at the start of your worktree."
     return f'\n\n<file path="{name}">\n{text}\n</file>'
-
-
-def until_the_plan_is_back():
-    """Seconds, if the shared file says that the plan is used up and names a time within the next minute."""
-    with contextlib.suppress(OSError, ValueError):
-        if 0 < (left := float(claude.used_up().read_text()) - time.time()) < AGAIN_S:
-            return left
-    return AGAIN_S
 
 
 def window(h):
@@ -106,11 +98,11 @@ class Worker(shorten.Agent):
         return freehand.tool_specs(self.user, interactive="CORE_WINDOW" in os.environ)
 
     def credentials(self, force_refresh=False):
-        return None, "claude"                           # the program signs its own calls
+        return self.maker.credentials(force_refresh)
 
     def start(self):
         resumed = super().start()
-        self.provider.apply_window(self)
+        self.maker.apply_window(self)
         return resumed
 
     def give_way(self):
@@ -147,7 +139,7 @@ class Worker(shorten.Agent):
         self.heard()
 
     def heard(self):
-        if self.added and self.edited_pending:          # the agent edited its conversation, and if Claude refuses that,
+        if self.added and self.edited_pending:          # the agent edited its conversation, and if the maker refuses that,
             good = self.state_dir / "transcript.last_good.json"             # Freehand goes back to this one
             before = freehand.read_json(good, {"items": []})["items"]
             freehand.write_json(good, {"items": before + self.items[-self.added:]})
@@ -168,7 +160,7 @@ class Worker(shorten.Agent):
             self.hear()
         self.told = False
         while True:
-            wait = until_the_plan_is_back()             # before asking: afterwards that moment can just have passed
+            wait = self.maker.until_the_plan_is_back()  # before asking: afterwards that moment can just have passed
             try:
                 out = super().call_model()
                 self.answered = True
@@ -176,7 +168,7 @@ class Worker(shorten.Agent):
             except (freehand.ModelError, auth.NeedLogin) as exc:
                 if not nobody_answers(exc):
                     raise
-                self.tell(str(exc) if isinstance(exc, auth.NeedLogin) else freehand.error_detail(exc.body))
+                self.tell(self.maker.why(exc))
                 self._sleep(wait)
                 self.give_way()
 
@@ -189,14 +181,13 @@ class Worker(shorten.Agent):
 
 
 def prepare(model, effort):
+    makers.of(model)                                    # a name of no maker shows now, not only once it is this model's turn
     h = auth.home() / "sessions" / os.environ["CORE_AGENT"]
     if not (h / "prompt.md").exists():
         (h / "prompt.md").write_text(session.PROMPT.read_text(encoding="utf-8"), encoding="utf-8")
+    setting = shorten.setting(h, model, effort)
     freehand.write_json(h / "config.json", {
-        "provider": "claude", "api_base": claude.Claude.api_base, "auth": "none",
-        "claude": {"program": str(GUI2 / "claude-program"), "config_dir": str(GUI2 / "claude")},
-        "workdir": os.getcwd(), "bash_timeout_s": 660, **shorten.setting(h, model, effort)})
-    claude.used_up().parent.mkdir(parents=True, exist_ok=True)      # or the time could not be written, and each answer paid
+        **makers.of(setting["model"]).prepare(), "workdir": os.getcwd(), "bash_timeout_s": 660, **setting})
     return h
 
 
@@ -204,7 +195,8 @@ def last_words(agent):
     agent.load_state()
     if agent.meta["status"] not in DONE:
         return agent.meta["finish_summary"]
-    return next((compaction.text(i["content"]) for i in reversed(agent.items) if i["role"] == "assistant"), "")
+    items = shorten.for_claude(agent.items)
+    return next((compaction.text(i["content"]) for i in reversed(items) if i["role"] == "assistant"), "")
 
 
 def main(model, effort):

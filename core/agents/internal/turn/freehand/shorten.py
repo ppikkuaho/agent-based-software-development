@@ -5,6 +5,7 @@ import sys
 from pathlib import Path
 from types import SimpleNamespace
 
+import makers
 from freehand import session
 from freehand.runtime import agent as freehand, auth, compaction, imagefiles, providers
 
@@ -38,12 +39,7 @@ def form(items):
     kinds = {i.get("type") for i in items}
     if kinds and kinds <= {"message", "function_call", "function_call_output", "reasoning"}:
         return providers.RESPONSES
-    chat = any("tool_calls" in i or i.get("role") == "tool" for i in items)
-    claude = any(isinstance(b, dict) and b.get("type") in ("tool_use", "tool_result")
-                 for i in items for b in i.get("content") or [])
-    if kinds == {None} and chat and not claude:
-        return providers.CHAT
-    if kinds <= {None} and not chat and all("role" in i and "content" in i for i in items):
+    if kinds <= {None} and all(i.get("role") in ("user", "assistant", "system") and "content" in i for i in items):
         return providers.ANTHROPIC
     sys.exit("The conversation is in a form that Freehand cannot convert.")
 
@@ -65,15 +61,14 @@ compaction.SummaryRequest = Request
 
 
 def setting(h, model, effort):
-    """What the conversation runs with from this turn on. It keeps its model and effort until it has been shortened, or
-    all of it would be read anew. config.json names the summary that they were taken with, and the transcript the one it
-    has now, so a break at any point loses nothing."""
-    written = freehand.read_json(h / "transcript.json", {"items": []})["items"]
-    items = for_claude(written)
+    """What the conversation runs with from this turn on. It keeps model, maker and effort until it has been shortened,
+    or all of it would be read anew. config.json names the summary that they were taken with, and the transcript the one it
+    has now, so a break at any point loses nothing. Both are compared in Claude's form, whatever form it has now."""
+    items = for_claude(freehand.read_json(h / "transcript.json", {"items": []})["items"])
     summary = next((compaction.fingerprint(i) for i in items[:2]
                     if compaction.text(i["content"]).startswith(compaction.PREFIX)), "")
     before = freehand.read_json(h / "config.json", {})
-    if items is written and before.get("provider") == "claude" and before.get("summary", "") == summary:
+    if before and before.get("summary", "") == summary:
         model, effort = before["model"], before["reasoning_effort"]
     limit = os.environ.get("CORE_SHORTEN_AT")           # without one it is the model's window
     return {"model": model, "reasoning_effort": effort, "summary": summary,
@@ -85,16 +80,26 @@ class Agent(freehand.Agent):
     unfinished = False                                  # Freehand's own way has a summary, but not yet what belongs to it
     converted = False                                   # the files still have the form of another maker
 
+    @property
+    def maker(self):
+        return makers.of(self.cfg["model"])
+
+    def load_state(self):
+        if not self.state_loaded:                       # Freehand reads config.json only afterwards, but it says the form
+            self.load_config()
+            self.provider = providers.get(self.cfg["provider"])
+        return super().load_state()
+
     def _transcript_items(self, raw):
         """Freehand reads every file of the conversation with this, also one that somebody has edited. It changes none,
         for the window reads without the lock. The first save, under the lock, has the new form."""
         items = super()._transcript_items(raw)
-        old = form(items)
-        if old == providers.ANTHROPIC:
+        old, new = form(items), self.provider.name
+        if old == new:
             return items
         self.converted = True                           # an image that is only a path would not come over
-        return for_claude(imagefiles.capture(SimpleNamespace(
-            h=self.h, items=items, provider=providers.get(old), cfg={"workdir": os.getcwd()})))
+        return providers.convert(imagefiles.capture(SimpleNamespace(
+            h=self.h, items=items, provider=providers.get(old), cfg={"workdir": os.getcwd()})), old, new)
 
     def compact_context(self, *, force=False):
         opts, tokens = compaction.settings(self.cfg), compaction.context_tokens(self)
@@ -132,7 +137,7 @@ class Agent(freehand.Agent):
         self.request_ends = []
         self.meta.pop("compaction_usage", None)
         self.context_est = compaction.context_tokens(self)
-        self.edited_pending = True                      # should Claude refuse it, Freehand goes back
+        self.edited_pending = True                      # should the maker refuse it, Freehand goes back
         self.save_transcript()
         self.save_meta()
         if said:
@@ -145,7 +150,8 @@ class Agent(freehand.Agent):
         if self.converted:                              # first what Freehand goes back to: as long as the transcript
             good_file = self.state_dir / "transcript.last_good.json"        # has the old form, all of this is done again
             if good_file.exists():
-                freehand.write_json(good_file, {"items": for_claude(freehand.read_json(good_file, None)["items"])})
+                good_items = freehand.read_json(good_file, None)["items"]
+                freehand.write_json(good_file, {"items": providers.convert(good_items, form(good_items), self.provider.name)})
             self.converted = False
         super().save_transcript(good)
 
@@ -165,7 +171,7 @@ class Agent(freehand.Agent):
         words = [OWN, *([STAYS] if stays else []), OWN_FORMAT]
         request.items = [*self.items, self.message("\n\n".join(words))]
         request.prompt, request.tools = self.prompt, self.tools
-        if not self.provider.branches(request):
+        if not self.maker.can_ask_itself(request):
             return None
         kept = self.meta["last_context_tokens"], self.context_est
         self.observe("compaction_start")
@@ -174,7 +180,7 @@ class Agent(freehand.Agent):
             resp = freehand.Agent.call_model(self)      # not Worker's: where nobody answers, the work's own call waits
             self.account(resp)
             _, calls, said = self.provider.digest(resp, False)
-            if resp["status"] == "completed" and not resp["refusal"] and not calls and "## Goal" in said:
+            if resp["status"] == "completed" and not calls and "## Goal" in said and not self.handle_refusal(resp):
                 return said.strip()
             why = "the answer was no summary"
         except (freehand.ModelError, auth.NeedLogin) as exc:

@@ -8,7 +8,7 @@ import (
 // Role is what the program knows of a role beside its text.
 type Role struct {
 	One                  bool // there is one agent of it in a project, not a new one for each order
-	Window               bool // the person can talk with it
+	Window               bool // the person can talk with it; with Claude only, until talk.py asks makers.py
 	Model, Effort, Cache string
 	Limit                int // from so many tokens on a conversation is shortened; 0: when the model's window is nearly full
 }
