@@ -155,6 +155,39 @@ func TestCopyMadeWhileActsGoOn(t *testing.T) {
 	git("-C", work, "commit", "-q", "--allow-empty", "-m", "one")
 	git("clone", "-q", "--bare", work, filepath.Join(home, "projects/p.git"))
 
+	// The work goes on in the copy's worst moments: the cp of the test commits before each real one, in a clone
+	// that borrows objects and in what it borrows from. If one cp takes the clone whole, its branches come last.
+	// After packed-refs it packs the branches, and after the lender's objects the clone gives its own away.
+	lender, clone := filepath.Join(home, "projects/p.git"), filepath.Join(home, "machines/folders/p/one")
+	git("clone", "-q", "--shared", lender, clone)
+	git("-C", clone, "branch", "early")
+	tools := t.TempDir()
+	real, err := exec.LookPath("cp")
+	if err != nil {
+		t.Fatal(err)
+	}
+	script := `#!/bin/sh
+export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@localhost GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@localhost
+L="` + lender + `" C="` + clone + `" T="` + filepath.Join(home, "housekeeping/cache/copy") + `/machines/folders/p/one/.git"
+work() { (
+	c=$(git -C "$L" commit-tree "main^{tree}" -p main -m more) && git -C "$L" update-ref refs/heads/main $c &&
+	git -C "$C" fetch -q && git -C "$C" update-ref refs/heads/theirs origin/main && git -C "$C" commit -q --allow-empty -m mine
+) > "` + tools + `/words" 2>&1 || { cat "` + tools + `/words" >&2; exit 9; }; }
+work
+test -e "$T"; new=$?
+"` + real + `" "$@"; exit=$?
+if test $new = 1 && test -e "$T/refs"; then work; "` + real + `" -Rp "$C/.git/refs/." "$T/refs"; fi
+case $* in
+*one/.git/packed-refs*) git -C "$C" pack-refs --all;;
+*p.git/objects*) git -C "$C" push -q "$L" HEAD:refs/heads/given; git -C "$L" repack -adq; git -C "$C" prune-packed -q;;
+esac
+exit $exit
+`
+	if err := os.WriteFile(filepath.Join(tools, "cp"), []byte(script), 0700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", tools+":"+os.Getenv("PATH"))
+
 	var before number.N
 	act(t, s, func(a *storage.Act) {
 		before = a.Number()
@@ -207,6 +240,14 @@ func TestCopyMadeWhileActsGoOn(t *testing.T) {
 			t.Errorf("%s is in the copy: %v", name, err)
 		}
 	}
-	git("-C", filepath.Join(to, "projects/p.git"), "fsck", "--connectivity-only")
-	git("-C", filepath.Join(to, "projects/p.git"), "rev-parse", "--verify", "main^{commit}")
+	git("-C", lender, "rev-parse", "--verify", "main~5") // there were commits meanwhile
+	// Without this the clone in the copy would borrow from the home, and nothing would seem to be missing.
+	borrows := filepath.Join(to, "machines/folders/p/one/.git/objects/info/alternates")
+	if err := os.WriteFile(borrows, []byte(filepath.Join(to, "projects/p.git/objects")+"\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	for repository, branch := range map[string]string{"machines/folders/p/one": "early", "projects/p.git": "main"} {
+		git("-C", filepath.Join(to, repository), "fsck", "--connectivity-only")
+		git("-C", filepath.Join(to, repository), "rev-parse", "--verify", branch+"^{commit}")
+	}
 }
