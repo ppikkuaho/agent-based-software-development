@@ -145,7 +145,8 @@ def prepare(before):
     (work / "check.sh").write_text(f"""if test -e red; then echo 'red on purpose'; exit 1; fi
 for g in $(cat gate 2> /dev/null); do echo x >> {gates}/$g.reached; until test -e {gates}/$g; do sleep 0.05; done; done
 """)
-    (work / "project.json").write_text('{"limit": 120, "checks": [{"run": "sh check.sh"}]}')
+    # The second check is always green: a red one before it has to count all the same.
+    (work / "project.json").write_text('{"limit": 120, "checks": [{"run": "sh check.sh"}, {"run": "true"}]}')
     made = sh(f"cd work; git init -q -b main; git add .; git -c user.name=t -c user.email=t@localhost commit -qm first;"
               f"git clone -q --bare . {project}; git clone -q {project} {top}/mine")
     assert made.returncode == 0, made.stderr
@@ -169,7 +170,8 @@ def trial(before):
     let("both")
     until("four orders are on main, after a conflict and a red check", lambda: {"a", "b", "d", "r"} <= set(main_has()))
     until("nothing is open", lambda: core("list") == "Nothing is open.")
-    assert "red on purpose" in (heard := (home / "agents/sessions" / f"builder-{int(r) + 1}/heard").read_text()), heard
+    heard = (home / "agents/sessions" / f"builder-{int(r) + 1}/heard").read_text()
+    assert "red on purpose" in heard, f"a red check got to main, or its builder did not hear why. He heard: {heard!r}"
 
     in_use(command)  # first, or a core that is killed would count as a version that does not come up
     # A pause, and in it core is killed: the check goes on, and main stands still.
