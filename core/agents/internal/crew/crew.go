@@ -154,20 +154,20 @@ func (c *Crew) front(a *storage.Act, x *agent, texts ...string) (versions map[st
 	return versions
 }
 
-// named gives the names below "## Files" in a text. The section ends at an empty
-// line after its first name, at the next heading, or where core tell ends a message.
+// named gives the names below every "## Files" in a text, without a bullet or
+// backticks. A section ends at an empty line after its first name, at the next
+// heading, or where core tell ends a message.
 func named(text string) (names []string) {
-	inside := false
+	inside, empty := false, false
 	for _, line := range strings.Split(text, "\n") {
 		line = strings.TrimSpace(line)
 		switch {
-		case !inside:
-			inside = line == "## Files"
-		case line == "" && names == nil:
-		case line == "", strings.HasPrefix(line, "## "), line == "[End of message]":
-			return names
-		default:
-			names = append(names, line)
+		case strings.HasPrefix(line, "## "), line == "[End of message]":
+			inside, empty = line == "## Files", true
+		case line == "":
+			inside = inside && empty
+		case inside:
+			names, empty = append(names, strings.Trim(strings.TrimPrefix(line, "- "), "`")), false
 		}
 	}
 	return names
