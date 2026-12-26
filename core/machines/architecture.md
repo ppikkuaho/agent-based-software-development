@@ -32,6 +32,5 @@ On each machine our program `internal/holder/holder.py`, the *holder*, keeps a *
 ## What was left out
 | Left out | Time for it |
 |---|---|
-| The holder reads a copy's .profile outside the box, and a test can write it | The holder's next change |
-| Clearing old folders | When they take 5 GB |
+| Clearing old folders, 2 MB for each agent | When they take 5 GB |
 | A holder for each turn; now all turns break off if theirs dies | Before a hundred orders at once |
