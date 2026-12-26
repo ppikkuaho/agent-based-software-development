@@ -209,13 +209,19 @@ class Turn(Conversation):
         (self.work / "shut").write_text("nobody may read this")
         (self.work / "open").write_text("this is open")
         (self.talk / "files").write_text("shut\nopen")
-        self.answers = [call('echo "in the box: $IN_BOX, words: [$CORE_BOX]"'), say("All is done.")]
+        which = 'echo "its ssh: $(command -v ssh || echo none)"'
+        self.answers = [call('echo "in the box: $IN_BOX, words: [$CORE_BOX]"; ' + which), say("All is done."),
+                        call(which), say("All is done.")]
         self.ends(self.start(CORE_BOX=json.dumps([str(box)])), 0, "All is done.\n")
         self.assertIn("in the box: yes, words: []", self.asked[1][1])
         self.assertIn("this is open", self.asked[0][1])
         self.assertIn("shut: no such file, or it is shut to you, at the start", self.asked[0][1])
         self.assertNotIn("nobody may read this", self.asked[0][1])
         self.assertEqual([Path(w).name for w in (self.dir / "boxed").read_text().split()], ["cat", "cat", "bash"])
+        self.assertRegex(self.asked[1][1], "its ssh: /[^ ]*/in-box/ssh")            # the system's fails in the box
+        self.tell(9, "once more, without a box.")
+        self.ends(self.start(), 0, "All is done.\n")
+        self.assertEqual(self.asked[3][1].count("/in-box/ssh"), 1)
 
     def test_goes_on_with_a_conversation_of_another_maker(self):
         # Protects the work of an agent whose role gets another maker's model: a text, a call or a result that is lost or

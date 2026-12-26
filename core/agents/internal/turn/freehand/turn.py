@@ -4,6 +4,7 @@ import contextlib
 import fcntl
 import json
 import os
+import shlex
 import subprocess
 import sys
 import time
@@ -28,7 +29,18 @@ NOT_SHARED = {"subscription_sharing_user_not_eligible", "subscription_sharing_un
 # What stands before each command of the agent, so that it reaches only its own places. Nothing: no box. The Claude program
 # and its login stay outside. In Freehand's agent only the shell is started with Popen.
 BOX = json.loads(os.environ.pop("CORE_BOX", "[]"))
-freehand.subprocess = types.SimpleNamespace(**{**vars(subprocess), "Popen": lambda argv, **how: subprocess.Popen([*BOX, *argv], **how)})
+
+
+def shell(argv, **how):
+    """Starts the shell of one command. In the box it finds in-box first: what works there, under the names that agents know.
+    That stands in the command itself, because a login shell puts the folders of the system in front of what it is given."""
+    if BOX:
+        *begin, command = argv
+        argv = [*BOX, *begin, f"PATH={shlex.quote(str(here / 'in-box'))}:\"$PATH\"; {command}"]
+    return subprocess.Popen(argv, **how)
+
+
+freehand.subprocess = types.SimpleNamespace(**{**vars(subprocess), "Popen": shell})
 
 
 def nobody_answers(exc):

@@ -1,0 +1,3 @@
+#!/bin/sh
+# See ssh.
+exec /usr/bin/scp -o ControlPath=none "$@"
