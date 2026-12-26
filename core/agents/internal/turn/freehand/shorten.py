@@ -1,10 +1,12 @@
 """A long conversation goes on with a summary that the agent itself writes, at the end of its own conversation, so that
 all it reads for it comes from the cache. Where it cannot be asked, Freehand's own separate call writes one."""
 import os
+import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 from freehand import session
-from freehand.runtime import agent as freehand, auth, compaction
+from freehand.runtime import agent as freehand, auth, compaction, imagefiles, providers
 
 # The owner has approved these words, letter by letter.
 OWN = """[Message from GUI 2, not from an agent or the user]
@@ -30,6 +32,24 @@ LEFT_OUT = ("This is a summary of your earlier conversation, and it leaves thing
 FILES = "\n\nThese files are here in full, as they are at the start of your worktree:"      # stands behind front
 
 
+def form(items):
+    """The provider in whose form the conversation is written. Only the conversation says it: config.json is written
+    before the lock, so after a break it can name another."""
+    kinds, own = {i.get("type") for i in items}, {"function_call", "function_call_output", "reasoning"}
+    if kinds == {"message"} or kinds & own and kinds <= {*own, "message", None}:
+        return providers.RESPONSES
+    if any("tool_calls" in i or i.get("role") == "tool" for i in items):
+        return providers.CHAT
+    if all("role" in i and "content" in i for i in items):
+        return providers.ANTHROPIC
+    sys.exit("The conversation is in a form that Freehand cannot convert.")
+
+
+def for_claude(items):
+    """*items* themselves, if they are in Claude's form already."""
+    return providers.convert(items, form(items), providers.ANTHROPIC)
+
+
 class Request(compaction.SummaryRequest):
     """The question for a summary, in either way. It gets a copy of the record, so the conversation keeps its session."""
 
@@ -45,11 +65,12 @@ def setting(h, model, effort):
     """What the conversation runs with from this turn on. It keeps its model and effort until it has been shortened, or
     all of it would be read anew. config.json names the summary that they were taken with, and the transcript the one it
     has now, so a break at any point loses nothing."""
-    items = freehand.read_json(h / "transcript.json", {"items": []})["items"]
+    written = freehand.read_json(h / "transcript.json", {"items": []})["items"]
+    items = for_claude(written)
     summary = next((compaction.fingerprint(i) for i in items[:2]
                     if compaction.text(i["content"]).startswith(compaction.PREFIX)), "")
     before = freehand.read_json(h / "config.json", {})
-    if before.get("model") and before.get("summary", "") == summary:
+    if items is written and before.get("model") and before.get("summary", "") == summary:
         model, effort = before["model"], before["reasoning_effort"]
     limit = os.environ.get("CORE_SHORTEN_AT")           # without one it is the model's window
     return {"model": model, "reasoning_effort": effort, "summary": summary,
@@ -59,6 +80,17 @@ def setting(h, model, effort):
 class Agent(freehand.Agent):
     """Has from Worker: front() and hear()."""
     unfinished = False                                  # Freehand's own way has a summary, but not yet what belongs to it
+    converted = False                                   # the files still have the form of another maker
+
+    def load_state(self):
+        """Changes no file, for the window reads without the lock. The first save, under the lock, has the new form."""
+        resumed, old = super().load_state(), form(self.items)
+        self.converted = old != providers.ANTHROPIC
+        if self.converted:                              # an image that is only a path would not come over
+            self.items = for_claude(imagefiles.capture(SimpleNamespace(
+                h=self.h, items=self.items, provider=providers.get(old), cfg={"workdir": os.getcwd()})))
+            self.saved_len = len(self.items)
+        return resumed
 
     def compact_context(self, *, force=False):
         opts, tokens = compaction.settings(self.cfg), compaction.context_tokens(self)
@@ -104,8 +136,14 @@ class Agent(freehand.Agent):
         return True
 
     def save_transcript(self, good=True):
-        if not self.unfinished:
-            super().save_transcript(good)
+        if self.unfinished:
+            return
+        if self.converted:                              # first what Freehand goes back to: as long as the transcript
+            good_file = self.state_dir / "transcript.last_good.json"        # has the old form, all of this is done again
+            if good_file.exists():
+                freehand.write_json(good_file, {"items": for_claude(freehand.read_json(good_file, None)["items"])})
+            self.converted = False
+        super().save_transcript(good)
 
     def message(self, text):
         return self.provider.user([{"type": "input_text", "text": text}])
