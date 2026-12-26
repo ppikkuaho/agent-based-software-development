@@ -4,7 +4,6 @@ import (
 	"errors"
 	"fmt"
 	"slices"
-	"strconv"
 	"strings"
 
 	"core/commands/internal/way"
@@ -18,10 +17,6 @@ func write(a *storage.Act, p Parts, by caller, words []string, text string) (way
 	name, seen, err := parseText(words)
 	if err != nil {
 		return way.Answer{}, err
-	}
-	// The word version was forgotten, and this would become a text of its own.
-	if _, err := strconv.Atoi(name[strings.LastIndex(name, " ")+1:]); err == nil {
-		return way.Answer{}, fmt.Errorf("The name %s ends with a number. Nothing was written; the version you have read is given as version N.", name)
 	}
 	if err := needText(text); err != nil {
 		return way.Answer{}, err

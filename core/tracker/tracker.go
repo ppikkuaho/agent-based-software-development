@@ -20,6 +20,13 @@ type After = items.After
 // Item is something that somebody owes.
 type Item = items.Item
 
+// Done and Dropped end an item in place of somebody who gets it. Person is the person.
+const (
+	Done    = items.Done
+	Dropped = items.Dropped
+	Person  = items.Person
+)
+
 // Automation opens an item by itself, each time its When is met.
 type Automation = automations.Automation
 

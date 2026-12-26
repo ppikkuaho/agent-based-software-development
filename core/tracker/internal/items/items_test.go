@@ -108,7 +108,7 @@ func TestOnlyWhoMayMovesAnItem(t *testing.T) {
 			before, _ := w.items.Look(a, item)
 			told := len(w.told)
 			for what, err := range map[string]error{
-				"Pass":   w.items.Pass(a, item, by, done, "report", After{}),
+				"Pass":   w.items.Pass(a, item, by, Done, "report", After{}),
 				"Change": w.items.Change(a, item, by, "other"),
 			} {
 				if err == nil || err.Error() != want {
@@ -127,7 +127,7 @@ func TestOnlyWhoMayMovesAnItem(t *testing.T) {
 		}
 
 		gone := w.items.Open(a, project, "planner-1", "builder", "order", After{}, false)
-		pass(gone, "planner-1", dropped, "not needed")
+		pass(gone, "planner-1", Dropped, "not needed")
 		refused(gone, "builder-1", fmt.Sprintf("%d is dropped: not needed", gone))
 		refused(gone, "planner-1", fmt.Sprintf("%d is dropped: not needed", gone))
 		refused(99, "planner-1", "There is no item 99.")
@@ -142,7 +142,7 @@ func TestOnlyWhoMayMovesAnItem(t *testing.T) {
 		w.end(a, second, number.Open, "")
 		pass(item, "builder-2", "reviewer-1", "", first)
 		refused(item, "reviewer-1", fmt.Sprintf("%d is with builder-2", item)) // gets it only then
-		pass(item, "builder-2", done, "", second)
+		pass(item, "builder-2", Done, "", second)
 		w.end(a, first, number.Bad, "conflict")
 		if now, _ := w.items.Look(a, item); now.State.Is != number.Open || !slices.Equal(now.After.Numbers, []number.N{second}) {
 			t.Errorf("passed on again, the item does not wait only for %d: %+v", second, now)

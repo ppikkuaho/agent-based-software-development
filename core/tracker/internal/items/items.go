@@ -53,19 +53,21 @@ type Item struct {
 
 // In place of somebody who gets the item, these end it.
 const (
-	done    = "done"
-	dropped = "dropped"
+	Done    = "done"
+	Dropped = "dropped"
 )
 
 // The person hears through the manager: whatever would be told to him goes there.
-const person = "person"
+const Person = "person"
 
+// The roles that the Tracker treats in a way of their own.
 const (
-	coordinator = "coordinator"
-	manager     = "manager"
-	builder     = "builder"
-	reviewer    = "reviewer"
-	tester      = "tester"
+	Coordinator  = "coordinator"
+	Manager      = "manager"
+	Builder      = "builder"
+	Reviewer     = "reviewer"
+	Tester       = "tester"
+	TestEngineer = "test-engineer"
 )
 
 // Waiting is what this part needs of internal/waiting. Until and Changed may call
@@ -150,12 +152,12 @@ func (t Items) Pass(a *storage.Act, item number.N, by, to, text string, after Af
 		if waited && !r.Queued { // whoever ends an order before it has begun wants no builder for it
 			to = r.With
 		}
-		if to == "" || to == by || to == dropped {
-			to = done
+		if to == "" || to == by || to == Dropped {
+			to = Done
 		}
 	}
 	switch {
-	case to == done || to == dropped:
+	case to == Done || to == Dropped:
 		if who := t.judge(a, r, by); who != "" {
 			to = who
 		}
@@ -254,7 +256,7 @@ func (t Items) Met(a *storage.Act, id number.N, bad string) bool {
 		t.write(a, r, r.From, t.text(a, r)+"\n\n"+bad)
 	}
 	switch r.With {
-	case done:
+	case Done:
 		if findings := t.findings(a, r); len(findings) > 0 {
 			r.Waited = append(r.Waited, findings...)
 			records.Put(a, id, r)
@@ -262,9 +264,9 @@ func (t Items) Met(a *storage.Act, id number.N, bad string) bool {
 			return true
 		}
 		r.State = number.State{Is: number.Good}
-	case dropped:
+	case Dropped:
 		r.State = number.State{Is: number.Bad, Why: r.Reason}
-	case builder:
+	case Builder:
 		r.Queued = true
 	default:
 		if bad == "" && len(r.Waited) > 0 && t.builds(a, r.From) && !t.builds(a, r.With) {
@@ -398,9 +400,9 @@ func (t Items) movable(a *storage.Act, item number.N, by string) (record, error)
 	}
 	switch r.State.Is {
 	case number.Good:
-		return r, errors.New(stands(item, done))
+		return r, errors.New(stands(item, Done))
 	case number.Bad:
-		return r, errors.New(stands(item, dropped+": "+r.State.Why))
+		return r, errors.New(stands(item, Dropped+": "+r.State.Why))
 	}
 	has := r.With
 	if t.waits(a, r) {
@@ -418,8 +420,8 @@ func (t Items) movable(a *storage.Act, item number.N, by string) (record, error)
 // tell gives the agent that has the message. What is for the person the manager
 // gets, but it gives "" then: the item stays with the person.
 func (t Items) tell(a *storage.Act, project, who, text string) string {
-	if who == person {
-		t.agents.Tell(a, project, manager, text)
+	if who == Person {
+		t.agents.Tell(a, project, Manager, text)
 		return ""
 	}
 	return t.agents.Tell(a, project, who, text)
@@ -428,14 +430,14 @@ func (t Items) tell(a *storage.Act, project, who, text string) string {
 // knows says that who need not be told what by does: it is himself, or by is the
 // manager, who would be told in place of the person.
 func (t Items) knows(a *storage.Act, by, who string) bool {
-	return by == who || who == person && t.role(a, by) == manager
+	return by == who || who == Person && t.role(a, by) == Manager
 }
 
 // reader gives who reads what is told to who. An item that goes from the person to
 // the manager, or back, keeps its reader, so it is not taken from him.
 func (t Items) reader(a *storage.Act, who string) string {
-	if who == person || t.role(a, who) == manager {
-		return manager
+	if who == Person || t.role(a, who) == Manager {
+		return Manager
 	}
 	return who
 }
@@ -450,20 +452,20 @@ func (t Items) role(a *storage.Act, who string) string {
 
 // builds says whether who is a builder: the role or an agent of it.
 func (t Items) builds(a *storage.Act, who string) bool {
-	return who == builder || t.role(a, who) == builder
+	return who == Builder || t.role(a, who) == Builder
 }
 
 // checks says whether who is a reviewer or a tester: the role or an agent of it.
 func (t Items) checks(a *storage.Act, who string) bool {
 	role := t.role(a, who)
-	return who == reviewer || who == tester || role == reviewer || role == tester
+	return who == Reviewer || who == Tester || role == Reviewer || role == Tester
 }
 
 // directs says whether who is the coordinator or the manager, who may move and end
 // every item.
 func (t Items) directs(a *storage.Act, who string) bool {
 	role := t.role(a, who)
-	return role == coordinator || role == manager
+	return role == Coordinator || role == Manager
 }
 
 // waits says whether nobody has the item yet: it waits for numbers, for a time or

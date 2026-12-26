@@ -59,7 +59,7 @@ func (form) Error() string {
 	for _, name := range slices.Sorted(maps.Keys(table)) {
 		said += table[name].help + "\n"
 	}
-	return said + "WHO is an agent, a role or person."
+	return said + "WHO is an agent, person, or one of the roles " + strings.Join(agents.Roles, ", ") + "."
 }
 
 // Do carries out one command. With --help as its only word it gives the list.
