@@ -71,8 +71,14 @@ class Shorten(Conversation):
 
     def test_without_a_summary_nothing_changes(self):
         # Protects the work of an agent that goes on with it when it is asked for a summary: its answer would replace the
-        # conversation, or its command would run in secret. The same if the turn dies meanwhile. The scripted Claude refuses
-        # a conversation that is sent anew.
+        # conversation, or its command would run in secret. The same if the turn dies meanwhile. And an edit of
+        # the conversation made meanwhile: the agent would go on believing that it holds. The scripted Claude refuses a
+        # conversation that is sent anew, except after the edit.
+        def edit():
+            file = self.talk / "transcript.json"
+            file.write_text(file.read_text().replace("message number 1.", "message number one."))
+            (self.gui2 / "anew").touch()
+            return say("I go on.")
         self.tell(1, "message number 1.")
         self.tell(2, "message number 2. " + "news " * 18_000)
         secret = call("touch never")
@@ -80,15 +86,15 @@ class Shorten(Conversation):
         self.answers = [call("echo one", **LONG), say("I go on."), call("echo two", **LONG), secret,
                         call(self.put(3, "message number 3."), **LONG),
                         lambda: os.killpg(turn.pid, signal.SIGKILL) or say("## Goal\nToo late."),
-                        say("I go on."), say("Done.")]
+                        edit, say("Done.")]
         turn = self.start(**LIMIT)
         self.ends(turn, -signal.SIGKILL, "")
-        before = self.items()
+        before = [text.replace("message number 1.", "message number one.") for text in self.items()]
         self.ends(self.start(**LIMIT), 0, "Done.\n")
         self.assertEqual(self.items()[:len(before)], before)
         self.assertEqual([m.count(ASKED) for _, m in self.asked], [0, 1, 0, 1, 0, 1, 1, 0])
         last = self.asked[-1][1]
-        self.assertEqual([last.count(t) for t in ("the text of the role.", "message number 1.", "message number 2.", "echo one",
+        self.assertEqual([last.count(t) for t in ("the text of the role.", "message number one.", "message number 2.", "echo one",
                                                   "echo two", "message number 3.", "I go on.", "Too late.")], [1] * 6 + [0] * 2)
         self.assertFalse((self.work / "never").exists())
 
