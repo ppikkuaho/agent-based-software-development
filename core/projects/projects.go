@@ -198,7 +198,7 @@ func (d *door) UpdateFile() {
 			if entries[p.Name] == nil {
 				entries[p.Name] = fields{}
 			}
-			entries[p.Name]["folder"], entries[p.Name]["orders"] = p.Folder, d.orders().Orders(a, p.Name)
+			entries[p.Name].set(p.Folder, d.orders().Orders(a, p.Name))
 		}
 		return nil
 	})

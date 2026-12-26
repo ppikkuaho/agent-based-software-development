@@ -263,11 +263,17 @@ func TestStartBringsRecordsAndFileTogether(t *testing.T) {
 	all := `, "/b.git": {"folder": "/away", "orders": 8}, "/c.git": {"folder": "/c", "orders": 3}` + rest
 	w.has(`{` + first + all)
 
-	w.write(`{"half`)
+	broken := `{` + first + `}, "/d.git": {"folder": "/d", "orders": 2}}`
+	w.write(broken)
 	w.start()
-	step("a broken file", "cannot be understood", a, b, c)
-	if text := w.read(); text != `{"half` {
-		t.Errorf("a broken file became %s", text)
+	step("a brace too many", "cannot be understood", a, b, c)
+	w.UpdateFile()
+	step("a brace too many, and a number is set", "cannot be understood", a, b, c)
+	if err := w.Begin(w.folder("d"), nothing); err == nil {
+		t.Error("a project was begun although the file has a brace too many")
+	}
+	if text := w.read(); text != broken {
+		t.Errorf("a file with a brace too many became %s", text)
 	}
 
 	w.write(`{` + first + strings.Replace(all, `"orders": 3`, `"orders": 4`, 1))
