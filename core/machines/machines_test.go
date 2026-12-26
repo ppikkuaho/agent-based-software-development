@@ -579,6 +579,13 @@ func TestMachinesAreAskedAsTheSettingSays(t *testing.T) {
 // also across a restart and the exchange of the version, and long runs from waiting for ever
 // where there is only one place for them.
 func TestCopiesAreLongWhoeverSetTheLimit(t *testing.T) {
+	defer func(before func(percent, ours, needs int) string) { places.Full = before }(places.Full)
+	places.Full = func(percent, ours, needs int) string {
+		if percent > 0 {
+			return "this Mac is full"
+		}
+		return ""
+	}
 	home := os.Getenv("MACHINES_TEST_HOME")
 	defer func(before time.Duration) { places.Patience = before }(places.Patience)
 	begin := func(f *fixture, folder, commit, command string, how machines.How, limit time.Duration) (n number.N) {
@@ -654,13 +661,12 @@ func TestCopiesAreLongWhoeverSetTheLimit(t *testing.T) {
 	first := begin(f, "work", "", f.waiting(), machines.OnCopy, time.Hour)
 	f.until(first, "under way", saysWaiting)
 	f.ended(begin(f, "work", "", "true", machines.OnCopy, 0)) // Now the place here is ready for whoever may have it.
-	if runtime.GOOS == "darwin" {                             // Elsewhere the program's own machine is never full.
-		f.act(func(a *storage.Act) { f.door.LeaveFree(a, 100, "", true) })
-		byProject := begin(f, "slow", f.commit(`{"limit": 3600}`), "true", machines.OnCopy, 0)
-		f.until(byProject, "waiting for this Mac", says("waits for a place: this Mac has less than 2 processors left beside the 100 percent to stay free"))
-		stop(f, byProject)
-		<-f.news
-	}
+	f.act(func(a *storage.Act) { f.door.LeaveFree(a, 75, "", true) })
+	byProject := begin(f, "slow", f.commit(`{"limit": 3600}`), "true", machines.OnCopy, 0)
+	f.until(byProject, "waiting for this Mac", says("waits for a place: this Mac is full"))
+	stop(f, byProject)
+	<-f.news
+	f.act(func(a *storage.Act) { f.door.LeaveFree(a, 0, "", true) })
 	second := begin(f, "work", "", "true", machines.OnCopy, time.Hour)
 	shorter := begin(f, "work", "", f.waiting(), machines.OnCopy, 2*time.Minute)
 	f.until(shorter, "waiting", says("waits for a place"))
