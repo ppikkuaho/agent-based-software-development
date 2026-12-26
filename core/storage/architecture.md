@@ -19,8 +19,10 @@ It hides the database, how several changes are recorded as one, how two programs
 - **One table for all, each value as JSON,** not a table for each kind of record. A part gets a new record or field without a change here, and the version before can still read the rest.
 - **One act at a time,** not several side by side. No part has to think about two things happening at once. An act is short, so waiting for it is not felt.
 - **A database that fails ends the program,** instead of an error for every caller. Nobody could go on sensibly without records, and macOS starts the program again.
-- **The copy takes the whole home but `cache`,** not a list of what matters. A list would miss what a part adds later, and nobody would notice before the copy is needed.
-- **Other parts test with the real Storage** in a folder of their own, not with a stand-in. It is fast enough, and a stand-in would not show what a restart does.
+- **The copy takes the whole home but `cache` and what Git can lay out again,** not a list of what matters. A list would miss what a part adds later, and nobody would notice before the copy is needed.
+- **Git lays each folder out once more, from the copy,** and only what is then the same stays out. Asked for changes, it would miss line ends. A list goes along, so that deleted files stay deleted.
+- **A folder with a setting that is not in `harmless` is copied whole:** Git could start a program there. The log names the setting.
+- **Other parts test with the real Storage** in a folder of their own, not with a stand-in. A stand-in would not show what a restart does.
 
 ## What was left out
 | Left out | Time for it |

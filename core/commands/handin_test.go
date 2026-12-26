@@ -88,7 +88,7 @@ func (o oneProject) Of(folder string) string {
 // where the next hand-in sends it.
 func handInParts(home string) commands.Parts {
 	file := filepath.Join(home, "called")
-	p := commands.Parts{Agents: anyAgent{project: filepath.Join(home, "project.git")}, Queue: queueOfTest{called: file},
+	p := commands.Parts{Agents: anyAgent{project: filepath.Join(home, "project.git")}, Queue: queueOfTest{mergequeue.New(nil, nil, nil, nil, nil), file},
 		Documents: documents.New(func(string) string { return "" }),
 		Projects:  oneProject{project: filepath.Join(home, "project.git")}}
 	p.Tracker = notedTracker{called: file, Door: tracker.New(nil, p.Agents, p.Documents,

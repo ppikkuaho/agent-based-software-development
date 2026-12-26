@@ -6,15 +6,18 @@
 package storage
 
 import (
+	"bytes"
 	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
+	"log"
 	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"slices"
 	"strings"
@@ -126,9 +129,11 @@ func (s *Store) Folder(part string) string {
 	return folder
 }
 
-// Copy makes a complete home in the new folder to, while work goes on: everything
-// but sockets, the locks of Git in folders and what lies in a folder cache directly in a part's folder. There to
-// may lie, or outside the home. After an error what is in to is no copy.
+// Copy makes a home in the new folder to, while work goes on: everything but
+// sockets, the locks of Git in folders, what lies in a folder cache directly in a
+// part's folder, and the files of folders that Git can lay out again from the copy.
+// Their names are in .git/left-out of each folder, and keep.sh says how they come
+// back. There to may lie, or outside the home. After an error what is in to is no copy.
 func (s *Store) Copy(to string) error {
 	if err := os.Mkdir(to, 0700); err != nil {
 		return fmt.Errorf("storage: make the folder of the copy: %w", err)
@@ -147,12 +152,139 @@ func (s *Store) Copy(to string) error {
 	if err != nil {
 		return fmt.Errorf("storage: copy the files: %w", err)
 	}
+	// A root removes nothing outside it, whatever links agents have made.
+	root, err := os.OpenRoot(to)
+	if err != nil {
+		return fmt.Errorf("storage: open the copy: %w", err)
+	}
+	defer root.Close()
+	repositories, err := fs.Glob(root.FS(), folders+"/.git")
+	if err != nil {
+		return fmt.Errorf("storage: find the folders in the copy: %w", err)
+	}
+	for _, r := range repositories {
+		// A copy that is too large is better than none.
+		if err := s.leaveOut(root, filepath.Dir(r)); err != nil {
+			log.Printf("storage: %s is copied whole: %v", filepath.Dir(r), err)
+		}
+	}
 	return nil
 }
 
-// objectsOf is where the objects lie: of the repositories in the folders that
-// Machines makes, and of the projects.
-var objectsOf = []string{"machines/folders/*/*/.git/objects", "projects/*/objects"}
+// folders are those that Machines makes for agents.
+const folders = "machines/folders/*/*"
+
+// objectsOf is where the objects of the repositories lie: of the folders, and of the
+// projects, from which the folders borrow.
+var objectsOf = []string{folders + "/.git/objects", "projects/*/objects"}
+
+// harmless are the settings of a folder with which Git starts no program and lays
+// files out as they are recorded, in the folder itself.
+var harmless = regexp.MustCompile(`^(core\.(repositoryformatversion|filemode|bare|logallrefupdates|ignorecase|precomposeunicode)` +
+	`|remote\.[^.]+\.(url|fetch|pushurl)|branch\..+|user\.(name|email))$`)
+
+// leaveOut removes from folder in the copy what Git can lay out again, and writes
+// the names into .git/left-out.
+func (s *Store) leaveOut(root *os.Root, folder string) error {
+	path := filepath.Join(root.Name(), folder)
+	settings, err := git("", "config", "--file", filepath.Join(path, ".git/config"), "--list", "--name-only", "-z")
+	if err != nil {
+		return err
+	}
+	for _, name := range settings {
+		if !harmless.MatchString(name) {
+			return fmt.Errorf("it has the setting %s", name)
+		}
+	}
+	borrows, err := root.ReadFile(filepath.Join(folder, ".git/objects/info/alternates"))
+	if err != nil {
+		return err
+	}
+	lender, _ := filepath.Rel(s.folder, strings.TrimSpace(string(borrows)))
+	if is, _ := filepath.Match(objectsOf[1], lender); !is {
+		return fmt.Errorf("it borrows from %q, which is no project", borrows)
+	}
+	known, err := git("", "-C", path, "ls-files", "-v", "-z")
+	if err != nil {
+		return err
+	}
+
+	// Git shows what it can do: it lays the files out elsewhere, with only the objects that the project has in the copy.
+	laid, err := os.MkdirTemp("", "core-laid-")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(laid)
+	// It goes on after a file that it cannot lay out, such as one that only the folder has, and that one stays.
+	_, failed := git(filepath.Join(root.Name(), lender), "-C", path, "checkout-index", "--all", "--prefix="+laid+"/")
+	var out []string
+	// The walk goes through no link, as a name from Git could.
+	err = filepath.WalkDir(path, func(file string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return err
+		}
+		// H is what Git looks after. What an agent has marked otherwise stays.
+		name := strings.TrimPrefix(file, path+"/")
+		if slices.Contains(known, "H "+name) && same(file, filepath.Join(laid, name)) {
+			out = append(out, name)
+		}
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	if len(out) == 0 {
+		return failed
+	}
+	// The list comes first, so that nothing is gone that is not in it. One that is there
+	// already names files that have not come back yet, and stays.
+	list, err := root.OpenFile(filepath.Join(folder, ".git/left-out"), os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
+	if err != nil {
+		return err
+	}
+	_, err = list.WriteString(strings.Join(out, "\x00"))
+	if err := errors.Join(err, list.Close()); err != nil {
+		return err
+	}
+	for _, name := range out {
+		if err := root.Remove(filepath.Join(folder, name)); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// same says whether two files, or two links, are the same in all that Git records.
+func same(one, other string) bool {
+	a, err := os.Lstat(one)
+	b, err2 := os.Lstat(other)
+	if err != nil || err2 != nil || a.Mode().Type() != b.Mode().Type() || a.Mode()&0100 != b.Mode()&0100 {
+		return false
+	}
+	read := os.ReadFile
+	if a.Mode().Type() == fs.ModeSymlink {
+		read = func(path string) ([]byte, error) { to, err := os.Readlink(path); return []byte(to), err }
+	}
+	x, err := read(one)
+	y, err2 := read(other)
+	return err == nil && err2 == nil && bytes.Equal(x, y)
+}
+
+// git runs one command that changes no repository, and gives the names that it
+// lists. With objects it takes the objects from there and not from the repository.
+func git(objects string, args ...string) ([]string, error) {
+	cmd := exec.Command("git", args...)
+	if objects != "" {
+		cmd.Env = append(os.Environ(), "GIT_OBJECT_DIRECTORY="+objects)
+	}
+	var words bytes.Buffer
+	cmd.Stderr = &words
+	out, err := cmd.Output()
+	if err != nil {
+		return nil, fmt.Errorf("git %s: %w: %s", strings.Join(args, " "), err, words.Bytes())
+	}
+	return strings.Split(strings.TrimSuffix(string(out), "\x00"), "\x00"), nil
+}
 
 // towards says whether path leads to objects, and whether it is there.
 func towards(path string) (on, there bool) {
