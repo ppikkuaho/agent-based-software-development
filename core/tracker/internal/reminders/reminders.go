@@ -74,7 +74,7 @@ func (r Reminders) Met(a *storage.Act, id number.N, bad string) {
 		}
 		return
 	}
-	r.Agents.Tell(a, agent.Project, w.Who, woken(w.Text, bad))
+	r.Agents.Tell(a, agent.Project, "", w.Who, woken(w.Text, bad))
 }
 
 // Open gives the numbers of the wakes that who still waits for and that have a text.
@@ -135,13 +135,13 @@ func (r Reminders) Rested(a *storage.Act, agent string) {
 	}
 	if report.Role != items.Manager {
 		for _, n := range again {
-			r.Agents.Tell(a, report.Project, next, stoppedAgain(n)) // not in the item: it is only true now
+			r.Agents.Tell(a, report.Project, "", next, stoppedAgain(n)) // not in the item: it is only true now
 			if err := r.Items.Pass(a, n, agent, next, report.Ended, items.After{}); err != nil {
 				panic("tracker: pass on what the agent has: " + err.Error())
 			}
 		}
 	}
 	if len(remind) > 0 {
-		r.Agents.Tell(a, report.Project, agent, stopped(remind))
+		r.Agents.Tell(a, report.Project, "", agent, stopped(remind))
 	}
 }

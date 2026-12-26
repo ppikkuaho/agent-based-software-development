@@ -58,7 +58,7 @@ const (
 )
 
 // The person hears through the manager: whatever would be told to him goes there.
-const Person = "person"
+const Person = agents.Person
 
 // The roles that the Tracker treats in a way of their own.
 const (
@@ -132,6 +132,10 @@ type record struct {
 	Checked []string
 
 	Waited []number.N // as in Item
+
+	// Now: whoever passed it on last did so for at once, not for later. Then it is his
+	// word that brings the item to whoever gets it, otherwise that of the program.
+	Now bool
 }
 
 var records = storage.Of[record]("tracker", "item")
@@ -184,7 +188,7 @@ func (t Items) Pass(a *storage.Act, item number.N, by, to, text string, after Af
 	// good or bad already.
 	r, _ = records.Get(a, item)
 	if !waited && !t.knows(a, by, had) && (t.reader(a, r.With) != t.reader(a, had) || t.waits(a, r)) {
-		t.tell(a, r.Project, had, taken(item, text))
+		t.tell(a, r.Project, by, had, taken(item, text))
 	}
 	return nil
 }
@@ -196,7 +200,7 @@ func (t Items) Change(a *storage.Act, item number.N, by, text string) error {
 	}
 	t.write(a, r, by, text)
 	if !t.knows(a, by, r.With) && !t.waits(a, r) {
-		t.tell(a, r.Project, r.With, message(r, by, by, text))
+		t.tell(a, r.Project, by, r.With, message(r, by, by, text))
 	}
 	return nil
 }
@@ -297,7 +301,11 @@ func (t Items) Met(a *storage.Act, id number.N, bad string) bool {
 func (t Items) hand(a *storage.Act, r record, from string) {
 	r.Since = time.Now()
 	records.Put(a, r.N, r)
-	if agent := t.tell(a, r.Project, r.With, message(r, from, r.From, t.text(a, r))); agent != "" {
+	by := ""
+	if r.Now {
+		by = r.From
+	}
+	if agent := t.tell(a, r.Project, by, r.With, message(r, from, r.From, t.text(a, r))); agent != "" {
 		r.With = agent
 		if t.checks(a, agent) && agent != r.Opener && !slices.Contains(r.Checked, agent) {
 			r.Checked = append(r.Checked, agent)
@@ -398,6 +406,10 @@ func (t Items) judge(a *storage.Act, r record, by string) string {
 func (t Items) move(a *storage.Act, r record, by, to, reason string, after After) {
 	r.From, r.With, r.Reason, r.Since = by, to, reason, time.Now()
 	r.Queued, r.Waited = false, after.Numbers
+	r.Now = after.Time.IsZero() && !slices.ContainsFunc(after.Numbers, func(n number.N) bool {
+		state, _ := t.look(a, n)
+		return state.Is != number.Good
+	})
 	if len(r.Waited) > 0 || !after.Time.IsZero() {
 		r.Next = ""
 	}
@@ -436,14 +448,14 @@ func (t Items) movable(a *storage.Act, item number.N, by string) (record, error)
 	return r, errors.New(stands(item, how))
 }
 
-// tell gives the agent that has the message. What is for the person the manager
+// tell has by say it, and gives the agent that has the message. What is for the person the manager
 // gets, but it gives "" then: the item stays with the person.
-func (t Items) tell(a *storage.Act, project, who, text string) string {
+func (t Items) tell(a *storage.Act, project, by, who, text string) string {
 	if who == Person {
-		t.agents.Tell(a, project, Manager, text)
+		t.agents.Tell(a, project, by, Manager, text)
 		return ""
 	}
-	return t.agents.Tell(a, project, who, text)
+	return t.agents.Tell(a, project, by, who, text)
 }
 
 // knows says that who need not be told what by does: it is himself, or by is the

@@ -27,6 +27,7 @@ type world struct {
 	store    *storage.Store
 	tracker  tracker.Door
 	told     []string // since the last step
+	by       string   // who said the last of it
 	begun    map[string]int
 	ended    string // what every agent said last
 	atWork   bool   // whether every agent has a turn; one that was told in this step is about to
@@ -43,14 +44,14 @@ type itsDocuments struct {
 	w *world
 }
 
-func (w *world) Tell(_ *storage.Act, _, who, text string) string {
+func (w *world) Tell(_ *storage.Act, _, by, who, text string) string {
 	if !strings.Contains(who, "-") { // a role
 		if who != "coordinator" && who != "manager" || w.begun[who] == 0 {
 			w.begun[who]++
 		}
 		who = fmt.Sprintf("%s-%d", who, w.begun[who])
 	}
-	w.told = append(w.told, who+" hears: "+text)
+	w.told, w.by = append(w.told, who+" hears: "+text), by
 	return who
 }
 
@@ -410,6 +411,39 @@ func TestTheManagerAnswersForThePerson(t *testing.T) {
 		w.end(late, number.Good, "", fmt.Sprintf(
 			"manager-1 hears: %d from manager-1 after %d for person, opened by coordinator-1\n\ntest", test, late))
 		withPerson(test)
+	})
+}
+
+// In a pause only the person's word begins a turn. Without this he would get no answer, or
+// a test that ends would begin the manager's turn, and nobody would notice.
+func TestOnlyWhatThePersonSaysForNowIsHisWord(t *testing.T) {
+	bothWays(t, func(w *world) {
+		says := func(want, when string) {
+			t.Helper()
+			if w.by != want {
+				t.Errorf("%s: %q says it, not %q", when, w.by, want)
+			}
+		}
+		wish := w.order("person", "manager", "a wish", nil, "manager-1 hears: # from person\n\na wish")
+		says("person", "opened for now")
+		w.pass(wish, "manager-1", "person", "", nil)
+		w.pass(wish, "person", "manager", "", nil, fmt.Sprintf("manager-1 hears: %d from person\n\na wish", wish))
+		says("person", "passed on for now")
+		w.step(func(a *storage.Act) {
+			if err := w.tracker.Change(a, wish, "person", "another"); err != nil {
+				t.Error(err)
+			}
+		}, fmt.Sprintf("manager-1 hears: %d from person\n\nanother", wish))
+		says("person", "changed")
+
+		test := w.change()
+		later := w.order("person", "manager", "later", []number.N{test})
+		w.end(test, number.Good, "", fmt.Sprintf("manager-1 hears: %d from person after %d\n\nlater", later, test))
+		says("", "opened for after a test")
+		w.order("person", "manager", "now", []number.N{test}, fmt.Sprintf("manager-1 hears: # from person after %d\n\nnow", test))
+		says("person", "opened for after a test that is good already")
+		w.order("planner-1", "manager", "a question", nil, "manager-1 hears: # from planner-1\n\na question")
+		says("planner-1", "opened by an agent")
 	})
 }
 

@@ -19,6 +19,9 @@ type Report = crew.Report
 // EndOfMessage is the line that ends a message from one agent to another.
 const EndOfMessage = crew.EndOfMessage
 
+// Person is the name of the person, as by of Tell and wherever else an agent can stand.
+const Person = crew.Person
+
 // Roles has the names of the roles that come with the program. A project can add others.
 var Roles = turn.Names
 
@@ -32,7 +35,10 @@ type Door interface {
 	// records nothing. An agent's conversation begins with the text of its role, also
 	// one that the project has written, and in it, before its "## Files", the text
 	// "every role".
-	Tell(a *storage.Act, project, who, text string) (agent string)
+	// by is who says it: an agent or Person; anything else, such as "", is the program
+	// itself. In a pause no turn begins, but for one: what the person says to the agent
+	// with whom he can Talk begins its turn, and that brings it all that waits for it.
+	Tell(a *storage.Act, project, by, who, text string) (agent string)
 
 	// Look says how an agent stands. False: there is no such agent.
 	Look(a *storage.Act, agent string) (Report, bool)

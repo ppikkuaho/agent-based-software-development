@@ -24,7 +24,7 @@ func (x anyAgent) Look(_ *storage.Act, name string) (agents.Report, bool) {
 	return agents.Report{Project: x.project}, name != "bilder"
 }
 
-func (anyAgent) Tell(_ *storage.Act, _, who, _ string) string { return who }
+func (anyAgent) Tell(_ *storage.Act, _, _, who, _ string) string { return who }
 
 type noChanges struct{ mergequeue.Door }
 

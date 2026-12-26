@@ -126,8 +126,10 @@ func (w *world) act(do func(a *storage.Act)) {
 	synctest.Wait()
 }
 
-func (w *world) tell(who, text string) (agent string) {
-	w.act(func(a *storage.Act) { agent = w.door.Tell(a, project, who, text) })
+func (w *world) tell(who, text string) (agent string) { return w.say("", who, text) }
+
+func (w *world) say(by, who, text string) (agent string) {
+	w.act(func(a *storage.Act) { agent = w.door.Tell(a, project, by, who, text) })
 	return agent
 }
 
@@ -281,8 +283,8 @@ func TestOneArchitectButADesignerForEachOrder(t *testing.T) {
 	inWorld(t, func(w *world) {
 		both := func(role string) (first, second string) {
 			w.act(func(a *storage.Act) {
-				first = w.door.Tell(a, project, role, "first")
-				second = w.door.Tell(a, project, role, "second")
+				first = w.door.Tell(a, project, "", role, "first")
+				second = w.door.Tell(a, project, "", role, "second")
 			})
 			return first, second
 		}
@@ -311,7 +313,7 @@ func TestOneArchitectButADesignerForEachOrder(t *testing.T) {
 		w.hear(architect, "first", "second", "third", "fourth")
 
 		var elsewhere string
-		w.act(func(a *storage.Act) { elsewhere = w.door.Tell(a, "/projects/b.git", "architect", "first") })
+		w.act(func(a *storage.Act) { elsewhere = w.door.Tell(a, "/projects/b.git", "", "architect", "first") })
 		if elsewhere == architect {
 			t.Error("two projects have the same architect")
 		}
@@ -323,6 +325,47 @@ func TestOneArchitectButADesignerForEachOrder(t *testing.T) {
 			w.texts["role optimizer"] = documents.Text{Text: "its own text\n\n## Files\na.md\n"}
 		})
 		w.begins(w.tell("optimizer", "the order"), "its own text\n\ntext of every role\n## Files\na.md\n\n\nthe order")
+	})
+}
+
+// Without this the person asks something in a pause and gets no answer, or an agent works
+// on in it, and nobody notices.
+func TestInAPauseOnlyThePersonsWordBeginsATurnOfTheManager(t *testing.T) {
+	inWorld(t, func(w *world) {
+		begun := func(want int, when string) {
+			t.Helper()
+			time.Sleep(time.Minute)
+			synctest.Wait()
+			if len(w.runs) != want {
+				t.Fatalf("%s: %d turns have begun, not %d", when, len(w.runs), want)
+			}
+		}
+		w.paused = true
+		architect := w.say("person", "architect", "the person to another")
+		manager := w.say("coordinator-9", "manager", "an agent")
+		w.tell("manager", "the program")
+		begun(0, "the person has said nothing to the manager")
+
+		w.say("person", "manager", "the person")
+		begun(1, "the person has said something to the manager")
+		w.hear(manager, "an agent", "the program", "the person")
+		w.say("coordinator-9", "manager", "an agent again")
+		w.end(number.Good, false)
+		begun(1, "the turn has ended, and only an agent's message waits")
+
+		w.say("person", "manager", "in the window")
+		begun(2, "the person has said something again")
+		w.end(number.Bad, false)
+		w.end(number.Bad, false)
+		begun(3, "two turns have broken off")
+		w.hear(manager, "an agent again", "in the window") // he hears it there, with no turn
+		w.say("coordinator-9", "manager", "the last")
+		begun(3, "what the person said is heard, and an agent's message waits")
+
+		w.act(func(*storage.Act) { w.paused = false }) // in an act, because the loop reads it in one
+		begun(5, "after the pause")
+		w.hear(manager, "the last")
+		w.hear(architect, "the person to another")
 	})
 }
 
