@@ -62,31 +62,31 @@ func (x oneAgent) Look(*storage.Act, string) (agents.Report, bool) {
 	return agents.Report{Project: "/some/project.git", Folder: "its folder", Waiting: x.has("message")}, true
 }
 
-// wakes writes each Wake into a file.
-type wakes struct {
+// waits writes each Wait into a file.
+type waits struct {
 	tracker.Door
 	file string
 }
 
-func (w wakes) Wake(_ *storage.Act, who, text string, after tracker.After) error {
+func (w waits) Wait(_ *storage.Act, who, text string, n number.N) error {
 	f, err := os.OpenFile(w.file, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0600)
 	if err != nil {
 		panic(err)
 	}
 	defer f.Close()
-	if _, err := fmt.Fprintln(f, who, text, after.Numbers); err != nil {
+	if _, err := fmt.Fprintln(f, who, text, n); err != nil {
 		panic(err)
 	}
 	return nil
 }
 
 // An agent that waits for a run is never left without news of it: it reads how
-// the run ended, or it goes on and its message is there once, before the Wake that
-// lets it be looked at. Both also when the program is exchanged meanwhile.
+// the run ended, or it goes on and the Tracker is asked once to bring it. Both also when
+// the program is exchanged meanwhile.
 func TestRunNeverLeavesAnAgentWaiting(t *testing.T) {
 	p := newProgram(t, func(home string) commands.Parts {
 		return commands.Parts{Machines: oneRun{signs: signs(home)}, Agents: oneAgent{signs: signs(home)},
-			Tracker: wakes{file: filepath.Join(home, "wakes")}}
+			Tracker: waits{file: filepath.Join(home, "waits")}}
 	})
 	t.Setenv("CORE_AGENT", "ann")
 	home := signs(p.home)
@@ -114,14 +114,14 @@ func TestRunNeverLeavesAnAgentWaiting(t *testing.T) {
 	if a := exchanged(1, "ended"); a != (answer{"1\none is red\n1 on srv1: exit 3, 12 s\n", 3}) {
 		t.Errorf("the run that ended gave %+v", a)
 	}
-	if home.has("wakes") {
-		t.Error("a run whose end was read made a Wake")
+	if home.has("waits") {
+		t.Error("a run whose end was read made a Wait")
 	}
 
 	if a := exchanged(2, "message"); a != (answer{"2\n2 has not begun (waits for a place). You will be told when it ends; core read 2 shows it.\n", 75}) {
 		t.Errorf("with a message waiting the answer was %+v", a)
 	}
-	if got, _ := os.ReadFile(filepath.Join(p.home, "wakes")); string(got) != "ann 2: core run 'go test' [2]\nann  [2]\n" {
-		t.Errorf("the Wakes were %q", got)
+	if got, _ := os.ReadFile(filepath.Join(p.home, "waits")); string(got) != "ann 2: core run 'go test' 2\n" {
+		t.Errorf("the Waits were %q", got)
 	}
 }

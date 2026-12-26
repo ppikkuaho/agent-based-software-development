@@ -89,6 +89,10 @@ func (r Reminders) Open(a *storage.Act, who string) []number.N {
 	return open
 }
 
+// ForAnswer is how long an agent that has written to somebody is left alone: 99 of
+// 100 answers come in this time.
+const ForAnswer = 15 * time.Minute
+
 // Rested is called when the agent's turn has ended. It clears away the wakes without
 // a text whose time is over: only this look ends them, not the clock. While a wake without a text is
 // open for the agent, it is left alone until its End. If it has asked again by then,

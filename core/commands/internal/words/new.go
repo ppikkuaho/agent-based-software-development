@@ -117,7 +117,7 @@ func makeReady(folder string) error {
 	if short == "true\n" { // Git fetches nothing from it, and calls that good
 		return errors.New("Its history is cut short, and a project needs all of it: git fetch --unshallow there.")
 	}
-	status := []string{"status", "--porcelain", "--untracked-files=normal", "--", ".", ":(exclude).gui2", ":(exclude,glob)**/.DS_Store"}
+	status := []string{"status", "--porcelain", "--", ".", ":(exclude).gui2", ":(exclude,glob)**/.DS_Store"}
 	ignored := ""
 	if there, err := os.ReadFile(filepath.Join(folder, principlesFile)); err == nil && !hasPrinciples(folder) {
 		if strings.HasPrefix(principles, string(there)) { // ours, from a try that was cut off

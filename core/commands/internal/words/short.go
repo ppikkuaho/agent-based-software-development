@@ -108,9 +108,7 @@ func tell(a *storage.Act, p Parts, by caller, words []string, text string) (stri
 	if agent == "" {
 		return "", nobody(words[0])
 	}
-	if _, ok := p.Agents.Look(a, by.name); ok { // it may stop until the answer is there; 99 of 100 come in this time
-		return agent, p.Tracker.Wake(a, by.name, "", tracker.After{Time: time.Now().Add(15 * time.Minute)})
-	}
+	p.Tracker.Asked(a, by.name)
 	return agent, nil
 }
 
@@ -214,25 +212,6 @@ func parseNumber(word string) number.N {
 	return number.N(n)
 }
 
-// parseAfter reads `after [N...] [[DATE] TIME]`, or nothing.
-func parseAfter(words []string, now time.Time) (after tracker.After, err error) {
-	if len(words) == 0 {
-		return after, nil
-	}
-	if words[0] != "after" || len(words) == 1 {
-		return after, errForm
-	}
-	for i, word := range words[1:] {
-		n := parseNumber(word)
-		if n == 0 {
-			after.Time, err = parseTime(words[1+i:], now)
-			return after, err
-		}
-		after.Numbers = append(after.Numbers, n)
-	}
-	return after, nil
-}
-
 // inOneLine is an item in a list. The reason can be the whole output of a check;
 // core read shows all of it.
 func inOneLine(i tracker.Item) string {
@@ -250,21 +229,6 @@ func firstLine(text string) string {
 func stands(i tracker.Item) string {
 	return fmt.Sprintf("with %s since %s%s%s%s", i.With, when(i.Since), waits(", after ", i.After), because(i.State),
 		waits(", to be woken after ", tracker.After{Numbers: i.Wake, Time: i.WakeAt}))
-}
-
-// waits is empty if after is.
-func waits(lead string, after tracker.After) string {
-	var parts []string
-	if len(after.Numbers) > 0 {
-		parts = append(parts, strings.Trim(fmt.Sprint(after.Numbers), "[]"))
-	}
-	if !after.Time.IsZero() {
-		parts = append(parts, when(after.Time))
-	}
-	if parts == nil {
-		return ""
-	}
-	return lead + strings.Join(parts, ", ")
 }
 
 func because(s number.State) string {

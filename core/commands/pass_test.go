@@ -43,7 +43,7 @@ func (badRun) Look(_ *storage.Act, n number.N) (machines.Report, bool) {
 // and leaves the item as it is, also when it is to go to the caller himself. The
 // same holds for open and wake, and for a number that does not exist. Nor does main
 // stay red unnoticed: what looks at it cannot be set to count changes instead.
-func TestPassAfterABadNumberDoesNothing(t *testing.T) {
+func TestASlipIsRefusedAndNothingIsDone(t *testing.T) {
 	p := newProgram(t, func(string) commands.Parts {
 		p := commands.Parts{Agents: anyAgent{project: "/some/project.git"}, Queue: noChanges{}, Machines: badRun{},
 			Housekeeping: noPause{}, Documents: documents.New(nil, func(string) string { return "" })}

@@ -9,7 +9,6 @@ import (
 	"core/machines"
 	"core/number"
 	"core/storage"
-	"core/tracker"
 )
 
 const (
@@ -95,11 +94,7 @@ func wait(p Parts, r way.Request, n number.N, since time.Time, command string) (
 			Text: fmt.Sprintf("%d %s. You will be told when it ends; core read %d shows it.\n", n, stands, n),
 			Exit: goesOn,
 		}
-		after := tracker.After{Numbers: []number.N{n}}
-		if err := p.Tracker.Wake(a, r.Agent, fmt.Sprintf("%d: core run '%s'", n, command), after); err != nil {
-			return err
-		}
-		return p.Tracker.Wake(a, r.Agent, "", after) // left alone until then; second, so the message is there first
+		return p.Tracker.Wait(a, r.Agent, fmt.Sprintf("%d: core run '%s'", n, command), n)
 	})
 	if err != nil {
 		return refused(err)

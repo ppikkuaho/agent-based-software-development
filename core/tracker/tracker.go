@@ -73,16 +73,24 @@ type Door interface {
 	// it has ended.
 	Change(a *storage.Act, item number.N, by, text string) error
 
-	// Wake brings the agent who one message, when all in after is met, also if
-	// it is already, or a number turns bad: text, and below it the bad number with
-	// its reason. Nothing is owed, and nobody is left alone for it. It returns an
-	// error for a number as Open does.
-	// Without a text it brings no message: who is only left alone until then, and
-	// after that, if it is at rest with no turn about to begin, looked at as by Rested.
-	// Another one for a time does not make that longer: at the end of the first, who is
-	// reminded and keeps its items, and is left alone anew until the newest is met.
-	// Of two wakes that are met by the same news, the one asked for first comes first.
+	// Wake brings the agent who one message, when all in after is met, also if it is
+	// already, or a number turns bad: text, and below it the bad number with its reason.
+	// Nothing is owed, and nobody is left alone for it. It returns an error for a number
+	// as Open does. Of two that are met by the same news, the one asked for first comes
+	// first.
 	Wake(a *storage.Act, who, text string, after After) error
+
+	// Wait is a Wake for an agent that can do nothing until n has ended: until then it is
+	// also left alone, and after the message, if it is at rest with no turn about to
+	// begin, looked at as by Rested.
+	Wait(a *storage.Act, who, text string, n number.N) error
+
+	// Asked says that who has written to somebody. An agent is then left alone for 15
+	// minutes, in which the answer can be there, and after that looked at in the same way.
+	// If it asks again meanwhile, that does not make them longer: at their end it is
+	// reminded and keeps its items, and is left alone anew until the newest are over.
+	// For anybody else it does nothing.
+	Asked(a *storage.Act, who string)
 
 	// Whenever sets up an automation, in place of the one that has the same name
 	// in the project. Without To, that one is gone. While its last item is open,
@@ -100,7 +108,7 @@ type Door interface {
 	// List gives what is open in the project. For an item that waits, State.Why
 	// has what is known of the numbers it waits for, or how many places are taken.
 	// For one that an agent has, Wake and WakeAt have what the agent waits to be
-	// woken for with a text.
+	// woken for by Wake or Wait.
 	List(a *storage.Act, project string) []Item
 
 	// Changed is called by main.go when something that has a number has news. A
@@ -113,7 +121,7 @@ type Door interface {
 
 	// Rested is called by main.go when an agent's turn has ended. If an item is
 	// still with the agent, it is reminded once; then the coordinator has the item.
-	// While a Wake without a text is open for the agent, it is left alone, as Wake says. The
+	// During a Wait, or the time after Asked, the agent is left alone, as they say. The
 	// coordinator is reminded once too, then the manager has it. He is reminded once
 	// and keeps the item. Nobody is reminded of what the person has.
 	Rested(a *storage.Act, agent string)
@@ -183,6 +191,7 @@ func (t *door) Change(a *storage.Act, item number.N, by, text string) error {
 	return t.items.Change(a, item, by, text)
 }
 
+// Without a text, which only Wait and Asked leave out, who is just left alone until then.
 func (t *door) Wake(a *storage.Act, who, text string, after After) error {
 	if err := t.waiting.Refuse(a, after.Numbers); err != nil {
 		return err
@@ -190,6 +199,20 @@ func (t *door) Wake(a *storage.Act, who, text string, after After) error {
 	t.waiting.Until(a, t.reminders.Wake(a, who, text, after.Time), after.Numbers, after.Time)
 	t.items.Fill(a)
 	return nil
+}
+
+func (t *door) Wait(a *storage.Act, who, text string, n number.N) error {
+	after := After{Numbers: []number.N{n}}
+	if err := t.Wake(a, who, text, after); err != nil {
+		return err
+	}
+	return t.Wake(a, who, "", after) // second, so the message is there first
+}
+
+func (t *door) Asked(a *storage.Act, who string) {
+	if _, ok := t.reminders.Agents.Look(a, who); ok {
+		t.Wake(a, who, "", After{Time: waiting.Now().Add(reminders.ForAnswer)}) // only a number can be refused
+	}
 }
 
 func (t *door) Whenever(a *storage.Act, w Automation) {
