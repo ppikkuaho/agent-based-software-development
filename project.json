@@ -8,6 +8,10 @@
       "uses": ["core"]
     },
     {
+      "run": "python3 core/trial.py",
+      "uses": ["core"]
+    },
+    {
       "run": "go vet ./... && go test -count=1 ./...",
       "uses": ["cmd", "internal", "docs/principles.go", "docs/principles.md", "go.mod", "go.sum"]
     },
