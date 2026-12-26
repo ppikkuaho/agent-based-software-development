@@ -14,7 +14,7 @@ It hides Freehand (which carries out what a model asks for), the Claude program 
 | Those files keep their names and meaning: turns of the version before go on beside the new one. | One side changed: `TestMessageThatATurnMissedBeginsTheNext`, `test_messages_and_work_survive_a_kill`. Both: the regular look |
 | A message is marked as heard only once the conversation is saved with it. | `test_goes_on_with_a_conversation_of_another_maker` |
 | If Claude does not answer (plan used up, login gone, service down), the turn waits. | `test_failures_are_told_apart` |
-| Tools are the same in the window and in all turns of that agent; model and effort change only with a summary. Otherwise the whole conversation is paid for again. | `test_a_turn_gives_way_and_takes_over_again`, `test_goes_on_with_its_own_summary`. That `internal/turn/turn.go` gives the manager's turns `CORE_WINDOW`: the regular look |
+| Tools are the same in the window and in all turns of that agent; model and effort change only with a summary. Otherwise the whole conversation is paid for again. | `test_a_turn_gives_way_and_takes_over_again`, `test_goes_on_with_its_own_summary`, and for the manager's turns `TestManagerHearsOfEachEditOnce` |
 | Only the user's plan pays: the Claude program gets no key, and is not asked while an answer would use paid credits. | `test_a_used_up_plan_costs_nothing` |
 | What `internal/turn/freehand/claude.py` does not know of the Claude program is never an answer. | `test_unknown_behaviour_fails_and_names_the_version` |
 

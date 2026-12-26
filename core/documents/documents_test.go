@@ -126,8 +126,10 @@ func TestTheFileAndTheManagerNeverOverwriteEachOther(t *testing.T) {
 	}
 	inFile("manager 4")
 	look(4, "manager")
+	edit("person 5")
+	look(5, "") // the manager hears of an edit only from here
 	s.Act(func(a *storage.Act) error {
-		for i, want := range []string{"person 1", "person 2", "person 3", "manager 4"} {
+		for i, want := range []string{"person 1", "person 2", "person 3", "manager 4", "person 5"} {
 			if got, ok := d.Read(a, project, "charter", i+1); !ok || got.Text != want {
 				t.Errorf("version %d is %+v, %v, not %q", i+1, got, ok, want)
 			}

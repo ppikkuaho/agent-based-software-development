@@ -6,11 +6,11 @@ Documents keeps every text of a project in all its versions: the charter, the li
 It hides where a text lies: in the records, in a file of the user's, or in the program itself, which brings the texts that a project begins with. What it promises the other parts stands in the comments of its `Door`, in `documents.go`.
 
 ## What is fixed
-No test checks these lines. "The regular look" does, the review of this part after every 15 changes.
+"The regular look" is the review of this part after every 15 changes.
 
 | Fixed | Who checks it |
 |---|---|
-| A text is found only by its project and its name. So a name stays for good, and so does the way `key` in `internal/texts` puts the two together. Otherwise the texts written so far are still in the records, but nobody finds them. | The regular look |
+| A text is found only by its project and its name. So a name stays for good, and so does the way `key` in `internal/texts` puts the two together. Otherwise the texts written so far are still in the records, but nobody finds them. | `core/trial.py` with the version in use |
 | Other parts ask by name for texts that come with the program, as `new project` or `role designer`. Whoever renames one looks for the name in all of `core`, also in the texts. | The regular look |
 | `internal/texts/every-role.md`, with the rules on security, is added only to the roles that come with the program. If it changes, somebody brings the change into each role that a project has written itself. | The regular look |
 | The charter and the current work are read inside an act, while everybody else waits, and at least once a second. So they stay few and small, and the project's folder is on this Mac's own disk. | The regular look |

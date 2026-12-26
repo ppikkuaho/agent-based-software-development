@@ -207,6 +207,12 @@ func TestHandInTiesTheItemToTheCommit(t *testing.T) {
 	expect(answer{"5: builder-3\n", 0}, "please go on", "pass", "5", "builder-3")
 	t.Setenv("CORE_AGENT", "builder-3")
 	expect(answer{"5: reviewer after 8\n", 0}, "mended", "hand-in")
+	for _, order := range []string{"one order", "another"} {
+		receive(t, p.call(order, "open", "builder-3"))
+	}
+	if a := receive(t, p.call("report", "hand-in")); a.exit != 1 || !strings.HasPrefix(a.text, "Nothing was handed in. Say which item is meant") {
+		t.Errorf("a hand-in that can mean two items gave %+v", a)
+	}
 
 	records(func(a *storage.Act, tracker tracker.Door) {
 		// Not three: the one that the Tracker refused is not there.

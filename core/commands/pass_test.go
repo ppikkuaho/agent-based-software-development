@@ -20,8 +20,8 @@ type anyAgent struct {
 	project string
 }
 
-func (x anyAgent) Look(*storage.Act, string) (agents.Report, bool) {
-	return agents.Report{Project: x.project}, true
+func (x anyAgent) Look(_ *storage.Act, name string) (agents.Report, bool) {
+	return agents.Report{Project: x.project}, name != "bilder"
 }
 
 func (anyAgent) Tell(_ *storage.Act, _, who, _ string) string { return who }
@@ -72,6 +72,9 @@ func TestPassAfterABadNumberDoesNothing(t *testing.T) {
 		}
 	}
 	list := receive(t, p.call("", "list"))
+	if a := receive(t, p.call("an order", "open", "bilder")); a != (answer{"Nobody is called bilder here. Nothing was done.\n", 1}) {
+		t.Errorf("an order for nobody gave %+v", a)
+	}
 	for n, why := range map[string]string{"41": "41 is bad (exit 1)", "42": "there is no 42"} {
 		for did, words := range map[string][]string{"opened": {"open", "builder-1"}, "passed": {"pass", "1", "done"}, "done": {"wake"}} {
 			if a := receive(t, p.call("a text", append(words, "after", n)...)); a != (answer{"Nothing was " + did + ": " + why + "\n", 1}) {

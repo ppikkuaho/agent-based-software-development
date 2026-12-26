@@ -11,8 +11,8 @@ The Interface (`core/commands`) is how agents, and an AI that speaks for the use
 | What `barrier.py` says, and what the user looks at, needs their yes. The commands' other words are decided in GUI 2. | `TestBarrier` for the refusal in `barrier.py`; otherwise the regular look |
 | The exit is 0 only if what was asked for has happened: agents write `core run '...' && core hand-in`. | `TestRunNeverLeavesAnAgentWaiting`, `TestPassAfterABadNumberDoesNothing`; for a new command the regular look |
 | A waiting command is an old program asking a new one. So its question, such as `run wait 57 ...`, and the fields of `Request` and `Answer` have to be understood by the version before and the next. | `core/trial.py` with the version in use, before a new one replaces it; not the check of a change |
-| Every command that takes a WHO first looks whether there is one. The Tracker does not, and an item for a misspelled name would lie unnoticed. | The regular look |
-| `core hand-in` without a number never guesses: it takes no item that was passed on, and asks if several can be meant. Otherwise the wrong order ends with this report. | `TestHandInTiesTheItemToTheCommit` for an item passed on; for several the regular look |
+| Every command that takes a WHO first looks whether there is one. The Tracker does not, and an item for a misspelled name would lie unnoticed. | `TestPassAfterABadNumberDoesNothing` for `core open`; for the other commands the regular look |
+| `core hand-in` without a number never guesses: it takes no item that was passed on, and asks if several can be meant. Otherwise the wrong order ends with this report. | `TestHandInTiesTheItemToTheCommit` |
 | Who may do something with an item, only the Tracker decides. A command passes on its refusal. | The regular look |
 | `barrier.py` works as an installed copy. A change on main does nothing until it is installed again. | The regular look |
 
