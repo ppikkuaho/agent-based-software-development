@@ -16,7 +16,6 @@ import (
 
 	"core/machines"
 	"core/machines/internal/places"
-	"core/machines/internal/runs"
 	"core/number"
 	"core/storage"
 )
@@ -378,8 +377,8 @@ func TestMachinesAreAskedAsTheSettingSays(t *testing.T) {
 	f := setUp(t)
 	f.pool(`{"here": {"places": 1, "processors": 2}, "old": {"places": 1, "processors": 2, "for": "tests"},
 		"new": {"places": 2, "processors": 2}}`, "")
-	defer func(before time.Duration) { runs.Patience = before }(runs.Patience)
-	runs.Patience = time.Second
+	defer func(before time.Duration) { places.Patience = before }(places.Patience)
+	places.Patience = time.Second
 	commit, err := exec.Command("git", "--git-dir", f.project, "rev-parse", "main").Output()
 	f.must(err)
 	f.start()

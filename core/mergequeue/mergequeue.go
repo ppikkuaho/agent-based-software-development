@@ -23,7 +23,8 @@ type Door interface {
 	// HandIn puts a commit in line and gives the change a number at once. News of
 	// it comes through changed. The same commit again has the same number only
 	// while it is still in line; otherwise it is tried anew. The news that a change
-	// is good comes once.
+	// is good comes once. The commit is in the project's repository already, under a
+	// name that keeps it there; the caller sees to that.
 	HandIn(a *storage.Act, project, commit string) number.N
 
 	// Look says how a change stands. While its check waits for a place, Why begins with

@@ -50,7 +50,9 @@ type Door interface {
 	// it runs and since when, or how it ended, with its output. False: n is no run.
 	Look(a *storage.Act, n number.N) (Report, bool)
 
-	// Stop ends the run. All that a run has started ends with it, stopped or not.
+	// Stop ends the run. When a copy has ended, stopped or not, nothing of it goes on; on
+	// this Mac only what it has put into a session of its own does. What a turn leaves
+	// running in a session of its own goes on, and is meant to.
 	Stop(a *storage.Act, n number.N)
 
 	// LeaveFree keeps 75, 50, 25 or 0 percent of this Mac free. Until it is
