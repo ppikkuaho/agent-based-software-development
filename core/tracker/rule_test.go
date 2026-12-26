@@ -29,7 +29,7 @@ type world struct {
 	told     []string // since the last step
 	begun    map[string]int
 	ended    string // what every agent said last
-	atWork   bool   // whether every agent has a turn or is about to
+	atWork   bool   // whether every agent has a turn; one that was told in this step is about to
 	texts    map[string]documents.Text
 	states   map[number.N]number.State
 	orders   int // how many may be under way at once
@@ -66,7 +66,8 @@ func (d itsDocuments) Write(_ *storage.Act, _, name, text, by string, seen int) 
 
 func (w *world) Look(_ *storage.Act, agent string) (agents.Report, bool) {
 	role, _, ok := strings.Cut(agent, "-")
-	return agents.Report{Project: project, Role: role, Ended: w.ended, AtWork: w.atWork}, ok
+	told := slices.ContainsFunc(w.told, func(s string) bool { return strings.HasPrefix(s, agent+" hears: ") })
+	return agents.Report{Project: project, Role: role, Ended: w.ended, AtWork: w.atWork || told}, ok
 }
 
 func (w *world) state(a *storage.Act, n number.N) (number.State, bool) {
@@ -219,6 +220,7 @@ func TestAnAgentThatStopsIsRemindedOnce(t *testing.T) {
 		run := w.change()
 		w.step(func(a *storage.Act) {
 			w.tracker.Wake(a, "builder-1", "the run has ended", tracker.After{Numbers: []number.N{run}})
+			w.tracker.Wake(a, "builder-1", "", tracker.After{Numbers: []number.N{run}}) // as core run does
 		})
 		w.rested("builder-1")
 		red := w.change()
@@ -258,26 +260,28 @@ func TestAnAgentThatStopsIsRemindedOnce(t *testing.T) {
 	})
 }
 
-// What comes to an agent while it waits to be woken does not lie still unnoticed,
-// and what it had before is left alone.
-func TestAnAgentThatWaitsIsRemindedOfWhatCameLater(t *testing.T) {
+// A finding does not stand still unnoticed with a coordinator who waits for its
+// review, and the review does not wait for one that he has put off until after it.
+func TestAWakeDoesNotExcuseAFinding(t *testing.T) {
 	bothWays(t, func(w *world) {
-		had := w.order("planner-1", "coordinator", "accept", nil, "coordinator-1 hears: # from planner-1\n\naccept")
-		run := w.change()
+		review := w.order("coordinator-1", "reviewer", "review", nil, "reviewer-1 hears: # from coordinator-1\n\nreview")
+		finding := w.order("reviewer-1", "coordinator", "a fault", nil, "coordinator-1 hears: # from reviewer-1\n\na fault")
 		w.step(func(a *storage.Act) {
-			w.tracker.Wake(a, "coordinator-1", "the run has ended", tracker.After{Numbers: []number.N{run}})
+			w.tracker.Wake(a, "coordinator-1", "the review has ended", tracker.After{Numbers: []number.N{review}})
 		})
-		later := w.order("builder-1", "coordinator", "I give up", nil, "coordinator-1 hears: # from builder-1\n\nI give up")
-
-		w.rested("coordinator-1", fmt.Sprintf("coordinator-1 hears: You stopped, and your assignment is still open: %d. "+
-			"If you need an answer first, ask with core tell. If you cannot go on, tell the coordinator why.", later))
+		reminder := fmt.Sprintf(" hears: You stopped, and your assignment is still open: %d. "+
+			"If you need an answer first, ask with core tell. If you cannot go on, tell the coordinator why.", finding)
+		w.rested("coordinator-1", "coordinator-1"+reminder)
 		w.rested("coordinator-1",
-			fmt.Sprintf("manager-1 hears: The agent on %d stopped again before it was finished. Nobody else has been started.", later),
-			fmt.Sprintf("manager-1 hears: %d from coordinator-1, opened by builder-1\n\nI give up", later))
+			fmt.Sprintf("manager-1 hears: The agent on %d stopped again before it was finished. Nobody else has been started.", finding),
+			fmt.Sprintf("manager-1 hears: %d from coordinator-1, opened by reviewer-1\n\na fault", finding))
+
+		w.pass(finding, "coordinator-1", "coordinator-1", "", []number.N{review},
+			fmt.Sprintf("manager-1 hears: Ticket %d was taken from you: “”. Nothing more is needed on it.", finding))
 		w.rested("coordinator-1")
-		if with := w.item(had).With; with != "coordinator-1" {
-			t.Errorf("the item from before the wake is with %s", with)
-		}
+		w.pass(review, "reviewer-1", "done", "", nil,
+			"coordinator-1 hears: the review has ended",
+			fmt.Sprintf("coordinator-1 hears: %d from coordinator-1 after %d, opened by reviewer-1\n\na fault", finding, review))
 	})
 }
 
@@ -616,6 +620,15 @@ func TestAReviewEndsWithItsFindings(t *testing.T) {
 			fmt.Sprintf("coordinator-1 hears: %d from coordinator-1 after %d\n\naccept", acceptance, review),
 			fmt.Sprintf("tester-1 hears: %d from reviewer-1 after %d\n\ntest it", later, review),
 			fmt.Sprintf("builder-2 hears: Ticket %d was taken from you: “”. Nothing more is needed on it.", second))
+
+		passed := w.order("coordinator-1", "reviewer", "review", nil, "reviewer-2 hears: # from coordinator-1\n\nreview")
+		third := w.order("reviewer-2", "builder", "a third", nil, "builder-3 hears: # from reviewer-2\n\na third")
+		w.pass(passed, "reviewer-2", "coordinator", "", nil,
+			fmt.Sprintf("coordinator-1 hears: %d from reviewer-2, opened by coordinator-1\n\nreview", passed))
+		w.pass(passed, "coordinator-1", "done", "", nil)
+		w.pass(third, "coordinator-1", "dropped", "no fault", nil,
+			fmt.Sprintf("coordinator-1 hears: %d from %d\n\nreview\n\n%[2]d: no fault", passed, third),
+			fmt.Sprintf("builder-3 hears: Ticket %d was taken from you: “no fault”. Nothing more is needed on it.", third))
 	})
 }
 

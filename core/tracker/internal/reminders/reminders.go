@@ -16,7 +16,6 @@ import (
 type wake struct {
 	ID        number.N
 	Who, Text string
-	Asked     time.Time // zero in a record from before there was this field: it excuses nothing
 }
 
 // wakes has one record, the list of the open wakes, the oldest first.
@@ -39,7 +38,7 @@ type Reminders struct {
 func (r Reminders) Wake(a *storage.Act, who, text string) number.N {
 	id := a.Number()
 	list, _ := wakes.Get(a, all)
-	wakes.Put(a, all, append(list, wake{id, who, text, time.Now()}))
+	wakes.Put(a, all, append(list, wake{id, who, text}))
 	return id
 }
 
@@ -73,19 +72,19 @@ func (r Reminders) Open(a *storage.Act, who string) []number.N {
 	return open
 }
 
-// Rested is called when the agent's turn has ended. What the agent had when it asked
-// for a wake that is still open is left alone. It is reminded once of each other item; one
-// that it was reminded of before goes to the coordinator, and from the coordinator
-// to the manager, in the agent's name, so that the agent is not told and woken. The
-// manager keeps his own.
+// Rested is called when the agent's turn has ended. While a wake without a text is
+// open for the agent, it is left alone. It is reminded once of each item; one that
+// it was reminded of before goes to the coordinator, and from the coordinator to the
+// manager, in the agent's name, so that the agent is not told and woken. The manager
+// keeps his own.
 func (r Reminders) Rested(a *storage.Act, agent string) {
 	list, _ := wakes.Get(a, all)
+	if slices.ContainsFunc(list, func(w wake) bool { return w.Who == agent && w.Text == "" }) {
+		return
+	}
 	report, _ := r.Agents.Look(a, agent)
 	var remind, again []number.N
 	for _, item := range r.Items.Held(a, agent) {
-		if slices.ContainsFunc(list, func(w wake) bool { return w.Who == agent && !w.Asked.Before(item.Since) }) {
-			continue
-		}
 		if since, ok := reminded.Get(a, item.N); ok && since.Equal(item.Since) {
 			again = append(again, item.N)
 			continue

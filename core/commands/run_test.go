@@ -81,8 +81,8 @@ func (w wakes) Wake(_ *storage.Act, who, text string, after tracker.After) error
 }
 
 // An agent that waits for a run is never left without news of it: it reads how
-// the run ended, or it goes on and exactly one Wake is there. Both also when the
-// program is exchanged meanwhile.
+// the run ended, or it goes on and its message is there once, before the Wake that
+// lets it be looked at. Both also when the program is exchanged meanwhile.
 func TestRunNeverLeavesAnAgentWaiting(t *testing.T) {
 	p := newProgram(t, func(home string) commands.Parts {
 		return commands.Parts{Machines: oneRun{signs: signs(home)}, Agents: oneAgent{signs: signs(home)},
@@ -121,7 +121,7 @@ func TestRunNeverLeavesAnAgentWaiting(t *testing.T) {
 	if a := exchanged(2, "message"); a != (answer{"2\n2 goes on. You will be told when it ends; core read 2 shows it.\n", 75}) {
 		t.Errorf("with a message waiting the answer was %+v", a)
 	}
-	if got, _ := os.ReadFile(filepath.Join(p.home, "wakes")); string(got) != "ann 2: core run 'go test' [2]\n" {
+	if got, _ := os.ReadFile(filepath.Join(p.home, "wakes")); string(got) != "ann 2: core run 'go test' [2]\nann  [2]\n" {
 		t.Errorf("the Wakes were %q", got)
 	}
 }
