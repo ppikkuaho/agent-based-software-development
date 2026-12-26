@@ -8,10 +8,11 @@ import (
 
 	"core/commands/internal/way"
 	"core/housekeeping"
+	"core/machines"
 	"core/storage"
 )
 
-var _ = command("use", "core use                                       how the program stands: its version, each pause, the last copy\n"+
+var _ = command("use", "core use                                       how the program stands: its version, each pause, what stays free of this Mac, the last copy\n"+
 	"core use FOLDER                                brings the build in FOLDER into use, and waits until it is up or turned back", use)
 
 // use is `core use` and `core use FOLDER`. While that one waits, it asks with `use
@@ -59,14 +60,15 @@ func exchanged(p Parts, folder string) way.Answer {
 }
 
 func standing(a *storage.Act, p Parts, _ caller, _ []string, _ string) (string, error) {
-	return inFull(p.Housekeeping.Look(a)), nil
+	return inFull(p.Housekeeping.Look(a), p.Machines.Free(a)), nil
 }
 
-func inFull(r housekeeping.Report) string {
+func inFull(r housekeeping.Report, free machines.Free) string {
 	said := []string{this(r)}
 	for _, pause := range r.Pauses {
 		said = append(said, paused(pause)+pause.Why)
 	}
+	said = append(said, staysFree(free))
 	if r.Coming != "" {
 		said = append(said, r.Coming+" is coming into use")
 	}
@@ -92,5 +94,21 @@ func this(r housekeeping.Report) string {
 
 // paused is what stands before the reason of a pause.
 func paused(p housekeeping.Pause) string {
-	return "Paused since " + when(p.Since) + ", " + named(p.Project) + ": "
+	by := ""
+	if p.ByUser {
+		by = "by the user "
+	}
+	return "Paused " + by + "since " + when(p.Since) + ", " + named(p.Project) + ": "
+}
+
+// staysFree names nobody if nobody is recorded: then an older version has set it, or nobody.
+func staysFree(f machines.Free) string {
+	said := fmt.Sprintf("%d percent of this Mac stay free", f.Percent)
+	if f.By == "" {
+		return said
+	}
+	if f.ByUser {
+		f.By = "the user"
+	}
+	return said + ", set by " + f.By + " on " + when(f.Since)
 }

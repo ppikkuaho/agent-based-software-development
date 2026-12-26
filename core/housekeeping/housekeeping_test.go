@@ -134,9 +134,9 @@ func pauses(d housekeeping.Door, a *storage.Act, line string) (answer any, ok bo
 	case line == "older resume":
 		pauseBefore.Put(a, "only", before{})
 	case do == "pause":
-		d.Pause(a, project, "somebody", "why")
+		d.Pause(a, project, "somebody", false, "why")
 	case do == "resume":
-		d.Resume(a, project)
+		d.Resume(a, project, "")
 	case do != "paused":
 		return nil, false
 	}
