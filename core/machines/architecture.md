@@ -13,7 +13,7 @@ On each machine our program `internal/holder/holder.py`, the *holder*, keeps a *
 | A copy is the folder as it was when the run was asked for, also if made again. | `TestCopySeesTheFolderAndLeavesItAlone`, `TestHolderIsGone` |
 | Checks get a place before all other copies. | `TestCheckGetsAPlaceBeforeBuilders` |
 | Copies that may last over five minutes leave checks a place on each kind of machine, unless the setting has only one. After five minutes a check takes the place of such a copy, once it begins there. | `TestMachinesAreAskedAsTheSettingSays` |
-| Holders outlive the program's version. So each version and the one before understand each other's holders, or turns under way never end. | `core/trial.py`, given the code of the version in use |
+| Holders outlive the program's version. So each version and the one before understand each other's holders, or turns under way never end. | `core/trial.py`, only if given the code of the version in use |
 | Only words in the log of the pool's `offload` tell that a copy used up its memory. If they change, it is made anew forever. | The regular look |
 | The box opens only what `internal/box/box.go` lists and the user's box.json adds; with a slip in that, only what a command needs to begin. Where reading is shut, so are the caches of core's parts and box.json's `shut`, except a command's own places. Copies here are in it. | `TestBoxOpensOnlyWhatTheUserHasAllowed`, `TestOnlyACopyOnThisMacIsInTheBox`; on the Mac, `core use` |
 | Agents reads the names in machines.json. | `test_commands_use_a_key_that_they_cannot_read` |
@@ -33,4 +33,4 @@ On each machine our program `internal/holder/holder.py`, the *holder*, keeps a *
 | The holder reads a copy's .profile outside the box, and a test can write it | The holder's next change |
 | Clearing old folders, 2 MB for each agent | When they take 5 GB |
 | `on`, the kind of machine in project.json, for builders' tests | The first project that needs a Mac |
-| A holder for each turn; all turns break off if theirs dies | Before a hundred orders at once |
+| A holder for each turn; now all turns break off if theirs dies | Before a hundred orders at once |
