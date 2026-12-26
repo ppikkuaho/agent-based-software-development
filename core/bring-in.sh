@@ -18,7 +18,7 @@ git archive "$new" core | tar -x -C "$trial/new"
 git archive "$old" core | tar -x -C "$trial/old"
 cp "$CORE_HOME/housekeeping/keep.sh" "$trial/old/core/housekeeping/" # core use leaves it as it is: the new core meets this one
 echo "The trial: from $old, in use, to $new, back, and there again"
-said=$(core run "python3 $trial/new/core/trial.py $trial/old/core") && end=0 || end=$?
+said=$(core run "python3 $trial/new/core/trial.py $trial/old/core" limit 10m) && end=0 || end=$?
 echo "$said"; n=${said%%[!0-9]*}
 while test $end = 75; do # core run comes back early when there is a message for the agent, and the trial goes on
 	sleep 2; case $(core read "$n") in "$n open"*) ;; "$n good"*) end=0;; *) core read "$n"; end=1;; esac
