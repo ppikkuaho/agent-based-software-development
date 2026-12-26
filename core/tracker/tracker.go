@@ -59,9 +59,9 @@ type Door interface {
 	// done, what waited for it goes on; if it is dropped, that comes back with the reason.
 	// A reviewer or tester is every agent whose role has that as its last word, such as
 	// security-reviewer.
-	// An item that a reviewer or tester opened or gave back ends only with him, the
-	// person, or the coordinator, the manager or the QA lead of its project: if anybody
-	// else ends it, it goes on to him.
+	// An item that a reviewer or tester opened or gave back ends only with him, whoever
+	// opened it, the person, or the coordinator, the manager or the QA lead of its project:
+	// if anybody else ends it, it goes on to him.
 	// Whoever ends an item with done, it first waits for what reviewers and testers opened
 	// while they had it, or had something found in it, and is still open, but for what
 	// waits for it. One who opened the item himself does not count.
