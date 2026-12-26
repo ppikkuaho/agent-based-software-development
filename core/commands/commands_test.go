@@ -94,10 +94,14 @@ type answer struct {
 
 // call is one `core ...`. The answer comes through the channel.
 func (p *program) call(text string, words ...string) <-chan answer {
+	return p.callWith(strings.NewReader(text), words...)
+}
+
+func (p *program) callWith(in io.Reader, words ...string) <-chan answer {
 	came := make(chan answer, 1)
 	go func() {
 		var out bytes.Buffer
-		exit := commands.Call(filepath.Join(p.home, "core.sock"), words, strings.NewReader(text), &out)
+		exit := commands.Call(filepath.Join(p.home, "core.sock"), words, in, &out)
 		came <- answer{out.String(), exit}
 	}()
 	return came
@@ -272,5 +276,25 @@ func TestCommandInHandIsAnsweredAtTheEnd(t *testing.T) {
 	p.start(t)
 	if a := receive(t, later); a != (answer{"2\n", 0}) {
 		t.Errorf("the call after the end got %+v", a)
+	}
+}
+
+type nothingOpen struct{ tracker.Door }
+
+func (nothingOpen) List(*storage.Act, string) []tracker.Item { return nil }
+
+// A program that calls core and leaves its stdin open is not held up by a command
+// that takes no text.
+func TestCommandWithoutTextDoesNotWaitForStdin(t *testing.T) {
+	p := newProgram(t, func(string) commands.Parts {
+		return commands.Parts{Agents: noAgents{}, Tracker: nothingOpen{}}
+	})
+	t.Setenv("CORE_AGENT", "person")
+	t.Setenv("CORE_PROJECT", "/some/project.git")
+	p.start(t)
+	in, open := io.Pipe()
+	defer open.Close()
+	if a := receive(t, p.callWith(in, "list")); a != (answer{"Nothing is open.\n", 0}) {
+		t.Errorf("list got %+v", a)
 	}
 }

@@ -8,7 +8,7 @@ import (
 	"core/storage"
 )
 
-var _ = command("wake", `core wake after [N...] [[DATE] TIME]           the message to yourself on stdin
+var _ = textCommand("wake", always, `core wake after [N...] [[DATE] TIME]           the message to yourself on stdin
                                                a DATE is 2026-12-27; a TIME is 09:40, without a DATE the next time the clock shows it`, inOneAct(wake))
 
 func wake(a *storage.Act, p Parts, by caller, words []string, text string) (string, error) {

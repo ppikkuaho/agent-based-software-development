@@ -15,7 +15,7 @@ import (
 	"core/tracker"
 )
 
-var _ = command("open", `core open WHO [after [N...] [[DATE] TIME]]     the text of the order on stdin
+var _ = textCommand("open", always, `core open WHO [after [N...] [[DATE] TIME]]     the text of the order on stdin
                                                below a line "## Files" in it, one path on each line, up to an empty line or the
                                                next "## " heading: a new agent has these files in full from the start`, inOneAct(open))
 
@@ -43,7 +43,7 @@ func open(a *storage.Act, p Parts, by caller, words []string, text string) (stri
 	return fmt.Sprintf("%d: %s%s", n, words[0], waits(" after ", after)), nil // the day shows a slip
 }
 
-var _ = command("pass", `core pass N WHO|done|dropped [after [N...] [[DATE] TIME]]
+var _ = textCommand("pass", always, `core pass N WHO|done|dropped [after [N...] [[DATE] TIME]]
                                                a text on stdin, if there is something to say`, inOneAct(pass))
 
 func pass(a *storage.Act, p Parts, by caller, words []string, text string) (string, error) {
@@ -73,7 +73,7 @@ func pass(a *storage.Act, p Parts, by caller, words []string, text string) (stri
 	return fmt.Sprintf("%d: %s%s", item, i.With, waits(" after ", i.After)), nil
 }
 
-var _ = command("change", "core change N                                  the new text on stdin", inOneAct(change))
+var _ = textCommand("change", always, "core change N                                  the new text on stdin", inOneAct(change))
 
 func change(a *storage.Act, p Parts, by caller, words []string, text string) (string, error) {
 	if len(words) != 1 || parseNumber(words[0]) == 0 {
@@ -94,7 +94,7 @@ func change(a *storage.Act, p Parts, by caller, words []string, text string) (st
 	return said, nil
 }
 
-var _ = command("tell", "core tell AGENT|ROLE                           the message on stdin", inOneAct(tell))
+var _ = textCommand("tell", always, "core tell AGENT|ROLE                           the message on stdin", inOneAct(tell))
 
 func tell(a *storage.Act, p Parts, by caller, words []string, text string) (string, error) {
 	if len(words) != 1 {

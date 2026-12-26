@@ -8,7 +8,7 @@ import (
 	"core/storage"
 )
 
-var _ = command("pause", "core pause                                     why on stdin", inOneAct(pause))
+var _ = textCommand("pause", always, "core pause                                     why on stdin", inOneAct(pause))
 
 func pause(a *storage.Act, p Parts, by caller, words []string, why string) (string, error) {
 	if len(words) != 0 {

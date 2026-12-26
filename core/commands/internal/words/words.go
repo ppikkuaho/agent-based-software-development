@@ -39,14 +39,24 @@ var table = map[string]entry{}
 type entry struct {
 	help string // its lines in the list of commands
 	do   func(Parts, way.Request) way.Answer
+	text func(words []string) bool // if a text on stdin belongs to the words after the name; nil: never
 }
 
-// command makes name a command. It is called as `var _ = command(...)`, so that a
-// new command is one new file and no list has to be changed for it.
+// command makes name a command to which no text belongs. It is called as
+// `var _ = command(...)`, so that a new command is one new file and no list has to
+// be changed for it.
 func command(name, help string, do func(Parts, way.Request) way.Answer) bool {
-	table[name] = entry{help, do}
+	table[name] = entry{help: help, do: do}
 	return true
 }
+
+// textCommand is command for one to which a text belongs, if text says so.
+func textCommand(name string, text func(words []string) bool, help string, do func(Parts, way.Request) way.Answer) bool {
+	table[name] = entry{help, do, text}
+	return true
+}
+
+func always([]string) bool { return true }
 
 // errForm is the answer to words that are no command. It is put together only when
 // it is read, because the commands enter themselves one after the other.
@@ -65,12 +75,23 @@ func (form) Error() string {
 
 // Do carries out one command. With --help as its only word it gives the list.
 func Do(p Parts, r way.Request) way.Answer {
-	if len(r.Words) > 0 && !slices.Equal(r.Words[1:], []string{"--help"}) {
-		if c, ok := table[r.Words[0]]; ok {
-			return c.do(p, r)
-		}
+	if c, ok := called(r.Words); ok {
+		return c.do(p, r)
 	}
 	return refused(errForm)
+}
+
+// TakesText says if a text on stdin belongs to words.
+func TakesText(words []string) bool {
+	c, _ := called(words)
+	return c.text != nil && c.text(words[1:])
+}
+
+func called(words []string) (c entry, ok bool) {
+	if len(words) > 0 && !slices.Equal(words[1:], []string{"--help"}) {
+		c, ok = table[words[0]]
+	}
+	return c, ok
 }
 
 // caller is who calls, and for which project.

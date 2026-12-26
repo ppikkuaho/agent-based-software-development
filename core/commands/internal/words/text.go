@@ -12,7 +12,7 @@ import (
 	"core/storage"
 )
 
-var _ = command("write", "core write NAME [version N]                    the whole text on stdin; N is the version you have read", withNote(write))
+var _ = textCommand("write", always, "core write NAME [version N]                    the whole text on stdin; N is the version you have read", withNote(write))
 
 func write(a *storage.Act, p Parts, by caller, words []string, text string) (way.Answer, error) {
 	name, seen, err := parseText(words)
