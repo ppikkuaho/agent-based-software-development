@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -161,7 +162,8 @@ func (p *program) ends() {
 
 // A new version comes into use only when the records are safe, stays only when it
 // has shown that it runs, and wherever the program is broken off, the exchange goes
-// on. The test does with the files what keep.sh does between two programs.
+// on. Old versions and copies go meanwhile, but none from which a process runs. The
+// test does with the files what keep.sh does between two programs.
 func TestUse(t *testing.T) {
 	home, build := t.TempDir(), t.TempDir()
 	in := func(name string) string { return filepath.Join(home, "housekeeping", name) }
@@ -177,7 +179,7 @@ func TestUse(t *testing.T) {
 	}
 	write := func(name, text string) { t.Helper(); must(os.WriteFile(in(name), []byte(text+"\n"), 0600)) }
 	remove := func(name string) { t.Helper(); must(os.RemoveAll(in(name))) }
-	copies := func() []string { all, _ := filepath.Glob(in("cache/before/*")); return all }
+	named := func(pattern string) []string { all, _ := filepath.Glob(in(pattern)); return all }
 	is := func(current, next string) {
 		t.Helper()
 		if read("current") != current || read("next") != next {
@@ -188,6 +190,7 @@ func TestUse(t *testing.T) {
 		must(os.WriteFile(filepath.Join(build, name), nil, 0700))
 	}
 	// ready looks at what has to be there when a program has ended for next.
+	// want is how many versions of today there are, each with its copy: all stay.
 	ready := func(current string, want int) (next string) {
 		t.Helper()
 		next = read("next")
@@ -195,8 +198,11 @@ func TestUse(t *testing.T) {
 		if _, err := os.Stat(filepath.Join(next, "core")); err != nil || filepath.Dir(next) != in("versions") {
 			t.Errorf("next is %q: %v", next, err)
 		}
-		if all := copies(); len(all) != want || all[want-1] != in("cache/before/"+filepath.Base(next)+".db") {
+		if all := named("cache/before/2*"); len(all) != want || all[want-1] != in("cache/before/"+filepath.Base(next)+".db") {
 			t.Errorf("the copies are %q, wanted %d, the last for %s", all, want, next)
+		}
+		if all := named("versions/2*"); len(all) != want {
+			t.Errorf("the versions are %q, wanted %d", all, want)
 		}
 		return next
 	}
@@ -241,7 +247,7 @@ func TestUse(t *testing.T) {
 
 	// The copy, put back, brings no version.
 	back := t.TempDir()
-	text, err := os.ReadFile(copies()[0])
+	text, err := os.ReadFile(named("cache/before/*")[0])
 	must(err)
 	must(os.WriteFile(filepath.Join(back, "records.db"), text, 0600))
 	p = start(t, back)
@@ -259,6 +265,29 @@ func TestUse(t *testing.T) {
 	p.kill()
 	comesUp(first)
 
+	// Two old versions, one of them named by keep.sh install and with a process that
+	// runs from it, and something that is not ours.
+	const runs, idle, other = "19990101-000000", "19990102-000000.000", "1999"
+	for _, name := range []string{runs, idle, other} {
+		must(os.MkdirAll(in("versions/"+name+"/freehand"), 0700))
+		write("cache/before/"+name+".db", "")
+	}
+	turn := exec.Command("sh", "-c", "read end", in("versions/"+runs+"/core"))
+	hold, err := turn.StdinPipe()
+	must(err)
+	must(turn.Start())
+	defer hold.Close()
+	stay := func(folder, ending string, want ...string) {
+		t.Helper()
+		var got []string
+		for _, path := range named(folder + "/1*") {
+			got = append(got, strings.TrimSuffix(filepath.Base(path), ending))
+		}
+		if want = append([]string{other}, want...); !slices.Equal(got, want) {
+			t.Errorf("of the old ones in %s %q are there, wanted %q", folder, got, want)
+		}
+	}
+
 	// Broken off between the steps of a version that is up: with next still there,
 	// and with next gone.
 	second := begin(first, 2)
@@ -268,12 +297,25 @@ func TestUse(t *testing.T) {
 	write("current", third)
 	remove("next")
 	comesUp(third)
+	// The five newest stay, however old.
+	stay("versions", "", runs, idle)
+	stay("cache/before", ".db", runs, idle)
 
 	// A version that ends on trial, three times the same build: keep.sh writes failed,
 	// removes next and starts the one before. The reason is always that of this time.
-	for i, want := range []int{4, 5, 5} {
+	for i, old := range []struct{ versions, copies []string }{
+		{[]string{runs, idle}, []string{idle}},
+		{[]string{runs}, nil},
+		{nil, nil}, // its process has ended
+	} {
+		if old.versions == nil {
+			hold.Close()
+			turn.Wait()
+		}
 		reason := fmt.Sprintf("panic: no such column\nthe %d. time", i+1)
-		write("failed", begin(third, want)+"\n"+reason)
+		write("failed", begin(third, 4+i)+"\n"+reason)
+		stay("versions", "", old.versions...)
+		stay("cache/before", ".db", old.copies...)
 		remove("next")
 		p := start(t, home)
 		if e := p.over(); e != (housekeeping.Report{Version: filepath.Dir(p.cmd.Path), Failed: build, Reason: reason}) {
