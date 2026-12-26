@@ -137,6 +137,16 @@ func (r *Runs) Box(a *storage.Act, f Folder, own ...string) []string {
 	return r.box.Words(from.Project, append(own, r.folders.Path(from.Project, from.Name))...)
 }
 
+func (r *Runs) BoxAt(project, folder string) []string {
+	// Git itself is not asked where its folder begins: a setting there can name another.
+	for at := folder; at != filepath.Dir(at); at = filepath.Dir(at) {
+		if _, err := os.Lstat(filepath.Join(at, ".git")); err == nil {
+			return r.box.Words(project, at)
+		}
+	}
+	return r.box.Words(project, folder)
+}
+
 func (r *Runs) BoxStands() string { return r.box.Stands() }
 
 func (r *Runs) Look(a *storage.Act, n number.N) (Report, bool) {
@@ -250,7 +260,7 @@ func (r *Runs) step(x run) error {
 func (r *Runs) take(x run) {
 	path, err := r.path(x)
 	if err == nil {
-		x.Commit, err = r.folders.AsItIs(path)
+		x.Commit, err = r.folders.AsItIs(path, r.box.Words(x.Project, path))
 	}
 	if err != nil {
 		r.end(x.N, err.Error())
@@ -297,13 +307,17 @@ func (r *Runs) settings(x run) (folders.Settings, error) {
 	return says, err
 }
 
-// repository is the one that has the commit of a copy: for a check no folder is laid out.
+// repository is one that has the commit of a copy, and that no agent can write: for a check
+// no folder is laid out.
 func (r *Runs) repository(x run) (string, error) {
 	if x.Check {
 		return x.Project, nil
 	}
 	path, err := r.path(x)
-	return folders.Repository(path), err
+	if err != nil {
+		return "", err
+	}
+	return r.folders.Kept(x.Project, path, x.Commit, r.box.Words(x.Project, path))
 }
 
 // serve gives places to all copies that wait: when another comes, and with each Beat.
@@ -377,7 +391,7 @@ func (r *Runs) begin(x run, place places.Place) error {
 			r.end(x.N, err.Error())
 			return nil
 		}
-		folders.Forward(x.Project, path)
+		folders.Forward(x.Project, path, r.box.Words(x.Project, path))
 		job.Folder = path
 	} else {
 		from, err := r.repository(x)

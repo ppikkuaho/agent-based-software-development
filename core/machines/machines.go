@@ -61,6 +61,11 @@ type Door interface {
 	// anew each time what the user has set. None: they have set nothing, or this is no Mac.
 	Box(a *storage.Act, f Folder, own ...string) []string
 
+	// BoxAt gives the words that go before a command of our own in folder, where an agent of
+	// the project works: it goes by what stands there, and reaches only the clone that folder
+	// lies in, and what Box opens. Outside an act.
+	BoxAt(project, folder string) []string
+
 	// BoxStands says in one line whether the box is on and holds, or what is wrong with its
 	// setting. It starts a program to see that, so nobody calls it in an act.
 	BoxStands() string

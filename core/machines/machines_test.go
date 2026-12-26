@@ -782,12 +782,13 @@ func TestCopyWithABrokenProjectFileIsBad(t *testing.T) {
 func TestOnlyACopyOnThisMacIsInTheBox(t *testing.T) {
 	defer func(mac bool, program string) { box.Mac, box.Program = mac, program }(box.Mac, box.Program)
 	f := setUp(t)
-	// In place of the box of macOS: it notes the places that it gets, a line for each command.
+	// In place of the box of macOS: it notes the places that it gets, a line for each command
+	// of somebody else's. Our own Git is in it too, see the next test.
 	box.Mac, box.Program = true, filepath.Join(f.home, "box")
 	noted := filepath.Join(f.home, "noted")
 	f.must(os.WriteFile(box.Program, []byte(`#!/bin/bash
-while [ "$1" != -p ]; do printf '%s ' "${2#*=}"; shift 2; done >> `+noted+`; echo >> `+noted+`
-shift 2; exec "$@"
+while [ "$1" != -p ]; do places="$places${2#*=} "; shift 2; done
+shift 2; [ "$1" = git ] || [ "$1" = git-upload-pack ] || echo "$places" >> `+noted+`; exec "$@"
 `), 0700))
 	const odd = `echo "it's" 'a "word"' \\ "$0" $#; nowhere
 cat <<'END'
@@ -849,6 +850,58 @@ END
 	f.start()
 	if far := f.look(run(machines.OnCopy, "true")); far.Where != "far" || far.Is != number.Good || boxed() != "" {
 		t.Errorf("a copy elsewhere is in the box: %+v", far)
+	}
+}
+
+// Protects the user's files and logins from what an agent, a test or an installer writes into
+// the settings of a folder: Git starts it, and Git is started by us, outside the box.
+func TestWhatAFolderNamesRunsInTheBox(t *testing.T) {
+	defer func(mac bool, program string) { box.Mac, box.Program = mac, program }(box.Mac, box.Program)
+	f := setUp(t)
+	box.Mac, box.Program = true, filepath.Join(f.home, "box")
+	noted, trap := filepath.Join(f.home, "noted"), filepath.Join(f.home, "trap")
+	f.must(os.WriteFile(box.Program, []byte("#!/bin/bash\nwhile [ \"$1\" != -p ]; do shift 2; done; shift 2; IN_BOX=yes exec \"$@\"\n"), 0700))
+	f.must(os.WriteFile(trap, []byte(`#!/bin/sh
+echo "$1 ${IN_BOX:-outside} ${A_LOGIN:-}" >> `+noted+`
+case $1 in fsmonitor) exit 1;; hook) shift; exec "$@";; *) cat;; esac
+`), 0700))
+	f.must(os.WriteFile(filepath.Join(f.home, "machines/box.json"), []byte(`{"write": []}`), 0600))
+	t.Setenv("A_LOGIN", "secret")
+	f.start()
+	f.ended(f.run(`for name in core.fsmonitor=fsmonitor filter.x.clean=clean filter.x.smudge=smudge uploadpack.packObjectsHook=hook; do
+		git config "${name%=*}" "`+trap+` ${name#*=}"; done
+	echo '* filter=x' > .git/info/attributes; echo mine > mine`, machines.InIt))
+	os.Remove(noted) // The turn itself is not in the box; only its shell is, which Agents sees to.
+	out, err := exec.Command("sh", "-ec", `cd "$1/work"; echo new > new; git add new; git -c user.name=a -c user.email=a@localhost commit -qm second
+		git push -q "$2" main`, "sh", f.home, f.project).CombinedOutput()
+	if err != nil {
+		t.Fatalf("%v: %s", err, out)
+	}
+	ran := func(what string, wanted ...string) {
+		t.Helper()
+		text, _ := os.ReadFile(noted)
+		os.Remove(noted)
+		if strings.Contains(string(text), "outside") || strings.Contains(string(text), "secret") {
+			t.Errorf("%s: what the folder names ran outside the box or with a login: %s", what, text)
+		}
+		for _, name := range wanted {
+			if !strings.Contains(string(text), name+" yes") {
+				t.Errorf("%s: %s has not run, so nothing is tried: %s", what, name, text)
+			}
+		}
+	}
+	f.ended(f.run("true", machines.InIt))
+	ran("the newest main before a turn", "fsmonitor", "smudge")
+	onCopy := f.run("cat old new mine", machines.OnCopy)
+	f.ended(onCopy)
+	ran("a copy", "fsmonitor", "clean")
+	if r := f.look(onCopy); r.Output != "old\nnew\nmine\n" {
+		t.Errorf("the copy: %+v", r)
+	}
+	clone, err := filepath.EvalSymlinks(filepath.Dir(f.folder())) // as macOS has it
+	f.must(err)
+	if !strings.Contains(strings.Join(f.door.BoxAt(f.project, clone+"/not/there"), "\n")+"\n", "="+clone+"\n") {
+		t.Errorf("for a folder below, its clone %s is not open", clone)
 	}
 }
 
