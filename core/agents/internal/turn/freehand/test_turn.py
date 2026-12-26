@@ -219,7 +219,7 @@ class Turn(Conversation):
         self.assertIn("this is open", self.asked[0][1])
         self.assertIn("shut: no such file, or it is shut to you, at the start", self.asked[0][1])
         self.assertNotIn("nobody may read this", self.asked[0][1])
-        self.assertEqual([Path(w).name for w in (self.dir / "boxed").read_text().split()], ["cat", "cat", "bash"])
+        self.assertEqual([Path(w).name for w in (self.dir / "boxed").read_text().split()], ["ls", "cat", "cat", "bash"])
         self.assertRegex(self.asked[1][1], "its ssh: /[^ ]*/in-box/ssh")            # the system's fails in the box
         self.tell(9, "once more, without a box.")
         self.ends(self.start(), 0, "All is done.\n")
