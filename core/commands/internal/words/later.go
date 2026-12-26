@@ -25,6 +25,11 @@ func wake(a *storage.Act, p Parts, by caller, words []string, text string) (stri
 	if _, ok := p.Agents.Look(a, by.name); !ok {
 		return "", fmt.Errorf("%s is no agent, so nobody would get the message. Nothing was done.", by.name)
 	}
+	for _, n := range after.Numbers {
+		if item, _ := p.Tracker.Look(a, n); item.With == by.name && !item.Waits {
+			return "", fmt.Errorf("Nothing was done: %d is with you", n) // it would wait for itself
+		}
+	}
 	if err := p.Tracker.Wake(a, by.name, text, after); err != nil {
 		return "", fmt.Errorf("Nothing was done: %w", err)
 	}

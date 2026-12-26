@@ -89,7 +89,8 @@ type Door interface {
 
 	// Rested is called by main.go when an agent's turn has ended. If an item is
 	// still with the agent, it is reminded once; then the coordinator has the item.
-	// An agent that waits to be woken, also without a text, is left alone. The
+	// While an agent waits to be woken, also without a text, it is left alone with
+	// the items that it had when it asked for that, not with any that came later. The
 	// coordinator is reminded once too, then the manager has it. He is reminded once
 	// and keeps the item. Nobody is reminded of what the person has.
 	Rested(a *storage.Act, agent string)
