@@ -30,4 +30,4 @@ It hides how waiting works, also across a restart; who may move an item; where i
 |---|---|
 | A list of what is open; now each step reads every item ever opened | When `core open` takes 0.3 seconds in use |
 | One limit on orders for all projects | When two busy projects start too many |
-| Telling whoever opened an item that it has ended | When somebody misses an end that mattered |
+| Telling whoever opened an item that it is done | When somebody misses an end that mattered |

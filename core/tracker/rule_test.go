@@ -251,7 +251,8 @@ func TestAnOrderReachesMain(t *testing.T) {
 	})
 }
 
-// A stage does not stand still unnoticed when one of its orders is dropped.
+// A stage does not stand still unnoticed when one of its orders is dropped, and no
+// order goes away by a slip in its number without a word to whoever opened it.
 func TestAStageOutlivesADroppedOrder(t *testing.T) {
 	bothWays(t, func(w *world) {
 		kept := w.order("planner-1", "builder", "one", nil, "builder-1 hears: # from planner-1\n\none")
@@ -274,6 +275,31 @@ func TestAStageOutlivesADroppedOrder(t *testing.T) {
 		w.pass(test, "tester-1", "done", "", nil)
 		w.pass(review, "reviewer-1", "done", "", nil,
 			fmt.Sprintf("qa-lead-1 hears: %d from planner-1 after %d %d\n\naccept", acceptance, test, review))
+
+		hears := func(who string, item number.N, by string) string {
+			return fmt.Sprintf("%s hears: Ticket %d, which you opened, was dropped by %s: “a slip”.", who, item, by)
+		}
+		late := w.change()
+		waiting := w.order("planner-1", "builder", "waits", []number.N{late})
+		w.pass(waiting, "coordinator-1", "dropped", "a slip", nil, hears("planner-1", waiting, "coordinator-1"))
+		held := w.order("planner-1", "architect-1", "held", nil, "architect-1 hears: # from planner-1\n\nheld")
+		w.pass(held, "architect-1", "dropped", "a slip", nil, hears("planner-1", held, "architect-1"))
+		both := w.order("planner-1", "planner-1", "his own", nil)
+		w.pass(both, "coordinator-1", "dropped", "a slip", nil, hears("planner-1", both, "coordinator-1"))
+
+		wish := w.order("person", "builder", "a wish", []number.N{late})
+		w.pass(wish, "coordinator-1", "dropped", "a slip", nil, hears("manager-1", wish, "coordinator-1"))
+		wish = w.order("person", "builder", "a wish", []number.N{late})
+		w.pass(wish, "manager-1", "dropped", "a slip", nil)
+		for _, program := range []string{"main is red", "tester"} { // an automation can have the name of a role
+			item := w.order(program, "builder", "look", []number.N{late})
+			w.pass(item, "coordinator-1", "dropped", "a slip", nil)
+		}
+
+		after := w.order("planner-1", "builder", "until then", []number.N{late})
+		w.pass(after, "coordinator-1", "dropped", "a slip", []number.N{late})
+		w.end(late, number.Good, "", hears("planner-1", after, "coordinator-1"))
+		w.end(late, number.Good, "")
 	})
 }
 
@@ -846,6 +872,7 @@ func TestAReviewEndsWithItsFindings(t *testing.T) {
 		w.pass(passed, "coordinator-1", "done", "", nil)
 		w.pass(third, "coordinator-1", "dropped", "no fault", nil,
 			fmt.Sprintf("coordinator-1 hears: %d from %d\n\nreview\n\n%[2]d: no fault", passed, third),
+			fmt.Sprintf("reviewer-2 hears: Ticket %d, which you opened, was dropped by coordinator-1: “no fault”.", third),
 			fmt.Sprintf("builder-3 hears: Ticket %d was taken from you: “no fault”. Nothing more is needed on it.", third))
 
 		stands := func(when string, want number.N) {

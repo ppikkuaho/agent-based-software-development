@@ -1,6 +1,6 @@
 // Package tracker knows what is open and who is next. An item is with exactly
-// one: an agent, the person, or what it waits for. Only whoever gets it hears of
-// it.
+// one: an agent, the person, or what it waits for. Whoever gets it
+// hears of it, and whoever opened it if somebody else drops it.
 package tracker
 
 import (
@@ -64,6 +64,8 @@ type Door interface {
 	// Whoever ends an item with done, it first waits for all open items opened by the
 	// reviewers and testers who have had it, but for those that wait for it. One who
 	// opened the item itself does not count.
+	// Once an item is dropped, whoever opened it is told by whom and why, unless he
+	// did it himself; for the person the manager is told, unless he did it.
 	// It returns an error if by is nobody of these, if there is no such item, if it
 	// has ended, for a number in after as Open does, or if one of them waits for the
 	// item itself, also through others. That the item is already
