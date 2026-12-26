@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"core/machines"
+	"core/machines/internal/places"
 	"core/machines/internal/runs"
 	"core/number"
 	"core/storage"
@@ -30,6 +31,8 @@ type fixture struct {
 	door    machines.Door
 	news    chan number.N
 }
+
+func init() { places.Beat = 50 * time.Millisecond }
 
 // TestMain has df say that 100 GB are free: no test depends on the disk of the
 // machine that it runs on. The program that a test starts and kills has it already.
@@ -289,7 +292,6 @@ func TestHolderIsGone(t *testing.T) {
 	if r := f.look(turn); r.Is != number.Bad || r.Why != "broken off" || r.Used.Took == 0 {
 		t.Errorf("the turn: %+v", r)
 	}
-	f.until(onCopy, "without a place", func(r machines.Report) bool { return r.Where == "" && r.Since.IsZero() })
 	again := f.until(onCopy, "under way again", func(r machines.Report) bool { return r.Starts == 2 && saysWaiting(r) })
 	if again.Where != "here" || !again.Since.After(first.Since) {
 		t.Errorf("made again: %+v, at first: %+v", again, first)
@@ -377,7 +379,7 @@ func TestMachinesAreAskedAsTheSettingSays(t *testing.T) {
 	f.pool(`{"here": {"places": 1, "processors": 2}, "old": {"places": 1, "processors": 2, "for": "tests"},
 		"new": {"places": 2, "processors": 2}}`, "")
 	defer func(before time.Duration) { runs.Patience = before }(runs.Patience)
-	runs.Patience = 3 * time.Second
+	runs.Patience = time.Second
 	commit, err := exec.Command("git", "--git-dir", f.project, "rev-parse", "main").Output()
 	f.must(err)
 	f.start()

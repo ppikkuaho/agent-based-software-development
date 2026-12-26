@@ -51,6 +51,10 @@ type machine struct {
 
 const tests = "tests"
 
+// Beat is how long whatever finds something in its way waits before it looks again, here
+// and in runs. Only a test sets it.
+var Beat = time.Second
+
 // Need is what a copy needs of a machine.
 type Need struct {
 	On    string // the kind of machine, "linux" or "mac", or any if it is empty
@@ -249,7 +253,7 @@ func (p *Places) Find(id string) (place Place, there, usedUp bool) {
 	if len(parts) != 3 {
 		return Place{}, false, false
 	}
-	for gone := time.Now().Add(patience); ; time.Sleep(time.Second) {
+	for gone := time.Now().Add(patience); ; time.Sleep(Beat) {
 		place, err := p.at(parts[0], parts[1], patience)
 		if err == nil || parts[0] == here || p.says(id, removed) || time.Now().After(gone) {
 			there = err == nil && place.ID == id
