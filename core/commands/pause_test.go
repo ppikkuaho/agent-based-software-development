@@ -11,8 +11,8 @@ import (
 )
 
 // Nobody but the user undoes a pause or a share of this Mac that they have set, or gives
-// out a word as theirs; what an agent has set, everybody can still change. Whoever is
-// refused leaves the records as they were. Only the user would notice if this broke.
+// out a word as theirs; what an agent has set, or the user has ended, everybody can still
+// change. Whoever is refused leaves the records as they were. Only the user would notice if this broke.
 func TestOnlyTheUserUndoesWhatTheyHaveSet(t *testing.T) {
 	p := newProgram(t, func(string) commands.Parts {
 		return commands.Parts{Agents: anyAgent{project: "/some/project.git"}, Tracker: nothingOpen{}}
@@ -102,6 +102,32 @@ func TestOnlyTheUserUndoesWhatTheyHaveSet(t *testing.T) {
 				}
 				if words[0] == "resume" && caller.word != "" && owner != "" && !strings.Contains(recorded("%"), "their second word") {
 					t.Errorf("%s, and the user's words are not kept", what)
+				}
+			}
+		}
+	}
+
+	// Each share of the user's binds the others, whatever number they want, until the user ends it with 0.
+	for _, share := range []string{"75", "50", "25"} {
+		for _, ends := range [][]string{{"person", "leave-free", "0"}, {"manager-1", "leave-free", "0", "person"}} {
+			set("")
+			do("person", "", "leave-free", share)
+			for _, who := range []string{"builder-1", "manager-1"} {
+				for _, wanted := range []string{"75", "50", "25", "0"} {
+					before := recorded("%")
+					if a := do(who, "", "leave-free", wanted); a.exit == 0 || recorded("%") != before {
+						t.Errorf("leave-free %s by %s, over %s of the user's, gave %+v", wanted, who, share, a)
+					}
+				}
+			}
+			do(ends[0], "", ends[1:]...)
+			if use := do("builder-1", "", "use").text; !strings.Contains(use, "\n0 percent of this Mac stay free, set by the user on ") {
+				t.Errorf("after %q core use shows %s", ends, use)
+			}
+			for _, who := range []string{"manager-1", "builder-1"} { // the second finds no mark of the user's from the first
+				a := do(who, "", "leave-free", share)
+				if use := do("builder-1", "", "use").text; a.exit != 0 || !strings.Contains(use, "\n"+share+" percent of this Mac stay free, set by "+who+" on ") {
+					t.Errorf("leave-free %s by %s, after %q, gave %+v, and core use shows %s", share, who, ends, a, use)
 				}
 			}
 		}
