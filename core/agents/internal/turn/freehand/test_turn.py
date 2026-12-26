@@ -1,5 +1,4 @@
 """core-freehand as core/build.sh makes it, with a scripted Claude: test_turn.py BUILD. Each test has a HOME of its own."""
-import hashlib
 import http.server
 import json
 import os
@@ -12,6 +11,9 @@ import time
 import unittest
 import uuid
 from pathlib import Path
+
+sys.path.append(str(Path(__file__).resolve().parent))
+from test_fake_openai import LIMIT, REFUSED, Service, think  # noqa: E402
 
 BUILD = Path(sys.argv.pop(1)).resolve()
 FAKE = Path(__file__).resolve().with_name("fake_claude.py")
@@ -40,7 +42,7 @@ class Conversation(unittest.TestCase):
         program.write_text(f"#!{sys.executable} -I\nimport runpy\n"
                            f"runpy.run_path({str(FAKE)!r}, {{'PROGRAM': __file__}}, '__main__')\n")
         program.chmod(0o700)
-        self.answers, self.asked = [], []                           # what Claude says next; when it was asked, and what
+        self.answers, self.asked = [], []                           # what the model says next; when it was asked, and what
         test = self
 
         class Model(http.server.BaseHTTPRequestHandler):
@@ -59,6 +61,11 @@ class Conversation(unittest.TestCase):
         self.addCleanup(server.server_close)
         self.addCleanup(server.shutdown)
         (self.gui2 / "api").write_text(f"http://127.0.0.1:{server.server_port}/")
+        self.openai = Service(self)
+        self.addCleanup(lambda: self.assertEqual(self.openai.wrong, []))
+        self.addCleanup(self.openai.close)
+        self.both = str(self.dir / "both")                          # core-freehand, with a stand-in for each maker
+        self.openai.program(BUILD, Path(self.both))
 
     def tell(self, n, text):
         (self.talk / "inbox/new").write_text(text)
@@ -124,6 +131,52 @@ class Turn(Conversation):
         self.assertEqual((self.work / "began").read_text(), "x\n")
         self.assertEqual(json.loads((self.talk / "config.json").read_text())["bash_timeout_s"], 660)
 
+    def test_works_with_a_model_of_openai(self):
+        # Protects the first role that gets such a model: until then no real use would show that its turns lose a message
+        # or work, stop where they should wait, or say the wrong command. And the owner's money: a key in place of the
+        # plan. Without a sign-in, with one that is refused and with a plan that is used up the turn goes on by itself.
+        def turn():
+            return self.start(self.both, setting=("gpt-6-astra", "high"), OPENAI_API_KEY="secret-key")
+        other = {"active": "me", "api_keys": {"OPENAI_API_KEY": "secret-key"}, "accounts": {"me": {
+            "client_id": "c", "access_token": "secret-login", "refresh_token": "r", "expires_at": 1e11, "plan_usage": True}}}
+        for folder in (self.dir / "core/agents", self.dir / "home/.freehand"):      # where Freehand itself would look
+            folder.mkdir(exist_ok=True)
+            (folder / "auth.json").write_text(json.dumps(other))
+        (self.gui2 / "freehand").mkdir()
+        (self.gui2 / "freehand/claude-plan-used-up-until").write_text(str(time.time() + 3600))      # not this maker's
+        command = (f"Sign in with: FREEHAND_HOME={self.gui2}/chatgpt PYTHONPATH={BUILD}/freehand/src {sys.executable} "
+                   "-P -m freehand login\n")
+        words = [f"message number {n}." for n in (1, 2, 3)]
+        self.tell(1, words[0])
+        self.answers = [think("I begin.", "echo x >> first", "echo x >> second; until test -e go; do sleep 0.02; done"),
+                         REFUSED, REFUSED, think("I go on.", "echo x >> third", "echo the fourth"), LIMIT, think("All is done."),
+                         think("And more.")]
+        first = turn()
+        self.assertEqual(first.stdout.readline(), f"ChatGPT is not signed in for the use of its plan. {command}")
+        self.assertEqual(self.asked, [])
+        self.openai.sign_in(self.gui2 / "chatgpt")
+        self.comes(self.work / "second")
+        self.tell(2, words[1])
+        os.killpg(first.pid, signal.SIGKILL)
+        self.ends(first, -signal.SIGKILL, "")
+        (self.work / "go").touch()
+
+        self.ends(turn(), 0, f"ChatGPT refused the sign-in (The sign-in has ended.). {command}The plan is used up.\nAll is done.\n")
+        self.tell(3, words[2])
+        self.ends(turn(), 0, "And more.\n")
+        self.ends(turn(), 0, "And more.\n")                         # nothing is left, so nobody is asked
+        self.assertEqual(self.openai.models, [("gpt-6-astra", "high")] * 4)
+        parts = [words[0], "I begin.", words[1], "I go on.", "the fourth\\n", "All is done.", words[2]]
+        heard = self.asked[3][1]
+        self.assertEqual([heard.count(p) for p in parts], [1] * len(parts))
+        self.assertEqual(sorted(parts, key=heard.index), parts)
+        self.assertEqual([heard.count(p) for p in ("this tool call has no result", "sealed ")], [2, 3])
+        self.assertEqual([(self.work / f).read_text() for f in ("first", "second", "third")], ["x\n"] * 3)
+        journal = [json.loads(line) for line in (self.talk / "log/journal.jsonl").read_text().splitlines()]
+        self.assertEqual([[e[k] for k in ("model", "input_tokens", "cached_tokens", "cache_write_tokens")] for e in journal
+                          if e["kind"] == "model_call"], [["gpt-6-astra", 1000, 700, 200]] * 4)
+        self.assertFalse((self.dir / "core/agents/no-login").exists())      # it would say that Claude's login is gone
+
     def test_begins_with_its_order_and_the_files_it_names(self):
         # Protects against an agent that works without its order or a file of it, and says nothing.
         parts = ["the text of the role.", "the order.", "the file, first line.\\nits last line."]
@@ -140,9 +193,9 @@ class Turn(Conversation):
         self.assertEqual(sorted(parts, key=self.asked[0][1].index), parts)
 
     def test_goes_on_with_a_conversation_of_another_maker(self):
-        # Protects the work of an agent whose role had another maker's model: a text, a call or a result that is lost or
-        # doubled on the way to Claude's form, also after a break or from a file in two forms, and nobody notices. And
-        # the plan: the model of its role, not the other one, goes on.
+        # Protects the work of an agent whose role gets another maker's model: a text, a call or a result that is lost or
+        # doubled on the way to Claude's form or back, also after a break or from a file in two forms, and nobody
+        # notices. And the plan: once the conversation has been shortened, the model of its role goes on.
         def message(role, kind, text):
             return {"type": "message", "role": role, "content": [{"type": kind, "text": text}]}
 
@@ -150,7 +203,6 @@ class Turn(Conversation):
             return [json.loads(f.read_text())["items"] for f in (good, transcript)]
         summary = message("user", "input_text", "The conversation history before this point was compacted into the "
                           "following summary:\n\n<summary>\n## Goal\nthe summary.\n</summary>")
-        shown = {"role": "user", "content": [{"type": "text", "text": summary["content"][0]["text"]}]}     # in Claude's form
         old = [summary, message("user", "input_text", "the inbox message."),
                {"type": "reasoning", "id": "rs_1", "summary": [{"type": "summary_text", "text": "the thinking."}],
                 "encrypted_content": "the secret thinking."},
@@ -166,7 +218,7 @@ class Turn(Conversation):
         (self.talk / ".state/meta.json").write_text(json.dumps({"turn": 2, "status": "done", "transcript_edit_pending": True}))
         (self.talk / "config.json").write_text(json.dumps({
             "provider": "openai-responses", "model": "gpt-6-astra", "reasoning_effort": "xhigh",
-            "summary": hashlib.sha256(json.dumps(shown, sort_keys=True).encode()).hexdigest()}))    # not a new one since
+            "summary": "of an earlier one"}))
         self.ends(self.start(), 0, "the last text.\n")
         self.assertEqual(files(), [old[:-1], old])                  # nothing to do, so nothing has changed
 
@@ -192,11 +244,29 @@ class Turn(Conversation):
         config = json.loads((self.talk / "config.json").read_text())
         self.assertEqual([config[k] for k in ("provider", "model", "reasoning_effort")], ["claude", "claude-opus-5-6", "medium"])
 
-        both = json.dumps({"items": [*old, *files()[1]]})
-        transcript.write_text(both)
+        (self.talk / "config.json").write_text(json.dumps({**config, "summary": "of an earlier one"}))
+        self.openai.sign_in(self.gui2 / "chatgpt")
         self.tell(3, "message number 3.")
+        before = files()
+        in_the_way.mkdir()                                          # config.json names the new maker, and it breaks off
+        said, _ = self.start(self.both, setting=("gpt-6-astra", "high")).communicate(timeout=30)
+        self.assertIn("IsADirectoryError", said)
+        self.assertEqual(json.loads((self.talk / "config.json").read_text())["model"], "gpt-6-astra")
+        self.assertEqual((files()[1], len(self.asked)), (before[1], 2))
+        in_the_way.rmdir()
+        self.answers = [think("Back again.")]
+        self.ends(self.start(self.both, setting=("gpt-6-astra", "high")), 0, "Back again.\n")
+        parts += ["And more.", "message number 3."]
+        heard = self.asked[2][1]
+        self.assertEqual([heard.count(p) for p in parts], [1] * len(parts))
+        self.assertEqual(sorted(parts, key=heard.index), parts)
+        self.assertEqual(self.openai.models, [("gpt-6-astra", "high")])
+
+        both = json.dumps({"items": [*old, *before[1]]})
+        transcript.write_text(both)
+        self.tell(4, "message number 4.")
         self.ends(self.start(), 1, "The conversation is in a form that Freehand cannot convert.\n")
-        self.assertEqual((transcript.read_text(), len(self.asked)), (both, 2))
+        self.assertEqual((transcript.read_text(), len(self.asked)), (both, 3))
 
     def test_a_used_up_plan_costs_nothing(self):
         # Protects the owner's money: paid credits are used after a used-up plan, or a key instead of the plan, and only

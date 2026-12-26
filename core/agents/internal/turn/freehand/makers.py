@@ -1,0 +1,87 @@
+"""Which maker a model belongs to, and all that differs between the makers: nobody else asks who the maker is."""
+import contextlib
+import shlex
+import sys
+import time
+from pathlib import Path
+
+import claude
+from freehand import session
+from freehand.runtime import agent as freehand, auth, providers
+
+GUI2 = Path.home() / ".local/share/gui2"                # not in the home of core, which the nightly copy takes along
+AGAIN_S = 60
+providers.PROVIDERS["claude"] = claude.Claude
+
+
+class Claude:
+    def prepare(self):
+        """What config.json has for this maker."""
+        claude.used_up().parent.mkdir(parents=True, exist_ok=True)  # or the time could not be written, and each answer paid
+        return {"provider": "claude", "api_base": claude.Claude.api_base, "auth": "none",
+                "claude": {"program": str(GUI2 / "claude-program"), "config_dir": str(GUI2 / "claude")}}
+
+    def credentials(self, force_refresh):
+        return None, "claude"                           # the program signs its own calls
+
+    def why(self, exc):
+        """What the agent says while nobody answers."""
+        return str(exc) if isinstance(exc, auth.NeedLogin) else freehand.error_detail(exc.body)
+
+    def until_the_plan_is_back(self):
+        """Seconds, if the shared file says that the plan is used up and names a time within the next minute."""
+        with contextlib.suppress(OSError, ValueError):
+            if 0 < (left := float(claude.used_up().read_text()) - time.time()) < AGAIN_S:
+                return left
+        return AGAIN_S
+
+    def apply_window(self, agent):
+        agent.provider.apply_window(agent)
+
+    def can_ask_itself(self, request):
+        """Whether the agent itself can write its summary, so that what it reads for it comes from the cache."""
+        return request.provider.branches(request)
+
+
+class OpenAI:
+    """Only with the ChatGPT sign-in, in a folder of its own: a key would be paid for beside the plan."""
+    address, folder = providers.Responses.api_base, GUI2 / "chatgpt"
+    sign_in = (f"Sign in with: FREEHAND_HOME={shlex.quote(str(folder))} PYTHONPATH="
+               f"{shlex.quote(str(Path(session.__file__).parents[1]))} {shlex.quote(sys.executable)} -P -m freehand login")
+
+    def prepare(self):
+        return {"provider": providers.RESPONSES, "api_base": self.address, "auth": "chatgpt"}
+
+    def credentials(self, force_refresh):
+        """Not Freehand's, which looks in FREEHAND_HOME. Only a secret called "chatgpt" is renewed after a 401."""
+        store = auth.Store(self.folder)
+        try:
+            if not store.has_login():                   # also with a sign-in that does not allow the use of the plan
+                raise auth.NeedLogin("ChatGPT is not signed in for the use of its plan")
+            return store.access_token(force_refresh), "chatgpt"
+        except auth.NeedLogin as exc:                   # Freehand's own words go on with a command for another folder
+            raise auth.NeedLogin(f"{str(exc).partition(';')[0]}. {self.sign_in}") from None
+
+    def why(self, exc):
+        said = str(exc) if isinstance(exc, auth.NeedLogin) else freehand.error_detail(exc.body)
+        refused = isinstance(exc, freehand.ModelError) and exc.status == 401
+        return f"ChatGPT refused the sign-in ({said}). {self.sign_in}" if refused else said
+
+    def until_the_plan_is_back(self):
+        return AGAIN_S                                  # OpenAI names no time
+
+    def apply_window(self, agent):
+        agent.cfg["context_window"] = session.context_window(agent.cfg["model"])    # None if Freehand does not know it
+
+    def can_ask_itself(self, request):
+        return True                                     # each call sends the whole conversation
+
+
+MAKERS = {"claude-": Claude(), "gpt-": OpenAI()}
+
+
+def of(model):
+    for beginning, maker in MAKERS.items():
+        if model.startswith(beginning):
+            return maker
+    sys.exit(f"The model {model} belongs to no maker that GUI 2 has: its name begins with none of {', '.join(MAKERS)}.")

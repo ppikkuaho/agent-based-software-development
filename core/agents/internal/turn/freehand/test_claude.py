@@ -26,7 +26,8 @@ from test_turn import BUILD, FAKE, call, say  # noqa: E402
 
 sys.path.insert(0, str(BUILD / "freehand"))
 import turn  # noqa: E402
-from turn import claude, freehand  # noqa: E402
+import claude  # noqa: E402
+from turn import freehand  # noqa: E402
 
 MODEL = "claude-opus-5-6"
 

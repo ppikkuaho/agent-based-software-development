@@ -42,7 +42,7 @@ class Window(turn.Worker):
         changed = super().sync()
         if self.mine:
             self.load_config()                          # each turn beside the window writes it, see shorten.setting()
-            self.provider.apply_window(self)
+            self.maker.apply_window(self)
             self.repair_tool_pairs()
             if not self.items and (self.h / "front").exists():      # it comes before the person's first word
                 text = session.context_block(Path.cwd(), project=False) + self.front()
