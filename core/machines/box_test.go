@@ -154,7 +154,7 @@ exec "$@"
 	write(file, fmt.Sprintf(`{"read": [], "b": {"read": [%q], "write": []}}`, home+"/not/there"))
 	base := []string{"CORE", "~/.gitconfig", "~/.config/git"}
 	check("a", "deny file-read*", "~", "/Volumes")
-	check("a", "allow file-read*", append(append(base[:3:3], "~/work/a"), always("a")...)...)
+	check("a", "allow file-read*", append(append(base[:3:3], "~/work/a/.gui2"), always("a")...)...)
 	check("b", "allow file-read*", append(append(base[:3:3], always("b")...), "~/not/there")...)
 	stands("written read", both)
 	stands("written", not)

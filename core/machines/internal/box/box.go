@@ -86,7 +86,7 @@ func (b *Box) words(project string, own []string, opened lists, shut shut) []str
 	if project != "" {
 		write = append(write, b.projects.Pages(project))
 		if folder, err := b.projects.At(project); err == nil { // One that is away is simply not open.
-			read = append(read, folder)
+			read = append(read, filepath.Join(folder, ".gui2")) // The rest of it is the person's; agents have clones.
 		}
 	}
 	write = append(write, opened.Write...)
