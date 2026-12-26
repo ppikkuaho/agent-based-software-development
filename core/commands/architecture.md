@@ -8,7 +8,7 @@ The Interface (`core/commands`) is how agents, and an AI that speaks for the use
 
 | Fixed | Who checks it |
 |---|---|
-| The user approved the words of the commands and their answers one by one. New or changed words need their yes first. | `TestBarrier` for the refusal in `barrier.py`; otherwise the regular look |
+| What `barrier.py` says, and what the user looks at, needs their yes. The commands' other words are decided in GUI 2. | `TestBarrier` for the refusal in `barrier.py`; otherwise the regular look |
 | The exit is 0 only if what was asked for has happened: agents write `core run '...' && core hand-in`. | `TestRunNeverLeavesAnAgentWaiting`, `TestPassAfterABadNumberDoesNothing`; for a new command the regular look |
 | A waiting command is an old program asking a new one. So its question, such as `run wait 57 ...`, and the fields of `Request` and `Answer` have to be understood by the version before and the next. | `core/trial.py` with the version in use, before a new one replaces it; not the check of a change |
 | Every command that takes a WHO first looks whether there is one. The Tracker does not, and an item for a misspelled name would lie unnoticed. | The regular look |
