@@ -313,8 +313,9 @@ func (r *Runs) serve() {
 	}
 }
 
-// round asks once who of the copies that wait gets a place, and records each answer as it
-// comes. Whoever need not wait any longer leaves here.
+// round asks once who of the copies that wait gets a place, and records each place as it
+// is given. Whoever need not wait any longer leaves here. What the others wait for is
+// recorded at the end, in one act: it often changes for all of them at once.
 func (r *Runs) round(here map[number.N]waiting) {
 	var copies []places.Copy
 	says, percent := map[number.N]string{}, 0 // why each of them waits, as it is recorded
@@ -334,6 +335,7 @@ func (r *Runs) round(here map[number.N]waiting) {
 			copies, says[x.N] = append(copies, c), x.State.Why
 		}
 	})
+	changed := map[number.N]string{}
 	r.places.Round(copies, percent, func(c places.Copy, why string) {
 		if c.Place != "" {
 			r.record(c.N, func(x *run) { x.Place = c.Place })
@@ -342,7 +344,17 @@ func (r *Runs) round(here map[number.N]waiting) {
 			close(here[c.N].over)
 			delete(here, c.N)
 		} else if says[c.N] != why {
-			r.record(c.N, func(x *run) { x.State.Why = why })
+			changed[c.N] = why
+		}
+	})
+	if len(changed) == 0 {
+		return
+	}
+	r.act(func(a *storage.Act) {
+		for n, why := range changed {
+			x, _ := all.Get(a, n)
+			x.State.Why = why
+			all.Put(a, n, x)
 		}
 	})
 }
