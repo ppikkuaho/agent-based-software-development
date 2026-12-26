@@ -51,10 +51,10 @@ type Door interface {
 	// yes with a condition, he passes back to whoever asked and does not end it:
 	// whoever waits for the item hears only that it has ended.
 	// An item that a reviewer or tester opened or gave back ends only with him, the
-	// coordinator or the manager: if anybody else ends it, it goes on to him. If he
-	// ends one that he did not open with done, it first waits for all open items that
-	// he opened, but for those that wait for it; so it does if he passed it on and the
-	// coordinator or the manager ends it.
+	// coordinator or the manager: if anybody else ends it, it goes on to him.
+	// Whoever ends an item with done, it first waits for all open items opened by the
+	// reviewers and testers who have had it, but for those that wait for it. One who
+	// opened the item itself does not count.
 	// It returns an error if by is nobody of these, if there is no such item, if it
 	// has ended, for a number in after as Open does, or if one of them waits for the
 	// item itself, also through others. That the item is already
