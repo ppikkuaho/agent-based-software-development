@@ -272,12 +272,16 @@ class Turn(Conversation):
             with (shut / "known").open("a") as known:
                 known.write(f"{name} {(there / name).with_suffix(".pub").read_text()}")
             settings += (f"Host {name}\nHostName 127.0.0.1\nPort {ports[name]}\nUser {me}\nHostKeyAlias {name}\n"
-                         f"IdentityFile {key}\nIdentityAgent none\nUserKnownHostsFile {shut / "known"}\n")
+                         f"IdentityFile {key}\nIdentityAgent none\nUserKnownHostsFile {shut / "known"}\n"
+                         "ConnectTimeout 9\nServerAliveInterval 31\nBatchMode yes\n")
         (shut / "config").write_text(settings)
         users, box = self.dir / "bin/ssh", self.dir / "box"         # ssh goes by the real home, whatever HOME says
         users.parent.mkdir()
         users.write_text(f'#!/bin/sh\nexec /usr/bin/ssh -F {shut / "config"} "$@"\n')
-        box.write_text('#!/bin/sh\ncase $* in */.ssh) exit 1;; esac\nexec "$@"\n')
+        beside = self.dir / "core/agents/ssh"                       # for writing the box opens only self.talk of agents
+        box.write_text('#!/bin/sh\ncase $* in */.ssh) exit 1;;\n'
+                       f'*SSH_CONFIG*) test ! -e {beside} || chmod -R a-w {beside};; esac\nexec "$@"\n')
+        self.addCleanup(lambda: beside.exists() and subprocess.run(["chmod", "-R", "u+w", beside]))
         users.chmod(0o700)
         box.chmod(0o700)
         self.assertEqual(subprocess.run([users, "two", "echo", "yes"], capture_output=True, text=True).stdout, "yes\n")
@@ -288,7 +292,10 @@ class Turn(Conversation):
                 f"rsync {there}/a one:{there}/c && echo by-rsync", f"git ls-remote one:{there}/repository && echo by-git"]
         other = (f"ssh -o HostName=127.0.0.1 -o Port={ports["two"]} -o HostKeyAlias=two -o StrictHostKeyChecking=no "
                  "two echo by-another; echo ended $?")
-        sock = self.talk / "ssh-turn/sock"
+        # Whoever writes the config or lays a link there decides what the key may do, or has a turn write a shut file.
+        change = ('echo "# x" >> "$CORE_SSH_CONFIG" || echo refused-file; ln -s x "$(dirname "$CORE_SSH_CONFIG")/y" || '
+                  "echo refused-link; ssh -G one | grep -cxE 'connecttimeout 9|serveraliveinterval 31|batchmode yes'")
+        sock = self.talk / "ssh-turn.sock"
 
         def nobody_listens():
             end = time.time() + 5
@@ -299,7 +306,8 @@ class Turn(Conversation):
                         asks.connect(str(sock))
                     time.sleep(0.02)
         more = {"CORE_BOX": json.dumps([str(box)]), "PATH": f"{BUILD}:{users.parent}:{os.environ['PATH']}"}
-        self.answers = [call("touch began; sleep 30"), call("; ".join(ways)), call(other), say("All is done.")]
+        self.answers = [call("touch began; sleep 30"), call("; ".join(ways)), call(other), call(change),
+                        say("All is done.")]
         turn = self.start(**more)
         self.comes(self.work / "began")
         os.killpg(turn.pid, signal.SIGKILL)
@@ -311,6 +319,7 @@ class Turn(Conversation):
             self.assertIn(f"{way}\\n", self.asked[2][1])
         self.assertIn("Permission denied (publickey)", self.asked[3][1])
         self.assertIn("ended 255", self.asked[3][1])
+        self.assertRegex(self.asked[4][1], r"refused-file\\n.*refused-link\\n.*\\n3\\n")
         os.killpg(turn.pid, signal.SIGKILL)                         # as the holder does when a turn has ended
         nobody_listens()
         secret = key.read_text().splitlines()[-3].encode()           # the first lines are the same in every key
