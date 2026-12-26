@@ -60,14 +60,15 @@ func (t Turns) Put(agent string, n number.N, text string) {
 }
 
 // PutQuiet is Put for a message that is heard like any other, but is no reason for a
-// turn to begin or to go on.
+// turn to begin or to go on. Until it is heard, another text takes the place of the one there.
 func (t Turns) PutQuiet(agent string, n number.N, text string) {
 	t.put(t.file(agent, n)+".quiet", agent, n, text)
 }
 
 func (t Turns) put(file, agent string, n number.N, text string) {
 	// In this order: the turn may rename the file between the two questions.
-	if exists(file) || t.Heard(agent, n) {
+	before, err := os.ReadFile(file)
+	if err == nil && string(before) == text || err != nil && t.Heard(agent, n) {
 		return
 	}
 	place(file, text)

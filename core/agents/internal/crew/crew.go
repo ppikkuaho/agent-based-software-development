@@ -3,6 +3,7 @@
 package crew
 
 import (
+	"crypto/sha256"
 	"fmt"
 	"maps"
 	"slices"
@@ -24,7 +25,7 @@ type Report struct {
 	Project string
 	Role    string // the role with which the agent was started
 	AtWork  bool
-	Waiting bool // a message is there that the agent has not heard yet; one about a steering text does not count
+	Waiting bool // a message is there that the agent has not heard yet; one about a steering text or its role does not count
 	Since   time.Time
 	Ended   string
 	Folder  machines.Folder
@@ -41,13 +42,18 @@ type agent struct {
 	Again               bool           // this turn was begun because the one before broke off
 	Front               string         // what begins its conversation, as long as it is not written; no turn begins before
 	Files               []string       // written with it: the paths whose text belongs behind it
-	Known               map[string]int // of the steering texts, the version it began with or was last told of
+	Known               map[string]int // of the steering texts and that of its role, the version it began with or was last told of
+	Told                string         // the mark of the text of its role that Known means; "": from a version that kept none
 }
+
+// mark tells one text of a role from another where the version cannot: all that come
+// with the program are version 0.
+func mark(role string) string { return fmt.Sprintf("%.8x", sha256.Sum256([]byte(role))) }
 
 type message struct {
 	N      number.N
 	Text   string
-	Quiet  string // the steering text it is about; it begins no turn. "": an ordinary message
+	Quiet  string // the text of Documents it is about; it begins no turn. "": an ordinary message
 	Person bool   // the person says it
 }
 
@@ -88,11 +94,11 @@ func (c *Crew) Tell(a *storage.Act, project, by, who, text string) string {
 			to, there = one(a, project, who)
 		}
 		if !there {
-			begins := []string{role}
+			var order []string
 			if !turn.One(who) { // else an order from days ago would stand in front for ever
-				begins, text = append(begins, text), ""
+				order, text = []string{text}, ""
 			}
-			to = c.fresh(a, project, who, begins...)
+			to = c.fresh(a, project, who, role, order...)
 		}
 	}
 	if text != "" {
@@ -105,31 +111,50 @@ func (c *Crew) Tell(a *storage.Act, project, by, who, text string) string {
 }
 
 // role gives what every agent of that role is told: the text of the role, and before
-// its "## Files" the paragraph "every role". False: there is no such role.
-func (c *Crew) role(a *storage.Act, project, name string) (string, bool) {
+// its "## Files" the paragraph "every role". Its version grows with each
+// edit of either. False: there is no such role.
+func (c *Crew) role(a *storage.Act, project, name string) (documents.Text, bool) {
 	role, ok := c.documents.Read(a, project, "role "+name, 0)
 	if !ok {
-		return "", false
+		return documents.Text{}, false
 	}
 	every, _ := c.documents.Read(a, project, "every role", 0) // it comes with the program
 	end := strings.Index(role.Text+"\n## Files\n", "\n## Files\n")
-	return role.Text[:end] + "\n" + every.Text + role.Text[end:], true
+	role.Text = role.Text[:end] + "\n" + every.Text + role.Text[end:]
+	role.Version += every.Version
+	return role, true
 }
 
-// fresh is a new agent, whose conversation begins with the texts.
-func (c *Crew) fresh(a *storage.Act, project, role string, begins ...string) agent {
-	x := agent{Name: fmt.Sprintf("%s-%d", role, a.Number()), Project: project, Role: role, Since: time.Now()}
+// fresh is a new agent, whose conversation begins with the text of its role and, if it is
+// there for one, the order.
+func (c *Crew) fresh(a *storage.Act, project, role string, text documents.Text, order ...string) agent {
+	x := agent{Name: fmt.Sprintf("%s-%d", role, a.Number()), Project: project, Role: role, Since: time.Now(), Told: mark(text.Text)}
 	x.Folder = c.machines.Folder(a, project, x.Name, "")
-	x.Known = c.front(a, &x, begins...)
+	x.Known = c.front(a, &x, append([]string{text.Text}, order...)...)
+	x.Known["role "+role] = text.Version
 	return x
 }
 
 // anew has x's conversation begin with the texts as they are now, from its next
-// summary on. That tells x nothing, so Known stays.
+// summary on. Until then x works by the text of its role that it was told last, so it gets
+// another one in a quiet message. If it has not heard the last such message, that one gets
+// the newest text. Known stays: of the steering texts this tells x nothing.
 func (c *Crew) anew(a *storage.Act, x *agent) {
-	if role, ok := c.role(a, x.Project, x.Role); ok {
-		c.front(a, x, role)
+	role, _ := c.role(a, x.Project, x.Role) // of a role with one agent the program has a text
+	c.front(a, x, role.Text)
+	before := x.Told
+	x.Told = mark(role.Text)
+	if before == "" || before == x.Told {
+		return
 	}
+	about := "role " + x.Role
+	x.Waiting = c.unheard(*x)
+	i := slices.IndexFunc(x.Waiting, func(m message) bool { return m.Quiet == about })
+	if i < 0 {
+		i = len(x.Waiting)
+		x.Waiting = append(x.Waiting, message{N: a.Number(), Quiet: about})
+	}
+	x.Waiting[i].Text = newRole + role.Text
 }
 
 // front puts together what begins x's conversation: the texts, behind them those of
@@ -288,26 +313,28 @@ func (c *Crew) look() {
 	if c.later != nil {
 		c.later.Stop()
 	}
-	steered := c.steer()
-	if c.begin(c.bring()) || steered {
+	lasting := c.steer()
+	if c.begin(c.bring()) || lasting {
 		c.later = time.AfterFunc(time.Second, c.look)
 	}
 }
 
 // steer looks whether a steering text has a version that an agent whose role has the
 // text does not know. The agent gets a quiet message, unless it wrote that version
-// itself or has not heard the last one about the text. It says whether there is such
-// an agent.
-func (c *Crew) steer() (steered bool) {
+// itself or has not heard the last one about the text. The same for the text of the role.
+// It says whether there is an agent of a role with one agent: only those hear of edits.
+func (c *Crew) steer() (lasting bool) {
 	c.store.Act(func(a *storage.Act) error {
 		for _, x := range agents.All(a) {
-			steering := c.turns.Role(x.Role).Steering
-			if len(steering) == 0 {
+			role := c.turns.Role(x.Role)
+			if !role.One {
 				continue
 			}
-			steered = true
-			known := map[string]int{}
-			for _, s := range steering {
+			lasting = true
+			own, _, _, _ := c.documents.Look(a, x.Project, "role "+x.Role)
+			every, _, _, _ := c.documents.Look(a, x.Project, "every role")
+			known := map[string]int{"role " + x.Role: own + every} // the version that role gives
+			for _, s := range role.Steering {
 				version, at, by, ok := c.documents.Look(a, x.Project, s.Name)
 				if !ok {
 					continue
@@ -329,11 +356,14 @@ func (c *Crew) steer() (steered bool) {
 		}
 		return nil
 	})
-	return steered
+	return lasting
 }
 
-// notice has the owner's words, as SteeringEdited of today's version.
-const notice = "[Message from GUI 2, not from an agent or the user]\nThe %s was edited at %s. You have not read the latest version."
+// The owner has approved these words. Behind newRole stands the whole text.
+const (
+	notice  = "[Message from GUI 2, not from an agent or the user]\nThe %s was edited at %s. You have not read the latest version."
+	newRole = "[Message from GUI 2, not from an agent or the user]\nThe text of your role has changed. From now on this one counts, in place of the one that you began with:\n"
+)
 
 // bring writes every front that is recorded, puts every message that waits into
 // its inbox, and says which those are.

@@ -38,6 +38,8 @@ type Door interface {
 	// order name below "## Files"; a text of Documents goes before a file of that name.
 	// The manager's conversation begins also with the charter and the current work, and
 	// it hears of every edit there that is not its own, without being woken for it.
+	// Of those six roles an agent also hears a new text of its role in this way, in full;
+	// any other agent keeps the one it began with.
 	// by is who says it: an agent or Person; anything else, such as "", is the program
 	// itself. In a pause no turn begins, but for one: what the person says to the agent
 	// with whom he can Talk begins its turn, and that brings it all that waits for it.
