@@ -393,7 +393,8 @@ func (t Items) judge(a *storage.Act, r record, by string) string {
 }
 
 // move records who gets the item, and from whom. Met does the rest, maybe before
-// Until returns, so nobody may record the r of before after this.
+// Until returns, so nobody may record the r of before after this. Whoever hands
+// something over himself that waits for nothing, and did not before, is not told.
 func (t Items) move(a *storage.Act, r record, by, to, reason string, after After) {
 	r.From, r.With, r.Reason, r.Since = by, to, reason, time.Now()
 	r.Queued, r.Waited = false, after.Numbers
@@ -401,6 +402,9 @@ func (t Items) move(a *storage.Act, r record, by, to, reason string, after After
 		r.Next = ""
 	}
 	records.Put(a, r.N, r)
+	if len(after.Numbers) == 0 && after.Time.IsZero() && t.knows(a, by, to) && !t.waits(a, r) {
+		return
+	}
 	t.waiting.Until(a, r.N, after.Numbers, after.Time)
 }
 
