@@ -137,8 +137,9 @@ class Turn(Conversation):
     def test_works_with_a_model_of_openai(self):
         # Protects the first role that gets such a model: until then no real use would show that its turns lose a message
         # or work, stop where they should wait, or say the wrong command. And the owner's money: a key in place of the
-        # plan. Without a sign-in, with one that does not allow the plan or is refused, and with a plan that is used up the
-        # turn goes on by itself, and the command it names gets the user out of that state.
+        # plan. Without a sign-in, and with one that does not allow the plan or is refused, the turn goes on by itself, and
+        # the command it names gets the user out of that state. A plan that is used up ends it at the first refusal:
+        # OpenAI wants no more requests then.
         def turn():
             return self.start(self.both, setting=("gpt-6-astra", "high"), OPENAI_API_KEY="secret-key")
         other = {"active": "me", "api_keys": {"OPENAI_API_KEY": "secret-key"}, "accounts": {"me": {
@@ -171,7 +172,10 @@ class Turn(Conversation):
         self.ends(first, -signal.SIGKILL, "")
         (self.work / "go").touch()
 
-        self.ends(turn(), 0, f"ChatGPT refused the sign-in (The sign-in has ended.). {command}\nThe plan is used up.\nAll is done.\n")
+        self.ends(turn(), 1, f"ChatGPT refused the sign-in (The sign-in has ended.). {command}\n"
+                  "127.0.0.1 is limiting requests from this account (HTTP 429): The plan is used up.\n")
+        self.assertEqual(len(self.answers), 4)                      # it was asked once, and not again
+        self.ends(turn(), 0, "All is done.\n")
         self.tell(3, words[2])
         self.ends(turn(), 0, f"ChatGPT refused the sign-in (The user is not valid.). {command}\nAnd more.\n")
         self.ends(turn(), 0, "And more.\n")                         # nothing is left, so nobody is asked
