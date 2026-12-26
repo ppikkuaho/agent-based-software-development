@@ -50,7 +50,7 @@ swap broken; touch end; logged 2 'b fails' # the one in use ends again and again
 crash='GUI 2 keeps crashing, and no work goes on. Tell Claude Code to get it going again.'
 is "$(head -n 2 told)" "$crash
 $crash" # at the third short end and at the fourth
-test "$(grep -c 'b fails' log)" -le 5 || fail 'no pause between two starts'
+sleep 1; test "$(grep -c 'b fails' log)" -le 5 || fail 'no pause between two starts'
 rm -f end; swap good; logged 5 'b begins'
 
 sleep 5; rm told; touch end; logged 6 'b begins' # a run of a minute, and the count begins again
