@@ -32,6 +32,7 @@ type world struct {
 	runs   []run
 	rested []string
 	paused bool
+	alarms []string
 	texts  map[string]documents.Text // the charter and the current work
 }
 
@@ -93,6 +94,8 @@ func (d itsDocuments) Look(_ *storage.Act, _, name string) (version int, at time
 }
 
 func (h itsHouse) Paused(*storage.Act) bool { return h.w.paused }
+
+func (h itsHouse) Alarm(text string) { h.w.alarms = append(h.w.alarms, text) }
 
 // inWorld runs do with a clock of its own: it stands still while anything works.
 func inWorld(t *testing.T, do func(w *world)) {
@@ -386,5 +389,39 @@ func TestManagerHearsOfEachEditOnce(t *testing.T) {
 		w.hear(manager, notice("charter"))
 		w.act(w.door.Start)
 		w.hear(manager)
+	})
+}
+
+// Without this everybody waits for the login, and the person hears of it from nobody.
+func TestPersonHearsThatTheLoginIsGone(t *testing.T) {
+	inWorld(t, func(w *world) {
+		file := filepath.Join(w.home, "agents/no-login")
+		minutes := func(n, want int) { // of the test's clock, in the middle between two looks
+			t.Helper()
+			w.alarms = nil
+			time.Sleep(time.Duration(n) * time.Minute)
+			synctest.Wait()
+			words := "GUI 2's Claude login has run out, and its agents are waiting. Tell Claude Code to sign GUI 2 in again."
+			if !slices.Equal(w.alarms, slices.Repeat([]string{words}, want)) {
+				t.Errorf("in %d minutes the person is told %q, not %d times the approved words", n, w.alarms, want)
+			}
+		}
+		w.paused = true // and there is no agent
+		w.act(w.door.Start)
+		time.Sleep(30 * time.Second)
+		minutes(5, 0)
+		if err := os.WriteFile(file, nil, 0600); err != nil {
+			t.Fatal(err)
+		}
+		refused := func() { // the file system has a clock of its own
+			t.Helper()
+			if err := os.Chtimes(file, time.Now(), time.Now()); err != nil {
+				t.Fatal(err)
+			}
+		}
+		refused()
+		minutes(1, 1)
+		refused()
+		minutes(5, 2) // after 30 and 90 seconds, and then it is old
 	})
 }

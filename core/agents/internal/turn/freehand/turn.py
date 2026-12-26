@@ -155,6 +155,14 @@ class Worker(shorten.Agent):
             f.rename(f.with_suffix(".heard"))
         self.taken, self.added = (), 0
 
+    def _send_request(self, token, kind):
+        """Every request goes through here, also one for a summary. crew tells the person as long as the file is new."""
+        try:
+            return super()._send_request(token, kind)
+        except auth.NeedLogin as exc:
+            (auth.home() / "no-login").write_text(f"{exc}\n", encoding="utf-8")
+            raise
+
     def call_model(self):
         if not self._compacting:                        # compact_context() has done it, and an edit since then counts
             self.hear()

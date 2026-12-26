@@ -5,6 +5,7 @@ package crew
 import (
 	"fmt"
 	"maps"
+	"os"
 	"slices"
 	"strings"
 	"sync"
@@ -237,6 +238,17 @@ func (c *Crew) Start(a *storage.Act) {
 		}
 	}
 	a.After(c.look)
+	a.After(c.login)
+}
+
+// login looks once a minute whether Claude refuses the login: turn.py then renews the
+// file about as often. Nobody clears it away, it gets old. The user approved the words.
+func (c *Crew) login() {
+	file, err := os.Stat(c.store.Folder("agents") + "/no-login")
+	if err == nil && time.Since(file.ModTime()) < 2*time.Minute {
+		c.house.Alarm("GUI 2's Claude login has run out, and its agents are waiting. Tell Claude Code to sign GUI 2 in again.")
+	}
+	time.AfterFunc(time.Minute, c.login)
 }
 
 // follow records what follows the end of a turn, if it has ended. A turn that
