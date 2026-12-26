@@ -240,8 +240,8 @@ func (c *Crew) Start(a *storage.Act) {
 }
 
 // follow records what follows the end of a turn, if it has ended. A turn that
-// broke off is begun again; not if it was begun for that reason and broke within
-// a minute, or one that cannot start would be begun for ever.
+// broke off is begun again; not if it was begun for that reason, or one that
+// breaks off each time would be begun for ever.
 func (c *Crew) follow(a *storage.Act, x agent) {
 	run, _ := c.machines.Look(a, x.Run)
 	if run.Is == number.Open {
@@ -253,7 +253,7 @@ func (c *Crew) follow(a *storage.Act, x agent) {
 		x.Said = run.Why
 	}
 	x.Waiting = c.unheard(x)
-	x.Again = broke && !(x.Again && run.Used.Took < time.Minute) // the time it ran, not the time it waited for a machine
+	x.Again = broke && !x.Again
 	x.Due = x.Again || !broke && slices.ContainsFunc(x.Waiting, loud)
 	agents.Put(a, x.Name, x)
 	if x.Due {
