@@ -19,6 +19,10 @@ import (
 // Mac says whether this machine has boxes. Only a test sets it.
 var Mac = runtime.GOOS == "darwin"
 
+// Program is what macOS has for it, by its full path: a profile of the shell may set PATH.
+// Only a test sets it.
+var Program = "/usr/bin/sandbox-exec"
+
 // Projects is what the box asks about them, also inside an act.
 type Projects struct {
 	Names func() []string
@@ -54,6 +58,20 @@ func (b *Box) Words(project string, own ...string) []string {
 	return b.words(project, own, opened, shut)
 }
 
+// Line has a shell run command behind the words, with the same output and exit as without
+// them. Without words, or without a command, it is command itself.
+func Line(words []string, command string) string {
+	if len(words) == 0 || command == "" {
+		return command
+	}
+	line := "exec"
+	// The holder has a line of its own before a command, so Bash counts from the second one.
+	for _, word := range append(words[:len(words):len(words)], "/bin/bash", "-c", "\n"+command) {
+		line += " '" + strings.ReplaceAll(word, "'", `'\''`) + "'"
+	}
+	return line
+}
+
 // shut is what the box keeps from a command.
 type shut int
 
@@ -68,7 +86,7 @@ func (b *Box) words(project string, own []string, opened lists, shut shut) []str
 		return nil
 	}
 	// The paths are parameters, so that no letter in one can mean anything to the profile.
-	words, n := []string{"sandbox-exec"}, 0
+	words, n := []string{Program}, 0
 	each := func(form string, paths ...string) (said string) {
 		for _, path := range paths {
 			words = append(words, "-D", fmt.Sprintf("P%d=%s", n, real(path)))
@@ -232,7 +250,6 @@ func (b *Box) Stands() string {
 	default:
 		said = "The box DOES NOT HOLD: tell the manager"
 	}
-	said += ". Tests on this Mac run outside it"
 	if slip != nil {
 		said += ". " + slip.Error()
 	}

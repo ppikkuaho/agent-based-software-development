@@ -12,6 +12,7 @@ import (
 	"io/fs"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
 	"runtime"
 	"slices"
@@ -158,10 +159,21 @@ func (p *Place) Bring(project, from, commit string) error {
 	return nil
 }
 
+// Own gives the folders that are a copy's own there, if the place is on this machine.
+// Elsewhere there are none.
+func (p Place) Own(project string) []string {
+	if p.Machine != here {
+		return nil
+	}
+	return holder.Own(p.folder, p.name(), project)
+}
+
+func (p Place) name() string { return path.Base(path.Dir(p.ID)) } // machine/name/token
+
 // at gives the place with this name on the machine, if its holder answers within
 // that time. If one of the pool does not, it is connected for the next time.
 func (p *Places) at(machine, name string, within time.Duration) (Place, error) {
-	place := Place{Machine: machine, Socket: filepath.Join(p.folder, machine, name+".sock")}
+	place := Place{Machine: machine, Socket: filepath.Join(p.folder, machine, name+".sock"), folder: filepath.Join(p.folder, machine)}
 	if machine != here {
 		var err error
 		if place.folder, err = p.given(machine, name); err != nil {
