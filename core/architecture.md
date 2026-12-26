@@ -79,4 +79,4 @@ The parts were drawn twice, by two agents who did not know of each other, and co
 ## Left out, and when it would be time
 - **Conversations on other machines:** when the memory of the Mac is full; by our figures at about 90 agents at once, with half of it kept free.
 - **Models that work closed in:** when one is approved. Machines then gives a closed folder, and Agents runs each command there.
-- **Choosing a machine, stopping an agent, taking a change back out of the line:** nobody has needed them so far.
+- **Choosing a machine, stopping an agent:** nobody has needed them so far.

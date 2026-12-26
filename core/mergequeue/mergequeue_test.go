@@ -151,7 +151,7 @@ func (f *fixture) commit(first, file, text string) string {
 func (f *fixture) handIn(commits ...string) (all []number.N) {
 	f.act(func(a *storage.Act) {
 		for _, c := range commits {
-			all = append(all, f.queue.HandIn(a, f.project(), c))
+			all = append(all, f.queue.HandIn(a, f.project(), c, 0))
 		}
 	})
 	return all
@@ -284,6 +284,9 @@ func TestRedCountsAgainstWhoeverCausedIt(t *testing.T) {
 		if f.has(commit, "silent") {
 			return red(" \n")
 		}
+		if f.has(commit, "stopped") {
+			return machines.Report{State: number.State{Is: number.Bad, Why: "stopped"}, Output: "12 tests are green\n"}
+		}
 		if strings.Contains(f.pool.given[len(f.pool.given)-1], "main cannot pass it") {
 			return red("its own check")
 		}
@@ -293,15 +296,19 @@ func TestRedCountsAgainstWhoeverCausedIt(t *testing.T) {
 		return green
 	}
 	n := f.handIn(f.commit(first, "fault", "fault"))[0]
-	if r := f.next(n); r.Is != number.Bad || r.Why != "red at "+f.pool.checked[0] || r.Main != "" {
+	if r := f.next(n); r.Is != number.Bad || r.Why != "test: exit 1\nred at "+f.pool.checked[0] || r.Main != "" {
 		t.Errorf("red, and main alone green: %+v", r)
 	}
 	n = f.handIn(f.commit(first, "silent", "silent"))[0]
 	if r := f.next(n); r.Is != number.Bad || r.Why != "test: exit 1" {
 		t.Errorf("red without a word: %+v", r)
 	}
+	n = f.handIn(f.commit(first, "stopped", "stopped"))[0]
+	if r := f.next(n); r.Is != number.Bad || r.Why != "test: stopped\n12 tests are green" {
+		t.Errorf("stopped after it has written something: %+v", r)
+	}
 	n = f.handIn(f.commit(first, "project.json", `{"checks": [{"run": "main cannot pass it"}]}`))[0]
-	if r := f.next(n); r.Is != number.Bad || r.Why != "its own check" {
+	if r := f.next(n); r.Is != number.Bad || r.Why != "main cannot pass it: exit 1\nits own check" {
 		t.Errorf("red with a check that main cannot pass: %+v", r)
 	}
 
@@ -315,13 +322,13 @@ func TestRedCountsAgainstWhoeverCausedIt(t *testing.T) {
 	waits := f.handIn(f.commit(first, "a", "innocent"))[0]
 	// The check of the change waits, begins and is red, and then that of main alone.
 	joined := f.checkWaits(waits, noPlace, "", check)
-	f.checkWaits(waits, noPlace+"\nred at "+joined, "red at "+joined, check)
+	f.checkWaits(waits, noPlace+"\ntest: exit 1\nred at "+joined, "test: exit 1\nred at "+joined, check)
 	f.act(func(*storage.Act) { f.pool.check = check })
 	r, is := f.nextWithMain(waits)
-	if r.Is != number.Open || r.Why != "waits because of main, not because of this change\nred at "+main || r.Main != "" || r.Project != f.project() {
+	if r.Is != number.Open || r.Why != "waits because of main, not because of this change\ntest: exit 1\nred at "+main || r.Main != "" || r.Project != f.project() {
 		t.Errorf("red, and main alone red: %+v", r)
 	}
-	if is != (number.State{Is: number.Bad, Why: "red at " + main}) {
+	if is != (number.State{Is: number.Bad, Why: "test: exit 1\nred at " + main}) {
 		t.Errorf("main is red, and inside the news of it Main says %+v", is)
 	}
 	f.good(f.handIn(f.commit(first, "repair", "repair"))[0])
@@ -366,7 +373,7 @@ func TestRedRoundCountsAgainstTheOneAtFault(t *testing.T) {
 	all := f.handIn(f.commit(first, "a", "one"), f.commit(first, "fault", "two"),
 		f.commit(first, "b", "three"), f.commit(first, "c", "four"))
 	f.good(all[0])
-	if r := f.next(all[1]); r.Is != number.Bad || r.Why != "red" {
+	if r := f.next(all[1]); r.Is != number.Bad || r.Why != "test: exit 1\nred" {
 		t.Errorf("the one at fault: %+v", r)
 	}
 	f.good(all[2])
@@ -579,7 +586,7 @@ func TestInAPauseAProjectTakesNoStepAndAnotherDoes(t *testing.T) {
 		f.act(func(a *storage.Act) {
 			paused = true
 			do(a)
-			n = f.queue.HandIn(a, other, commit)
+			n = f.queue.HandIn(a, other, commit, 0)
 		})
 		if r, _ := f.nextWithMain(n); r.Is != number.Good {
 			t.Fatalf("%s: the change of the other project: %+v", what, r)
@@ -628,7 +635,7 @@ func TestInAPauseAProjectTakesNoStepAndAnotherDoes(t *testing.T) {
 	n, run = runs("b")
 	inPause("a check has come out red", ends(run, red("red")))
 	goesOn()
-	if r := f.next(n); r.Is != number.Bad || r.Why != "red" {
+	if r := f.next(n); r.Is != number.Bad || r.Why != "test: exit 1\nred" {
 		t.Errorf("red, and main alone green: %+v", r)
 	}
 	after("main alone is checked once", 3)
@@ -653,8 +660,151 @@ func TestInAPauseAProjectTakesNoStepAndAnotherDoes(t *testing.T) {
 	f.good(n)
 	after("the change that main held up is checked once", 6)
 
-	inPause("a change is handed in", func(a *storage.Act) { n = f.queue.HandIn(a, f.project(), f.commit(first, "d", "d")) })
+	inPause("a change is handed in", func(a *storage.Act) { n = f.queue.HandIn(a, f.project(), f.commit(first, "d", "d"), 0) })
 	goesOn()
 	f.good(n)
 	after("the change handed in is checked once", 7)
+}
+
+// What the user has dropped does not get to main, whatever the queue is doing with it
+// at that moment, and nobody else in line loses by it.
+func TestTakenBackStaysOffMain(t *testing.T) {
+	const why = "taken back: its order was dropped"
+	never := func() bool { return false }
+	asked := never // whether there is a pause; read and changed in acts
+	f := setUp(t, func(string) bool { return asked() })
+	first := f.git("rev-parse", "main")
+	onMain := func(commit string) bool { return strings.Contains(f.git("rev-list", "main"), commit) }
+	look := func(n number.N) (r mergequeue.Report) {
+		f.act(func(a *storage.Act) { r, _ = f.queue.Look(a, n) })
+		return r
+	}
+	takenBack := func(what string, n number.N) {
+		t.Helper()
+		if r := look(n); r.Is != number.Bad || r.Why != why {
+			t.Errorf("%s: %+v", what, r)
+		}
+	}
+	const mine, others = 1001, 1002 // items
+
+	// The queue asks for a pause in the act in which it reads the changes. Whoever waits
+	// for an act by then comes next, while the queue is busy with Git.
+	faulty := func(commit string) machines.Report {
+		if f.has(commit, "fault") {
+			return red("red")
+		}
+		return green
+	}
+	for i, c := range []struct {
+		what, file string // that the change touches
+		begun      int    // checks at the moment when it is taken back
+		check      func(commit string) machines.Report
+		checks     int // in all
+		getsIn     bool
+	}{
+		{"before the beginning is recorded", "a", 0, faulty, 1, false},
+		{"while the check runs", "b", 1, func(string) machines.Report {
+			if len(f.pool.checked) == 1 {
+				return machines.Report{}
+			}
+			return green
+		}, 2, false},
+		{"before main moves", "c", 1, faulty, 1, true},
+		{"at fault in a red round, before main alone is checked", "fault", 2, faulty, 3, false},
+		{"before a refusal", "other0", 0, faulty, 1, false},
+	} {
+		commit := f.commit(first, c.file, c.what)
+		other := f.commit(first, "other"+string(rune('0'+i)), "other")
+		var n, o number.N
+		met := make(chan mergequeue.Report, 1)
+		withdraw := func(a *storage.Act) {
+			got, there := f.queue.Withdraw(a, mine)
+			r, _ := f.queue.Look(a, n)
+			if got != n || !there || len(f.pool.checked) != c.begun {
+				t.Errorf("%s: Withdraw gave %d, %v, not %d, when %d checks had begun", c.what, got, there, n, len(f.pool.checked))
+			}
+			met <- r
+		}
+		f.act(func(a *storage.Act) {
+			f.pool.checked, f.pool.check = nil, c.check
+			asked = func() bool {
+				if len(f.pool.checked) == c.begun {
+					asked = never
+					go f.act(withdraw)
+				}
+				return false
+			}
+			n = f.queue.HandIn(a, f.project(), commit, mine)
+			o = f.queue.HandIn(a, f.project(), other, others)
+		})
+		f.nextWithMain(n)
+		if r := <-met; r.Is != number.Bad || r.Why != why {
+			t.Errorf("%s: once it is taken back, the change is %+v", c.what, r)
+		}
+		if c.getsIn {
+			f.good(n)
+		}
+		f.good(o)
+		if !c.getsIn {
+			takenBack(c.what, n)
+		}
+		if onMain(commit) != c.getsIn || len(f.pool.checked) != c.checks || len(f.news) > 0 {
+			t.Errorf("%s: on main is %v, checked were %v, and there is more news: %d", c.what, onMain(commit), f.pool.checked, len(f.news))
+		}
+	}
+
+	f.act(func(*storage.Act) { f.pool.check = func(string) machines.Report { return red("main is red") } })
+	waits := f.commit(first, "d", "waits")
+	var n number.N
+	f.act(func(a *storage.Act) { n = f.queue.HandIn(a, f.project(), waits, mine) })
+	if r, main := f.nextWithMain(n); r.Is != number.Open || main.Is != number.Bad {
+		t.Fatalf("main is red, and the change does not wait: %+v, %+v", r, main)
+	}
+	f.act(func(a *storage.Act) {
+		f.pool.check = faulty
+		f.queue.Withdraw(a, mine)
+	})
+	f.next(n)
+	takenBack("while it waited for a red main", n)
+
+	two, one, another := f.commit(first, "e", "for two items"), f.commit(first, "f", "one"), f.commit(first, "g", "another")
+	last := f.commit(first, "h", "last")
+	var gone []number.N
+	f.act(func(a *storage.Act) {
+		asked = func() bool { return true }
+		n = f.queue.HandIn(a, f.project(), two, mine)
+		if again := f.queue.HandIn(a, f.project(), two, others); again != n {
+			t.Errorf("the same commit for another item is %d, not %d", again, n)
+		}
+		gone = []number.N{n, f.queue.HandIn(a, f.project(), one, 1003), f.queue.HandIn(a, f.project(), another, 1003)}
+		f.queue.Withdraw(a, mine)
+		if r, _ := f.queue.Look(a, n); r.Is != number.Open {
+			t.Errorf("one of its two items is dropped, and the change is %+v", r)
+		}
+		f.queue.Withdraw(a, others)
+		f.queue.Withdraw(a, 1003)
+		if n, there := f.queue.Withdraw(a, 1003); there {
+			t.Errorf("nothing is in line for the item, and Withdraw gave %d", n)
+		}
+		n = f.queue.HandIn(a, f.project(), last, mine)
+	})
+	for _, n := range gone {
+		f.next(n)
+	}
+	f.act(func(*storage.Act) { asked = never })
+	f.good(n)
+	for _, n := range gone {
+		takenBack("in a pause", n)
+	}
+	for _, commit := range []string{waits, two, one, another} {
+		if onMain(commit) {
+			t.Errorf("%s was taken back and is on main", commit)
+		}
+	}
+	f.act(func(a *storage.Act) {
+		got, there := f.queue.Withdraw(a, mine)
+		if r, _ := f.queue.Look(a, got); got != n || !there || r.Is != number.Good {
+			t.Errorf("once it is on main, Withdraw gave %d, %v, and the change is %+v", got, there, r)
+		}
+	})
 }

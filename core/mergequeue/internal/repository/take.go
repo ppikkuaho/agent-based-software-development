@@ -43,13 +43,8 @@ func (r Repository) Take(folder string) (string, error) {
 }
 
 // Forget removes the refs of the commits that main has, because main keeps those.
-// The refs of the commits inLine stay.
-func (r Repository) Forget(inLine []string) error {
-	args := []string{"for-each-ref", "--format=delete %(refname)", "--merged=" + mainRef}
-	for _, commit := range inLine {
-		args = append(args, "--exclude="+changeRefs+commit)
-	}
-	deletes, err := r.git(append(args, changeRefs)...)
+func (r Repository) Forget() error {
+	deletes, err := r.git("for-each-ref", "--format=delete %(refname)", "--merged="+mainRef, changeRefs)
 	if err != nil {
 		return err
 	}

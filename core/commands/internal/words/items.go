@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"time"
 
+	"core/number"
 	"core/storage"
 	"core/tracker"
 )
@@ -63,7 +64,29 @@ func pass(a *storage.Act, p Parts, by caller, words []string, text string) (stri
 		return "", fmt.Errorf("Nothing was passed: %w", err)
 	}
 	i, _ := p.Tracker.Look(a, item) // it may go on to a reviewer, or wait for his findings
-	return fmt.Sprintf("%d: %s%s%s", item, i.With, waits(" after ", i.After), by.elsewhere(i.Project)), nil
+	return fmt.Sprintf("%d: %s%s%s", item, i.With, waits(" after ", i.After), by.elsewhere(i.Project)) + withdrawn(a, p, i), nil
+}
+
+// withdrawn takes back what was handed in for an item once it is dropped, and says what
+// has become of it. It is empty if there is nothing, or if the item goes on.
+func withdrawn(a *storage.Act, p Parts, i tracker.Item) string {
+	if i.With != tracker.Dropped {
+		return ""
+	}
+	if i.Waits {
+		return "; a change that was handed in for it is not taken back then"
+	}
+	n, there := p.Queue.Withdraw(a, i.N)
+	change, _ := p.Queue.Look(a, n)
+	switch {
+	case !there:
+		return ""
+	case change.Is == number.Good:
+		return fmt.Sprintf("; its change %d is on main already", n)
+	case change.Is == number.Open:
+		return fmt.Sprintf("; its change %d stays in line, because it was handed in for another item too", n)
+	}
+	return fmt.Sprintf(", and its change %d is taken back", n)
 }
 
 var _ = textCommand("change", always, "core change N                                  the new text on stdin", inOneAct(change))

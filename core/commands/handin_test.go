@@ -5,6 +5,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -22,6 +23,7 @@ type handedIn struct {
 	N               number.N
 	Project, Commit string
 	State           number.State
+	Item            number.N
 }
 
 var testChanges = storage.Of[handedIn]("test", "change")
@@ -39,11 +41,27 @@ type queueOfTest struct {
 	called string
 }
 
-func (q queueOfTest) HandIn(a *storage.Act, project, commit string) number.N {
+func (q queueOfTest) HandIn(a *storage.Act, project, commit string, item number.N) number.N {
 	called(q.called)
 	n := a.Number()
-	testChanges.Put(a, n, handedIn{N: n, Project: project, Commit: commit})
+	testChanges.Put(a, n, handedIn{N: n, Project: project, Commit: commit, Item: item})
 	return n
+}
+
+// Withdraw leaves a change in line whose commit was handed in for another item too.
+func (q queueOfTest) Withdraw(a *storage.Act, item number.N) (last number.N, there bool) {
+	all := testChanges.All(a)
+	for _, c := range all {
+		if c.Item != item || c.State.Is == number.Bad {
+			continue
+		}
+		last = c.N
+		if c.State.Is == number.Open && !slices.ContainsFunc(all, func(d handedIn) bool { return d.Commit == c.Commit && d.Item != item }) {
+			c.State.Is = number.Bad
+			testChanges.Put(a, c.N, c)
+		}
+	}
+	return last, last != 0
 }
 
 func (q queueOfTest) Look(a *storage.Act, n number.N) (mergequeue.Report, bool) {
@@ -209,7 +227,7 @@ func TestHandInTiesTheItemToTheCommit(t *testing.T) {
 	}
 	red := number.State{Is: number.Bad, Why: "red: TestX"}
 	records(func(a *storage.Act, tracker tracker.Door) {
-		testChanges.Put(a, 7, handedIn{7, project, third, red})
+		testChanges.Put(a, 7, handedIn{7, project, third, red, 5})
 		tracker.Changed(a, 7)
 	})
 	p.start(t)
@@ -225,8 +243,8 @@ func TestHandInTiesTheItemToTheCommit(t *testing.T) {
 
 	records(func(a *storage.Act, tracker tracker.Door) {
 		// Not three: the one that the Tracker refused is not there.
-		want := []handedIn{{3, project, first, number.State{}}, {4, project, second, number.State{}},
-			{6, project, second, number.State{}}, {7, project, third, red}, {8, project, third, number.State{}}}
+		want := []handedIn{{3, project, first, number.State{}, 1}, {4, project, second, number.State{}, 1},
+			{6, project, second, number.State{}, 5}, {7, project, third, red, 5}, {8, project, third, number.State{}, 5}}
 		if got := testChanges.All(a); !reflect.DeepEqual(got, want) {
 			t.Errorf("handed in: %+v, not %+v", got, want)
 		}
@@ -235,10 +253,32 @@ func TestHandInTiesTheItemToTheCommit(t *testing.T) {
 		if i.Opener != "person" || i.With != "done" || !strings.HasSuffix(i.Text, "second report\n") || !reflect.DeepEqual(i.After.Numbers, []number.N{4}) {
 			t.Errorf("the item is %+v", i)
 		}
-		testChanges.Put(a, 8, handedIn{8, project, third, number.State{Is: number.Good}})
+		testChanges.Put(a, 8, handedIn{8, project, third, number.State{Is: number.Good}, 5})
 		tracker.Changed(a, 8)
 		if i, _ = tracker.Look(a, 5); i.With != "reviewer" || len(i.After.Numbers) > 0 || i.State.Is != number.Open {
 			t.Errorf("the finding is %+v", i)
 		}
 	})
+
+	// Whoever drops an item reads what becomes of its change.
+	p.start(t)
+	t.Setenv("CORE_AGENT", "coordinator-1")
+	expect(answer{"5: dropped; its change 8 is on main already\n", 0}, "not needed", "pass", "5", "dropped")
+	drop := func(want string, handIn bool, words ...string) {
+		t.Helper()
+		item := strings.TrimSpace(receive(t, p.call("an order", "open", "builder-9")).text)
+		change := ""
+		if handIn {
+			a := receive(t, p.call("report", "hand-in", item))
+			_, change, _ = strings.Cut(strings.TrimSpace(a.text), " after ")
+		}
+		want = strings.NewReplacer("ITEM", item, "CHANGE", change).Replace(want)
+		expect(answer{want + "\n", 0}, "not needed", append([]string{"pass", item, "dropped"}, words...)...)
+	}
+	drop("ITEM: dropped", false)
+	drop("ITEM: dropped; its change CHANGE stays in line, because it was handed in for another item too", true)
+	commit("four")
+	drop("ITEM: dropped after 27 Dec 2099 09:40; a change that was handed in for it is not taken back then", true, "after", "2099-12-27", "09:40")
+	commit("five")
+	drop("ITEM: dropped, and its change CHANGE is taken back", true)
 }
