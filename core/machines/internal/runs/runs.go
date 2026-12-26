@@ -8,7 +8,6 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"slices"
 	"time"
 
 	"core/machines/internal/folders"
@@ -55,7 +54,6 @@ type run struct {
 	Command      string
 	How          How
 	Check        bool   // a copy of the commit that its folder was given, where nobody has worked
-	On           string // of a check that has looked for a place: the kind of machine that it needs, or empty
 	Commit       string // of a copy, the same each time that it is made again
 	Place, Where string // the ID and the machine
 	Since        time.Time
@@ -79,6 +77,15 @@ type Runs struct {
 	folders *folders.Folders
 	places  *places.Places
 	outputs string
+	waits   chan waiting
+}
+
+// waiting is a copy that waits for a place on a machine of the kind on, or on any if
+// that is empty. over is closed once it has one or is stopped.
+type waiting struct {
+	n    number.N
+	on   string
+	over chan bool
 }
 
 func New(s *storage.Store, changed func(a *storage.Act, n number.N)) (*Runs, error) {
@@ -88,7 +95,9 @@ func New(s *storage.Store, changed func(a *storage.Act, n number.N)) (*Runs, err
 		return nil, err
 	}
 	outputs := filepath.Join(own, "output")
-	return &Runs{s, changed, folders.New(own), p, outputs}, os.MkdirAll(outputs, 0700)
+	r := &Runs{s, changed, folders.New(own), p, outputs, make(chan waiting)}
+	go r.serve()
+	return r, os.MkdirAll(outputs, 0700)
 }
 
 func (r *Runs) Folder(a *storage.Act, project, name, commit string) Folder {
@@ -131,7 +140,7 @@ func (r *Runs) Stop(a *storage.Act, n number.N) {
 	}
 	a.After(func() { // forward may be following the run already, and looks again only after its end.
 		for {
-			place, there := r.places.Find(x.Place)
+			place, there, _ := r.places.Find(x.Place)
 			if !there || holder.Stop(place.Socket, n) == nil {
 				return
 			}
@@ -171,7 +180,7 @@ func (r *Runs) forward(n number.N) {
 
 func (r *Runs) step(x run) error {
 	begun := !x.Since.IsZero()
-	place, there := r.places.Find(x.Place)
+	place, there, usedUp := r.places.Find(x.Place)
 	switch {
 	case x.Stopped && !begun:
 		if there { // It may have begun without a record of it.
@@ -189,8 +198,9 @@ func (r *Runs) step(x run) error {
 		}
 		return err
 	case x.Place == "":
-		return r.choose(x)
-	case !there && begun && x.How == OnCopy && r.places.UsedUp(x.Place):
+		r.await(x)
+		return nil
+	case !there && begun && x.How == OnCopy && usedUp:
 		return r.usedUp(x.N)
 	case !there:
 		r.lost(x)
@@ -226,67 +236,85 @@ func (r *Runs) path(x run) (string, error) {
 	return r.folders.Make(from.Project, from.Name, from.Commit)
 }
 
-// choose gives a copy a place that no other run has, if it is the first of those
-// that wait and can use it: checks before all others, and among each the lower
-// number. A check can use only what its project says, all others any place.
-func (r *Runs) choose(me run) error {
-	on := ""
-	if me.Check {
-		says, err := r.folders.Settings(me.Project, me.Commit)
+// await returns when serve has given the copy a place, or when it is stopped. A check
+// can use only what its project says, all others any place.
+func (r *Runs) await(x run) {
+	w := waiting{n: x.N, over: make(chan bool)}
+	if x.Check {
+		says, err := r.folders.Settings(x.Project, x.Commit)
 		if err != nil {
-			r.end(me.N, err.Error())
-			return nil
+			r.end(x.N, err.Error())
+			return
 		}
-		on = says.On
+		w.on = says.On
 	}
-	ready, why := r.places.Ready(on)
-	found, last := false, false
-	taken := map[string]bool{}
-	r.act(func(a *storage.Act) {
-		me, _ = all.Get(a, me.N)
-		if me.On != on { // The others have to know what this one leaves to them.
-			me.On = on
-			all.Put(a, me.N, me)
+	r.waits <- w
+	<-w.over
+}
+
+// serve gives places to all copies that wait: when another comes, and once a second.
+func (r *Runs) serve() {
+	here := map[number.N]waiting{}
+	for {
+		select {
+		case w := <-r.waits:
+			here[w.n] = w
+		case <-time.After(time.Second):
 		}
-		var before []run
+		if len(here) > 0 {
+			r.round(here)
+		}
+	}
+}
+
+// round goes once through the copies that wait, checks before all others, and among
+// each the lower number first. Whoever need not wait any longer leaves here.
+func (r *Runs) round(here map[number.N]waiting) {
+	var checks, others []run
+	taken, percent := map[string]bool{}, 0
+	r.act(func(a *storage.Act) {
+		percent, _ = free.Get(a, "") // 0 until somebody has said it
 		for _, x := range all.All(a) {
 			switch {
 			case x.State.Is != number.Open || x.How != OnCopy:
 			case x.Place != "":
 				taken[x.Place] = true
-			case !x.Stopped && (x.Check && !me.Check || x.Check == me.Check && x.N < me.N):
-				before = append(before, x) // It looks within a second.
+			case x.Check:
+				checks = append(checks, x)
+			default:
+				others = append(others, x)
 			}
-		}
-		percent, _ := free.Get(a, "") // 0 until somebody has said it
-		for _, place := range ready {
-			if taken[place.ID] || slices.ContainsFunc(before, func(x run) bool { return x.On == "" || x.On == place.Kind }) {
-				continue
-			}
-			if why = r.places.Full(place, percent, taken); why != "" {
-				continue
-			}
-			me.Place, found, last = place.ID, true, place.Last()
-			taken[place.ID] = true
-			all.Put(a, me.N, me)
-			return
 		}
 	})
-	if found && !last {
-		return nil
+	nothing := map[string]string{} // for each kind that has given nothing: what waits for it says so
+	for _, x := range append(checks, others...) {
+		w, ok := here[x.N]
+		if !ok {
+			return // It is on its way here, or to its end, and no later one goes before it.
+		}
+		if !x.Stopped && nothing[w.on] == "" {
+			place, why := r.places.Free(w.on, percent, taken)
+			// One that has come only since another was refused is for that one.
+			if place.ID != "" && nothing[""] == "" && nothing[place.Kind] == "" {
+				taken[place.ID], x.Place = true, place.ID
+				r.record(x.N, func(x *run) { x.Place = place.ID })
+			} else {
+				nothing[w.on] = "waits for a place"
+				if w.on != "" {
+					nothing[w.on] += " on " + w.on
+				}
+				if why != "" {
+					nothing[w.on] += ": " + why
+				}
+			}
+		}
+		if x.Stopped || x.Place != "" {
+			delete(here, x.N)
+			close(w.over)
+		} else if x.State.Why != nothing[w.on] {
+			r.record(x.N, func(x *run) { x.State.Why = nothing[w.on] })
+		}
 	}
-	r.places.More(on, taken) // Also if it runs here, or no other machine would be asked while this Mac has room.
-	if found {
-		return nil
-	}
-	waits := "waits for a place"
-	if on != "" {
-		waits += " on " + on
-	}
-	if why != "" {
-		waits += ": " + why
-	}
-	return errors.New(waits)
 }
 
 // begin has the place begin the run. What Git says against its folder, or

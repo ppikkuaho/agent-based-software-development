@@ -108,31 +108,69 @@ func New(folder string) (*Places, error) {
 // little disk is free: without a turn no agent could make room.
 func (p *Places) Here() (Place, error) { return p.hold(ours(turns), 0) }
 
-// Ready gives the places for copies that answer now and have room on their disk, on
-// machines of the kind on, or of any if it is empty. If there is none, why says what
-// is in the way on each machine.
-func (p *Places) Ready(on string) (ready []Place, why string) {
+// Free gives a place where a copy can begin now, on a machine of the kind on, or of
+// any if it is empty. percent of this Mac is to stay free, and the places with the
+// IDs in taken are given away. If there is none, its ID is empty, and why says what is
+// in the way, or nothing if all are taken. Then, and also if the place is here, or no
+// other machine would be asked while this Mac has room, each machine is asked for one
+// more, if the setting allows it and its disk is not nearly full.
+func (p *Places) Free(on string, percent int, taken map[string]bool) (found Place, why string) {
+	// Not one that is given away, also when it is gone: a new one in the same place
+	// would empty the log that says why.
+	given, used, needs := map[string]bool{}, 0, p.machines[here].Processors
+	for id := range taken {
+		given[path.Dir(id)] = true
+		if strings.HasPrefix(id, here+"/") {
+			used += needs
+		}
+	}
+	ready, more := false, map[string]string{} // whether any has room on its disk; the name of the next on each machine
 	var reasons, silent []string
 	for _, machine := range p.of(on) {
-		answers, free := false, 0.0
+		free := -1.0 // until one answers
 		for i := 1; i <= p.machines[machine].Places; i++ {
-			place, err := p.at(machine, ours(strconv.Itoa(i)), now)
+			name := ours(strconv.Itoa(i))
+			place, err := p.at(machine, name, now)
 			if err != nil {
+				if more[machine] == "" && !given[machine+"/"+name] {
+					more[machine] = name
+				}
 				continue
 			}
-			answers, free = true, place.free
-			if free >= least {
-				ready = append(ready, place)
+			if free = place.free; free < least {
+				continue
+			}
+			ready = true
+			if taken[place.ID] || found.ID != "" {
+				continue
+			}
+			if machine != here {
+				return place, ""
+			}
+			if why = full(percent, used, needs); why == "" {
+				found = place
 			}
 		}
-		if !answers {
+		if free < 0 {
 			silent = append(silent, machine)
 		} else if free < least {
+			delete(more, machine)
 			reasons = append(reasons, fmt.Sprintf("%s has %d GB free", machine, int(free)))
 		}
 	}
-	if len(ready) > 0 {
-		return ready, ""
+	for machine, name := range more {
+		var err error
+		if processors := p.machines[machine].Processors; machine == here {
+			_, err = p.hold(name, processors)
+		} else {
+			err = p.request(machine, name, processors)
+		}
+		if err != nil {
+			log.Printf("one more place on %s: %v", machine, err)
+		}
+	}
+	if ready {
+		return found, why
 	}
 	if last := len(silent) - 1; last > 0 {
 		reasons = append(reasons, strings.Join(silent[:last], ", ")+" and "+silent[last]+" do not answer")
@@ -140,73 +178,24 @@ func (p *Places) Ready(on string) (ready []Place, why string) {
 		reasons = append(reasons, silent[0]+" does not answer")
 	}
 	if len(reasons) == 0 && on != "" {
-		return nil, "no machine is of that kind"
+		return Place{}, "no machine is of that kind"
 	}
-	return nil, strings.Join(reasons, ", ")
+	return Place{}, strings.Join(reasons, ", ")
 }
 
-// Last tells whether the place is on this Mac, which serves when no other machine does.
-func (p Place) Last() bool { return p.Machine == here }
-
-// Full says why no copy can begin in this place now, though it is there, if percent
-// of this Mac is to stay free and the places with the IDs in taken are given away.
-// Empty: it can. Only this Mac is ever full.
-func (p *Places) Full(place Place, percent int, taken map[string]bool) string {
-	if !place.Last() {
-		return ""
-	}
-	needs, ours := p.machines[here].Processors, 0
-	for id := range taken {
-		if strings.HasPrefix(id, here+"/") {
-			ours += needs
-		}
-	}
-	return full(percent, ours, needs)
-}
-
-// More says that somebody waits for a place for copies, on a machine as in Ready. If the setting allows one
-// more, there will be one. A machine is asked for one at a time, and for none while
-// its disk is nearly full. The places with the IDs in taken are left alone, also
-// when they are gone: a new one in the same place would empty the log that says why.
-func (p *Places) More(on string, taken map[string]bool) {
-	for _, machine := range p.of(on) {
-		m := p.machines[machine]
-		for i := 1; i <= m.Places; i++ {
-			name := ours(strconv.Itoa(i))
-			if slices.ContainsFunc(slices.Collect(maps.Keys(taken)), func(id string) bool { return path.Dir(id) == machine+"/"+name }) {
-				continue
-			}
-			place, err := p.at(machine, name, now)
-			if err == nil && place.free < least {
-				break
-			}
-			if err == nil {
-				continue
-			}
-			if machine == here {
-				_, err = p.hold(name, m.Processors)
-			} else {
-				err = p.request(machine, name, m.Processors)
-			}
-			if err != nil {
-				log.Printf("one more place on %s: %v", machine, err)
-			}
-			break
-		}
-	}
-}
-
-// Find gives the place with this ID; false once it is gone. If one of the pool does
+// Find gives the place with this ID, and whether it is there. If not, usedUp says
+// whether it is gone because it used more memory than it had. If one of the pool does
 // not answer, Find waits for it, up to a minute, unless the pool has cleared it away.
-func (p *Places) Find(id string) (Place, bool) {
+func (p *Places) Find(id string) (place Place, there, usedUp bool) {
 	parts := strings.Split(id, "/") // machine, name, token
 	if len(parts) != 3 {
-		return Place{}, false
+		return Place{}, false, false
 	}
 	for gone := time.Now().Add(patience); ; time.Sleep(time.Second) {
 		place, err := p.at(parts[0], parts[1], patience)
 		if err == nil || parts[0] == here || p.says(id, removed) || time.Now().After(gone) {
-			return place, err == nil && place.ID == id
+			there = err == nil && place.ID == id
+			return place, there, !there && p.says(id, overMemory)
 		}
 	}
 }
