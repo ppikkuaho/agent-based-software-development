@@ -9,9 +9,10 @@
 #
 # Putting it back. All paths are below ~/.local/share/gui2/core/, which has to be the same place as before.
 # The Mac is lost: 1. Make anew what is in no copy: the Claude program and its login, and ~/.local/share/gui2/gui2-helper.
-#   2. `rsync -rlpt srv1:backups/gui2-core/DATE/ ~/.local/share/gui2/core/`. 3. In ~/.local/share/gui2/core, what Git lays
-#   out again in the agents' folders:
-#     for f in machines/folders/*/*/.git/left-out; do (cd "${f%/.git/left-out}" && git checkout-index -f -z --stdin < .git/left-out && rm .git/left-out); done
+#   2. `rsync -rlpt srv1:backups/gui2-core/DATE/ ~/.local/share/gui2/core/`. 3. Both in ~/.local/share/gui2/core: the
+#   first unpacks what lies packed in the copy, the second has Git lay out again what the copy left out, wherever it lies.
+#     find . -maxdepth 2 -name '*.packed.txz' -execdir tar -xJpf {} ';' -delete
+#     find . -path '*/.git/left-out' -execdir sh -c 'cd .. && git checkout-index -f -z --stdin < .git/left-out && rm .git/left-out' ';'
 #   4. Freehand's Python is ~/.local/share/gui2/inputs/python. `sh inputs.sh ~/.local/share/gui2/inputs` makes it, in a
 #   clone of ~/.local/share/gui2/core/projects/gui2.git; it needs python3.14 and the network. 5. install.
 #   6. The user's own folder of each project is in no copy; projects.json names it. `git clone
