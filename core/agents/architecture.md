@@ -12,11 +12,11 @@ It hides Freehand (which carries out what a model asks for); each role's model, 
 |---|---|
 | Go and Python share only a command line and the files in the conversation's folder. A turn never asks `core`, so it survives its exchange. | `test_messages_and_work_survive_a_kill` |
 | Those files keep their names and meaning: turns of the version before go on beside the new one. | One side changed: `TestMessageThatATurnMissedBeginsTheNext`, `test_messages_and_work_survive_a_kill`. Both: the regular look |
-| Only commands and the files an order names go through the box, never the login. | `test_only_the_commands_are_in_the_box`, `TestTurnAndWindowGetTheBox` |
+| Commands (their tools: `internal/turn/freehand/in-box`) and the files of an order go through the box, the login never. | `test_only_the_commands_are_in_the_box`, `TestTurnAndWindowGetTheBox` |
 | A message is heard only once the conversation is saved with it. | `test_goes_on_with_a_conversation_of_another_maker` |
 | Every agent is told the text `every role`, also in a role the project wrote. | `TestOneArchitectButADesignerForEachOrder` |
 | A lasting agent hears a new text of its role once; not one that changed during a way back, which drops the mark. | `TestLastingAgentHearsANewTextOfItsRoleOnce` |
-| While no maker answers (plan used up, login gone, service down), the turn waits, however long. Otherwise a failing service brings all orders to the manager. | `test_failures_are_told_apart`, `test_works_with_a_model_of_openai` |
+| While no maker answers (plan used up, login gone, service down), the turn waits, however long. Else a failing service sends the manager every order. | `test_failures_are_told_apart`, `test_works_with_a_model_of_openai` |
 | Tools are the same in an agent's window and all its turns; model, maker and effort change only with a summary. Otherwise all is paid again. | `test_a_turn_gives_way_and_takes_over_again`, `test_goes_on_with_its_own_summary`, for the manager `TestManagerHearsOfEachEditOnce` |
 | Only the user's plan pays: no maker gets a key, and Claude is not asked while an answer would use paid credits. | `test_a_used_up_plan_costs_nothing`, `test_works_with_a_model_of_openai` |
 | The ChatGPT sign-in lies outside `core`'s home, which is copied to another machine. | `test_works_with_a_model_of_openai` |
