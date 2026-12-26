@@ -9,6 +9,7 @@ import (
 	"os/user"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 
@@ -96,7 +97,11 @@ exec "$@"
 		return all
 	}
 	places := func(paths ...string) string {
-		return strings.ReplaceAll(strings.ReplaceAll(strings.Join(paths, "\n")+"\n", "~", home), "CORE", core)
+		var all string
+		for _, path := range paths {
+			all += strings.NewReplacer("~", home, "CORE", core).Replace(path) + "\n"
+		}
+		return all
 	}
 	const off, writing, both, not = "The box is off", "The box holds for writing", "The box holds for writing and reading", "The box DOES NOT HOLD: tell the manager"
 	stands := func(shuts, want string) {
@@ -174,15 +179,40 @@ exec "$@"
 	check("a", "deny file-read*", "~", account, "/Volumes")
 	check("a", "allow file-read*", append(append(base[:3:3], "~/work/a/.gui2"), always("a")...)...)
 	check("b", "allow file-read*", append(append(base[:3:3], always("b")...), "~/not/there")...)
-	if got := words("/r/a.git"); !strings.Contains(got[len(got)-1], `)) (deny file-read* (subpath "/Library/Keychains"))`+
-		` (deny process-info-pidinfo) (allow process-info-pidinfo (target same-sandbox))`+
-		` (deny sysctl-read (sysctl-name-prefix "kern.procargs")) (deny mach-priv-task-port) (deny network`) {
-		t.Errorf("the system's keychain or what other programs have in them is open: %s", got)
+	// shuts checks what is shut behind all that is open, whose rule tells the caches of core's
+	// parts by a pattern: only an agent's own places are open again, and never the keychain
+	// or what other programs have in them.
+	shuts := func(want ...string) {
+		t.Helper()
+		const caches = `(regex (string-append "^" (regex-quote (param "CORE")) "/[^/]+/cache(/|$)"))`
+		got := words("/r/a.git")
+		rules := regexp.MustCompile(` \(subpath \(param "P\d+"\)\)`).ReplaceAllString(got[len(got)-1], "")
+		if !strings.Contains(rules, ` (allow file-read*) (deny file-read* file-write* `+caches+`) (allow file-read-metadata `+caches+`)`+
+			` (allow file-read* file-write*) (deny file-read* (subpath "/Library/Keychains"))`+
+			` (deny process-info-pidinfo) (allow process-info-pidinfo (target same-sandbox))`+
+			` (deny sysctl-read (sysctl-name-prefix "kern.procargs")) (deny mach-priv-task-port) (deny network`) || !slices.Contains(got, "CORE="+core) {
+			t.Errorf("what is shut does not stand behind what is open: %s", got)
+		}
+		check("a", "deny file-read* file-write*", want...)
+		check("a", "allow file-read-metadata "+caches, want...)
+		check("a", "allow file-read* file-write*", "CORE/agents/sessions/x", "FOLDER")
 	}
+	shuts()
 	stands("written read", both)
 	stands("written", not)
 
+	const shut = `"shut": ["HOME/share/core/agents/sessions", "HOME/link/file"]`
+	write(file, strings.ReplaceAll(`{"read": ["HOME/link/file"], `+shut+`}`, "HOME", home))
+	shuts("CORE/agents/sessions", "~/real/file")
+	stands("written read", both)
+	write(file, strings.ReplaceAll(`{"write": [], `+shut+`}`, "HOME", home)) // It waits for read too.
+	if got := words("/r/a.git"); strings.Contains(got[len(got)-1], "file-read") {
+		t.Errorf("shut without read shuts reading: %s", got)
+	}
+	stands("written", writing)
+
 	for _, slip := range []string{
+		`{"shut": "x"}`, `{"shut": ["agents/trace"]}`, `{"shut": ["HOME"]}`, `{"a": {"shut": []}}`,
 		`{"write": [`, `[]`, `{"write": "x"}`, `{"reed": []}`, `{"c": {"write": []}}`, `{"a": {"reed": []}}`,
 		`{"write": ["/"]}`, `{"read": ["/"]}`, `{"read": ["HOME"]}`, `{"read": ["ACCOUNT"]}`, `{"write": ["HOME/share"]}`, `{"write": ["HOME/share/core/machines/box.json"]}`,
 		`{"write": ["HOME/toHome"]}`, `{"a": {"read": [""]}}`, `{"write": ["real"]}`,
