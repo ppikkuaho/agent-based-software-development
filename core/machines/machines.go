@@ -4,6 +4,7 @@ package machines
 
 import (
 	"fmt"
+	"time"
 
 	"core/machines/internal/holder"
 	"core/machines/internal/runs"
@@ -37,10 +38,13 @@ type Door interface {
 	Folder(a *storage.Act, project, name, commit string) Folder
 
 	// Run has command run in f and gives the run a number at once. News of it
-	// comes through changed. If its machine is taken back, the run is made again
-	// elsewhere. Before a run InIt the newest main is there as origin/main, and f
+	// comes through changed. The pool can take a place back at any moment: a run
+	// OnCopy then begins anew elsewhere, with its whole limit. That is limit, or what
+	// the project says if limit is 0. A run with a limit of its own never runs on
+	// this Mac, and keeps no check from a place for longer than others do. A run InIt
+	// has no limit. Before it the newest main is there as origin/main, and f
 	// goes on to it, unless Git refuses because of commits or changes in f.
-	Run(a *storage.Act, f Folder, command string, how How) number.N
+	Run(a *storage.Act, f Folder, command string, how How, limit time.Duration) number.N
 
 	// Look says of a run whether it waits and for what, where it runs and since
 	// when, or how it ended, with its output. False: n is no run.
