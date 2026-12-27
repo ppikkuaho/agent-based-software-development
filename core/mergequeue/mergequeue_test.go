@@ -72,8 +72,17 @@ func (p *pool) Run(a *storage.Act, f machines.Folder, command string, how machin
 	return n
 }
 
+func (p *pool) Status(_ *storage.Act, n number.N) (machines.Report, bool) {
+	r, ok := p.runs[n]
+	r.Output = ""
+	return r, ok
+}
+
 func (p *pool) Look(_ *storage.Act, n number.N) (machines.Report, bool) {
 	r, ok := p.runs[n]
+	if r.Is != number.Bad {
+		panic("the queue read the output of a check that was not red")
+	}
 	return r, ok
 }
 

@@ -78,7 +78,7 @@ func serve(home, socket string) error {
 		if change, ok := p.Queue.Look(a, n); ok {
 			return change.State, true
 		}
-		run, ok := p.Machines.Look(a, n)
+		run, ok := p.Machines.Status(a, n)
 		return run.State, ok
 	}
 	change := func(a *storage.Act, n number.N) (tracker.Change, bool) {

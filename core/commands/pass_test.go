@@ -53,7 +53,7 @@ func (noChanges) Withdraw(*storage.Act, number.N) (number.N, bool) { return 0, f
 // badRun has the run 41, which is bad, and 43 of another project, which goes on. It cannot stop one.
 type badRun struct{ machines.Door }
 
-func (badRun) Look(_ *storage.Act, n number.N) (machines.Report, bool) {
+func (badRun) Status(_ *storage.Act, n number.N) (machines.Report, bool) {
 	if n == 43 {
 		return machines.Report{Project: "/another/project.git"}, true
 	}
@@ -79,7 +79,7 @@ func TestASlipIsRefusedAndNothingIsDone(t *testing.T) {
 				if item, ok := p.Tracker.Look(a, n); ok {
 					return item.State, true
 				}
-				run, ok := p.Machines.Look(a, n)
+				run, ok := p.Machines.Status(a, n)
 				return run.State, ok
 			}, nil)
 		return p
