@@ -4,6 +4,7 @@ It follows internal/sessions/freehand/tests/test_claude.py, in the form that Wor
 turn loads the conversation from its files, and where nobody answers the turn waits. These tests show that our side is
 kept; that the real program keeps its own is for a run of the real one to show."""
 import contextlib
+import fcntl
 import http.server
 import io
 import json
@@ -498,7 +499,8 @@ class ClaudeProgram(unittest.TestCase):
 
         # A summary that gives up on a short refusal sends the whole conversation straight back into the same limit.
         with patch.object(turn.makers, "GUI2", self.gui2):
-            agent = self.agent(model=claude.ASTRA, compaction={"enabled": True}, **turn.makers.of(claude.ASTRA).prepare())
+            astra = dict(model=claude.ASTRA, compaction={"enabled": True}, **turn.makers.of(claude.ASTRA).prepare())
+        agent = self.agent(**astra)
         busy = {"failed": "429", "words": "API Error: Rate limit exceeded (retry after 32s)"}
         self.asked, pauses = [], []
         self.answers = [call("echo one", usage={"input_tokens": 260_000}), busy, say("## Goal\nContinue here."), say("done")]
@@ -511,6 +513,24 @@ class ClaudeProgram(unittest.TestCase):
         self.assertEqual(outcome, ("done", "done"))
         self.assertEqual(["Write the summary" in self.heard(body) for body in self.asked], [False, True, True, False])
         self.assertEqual(self.heard(self.asked[-1]).count("Continue here."), 1)
+
+        # If a window takes over during that wait, it must see the edit, not the conversation sent for shortening.
+        agent = self.agent(**astra)
+        transcript = agent.h / "transcript.json"
+        (self.work / "result").write_text("the command result.")
+        self.answers = [call("echo x >> runs; cat result", usage={"input_tokens": 260_000}), busy]
+
+        def open_window(_):
+            self.assertIn("Write the summary", self.heard(self.asked[-1]))
+            fcntl.flock(window, fcntl.LOCK_EX)
+            transcript.write_text(transcript.read_text().replace("original message.", "edited message."))
+
+        with ((agent.h / "window").open("a") as window, patch.object(agent, "_sleep", open_window),
+              contextlib.redirect_stdout(io.StringIO()), self.assertRaises(turn.GiveWay)):
+            self.turn(agent, "original message.", "news " * 18_000)
+        saved = transcript.read_text()
+        self.assertEqual([saved.count(t) for t in ("edited message.", "original message.", "the command result.")], [1, 0, 1])
+        self.assertEqual((self.work / "runs").read_text(), "x\n")
 
     def test_no_login_waits_for_the_owner(self):
         # Protects the agents' work while the login is gone, and the word to the owner, which comes only as long as each
