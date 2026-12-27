@@ -130,6 +130,10 @@ def nobody_answers(exc, maker):
     return exc.status in (0, 401, 402, 408, 429) or exc.status >= 500
 
 
+def paths(files):
+    return files.read_text(encoding="utf-8").splitlines() if files.exists() else []
+
+
 def in_full(name):
     """The block for one file that the role or the order names, read in the agent's folder, and where its commands can read."""
     try:
@@ -168,7 +172,7 @@ class GiveWay(Exception):
 
 
 class Worker(shorten.Agent):
-    supplied = frozenset()                              # names in the front this worker actually gave the agent
+    supplied = {}                                       # name in the delivered front -> document (True) or path (False)
     taken, added = (), 0                                # messages that are in self.items, but not yet saved; all new items
     told = answered = False                             # why this step waits; an answer whose commands have not begun
 
@@ -213,32 +217,33 @@ class Worker(shorten.Agent):
     def take_pending(self, limit=None):
         self.give_way(transcript_saved=False)           # a command result may still be in memory only
         self.taken = messages(".quiet")
-        texts = [] if self.items else [self.front()]
-        texts.extend(self.with_files(f, f.with_suffix(".files")) for f in self.taken)
+        mail = {f: freehand.read_json(f.with_suffix(".index"), {}) for f in self.taken}
+        texts = [] if self.items else [self.front(mail.values())]
+        texts.extend(self.with_files(f.read_bytes(), paths(f.with_suffix(".files")), index) for f, index in mail.items())
         self.added = len(texts)
         return [(t, []) for t in texts]
 
-    def front(self):
+    def front(self, orders=()):
         """What begins the conversation: Freehand's context, then front and files, which crew has written, files first."""
-        return session.context_block(Path.cwd(), project=False) + self.with_files(self.h / "front", self.h / "files")
-
-    def with_files(self, message, files):
-        """The front or a numbered message, followed by the files crew put beside it."""
-        with open(self.h / "front.lock", "a") if message.name == "front" else contextlib.nullcontext() as lock:
-            if lock:
-                fcntl.flock(lock, fcntl.LOCK_SH)
+        message = self.h / "front"
+        with open(self.h / "front.lock", "a") as lock:
+            fcntl.flock(lock, fcntl.LOCK_SH)
             raw = message.read_bytes()
-            names = files.read_text(encoding="utf-8").splitlines() if files.exists() else []
+            names = paths(self.h / "files")
             index = message.with_suffix(".index")
             data = index.read_text(encoding="utf-8") if index.exists() else ""
-        if message.name == "front":
-            digest, _, docs = data.partition("\n")
-            self.supplied = set(names)
-            if digest == hashlib.sha256(raw).hexdigest():
-                self.supplied.update(name for name, (_, end) in (json.loads(docs) or {}).items() if end)
-        elif data:
-            ranges = json.loads(data)
-            for start, end in sorted((ranges[n] for n in self.supplied.intersection(ranges)), reverse=True):
+        order_docs = {name for order in orders for name, (_, end) in order.items() if end}
+        names = [name for name in names if name not in order_docs]
+        self.supplied = dict.fromkeys(names, False)
+        digest, _, docs = data.partition("\n")
+        if digest == hashlib.sha256(raw).hexdigest():
+            self.supplied.update((name, True) for name, (_, end) in (json.loads(docs) or {}).items() if end)
+        return session.context_block(Path.cwd(), project=False) + self.with_files(raw, names)
+
+    def with_files(self, raw, names, ranges=None):
+        """The front or a numbered message, followed by the files crew put beside it."""
+        if ranges:
+            for start, end in sorted((span for name, span in ranges.items() if self.supplied.get(name)), reverse=True):
                 raw = raw[:start] + raw[end:]
             names = [name for name in names if name not in self.supplied]
         text = raw.decode("utf-8").replace("\r\n", "\n").replace("\r", "\n")
