@@ -8,7 +8,8 @@
 # and the fault is still on main: this call says so and brings nothing in, and the next one goes on.
 set -eu
 in_use() {
-	version=$(core use | sed -n '1s/^This is //p')
+	status=$(core use) || { echo "$status"; exit 1; }
+	version=$(printf '%s\n' "$status" | sed -n '1s/^This is //p')
 	folder=${version%, built from *}
 	commit=${version##*, built from }
 }
@@ -67,23 +68,31 @@ test "$commit" = "$new" && test "${folder%/*}" = "$CORE_HOME/housekeeping/versio
 	{ echo "Expected $new in $CORE_HOME/housekeeping/versions, found $version."; exit 1; }
 sign=$(echo 'A new version of GUI 2 has just come into use, and this item shows that its agents work. End it with core pass NUMBER done, the number at the head of this message, and do nothing else.' | as_script open tester) || { echo "$sign"; exit 1; }
 echo "Waiting up to three minutes for a fresh tester to end $sign. To go back: core use '$before'"
+require_switched() {
+	in_use
+	test "$version" = "$switched" || { echo "The version changed while waiting for $sign. Not going back."; exit 1; }
+}
 stop_if_answered() {
-	header=$(core read "$sign" | sed -n '1p')
-	if printf '%s\n' "$header" | grep -Eq "^$sign good, with done since [^,]+, from $tester, opened by bring-in\.sh$"; then
+	answer=$(core read "$sign") || return 0 # a lost read says nothing about who has the sign
+	header=$(printf '%s\n' "$answer" | sed -n '1p')
+	if test -n "$tester" && printf '%s\n' "$header" | grep -Eq "^$sign good, with done since [^,]+, from $tester, opened by bring-in\.sh$"; then
+		require_switched
 		echo "$header"
 		exit 0
 	fi
+	if test "$tester" = "$fresh"; then # only the initial open identifies the tester; a handoff leaves none
+		tester=$(printf '%s\n' "$header" | sed -En "s/^$sign open, with ($fresh) since [^,]+, from bring-in\.sh$/\1/p")
+	fi
 }
 end=$(($(date +%s) + 180))
-tester='tester-[0-9]+' # it may have answered before the first read
+fresh='tester-[0-9]+' # it may have answered before the first successful read
+tester=$fresh
 stop_if_answered
-tester=$(printf '%s\n' "$header" | sed -En "s/^$sign open, with (tester-[0-9]+) since [^,]+, from bring-in\.sh$/\1/p")
 while test "$(date +%s)" -lt "$end"; do sleep 2; stop_if_answered; done
 
-in_use
-test "$version" = "$switched" || { echo "The version changed while waiting for $sign. Not going back."; exit 1; }
 listed=$(core list)
 stop_if_answered
+require_switched
 case $listed in 'Paused '*) echo "Paused. Item $sign has not shown that the agents work. Not going back."; exit 1;; esac
 echo "No answer to $sign in three minutes. The provider or network may be down. Going back to $old."
 failed=$folder
@@ -95,9 +104,13 @@ case $(core read "$sign") in
 	"$sign open,"*) echo "$new was turned back without an answer in three minutes." |
 		as_script pass "$sign" dropped || echo "Check item $sign.";;
 esac
-# Turns, their helpers and the window all run Python files under this version's freehand.
-pattern=$(printf %s "$failed/freehand/" | sed 's/[][\.*^$+?(){}|]/\\&/g')
-while pkill -KILL -f "(^|[[:space:]])$pattern"; do sleep 0.1; done
+# Match the launchers in build.sh and claude.py, not a command reading the same files.
+python='(/([^/[:space:]]+/)*)?[Pp]ython(3(\.[0-9]+)?)?'
+freehand=$(printf %s "$failed/freehand/" | sed 's/[][\.*^$+?(){}|]/\\&/g')
+arg='[^[:space:]]+'
+turn="$freehand(turn|talk)\.py $arg $arg"
+helper="-S ${freehand}claude\.py ((serve|hook) $arg|add $arg [0-9]+)"
+while pkill -KILL -f "^$python -I ($turn|$helper)$"; do sleep 0.1; done
 for who in coordinator manager; do
 	echo 'A new version of GUI 2 has just been turned back, because its agents did not work. What came to you in the last minutes because an agent stopped can go back to that agent.' | core tell "$who" || echo "Could not tell $who."
 done
