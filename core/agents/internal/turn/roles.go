@@ -1,9 +1,23 @@
 package turn
 
 import (
+	"cmp"
 	"maps"
 	"slices"
 )
+
+type Effort string
+
+func (e Effort) Valid() bool { return e == "medium" || e == "high" || e == "xhigh" }
+
+// For gives the builder choice, empty for every other role. Earlier records
+// have no choice and use the same default as a new, unqualified assignment.
+func (e Effort) For(role string) Effort {
+	if role != "builder" {
+		return ""
+	}
+	return cmp.Or(e, Effort(roles[role].Effort))
+}
 
 // Role is what the program knows of a role beside its text.
 type Role struct {

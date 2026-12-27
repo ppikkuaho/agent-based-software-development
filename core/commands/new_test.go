@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"core/agents"
 	"core/commands"
 	"core/documents"
 	"core/number"
@@ -22,7 +23,7 @@ type firstItem struct {
 	home string
 }
 
-func (f firstItem) Open(a *storage.Act, project, by, to, text string, _ tracker.After) (number.N, error) {
+func (f firstItem) Open(a *storage.Act, project, by, to, text string, _ tracker.After, _ agents.Effort) (number.N, error) {
 	if cut := filepath.Join(f.home, "cut"); !exists(cut) {
 		called(cut)
 		os.Exit(3)

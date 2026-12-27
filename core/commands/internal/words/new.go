@@ -34,7 +34,7 @@ func newProject(p Parts, r way.Request) way.Answer {
 	folder := absolute(r, r.Words[1])
 	var n number.N
 	akin, err := p.Projects.Begin(folder, own, func(a *storage.Act, project string) (err error) { // whoever calls speaks for the person
-		n, err = p.Tracker.Open(a, project, tracker.Person, "manager", text, tracker.After{})
+		n, err = p.Tracker.Open(a, project, tracker.Person, "manager", text, tracker.After{}, "")
 		return err
 	})
 	if err != nil {

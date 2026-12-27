@@ -1,7 +1,7 @@
 # The Interface
 
 ## What it is for
-The Interface (`core/commands`) is how agents, and an AI that speaks for the user, talk to GUI 2: the `core` commands. It hides who is calling and for which project, how a command reaches the running program while that is being exchanged, and which parts a command needs. It keeps no records. What it promises the other parts stands in the comments of its door, `commands.go`.
+Agents and the AI speaking for the user talk to GUI 2 through `core` commands. The Interface hides the caller, project, contact with the program during an exchange and which parts a command needs. It keeps no records. Its promises stand at its door, `commands.go`.
 
 ## What is fixed
 "The regular look" is the review of this part after every 15 changes.
@@ -11,6 +11,7 @@ The Interface (`core/commands`) is how agents, and an AI that speaks for the use
 | What `barrier.py` says, and what the user looks at, needs their yes. The commands' other words are decided in GUI 2. | `TestBarrier` for the refusal in `barrier.py`; otherwise the regular look |
 | The exit is 0 only if what was asked for has happened: agents write `core run '...' && core hand-in`. | `TestRunNeverLeavesAnAgentWaiting`, `TestASlipIsRefusedAndNothingIsDone`; for a new command the regular look |
 | A waiting command is an old program asking a new one. So its question, such as `run wait 57 ...`, and the fields of `Request` and `Answer` have to be understood by the versions before and after. | `core/trial.py` with the version in use, before a new one replaces it; not the check of a change |
+| Only `open` and `pass` take effort, right after `builder`. `list` and `read` show the choice. | `TestASlipIsRefusedAndNothingIsDone` |
 | `core hand-in` without a number never guesses: it takes no item that was passed on, and asks if several can be meant. Otherwise the wrong order ends with this report. | `TestHandInTiesTheItemToTheCommit` |
 | Only the manager and the person write `agreed`. | `TestTextStaysTheSameToTheLastLetter` |
 | Only the user undoes a pause or share of this Mac they have set; the manager says so with `person`. | `TestOnlyTheUserUndoesWhatTheyHaveSet` |
@@ -19,6 +20,7 @@ The Interface (`core/commands`) is how agents, and an AI that speaks for the use
 | `barrier.py` works as an installed copy. A change on main does nothing until it is installed again. | The regular look |
 
 ## Why it is so
+- **Only the Interface calls both Tracker and merge queue.** Every immediate drop through `Do`, even from a future window, withdraws in that act. Deferred drops do not.
 - **A waiting command asks again every second.** Each new version would cut off a call held until the end. A thousand questions took 0.06 seconds.
 - **Plain JSON over a socket, not Go's web server,** which would hide a crash inside a command.
 - **Each command enters itself, with its lines of help.** In one common list, parallel orders would meet.

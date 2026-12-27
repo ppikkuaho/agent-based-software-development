@@ -25,6 +25,7 @@ import (
 type Report struct {
 	Project string
 	Role    string // the role with which the agent was started
+	Effort  turn.Effort
 	AtWork  bool
 	Waiting bool // a message is there that the agent has not heard yet; one about a steering text or its role does not count
 	Since   time.Time
@@ -34,6 +35,7 @@ type Report struct {
 
 type agent struct {
 	Name, Project, Role string
+	Effort              turn.Effort
 	Folder              machines.Folder
 	Run                 number.N // its turn; 0 at rest
 	Since               time.Time
@@ -96,7 +98,7 @@ func New(s *storage.Store, m machines.Door, d documents.Door, h housekeeping.Doo
 	return &Crew{store: s, machines: m, documents: d, house: h, turns: turn.New(s.Folder("agents"), env), rested: rested}
 }
 
-func (c *Crew) Tell(a *storage.Act, project, by, who, text string) string {
+func (c *Crew) Tell(a *storage.Act, project, by, who, text string, effort turn.Effort) string {
 	if !c.Knows(a, project, who) {
 		return ""
 	}
@@ -113,6 +115,7 @@ func (c *Crew) Tell(a *storage.Act, project, by, who, text string) string {
 		}
 		begins := beginning.Of(a, c.documents, project, who, order...)
 		to = c.fresh(a, project, who, begins)
+		to.Effort = effort.For(who)
 		if text != "" {
 			text, files, index = beginning.WithFiles(a, c.documents, project, text)
 		}
@@ -176,7 +179,7 @@ func one(a *storage.Act, project, role string) (agent, bool) {
 func (c *Crew) Look(a *storage.Act, name string) (Report, bool) {
 	x, ok := agents.Get(a, name)
 	return Report{Project: x.Project, Role: x.Role, AtWork: x.Run != 0 || x.Due, Waiting: slices.ContainsFunc(c.unheard(x), loud),
-		Since: x.Since, Ended: x.Said, Folder: x.Folder}, ok
+		Effort: x.Effort.For(x.Role), Since: x.Since, Ended: x.Said, Folder: x.Folder}, ok
 }
 
 func (c *Crew) unheard(x agent) []message {
@@ -351,7 +354,11 @@ func (c *Crew) begin(there map[number.N]bool) (paused bool) {
 				paused = true
 				continue
 			}
-			x.Run = c.machines.Run(a, x.Folder, c.turns.Command(x.Name, turn.RoleOf(x.Role), c.box(a, x)), machines.InIt, 0)
+			role := turn.RoleOf(x.Role)
+			if x.Effort != "" {
+				role.Effort = string(x.Effort)
+			}
+			x.Run = c.machines.Run(a, x.Folder, c.turns.Command(x.Name, role, c.box(a, x)), machines.InIt, 0)
 			x.Due, x.Since = false, time.Now()
 			agents.Put(a, x.Name, x)
 		}

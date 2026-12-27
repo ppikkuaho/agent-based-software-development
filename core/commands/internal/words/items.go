@@ -4,12 +4,14 @@ import (
 	"fmt"
 	"time"
 
+	"core/agents"
 	"core/number"
 	"core/storage"
 	"core/tracker"
 )
 
-var _ = textCommand("open", always, `core open WHO [after [N...] [[DATE] TIME]]     the text of the order on stdin
+var _ = textCommand("open", always, `core open WHO [EFFORT] [after [N...] [[DATE] TIME]]
+                                               the text of the order on stdin
                                                below a line "## Files" in it, one path on each line, up to an empty line or the
                                                next "## " heading: a new agent has these files in full from the start`, inOneAct(open))
 
@@ -17,27 +19,24 @@ func open(a *storage.Act, p Parts, by caller, words []string, text string) (stri
 	if len(words) == 0 {
 		return "", errForm
 	}
-	if words[0] == "" {
-		return "", errNoName
-	}
-	after, err := parseAfter(words[1:], time.Now())
+	effort, after, err := assignment(words)
 	if err != nil {
 		return "", err
 	}
 	if err := needText(text); err != nil {
 		return "", err
 	}
-	n, err := p.Tracker.Open(a, by.project, by.name, words[0], text, after)
+	n, err := p.Tracker.Open(a, by.project, by.name, words[0], text, after, effort)
 	if err != nil {
 		return "", nothing("opened", err)
 	}
 	if after.Time.IsZero() {
 		return fmt.Sprint(n), nil
 	}
-	return fmt.Sprintf("%d: %s%s", n, words[0], waits(" after ", after)), nil // the day shows a slip
+	return fmt.Sprintf("%d: %s%s", n, words[0], waits(" after ", after)), nil // Include the day so a wrong date is visible.
 }
 
-var _ = textCommand("pass", always, `core pass N WHO|done|dropped [after [N...] [[DATE] TIME]]
+var _ = textCommand("pass", always, `core pass N WHO|done|dropped [EFFORT] [after [N...] [[DATE] TIME]]
                                                a text on stdin; with done and dropped there has to be one`, inOneAct(pass))
 
 func pass(a *storage.Act, p Parts, by caller, words []string, text string) (string, error) {
@@ -45,13 +44,10 @@ func pass(a *storage.Act, p Parts, by caller, words []string, text string) (stri
 		return "", errForm
 	}
 	item, to := parseNumber(words[0]), words[1]
-	after, err := parseAfter(words[2:], time.Now())
 	if item == 0 {
 		return "", isNo("number", words[0])
 	}
-	if to == "" {
-		return "", errNoName
-	}
+	effort, after, err := assignment(words[1:])
 	if err != nil {
 		return "", err
 	}
@@ -60,7 +56,7 @@ func pass(a *storage.Act, p Parts, by caller, words []string, text string) (stri
 			return "", err
 		}
 	}
-	if err := p.Tracker.Pass(a, item, by.name, to, text, after); err != nil {
+	if err := p.Tracker.Pass(a, item, by.name, to, text, after, effort); err != nil {
 		if i, _ := p.Tracker.Look(a, item); to == tracker.Dropped && i.State.Is != number.Open {
 			n, _ := p.Queue.Withdraw(a, item) // only for its number: the act fails, and nothing of it is recorded
 			if change, _ := p.Queue.Look(a, n); change.Is == number.Good {
@@ -70,14 +66,29 @@ func pass(a *storage.Act, p Parts, by caller, words []string, text string) (stri
 		return "", nothing("passed", err)
 	}
 	i, _ := p.Tracker.Look(a, item) // it may go on to a reviewer, or wait for his findings
-	return fmt.Sprintf("%d: %s%s%s", item, i.With, waits(" after ", i.After), by.elsewhere(i.Project)) + withdrawn(a, p, i), nil
+	result := withdraw(a, p, i)
+	return fmt.Sprintf("%d: %s%s%s", item, i.With, waits(" after ", i.After), by.elsewhere(i.Project)) + result, nil
+}
+
+// assignment reads WHO and what follows it in open and pass.
+func assignment(words []string) (agents.Effort, tracker.After, error) {
+	if words[0] == "" {
+		return "", tracker.After{}, errNoName
+	}
+	var effort agents.Effort
+	rest := words[1:]
+	if words[0] == "builder" && len(rest) > 0 && agents.Effort(rest[0]).Valid() {
+		effort, rest = agents.Effort(rest[0]), rest[1:]
+	}
+	after, err := parseAfter(rest, time.Now())
+	return effort, after, err
 }
 
 const onMain = "; its change %d is on main already"
 
-// withdrawn takes back what was handed in for an item once it is dropped, and says what
+// withdraw takes back what was handed in for an item once it is dropped, and says what
 // has become of it. It is empty if there is nothing, or if the item goes on.
-func withdrawn(a *storage.Act, p Parts, i tracker.Item) string {
+func withdraw(a *storage.Act, p Parts, i tracker.Item) string {
 	if i.With != tracker.Dropped {
 		return ""
 	}

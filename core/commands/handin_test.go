@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"core/agents"
 	"core/commands"
 	"core/documents"
 	"core/machines"
@@ -96,9 +97,9 @@ func (t notedTracker) List(a *storage.Act, project string) []tracker.Item {
 	return list
 }
 
-func (t notedTracker) Pass(a *storage.Act, n number.N, by, to, text string, after tracker.After) error {
+func (t notedTracker) Pass(a *storage.Act, n number.N, by, to, text string, after tracker.After, effort agents.Effort) error {
 	called(t.called)
-	return t.Door.Pass(a, n, by, to, text, after)
+	return t.Door.Pass(a, n, by, to, text, after, effort)
 }
 
 // oneProject has every folder that is called below.

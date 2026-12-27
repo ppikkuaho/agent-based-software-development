@@ -27,6 +27,9 @@ type anyAgent struct {
 
 func (x anyAgent) Look(_ *storage.Act, name string) (agents.Report, bool) {
 	role, _, _ := strings.Cut(name, "-")
+	if name == "builder-1" {
+		return agents.Report{Project: x.project, Role: role, Effort: "medium"}, true
+	}
 	if name == "stranger" {
 		return agents.Report{Project: "/another/project.git"}, true
 	}
@@ -35,7 +38,7 @@ func (x anyAgent) Look(_ *storage.Act, name string) (agents.Report, bool) {
 
 func (anyAgent) Knows(_ *storage.Act, _, who string) bool { return who != "bilder" }
 
-func (x anyAgent) Tell(_ *storage.Act, _, _, who, text string) string {
+func (x anyAgent) Tell(_ *storage.Act, _, _, who, text string, _ agents.Effort) string {
 	before, _ := os.ReadFile(x.heard)
 	if err := os.WriteFile(x.heard, append(before, who+" hears: "+text+"\n"...), 0600); err != nil {
 		panic(err)
@@ -159,6 +162,27 @@ func TestASlipIsRefusedAndNothingIsDone(t *testing.T) {
 			t.Errorf("%q changed %+v to %+v", words, before, after)
 		}
 	}
+	heard := func() string {
+		t.Helper()
+		data, err := os.ReadFile(filepath.Join(p.home, "heard"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(data)
+	}
+	old := heard()
+	for _, start := range [][]string{{"open"}, {"pass", "1"}} {
+		for _, to := range [][]string{{"builder", "low"}, {"builder", ""}, {"builder", "high", "medium"},
+			{"builder", "after", "1", "high"}, {"medium", "builder"}, {"builder-1", "high"}, {"tester", "xhigh"}} {
+			words := append(start, to...)
+			if a := receive(t, p.call("a slip", words...)); a.exit != 1 || !strings.Contains(a.text, "core "+start[0]) {
+				t.Errorf("%q gave %+v", words, a)
+			}
+		}
+	}
+	if after := receive(t, p.call("", "read", "1")); after != before || heard() != old {
+		t.Errorf("a refused assignment left %+v and %q", after, heard())
+	}
 	for n, why := range map[string]string{"41": "41 is bad (exit 1)", "42": "there is no 42"} {
 		for did, words := range map[string][]string{"opened": {"open", "builder-1"}, "passed": {"pass", "1", "done"}, "done": {"wake"}} {
 			if a := receive(t, p.call("a text", append(words, "after", n)...)); a != (answer{"Nothing was " + did + ": " + why + "\n", 1}) {
@@ -225,8 +249,8 @@ func TestASlipIsRefusedAndNothingIsDone(t *testing.T) {
 	if a := receive(t, p.call("a slip\n", "pass", second, "dropped")); a.exit != 0 {
 		t.Errorf("the drop gave %+v", a)
 	}
-	if heard, _ := os.ReadFile(filepath.Join(p.home, "heard")); !strings.Contains(string(heard), "dropped by builder-2: “a slip”.") {
-		t.Errorf("after the drop %q", heard)
+	if got := heard(); !strings.Contains(got, "dropped by builder-2: “a slip”.") {
+		t.Errorf("after the drop %q", got)
 	}
 	t.Setenv("CORE_AGENT", "builder-1")
 	if a := receive(t, p.call("the report", "pass", "1", "done")); a != (answer{"1: done\n", 0}) {
@@ -238,5 +262,44 @@ func TestASlipIsRefusedAndNothingIsDone(t *testing.T) {
 	}
 	if after := receive(t, p.call("", "whenever")); after != automations || !strings.Contains(after.text, "main is red: each time main is red, to test-architect. Sent only then:\n\n") {
 		t.Errorf("the refusal changed what runs by itself from %+v to %+v", automations, after)
+	}
+
+	// Both commands must agree with the heading that reaches the builder.
+	t.Setenv("CORE_AGENT", "manager-1")
+	if a := receive(t, p.call("", "builders", "1")); a.exit != 0 {
+		t.Fatal(a)
+	}
+	assign := func(command, effort string) string {
+		t.Helper()
+		previous := heard()
+		a := receive(t, p.call("the job", strings.Fields(command)...))
+		if a.exit != 0 {
+			t.Fatalf("%s: %+v", command, a)
+		}
+		item, _, _ := strings.Cut(strings.TrimSpace(a.text), ":")
+		for what, got := range map[string]string{
+			"list":     receive(t, p.call("", "list")).text,
+			"read":     receive(t, p.call("", "read", item)).text,
+			"delivery": strings.TrimPrefix(heard(), previous),
+		} {
+			heading, _, _ := strings.Cut(got, "\n\n")
+			if strings.Count(heading, "builder: ") != 1 || !strings.Contains(heading, "builder: "+effort) {
+				t.Errorf("%s: %s gave %q", command, what, got)
+			}
+		}
+		return item
+	}
+	for _, pair := range []struct{ open, first, pass, next string }{
+		{"builder medium after 1", "medium", "builder xhigh", "xhigh"},
+		{"builder xhigh", "xhigh", "builder after 1", "high"},
+		{"builder", "high", "builder medium after 1", "medium"},
+		{"builder high", "high", "builder-1 after 1", "medium"},
+		{"builder-1", "medium", "builder high", "high"},
+	} {
+		item := assign("open "+pair.open, pair.first)
+		assign("pass "+item+" "+pair.pass, pair.next)
+		if a := receive(t, p.call("done", "pass", item, "done")); a.exit != 0 {
+			t.Fatal(a)
+		}
 	}
 }
