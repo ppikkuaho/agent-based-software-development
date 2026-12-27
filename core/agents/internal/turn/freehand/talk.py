@@ -101,7 +101,7 @@ class Window(turn.Worker):
 class Renderer(ui.Renderer):
     def replay(self, entry):
         """Freehand calls a command without a result failed. One that a turn is still at has not."""
-        wanted = auth.home() / "sessions" / os.environ["CORE_AGENT"] / "wanted"
+        wanted = turn.session_dir(auth.home()) / "wanted"
         if entry["kind"] != "bash" or entry["result"] or entry.get("stopped") or not wanted.exists():
             return super().replay(entry)
         self.gap("tool")
@@ -164,7 +164,7 @@ def left_alone(agent):
 
 
 def main(model, effort):
-    h = auth.home() / "sessions" / os.environ["CORE_AGENT"]
+    h = turn.session_dir(auth.home())
     while not (h / "front").exists():                   # written a moment after the act that begins the window
         time.sleep(0.1)
     turn.prepare(model, effort)
