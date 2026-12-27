@@ -968,9 +968,47 @@ func (f *fixture) folder() string {
 	return found[0]
 }
 
-// Protects a machine against a loop that nobody ends, and whoever waits for a run
-// that was stopped before it began. A builder who is not told that his was stopped
-// begins it again.
+// Protects other projects from waiting for Git in a stopped copy, and a builder
+// from never hearing that his waiting copy was stopped.
+func TestStopBeforeACopyBegins(t *testing.T) {
+	t.Parallel()
+	f := setUp(t)
+	other := setUp(t).project
+	f.start()
+	held := filepath.Join(f.home, "held")
+	filter := fmt.Sprintf("(%s) > %s; cat", f.waiting(), held)
+	f.ended(f.run(`echo 'old filter=slow' > .git/info/attributes
+		git config filter.slow.clean '`+filter+`'`, machines.InIt))
+	slow := f.run("true", machines.OnCopy)
+	f.until(slow, "in the filter", func(r machines.Report) bool {
+		_, err := os.Stat(held)
+		return err == nil
+	})
+	f.act(func(a *storage.Act) { f.door.Stop(a, slow) })
+
+	var first, second number.N
+	f.act(func(a *storage.Act) {
+		folder := f.door.Folder(a, other, "work", "")
+		first = f.door.Run(a, folder, f.waiting(), machines.OnCopy, 0)
+		second = f.door.Run(a, folder, "true", machines.OnCopy, 0)
+	})
+	f.until(first, "under way", saysWaiting)
+	f.until(second, "waiting for a place", func(r machines.Report) bool { return r.Why == "waits for a place" })
+	f.act(func(a *storage.Act) { f.door.Stop(a, second) })
+	f.ended(second)
+	if r := f.look(slow); r.Is != number.Open {
+		t.Fatalf("Git should still be in the filter: %+v", r)
+	}
+	f.letGo()
+	f.ended(slow, first)
+	for _, n := range []number.N{slow, second} {
+		if r := f.look(n); r.Is != number.Bad || r.Why != "stopped" || r.Starts != 0 {
+			t.Errorf("stopped before it began: %+v", r)
+		}
+	}
+}
+
+// Protects a machine against a loop that nobody ends.
 func TestStopEndsAllThatARunStarted(t *testing.T) {
 	if runtime.GOOS != "linux" {
 		t.Skip("macOS cannot adopt what a run leaves behind")
@@ -982,12 +1020,6 @@ func TestStopEndsAllThatARunStarted(t *testing.T) {
 	r := f.until(n, "under way", saysWaiting)
 	pid, err := strconv.Atoi(strings.Fields(r.Output)[0])
 	f.must(err)
-	second := f.run("true", machines.OnCopy) // The only place is taken.
-	f.act(func(a *storage.Act) { f.door.Stop(a, second) })
-	f.ended(second)
-	if r := f.look(second); r.Is != number.Bad || r.Why != "stopped" || r.Starts != 0 {
-		t.Errorf("stopped before it began: %+v", r)
-	}
 	f.act(func(a *storage.Act) { f.door.Stop(a, n) })
 	f.ended(n)
 	if r := f.look(n); r.Is != number.Bad || r.Why != "stopped" || r.Exit == 0 || r.Used.Took == 0 {
