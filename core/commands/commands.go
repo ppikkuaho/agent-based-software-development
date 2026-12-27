@@ -27,7 +27,8 @@ func Serve(ctx context.Context, socket string, p Parts) error {
 
 // Call is every other `core ...`: it hands words and in to the program behind
 // socket, writes the answer to out and gives the exit code. While that program is
-// being exchanged or started again, it waits.
+// being exchanged or started again, it waits. If out does not take the whole
+// answer, Call reports this on stderr and returns 1 without repeating the command.
 func Call(socket string, words []string, in io.Reader, out io.Writer) (exit int) {
 	r, err := request(words, in)
 	if err != nil {
