@@ -67,21 +67,25 @@ func quoted(words ...string) (line string) {
 
 // Put lays a message into the agent's inbox, unless it has been there already.
 // The turn takes the lowest number first.
-func (t Turns) Put(agent string, n number.N, text string) {
-	t.put(t.file(agent, n), agent, n, text)
+// The paths in files are read with the message in the agent's folder.
+func (t Turns) Put(agent string, n number.N, text string, files []string) {
+	t.put(t.file(agent, n), agent, n, text, files)
 }
 
 // PutQuiet is Put for a message that is heard like any other, but is no reason for a
 // turn to begin or to go on. Until it is heard, another text takes the place of the one there.
 func (t Turns) PutQuiet(agent string, n number.N, text string) {
-	t.put(t.file(agent, n)+".quiet", agent, n, text)
+	t.put(t.file(agent, n)+".quiet", agent, n, text, nil)
 }
 
-func (t Turns) put(file, agent string, n number.N, text string) {
+func (t Turns) put(file, agent string, n number.N, text string, files []string) {
 	// In this order: the turn may rename the file between the two questions.
 	before, err := os.ReadFile(file)
 	if err == nil && string(before) == text || err != nil && t.Heard(agent, n) {
 		return
+	}
+	if len(files) > 0 {
+		place(file+".files", strings.Join(files, "\n")) // before the turn can see the message
 	}
 	place(file, text)
 }

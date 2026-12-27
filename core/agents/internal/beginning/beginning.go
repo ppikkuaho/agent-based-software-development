@@ -4,7 +4,6 @@ package beginning
 
 import (
 	"fmt"
-	"slices"
 	"strings"
 
 	"core/agents/internal/turn"
@@ -18,6 +17,7 @@ type Beginning struct {
 	Files []string       // the paths whose text belongs behind it
 	Known map[string]int // of the steering texts in it and of the text of the role, the version
 	Role  string         // the text of the role in it
+	seen  map[string]bool
 }
 
 // Edit is the last edit of a steering text.
@@ -40,21 +40,8 @@ func Of(a *storage.Act, d documents.Door, project, role string, order ...string)
 	var x Beginning
 	x.Role, x.Known = roleText(a, d, project, role)
 	texts := append([]string{x.Role}, order...)
-	x.Front = strings.Join(texts, "\n\n")
-	var names []string
-	for _, text := range texts {
-		names = append(names, named(text)...)
-	}
-	for i, name := range names {
-		if slices.Contains(names[:i], name) {
-			continue
-		}
-		if text, ok := d.Read(a, project, name, 0); ok {
-			x.Front += "\n\n<file path=\"" + name + "\">\n" + text.Text + "\n</file>"
-		} else {
-			x.Files = append(x.Files, name)
-		}
-	}
+	x.seen = map[string]bool{}
+	x.Front, x.Files = x.WithFiles(a, d, project, texts...)
 	for _, s := range turn.RoleOf(role).Steering {
 		if text, ok := d.Read(a, project, s.Name, 0); ok {
 			x.Front += fmt.Sprintf("\n\n%s, version %d\n%s", s.Name, text.Version, text.Text)
@@ -62,6 +49,26 @@ func Of(a *storage.Act, d documents.Door, project, role string, order ...string)
 		}
 	}
 	return x
+}
+
+// WithFiles puts the named documents behind the texts and returns the remaining
+// paths. A name already supplied with this beginning does not come a second time.
+func (x *Beginning) WithFiles(a *storage.Act, d documents.Door, project string, texts ...string) (body string, files []string) {
+	body = strings.Join(texts, "\n\n")
+	for _, part := range texts {
+		for _, name := range named(part) {
+			if x.seen[name] {
+				continue
+			}
+			x.seen[name] = true
+			if text, ok := d.Read(a, project, name, 0); ok {
+				body += "\n\n<file path=\"" + name + "\">\n" + text.Text + "\n</file>"
+			} else {
+				files = append(files, name)
+			}
+		}
+	}
+	return body, files
 }
 
 // roleText gives what every agent of that role is told: the text of the role, and before

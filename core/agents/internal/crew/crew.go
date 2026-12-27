@@ -57,6 +57,8 @@ type message struct {
 	Text   string
 	Quiet  string // the text of Documents it is about; it begins no turn. "": an ordinary message
 	Person bool   // the person says it
+
+	Files []string // paths that come with the first order of a lasting agent
 }
 
 // Person is the name by which the other parts call the person.
@@ -100,15 +102,20 @@ func (c *Crew) Tell(a *storage.Act, project, by, who, text string) string {
 	if !there && turn.One(who) {
 		to, there = one(a, project, who)
 	}
+	var files []string
 	if !there {
 		var order []string
 		if !turn.One(who) { // else an order from days ago would stand in front for ever
 			order, text = []string{text}, ""
 		}
-		to = c.fresh(a, project, who, order...)
+		begins := beginning.Of(a, c.documents, project, who, order...)
+		to = c.fresh(a, project, who, begins)
+		if text != "" {
+			text, files = begins.WithFiles(a, c.documents, project, text)
+		}
 	}
 	if text != "" {
-		to.Waiting = append(to.Waiting, message{N: a.Number(), Text: text, Person: by == Person})
+		to.Waiting = append(to.Waiting, message{N: a.Number(), Text: text, Files: files, Person: by == Person})
 	}
 	to.Due = to.Run == 0
 	agents.Put(a, to.Name, to)
@@ -123,8 +130,7 @@ func (c *Crew) Knows(a *storage.Act, project, who string) bool {
 
 // fresh is a new agent, whose conversation begins with the text of its role and, if it is
 // there for one, the order.
-func (c *Crew) fresh(a *storage.Act, project, role string, order ...string) agent {
-	begins := beginning.Of(a, c.documents, project, role, order...)
+func (c *Crew) fresh(a *storage.Act, project, role string, begins beginning.Beginning) agent {
 	x := agent{Name: fmt.Sprintf("%s-%d", role, a.Number()), Project: project, Role: role, Since: time.Now(),
 		Generation: turn.RoleOf(role).Generation, Front: begins.Front, Files: begins.Files, Known: begins.Known, Told: mark(begins.Role)}
 	x.Folder = c.machines.Folder(a, project, x.Name, "")
@@ -179,7 +185,7 @@ func (c *Crew) Talk(a *storage.Act, project, role string) (attach []string, ok b
 	}
 	x, there := one(a, project, role)
 	if !there {
-		x = c.fresh(a, project, role)
+		x = c.fresh(a, project, role, beginning.Of(a, c.documents, project, role))
 		agents.Put(a, x.Name, x)
 		a.After(c.look)
 	}
@@ -319,7 +325,7 @@ func (c *Crew) bring() map[number.N]bool {
 		}
 		for _, m := range x.Waiting {
 			if loud(m) {
-				c.turns.Put(x.Name, m.N, m.Text)
+				c.turns.Put(x.Name, m.N, m.Text, m.Files)
 			} else {
 				c.turns.PutQuiet(x.Name, m.N, m.Text)
 			}
