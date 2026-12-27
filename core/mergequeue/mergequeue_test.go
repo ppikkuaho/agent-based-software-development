@@ -446,6 +446,87 @@ func TestEndAfterTheMoveGetsInOnce(t *testing.T) {
 	if !slices.Equal(f.pool.checked, []string{r.Main}) || f.git("rev-list", "--count", "main") != "3" {
 		t.Errorf("checked were %v, and main has\n%s", f.pool.checked, f.git("log", "--oneline", "main"))
 	}
+
+	for _, c := range []struct {
+		what                 string
+		withdrawFirst, moved bool
+	}{
+		{"withdraw before the move", true, true},
+		{"withdraw on restart", false, true},
+		{"no move", false, false},
+	} {
+		t.Run(c.what, func(t *testing.T) {
+			// Stop with the green round still recorded. Git can finish moving
+			// main on either side of Withdraw, or not at all.
+			ended := make(chan struct{})
+			stop := func() bool { close(ended); runtime.Goexit(); return true }
+			var f *fixture
+			f = setUp(t, func(string) bool { return len(f.pool.checked) != 0 && stop() })
+			one, two := f.commit("main", "a", "one"), f.commit("main", "b", "two")
+			var first, second number.N
+			f.act(func(a *storage.Act) {
+				first = f.queue.HandIn(a, f.project(), one, 1001)
+				second = f.queue.HandIn(a, f.project(), two, 1002)
+			})
+			<-ended
+			tip := f.pool.checked[0]
+			withdraw := func() {
+				f.act(func(a *storage.Act) {
+					f.queue.Withdraw(a, 1001)
+					if c.moved {
+						f.queue.Withdraw(a, 1002)
+					}
+				})
+				if r := f.next(first); r.Is != number.Bad {
+					t.Fatalf("immediately after withdrawal: %+v", r)
+				}
+				if c.moved && f.next(second).Is != number.Bad {
+					t.Fatal("the second withdrawal did not take effect")
+				}
+			}
+			if c.withdrawFirst {
+				withdraw()
+			}
+			if c.moved {
+				f.git("update-ref", "refs/heads/main", tip)
+			}
+			paused := func() bool { return true }
+			f.start(func(string) bool { return paused() })
+			if !c.withdrawFirst {
+				withdraw()
+			}
+			f.act(func(a *storage.Act) {
+				paused = func() bool { return false }
+				f.queue.Changed(a, 0)
+			})
+			if c.moved {
+				for i, n := range []number.N{first, second} {
+					file := []string{"a", "b"}[i]
+					if r := f.good(n); r.Main != tip || !slices.Equal(r.Files, []string{file}) {
+						t.Errorf("the checked tip was %s: %+v", tip, r)
+					}
+				}
+			} else {
+				f.good(second)
+				f.act(func(a *storage.Act) {
+					if r, _ := f.queue.Look(a, first); r.Is != number.Bad {
+						t.Errorf("the withdrawn member: %+v", r)
+					}
+				})
+				if strings.Contains(f.git("rev-list", "main"), one) {
+					t.Fatal("the withdrawn member got in with the survivor")
+				}
+			}
+
+			// After another restart the next news must be of new work.
+			ended = make(chan struct{})
+			f.act(func(*storage.Act) { paused = stop })
+			n := f.handIn(f.commit("main", "c", "next"))[0]
+			<-ended
+			f.start(never)
+			f.good(n)
+		})
+	}
 }
 
 // The commit that somebody else puts on main during a check stays there.
@@ -864,7 +945,8 @@ func TestTakenBackStaysOffMain(t *testing.T) {
 	const why = "taken back: its order was dropped"
 	never := func() bool { return false }
 	asked := never // whether there is a pause; read and changed in acts
-	f := setUp(t, func(string) bool { return asked() })
+	pause := func(string) bool { return asked() }
+	f := setUp(t, pause)
 	first := f.git("rev-parse", "main")
 	onMain := func(commit string) bool { return strings.Contains(f.git("rev-list", "main"), commit) }
 	look := func(n number.N) (r mergequeue.Report) {
@@ -952,12 +1034,37 @@ func TestTakenBackStaysOffMain(t *testing.T) {
 	if r, main := f.nextWithMain(n); r.Is != number.Open || main.Is != number.Bad {
 		t.Fatalf("main is red, and the change does not wait: %+v, %+v", r, main)
 	}
+	names := func(what string, n, order number.N, dropped string) {
+		t.Helper()
+		why := fmt.Sprintf("it has work of %d, which was dropped: commit %s\n", order, dropped)
+		if r := f.next(n); r.Is != number.Bad || !strings.HasPrefix(r.Why, why) {
+			t.Errorf("%s: %+v", what, r)
+		}
+	}
+
+	// The waiting change is not in the next round. Take it back while Git
+	// joins one above it, then restart before the next step can use the join.
+	top := f.commit(waits, "above", "above the waiting change")
+	ended := make(chan struct{})
+	var later number.N
 	f.act(func(a *storage.Act) {
-		f.pool.check = faulty
-		f.queue.Withdraw(a, mine)
+		f.pool.checked, f.pool.check = nil, faulty
+		asked = func() bool {
+			asked = func() bool { close(ended); runtime.Goexit(); return true }
+			go f.act(func(a *storage.Act) { f.queue.Withdraw(a, mine) })
+			return false
+		}
+		later = f.queue.HandIn(a, f.project(), top, others)
 	})
 	f.next(n)
+	<-ended
+	asked = never
+	f.start(pause)
+	names("withdrawn during the join", later, mine, waits)
 	takenBack("while it waited for a red main", n)
+	if len(f.pool.checked) != 0 || onMain(waits) || onMain(top) {
+		t.Errorf("the stale join was checked or got in: %v", f.pool.checked)
+	}
 
 	two, one, another := f.commit(first, "e", "for two items"), f.commit(first, "f", "one"), f.commit(first, "g", "another")
 	last := f.commit(first, "h", "last")
@@ -1004,13 +1111,6 @@ func TestTakenBackStaysOffMain(t *testing.T) {
 	handIn := func(commit string, item number.N) (n number.N) {
 		f.act(func(a *storage.Act) { n = f.queue.HandIn(a, f.project(), commit, item) })
 		return n
-	}
-	names := func(what string, n, order number.N, dropped string) {
-		t.Helper()
-		why := fmt.Sprintf("it has work of %d, which was dropped: commit %s\n", order, dropped)
-		if r := f.next(n); r.Is != number.Bad || !strings.HasPrefix(r.Why, why) {
-			t.Errorf("%s: %+v", what, r)
-		}
 	}
 	above := f.commit(one, "i", "above")
 	refused := handIn(above, 1004)
