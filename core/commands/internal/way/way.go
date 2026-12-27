@@ -94,7 +94,14 @@ func Call(socket string, r Request, out io.Writer) (exit int) {
 		}
 		if err == nil {
 			io.WriteString(os.Stderr, answer.Note)
-			io.WriteString(out, answer.Text)
+			n, err := io.WriteString(out, answer.Text)
+			if err == nil && n < len(answer.Text) {
+				err = io.ErrShortWrite
+			}
+			if err != nil {
+				fmt.Fprintf(os.Stderr, "Could not write the answer: %v. The operation may already have completed.\n", err)
+				return 1
+			}
 			if answer.Become != nil {
 				fmt.Fprintf(os.Stderr, "%s could not be started: %v\n", answer.Become[0], become(answer.Become))
 				return 1

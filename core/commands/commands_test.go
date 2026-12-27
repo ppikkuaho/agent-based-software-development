@@ -163,6 +163,10 @@ func (o orders) Open(a *storage.Act, _, _, _, text string, _ tracker.After) (num
 	return a.Number(), nil
 }
 
+type shortOutput struct{ err error }
+
+func (w shortOutput) Write(p []byte) (int, error) { return len(p) / 2, w.err }
+
 // One order never gets two builders: a call waits for the program and is carried
 // out once, and if its answer is lost, it is not sent again.
 func TestCallIsCarriedOutOnce(t *testing.T) {
@@ -200,10 +204,25 @@ func TestCallIsCarriedOutOnce(t *testing.T) {
 	if a.exit != 1 || !strings.Contains(a.text, "may have been carried out") {
 		t.Errorf("the call whose answer was lost got %+v", a)
 	}
-	if a := receive(t, p.call("last", "open", "builder")); a != (answer{"2\n", 0}) {
-		t.Errorf("the call after it got %+v", a)
+
+	socket := filepath.Join(p.home, "core.sock")
+	for _, order := range []struct {
+		text string
+		err  error
+	}{
+		{"disk full", syscall.ENOSPC},
+		{"short write", nil},
+	} {
+		exit := commands.Call(socket, []string{"open", "builder"}, strings.NewReader(order.text), shortOutput{order.err})
+		if exit == 0 {
+			t.Errorf("%s: a partial answer gave success", order.text)
+		}
 	}
-	if got := opened(); got != "first\n"+deadly+"\nlast\n" {
+
+	if a := receive(t, p.call("last", "open", "builder")); a != (answer{"4\n", 0}) {
+		t.Errorf("the last call got %+v", a)
+	}
+	if got := opened(); got != "first\n"+deadly+"\ndisk full\nshort write\nlast\n" {
 		t.Errorf("opened in the end: %q", got)
 	}
 }
