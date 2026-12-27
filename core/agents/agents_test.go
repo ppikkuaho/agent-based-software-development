@@ -3,6 +3,8 @@
 package agents_test
 
 import (
+	"bytes"
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -174,14 +176,38 @@ func (w *world) end(is number.Is, exchanged bool) {
 	w.act(func(a *storage.Act) { w.door.Changed(a, n) })
 }
 
-// front is what the agent's conversation begins with, "" if it is not there.
-func (w *world) front(agent string) string {
+func (w *world) frontPath(agent string) string {
 	home := filepath.Join(w.home, "agents")
 	if slices.Contains(lasting, agent[:strings.LastIndexByte(agent, '-')]) {
 		home = filepath.Join(home, "sessions/2")
 	}
-	text, _ := os.ReadFile(filepath.Join(home, "sessions", agent, "front"))
+	return filepath.Join(home, "sessions", agent, "front")
+}
+
+// front is what the agent's conversation begins with, "" if it is not there.
+func (w *world) front(agent string) string {
+	text, _ := os.ReadFile(w.frontPath(agent))
 	return string(text)
+}
+
+// A turn drops a repeated document by byte range, without reading the headings again.
+func (w *world) indexed(path, name, before, text string) {
+	w.t.Helper()
+	data, err := os.ReadFile(path + ".index")
+	if err != nil {
+		w.t.Fatal(err)
+	}
+	if filepath.Base(path) == "front" {
+		_, data, _ = bytes.Cut(data, []byte("\n")) // after the digest
+	}
+	var index map[string][2]int
+	if err := json.Unmarshal(data, &index); err != nil {
+		w.t.Fatal(err)
+	}
+	want := [2]int{len(before), len(before) + len(text)}
+	if index[name] != want {
+		w.t.Errorf("%s puts %q at %v, not %v", path, name, index[name], want)
+	}
 }
 
 // begins checks front.
@@ -341,12 +367,13 @@ func TestOneArchitectButADesignerForEachOrder(t *testing.T) {
 		w.texts["role architect"] = documents.Text{Text: "architect\n## Files\nshared"}
 		w.texts["shared"] = documents.Text{Text: "for the role"}
 		w.texts["sample"] = documents.Text{Text: "for the order"}
-		const order = "first\n## Files\nshared\nsample\nnotes.md\nsample\nnotes.md"
+		const rest = "\r\n## Files\nshared\nsample\nnotes.md\nsample\nnotes.md\n\nEND🔥\n" + agents.EndOfMessage
+		const order = "first café \uFFFD\uFFFD" + rest
 		const shared = "\n\n<file path=\"shared\">\nfor the role\n</file>"
 		const sample = "\n\n<file path=\"sample\">\nfor the order\n</file>"
 		both := func(role string) (first, second string) {
 			w.act(func(a *storage.Act) {
-				first = w.door.Tell(a, project, "", role, order, "")
+				first = w.door.Tell(a, project, "", role, "first café \x80\x80"+rest, "")
 				second = w.door.Tell(a, project, "", role, "second", "")
 			})
 			return first, second
@@ -369,6 +396,8 @@ func TestOneArchitectButADesignerForEachOrder(t *testing.T) {
 		}
 		w.begins(architect, "architect\ntext of every role\n## Files\nshared"+shared)
 		mail, _ := w.inbox(architect)
+		w.indexed(mail[0], "shared", order, shared)
+		w.indexed(mail[0], "sample", order+shared, sample)
 		paths, err := os.ReadFile(mail[0] + ".files")
 		if err != nil {
 			w.t.Fatal(err)
@@ -455,8 +484,12 @@ func TestManagerHearsOfEachEditOnce(t *testing.T) {
 		var manager string
 		begins := func(charter, work int) {
 			t.Helper()
-			w.begins(manager, fmt.Sprintf("text of role manager\ntext of every role\n\ncharter, version %d\ncharter %[1]d"+
-				"\n\ncurrent work, version %d\ncurrent work %[2]d", charter, work))
+			const role = "text of role manager\ntext of every role\n## Files\ncharter"
+			c := fmt.Sprintf("\n\ncharter, version %d\ncharter %[1]d", charter)
+			list := fmt.Sprintf("\n\ncurrent work, version %d\ncurrent work %[1]d", work)
+			w.indexed(w.frontPath(manager), "charter", role, c)
+			w.indexed(w.frontPath(manager), "current work", role+c, list)
+			w.begins(manager, role+c+list)
 		}
 		stands := func(runs, rested int) {
 			t.Helper()
@@ -466,6 +499,7 @@ func TestManagerHearsOfEachEditOnce(t *testing.T) {
 			}
 		}
 
+		w.texts["role manager"] = documents.Text{Text: "text of role manager\n## Files\ncharter"}
 		edit("charter", "")
 		edit("current work", "")
 		manager = w.tell("manager", "first")

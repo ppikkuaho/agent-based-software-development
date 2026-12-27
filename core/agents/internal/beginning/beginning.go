@@ -34,41 +34,65 @@ func IsRole(a *storage.Act, d documents.Door, project, name string) bool {
 }
 
 // Of puts together the text of the role and, if it is there, the order, behind them the
-// texts of Documents that they name, and last the steering texts of the role, which
-// the project has to have. Every other name is a path in Files.
+// texts of Documents that they name. Steering texts come once, last, with their
+// versions. Every other name is a path in Files.
 func Of(a *storage.Act, d documents.Door, project, role string, order ...string) Beginning {
 	var x Beginning
 	x.Role, x.Known = roleText(a, d, project, role)
-	texts := append([]string{x.Role}, order...)
-	x.Front, x.Files, x.Index = WithFiles(a, d, project, texts...)
+	var steering []attachment
 	for _, s := range turn.RoleOf(role).Steering {
 		if text, ok := d.Read(a, project, s.Name, 0); ok {
-			x.Front += fmt.Sprintf("\n\n%s, version %d\n%s", s.Name, text.Version, text.Text)
+			section := fmt.Sprintf("\n\n%s, version %d\n%s", s.Name, text.Version, text.Text)
+			steering = append(steering, attachment{s.Name, section})
 			x.Known[s.Name] = text.Version
 		}
 	}
+	texts := append([]string{x.Role}, order...)
+	x.Front, x.Files, x.Index = assemble(a, d, project, texts, steering)
 	return x
 }
+
+type attachment struct{ name, text string }
 
 // WithFiles puts the named documents behind the texts and returns the remaining
 // paths and an index for these texts alone: the role may change before the order arrives.
 func WithFiles(a *storage.Act, d documents.Door, project string, texts ...string) (body string, files []string, index turn.Index) {
+	return assemble(a, d, project, texts, nil)
+}
+
+func assemble(a *storage.Act, d documents.Door, project string, texts []string, last []attachment) (
+	body string, files []string, index turn.Index) {
+	// Name files and count bytes in the UTF-8 that JSON will keep, one replacement per invalid byte.
+	asStored := func(text string) string { return string([]rune(text)) }
+	parts := make([]string, len(texts))
+	for i, text := range texts {
+		parts[i] = asStored(text)
+	}
+	body = strings.Join(parts, "\n\n")
 	index = turn.Index{}
-	body = strings.Join(texts, "\n\n")
-	for _, part := range texts {
+	for _, doc := range last { // The versioned copy takes precedence even when the role names it.
+		index[doc.name] = [2]int{}
+	}
+	attach := func(name, text string) {
+		start := len(body)
+		body += asStored(text)
+		index[name] = [2]int{start, len(body)}
+	}
+	for _, part := range parts {
 		for _, name := range named(part) {
 			if _, seen := index[name]; seen {
 				continue
 			}
 			if text, ok := d.Read(a, project, name, 0); ok {
-				start := len(body)
-				body += "\n\n<file path=\"" + name + "\">\n" + text.Text + "\n</file>"
-				index[name] = [2]int{start, len(body)}
+				attach(name, "\n\n<file path=\""+name+"\">\n"+text.Text+"\n</file>")
 			} else {
 				files = append(files, name)
 				index[name] = [2]int{}
 			}
 		}
+	}
+	for _, doc := range last {
+		attach(doc.name, doc.text)
 	}
 	return body, files, index
 }
