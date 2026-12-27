@@ -13,6 +13,7 @@ import (
 	"core/machines"
 	"core/mergequeue"
 	"core/number"
+	"core/projects"
 	"core/storage"
 	"core/tracker"
 )
@@ -41,6 +42,17 @@ func (x anyAgent) Tell(_ *storage.Act, _, _, who, text string) string {
 	}
 	return who
 }
+
+type notedProjects struct {
+	projects.Door
+	updated string
+}
+
+func (notedProjects) List() []projects.Project {
+	return []projects.Project{{Name: "/some/project.git", Folder: "/some/folder", Away: "is not there now"}}
+}
+
+func (p notedProjects) UpdateFile() { called(p.updated) }
 
 type noChanges struct{ mergequeue.Door }
 
@@ -73,7 +85,8 @@ func (badRun) Status(_ *storage.Act, n number.N) (machines.Report, bool) {
 func TestASlipIsRefusedAndNothingIsDone(t *testing.T) {
 	p := newProgram(t, func(home string) commands.Parts {
 		p := commands.Parts{Agents: anyAgent{project: "/some/project.git", heard: filepath.Join(home, "heard")}, Queue: noChanges{}, Machines: badRun{},
-			Housekeeping: noPause{}, Documents: documents.New(noFolder)}
+			Housekeeping: noPause{}, Documents: documents.New(noFolder),
+			Projects: notedProjects{updated: filepath.Join(home, "updated")}}
 		p.Tracker = tracker.New(nil, p.Agents, p.Documents,
 			func(a *storage.Act, n number.N) (number.State, bool) {
 				if item, ok := p.Tracker.Look(a, n); ok {
@@ -84,10 +97,6 @@ func TestASlipIsRefusedAndNothingIsDone(t *testing.T) {
 			}, nil)
 		return p
 	})
-	byHand := `{"/some/project.git": {"folder": "/some/folder", "orders": 2}}`
-	if err := os.WriteFile(filepath.Join(p.home, "projects.json"), []byte(byHand), 0600); err != nil {
-		t.Fatal(err)
-	}
 	p.start(t)
 	t.Setenv("CORE_AGENT", "planner-1")
 	if a := receive(t, p.call("the order", "open", "builder-1")); a != (answer{"1\n", 0}) {
@@ -185,26 +194,32 @@ func TestASlipIsRefusedAndNothingIsDone(t *testing.T) {
 		t.Errorf("wake gave %+v, and its command %+v", woken, a)
 	}
 	_, howBuilders, _ := strings.Cut(receive(t, p.call("", "builders", "--help")).text, "\n")
-	for _, try := range []struct{ who, n, said string }{
-		{"builder-1", "3", "Only the user and the manager set the number of builders. Tell the manager. Nothing was done.\n"},
-		{"manager-1", "three", "Nothing was done: three is no number. This is how it goes:\n" + howBuilders},
-		{"manager-1", "-1", "A project has from 0 to 1000 builders at once, not -1. Nothing was done.\n"},
-		{"manager-1", "0", ""},
+	for _, try := range []struct {
+		who, n   string
+		want     answer
+		builders int
+	}{
+		{"manager-1", "2", answer{"Builders at once from now on: 2.\n", 0}, 2},
+		{"builder-1", "3", answer{"Only the user and the manager set the number of builders. Tell the manager. Nothing was done.\n", 1}, 2},
+		{"manager-1", "three", answer{"Nothing was done: three is no number. This is how it goes:\n" + howBuilders, 1}, 2},
+		{"manager-1", "-1", answer{"A project has from 0 to 1000 builders at once, not -1. Nothing was done.\n", 1}, 2},
+		{"manager-1", "0", answer{"Builders at once from now on: 0. None begins, not even to repair main. Whoever is at work goes on.\n", 0}, 0},
 	} {
 		t.Setenv("CORE_AGENT", try.who)
-		want, n := answer{try.said, 1}, 2
-		if try.said == "" {
-			want, n = answer{"Builders at once from now on: 0. None begins, not even to repair main. Whoever is at work goes on.\n", 0}, 0
-		}
-		if a := receive(t, p.call("", "builders", try.n)); a != want {
+		if a := receive(t, p.call("", "builders", try.n)); a != try.want {
 			t.Errorf("core builders %s by %s gave %+v", try.n, try.who, a)
 		}
-		if a := receive(t, p.call("", "projects")); a != (answer{fmt.Sprintf("/some/project.git: /some/folder (is not there now), builders: %d\n", n), 0}) {
+		// A refresh for two must not stand in for the one for zero.
+		err := os.Remove(filepath.Join(p.home, "updated"))
+		if err != nil && !os.IsNotExist(err) {
+			t.Fatal(err)
+		}
+		if updated := err == nil; updated != (try.want.exit == 0) {
+			t.Errorf("core builders %s by %s called UpdateFile: %t", try.n, try.who, updated)
+		}
+		if a := receive(t, p.call("", "projects")); a != (answer{fmt.Sprintf("/some/project.git: /some/folder (is not there now), builders: %d\n", try.builders), 0}) {
 			t.Errorf("after core builders %s by %s, core projects gave %+v", try.n, try.who, a)
 		}
-	}
-	if text, err := os.ReadFile(filepath.Join(p.home, "projects.json")); !strings.Contains(string(text), `"orders": 0`) {
-		t.Errorf("a version before finds %s (%v)", text, err)
 	}
 	t.Setenv("CORE_AGENT", "builder-2")
 	if a := receive(t, p.call("a slip\n", "pass", second, "dropped")); a.exit != 0 {
