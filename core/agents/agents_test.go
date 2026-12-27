@@ -323,19 +323,25 @@ func TestTurnAndWindowGetTheBox(t *testing.T) {
 	})
 }
 
-// Without this there could be two architects, and nobody would notice.
+// Without this there could be two architects, or one missing the files of its first
+// order, and nobody would notice.
 func TestOneArchitectButADesignerForEachOrder(t *testing.T) {
 	inWorld(t, func(w *world) {
+		w.texts["role architect"] = documents.Text{Text: "architect\n## Files\nshared"}
+		w.texts["shared"] = documents.Text{Text: "for the role"}
+		w.texts["sample"] = documents.Text{Text: "for the order"}
+		const order = "first\n## Files\nshared\nsample\nnotes.md\nsample\nnotes.md"
+		const sample = "\n\n<file path=\"sample\">\nfor the order\n</file>"
 		both := func(role string) (first, second string) {
 			w.act(func(a *storage.Act) {
-				first = w.door.Tell(a, project, "", role, "first")
+				first = w.door.Tell(a, project, "", role, order)
 				second = w.door.Tell(a, project, "", role, "second")
 			})
 			return first, second
 		}
 		w.paused = []string{project} // no turn begins
 		architect, same := both("architect")
-		later := w.tell("architect", "third")
+		later := w.tell("architect", order)
 		if !w.look(architect).AtWork {
 			t.Error("its turn is still to come, and it counts as at rest")
 		}
@@ -349,8 +355,16 @@ func TestOneArchitectButADesignerForEachOrder(t *testing.T) {
 		if line := w.runs[0].line; !strings.Contains(line, " 'CORE_SHORTEN_AT=400000' ") {
 			t.Errorf("its conversation would grow until the model's window is full: %s", line)
 		}
-		w.begins(architect, "text of role architect\ntext of every role")
-		w.hear(architect, "first", "second", "third", "fourth")
+		w.begins(architect, "architect\ntext of every role\n## Files\nshared\n\n<file path=\"shared\">\nfor the role\n</file>")
+		mail, _ := w.inbox(architect)
+		paths, err := os.ReadFile(mail[0] + ".files")
+		if err != nil {
+			w.t.Fatal(err)
+		}
+		if string(paths) != "notes.md" {
+			t.Errorf("the first order sends the turn to read %q, not just notes.md", paths)
+		}
+		w.hear(architect, order+sample, "second", order, "fourth")
 
 		var elsewhere string
 		w.act(func(a *storage.Act) { elsewhere = w.door.Tell(a, "/projects/b.git", "", "architect", "first") })

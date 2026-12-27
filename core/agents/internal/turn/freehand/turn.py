@@ -209,7 +209,7 @@ class Worker(shorten.Agent):
     def take_pending(self, limit=None):
         self.give_way()
         self.taken = messages(".quiet")
-        texts = [f.read_text(encoding="utf-8") for f in self.taken]
+        texts = [self.with_files(f, f.with_suffix(".files")) for f in self.taken]
         if not self.items:
             texts.insert(0, self.front())
         self.added = len(texts)
@@ -217,11 +217,16 @@ class Worker(shorten.Agent):
 
     def front(self):
         """What begins the conversation: Freehand's context, then front and files, which crew has written, files first."""
-        text, files = (self.h / "front").read_text(encoding="utf-8"), self.h / "files"
+        return session.context_block(Path.cwd(), project=False) + self.with_files(self.h / "front", self.h / "files")
+
+    @staticmethod
+    def with_files(message, files):
+        """The front or a numbered message, followed by the files crew put beside it."""
+        text = message.read_text(encoding="utf-8")
         names = files.read_text(encoding="utf-8").splitlines() if files.exists() else []
         if names:
             text += shorten.FILES
-        return session.context_block(Path.cwd(), project=False) + text + "".join(map(in_full, names))
+        return text + "".join(map(in_full, names))
 
     def hear(self):
         self.meta["status"] = "running"

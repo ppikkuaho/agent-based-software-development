@@ -111,6 +111,8 @@ class Turn(Conversation):
         self.agent("design/editor-43")
         words = {n: f"message number {n}." for n in (9, 10, 11, 12, 13)}
         self.tell(10, words[10])
+        (self.work / "notes.md").write_text("behind the first order.")
+        (self.talk / "inbox/9.files").write_text("notes.md")
         self.tell(9, words[9])
         (self.work / "later").write_text(words[11])
         put = 'cp later "$FREEHAND_SESSION/inbox/new"; mv "$FREEHAND_SESSION/inbox/new" "$FREEHAND_SESSION/inbox/11"'
@@ -118,8 +120,9 @@ class Turn(Conversation):
                         say("All is done."), say("And more."), say("No", stop_reason="refusal")]
         turn = self.start()
         self.comes(self.work / "began")
-        self.assertEqual({f.name for f in (self.talk / "inbox").iterdir()}, {"9.heard", "10.heard", "11.heard"})
+        self.assertEqual({f.name for f in (self.talk / "inbox").iterdir()}, {"9.files", "9.heard", "10.heard", "11.heard"})
         self.assertIn(words[9], self.asked[0][1])
+        self.assertIn("behind the first order.", self.asked[0][1].split(words[9])[1].split(words[10])[0])
         self.assertNotIn(words[11], self.asked[0][1])
         self.assertIn(words[11], self.asked[1][1])                  # in the same turn, right after the command
         self.tell(12, words[12])
@@ -136,6 +139,7 @@ class Turn(Conversation):
         self.assertTrue((self.talk / "inbox/13.heard").exists())
         heard = self.asked[3][1]                                    # the whole conversation, as Claude has it
         self.assertEqual([heard.count(w) for w in words.values()], [1] * 5)
+        self.assertEqual(heard.count("behind the first order."), 1)
         self.assertEqual(sorted(words.values(), key=heard.index), list(words.values()))
         self.tell(14, "one more.")
         self.ends(self.start(), 1, "the model's safety classifier declined this turn; nothing from that response was kept or run\n")
