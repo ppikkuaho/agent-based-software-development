@@ -67,7 +67,7 @@ A review goes the same way: it is an item that waits for the change. A finding i
 
 The regular look: a new reviewer checks a part against its page and the whole against this one; `core whenever` shows the current change counts under “review: one part” and “review: the whole”.
 
-For the owner: Use `core read N` with the change number to see the results of the required checks and whether the change reached main. Use the item, review or finding number for its outcome.
+For the owner: Use `core read N` with the change number to see how the change stands, the files touched if listed, and, once good, the commit on main. A good change shows the overall verdict, not the individual checks, their run numbers or their output. Use the item, review or finding number for its outcome.
 
 ## Why it is like this
 | Decided | Compared with | Because |
