@@ -918,7 +918,8 @@ func TestTakenBackStaysOffMain(t *testing.T) {
 		}
 	}
 	above := f.commit(one, "i", "above")
-	names("on top of a dropped one", handIn(above, 1004), 1003, one)
+	refused := handIn(above, 1004)
+	names("on top of a dropped one", refused, 1003, one)
 
 	fault := f.commit(first, "fault", "red before")
 	n = handIn(fault, 1005)
@@ -953,7 +954,10 @@ func TestTakenBackStaysOffMain(t *testing.T) {
 	names("both in line, on top of two dropped ones", n, 1007, below) // the newest, so that the way out leaves out both
 
 	f.git("checkout", "-q", "--detach", above)
-	f.git("rebase", "-q", "--onto", "main", one)
+	f.git("update-ref", "refs/remotes/origin/main", "main")
+	_, way, _ := strings.Cut(look(refused).Why, "with all that lies below it: ")
+	way, _, _ = strings.Cut(way, "\n")
+	f.git("-c", "alias.way=!"+way, "way") // the line as it stands there, with the name that f.git gives
 	f.good(handIn(f.git("rev-parse", "HEAD"), 1004))
 	if onMain(one) || f.has("main", "f") {
 		t.Error("the change was made anew without the dropped work, and that is on main")

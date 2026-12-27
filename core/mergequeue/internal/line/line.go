@@ -388,7 +388,9 @@ func (l *Line) begin(due []change, dropped map[string]number.N) {
 }
 
 // bringsNone is an error if commit would bring one of dropped to top. It names the newest,
-// because whoever leaves that out leaves out those below it too.
+// because whoever leaves that out leaves out all below it too, also work of an order that
+// lives. The way out picks the builder's own commits: a rebase would bring those that he
+// has merged from main once more, also what main has taken back since.
 func bringsNone(git repository.Repository, dropped map[string]number.N, top, commit string) error {
 	brings, err := git.Brings(top, commit)
 	if err != nil {
@@ -397,9 +399,10 @@ func bringsNone(git repository.Repository, dropped map[string]number.N, top, com
 	for _, b := range brings {
 		if order, is := dropped[b]; is {
 			return fmt.Errorf(`it has work of %d, which was dropped: commit %s
-To leave it out: git rebase --onto origin/main %[2]s
+To leave it out, with all that lies below it: git checkout --detach origin/main && git cherry-pick --no-merges %[3]s ^%[2]s ^origin/main
+What a merge itself changed is not in it then.
 If this order needs it: git rebase --no-ff origin/main
-Then hand in again.`, order, b)
+Then hand in again.`, order, b, commit)
 		}
 	}
 	return nil
