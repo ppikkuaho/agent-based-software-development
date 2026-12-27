@@ -86,7 +86,8 @@ class ClaudeProgram(unittest.TestCase):
 
     def agent(self, prompt="The role.", **config):
         self.agents += 1
-        h = self.dir / f"agents/sessions/agent-{self.agents}"
+        os.environ["CORE_AGENT"] = f"agent-{self.agents}"
+        h = self.dir / "agents/sessions" / os.environ["CORE_AGENT"]
         (h / "inbox").mkdir(parents=True)
         (h / "prompt.md").write_text(prompt)
         (h / "front").write_text("the text of the role.")
@@ -587,8 +588,7 @@ class ClaudeProgram(unittest.TestCase):
                     f"echo $$ > {began}.new; mv {began}.new {began}; exec sleep 60", "echo two"), say("done")]
                 self.tell(agent, "begin")
                 line = [BUILD / "core-freehand", MODEL, "high"]
-                env = {**os.environ, "CORE_AGENT": agent.h.name}
-                victim = subprocess.Popen(line, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                victim = subprocess.Popen(line, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
                 end = time.monotonic() + 60
                 while not (reached.is_set() or began.exists()):
                     self.assertLess(time.monotonic(), end)
@@ -601,7 +601,7 @@ class ClaudeProgram(unittest.TestCase):
                     os.kill(pid, signal.SIGKILL)
                 self.gone(self.runs()[-1]["pid"])
                 self.tell(agent, "resume")
-                again = subprocess.run(line, env=env, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=60)
+                again = subprocess.run(line, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=60)
                 self.assertEqual((again.returncode, again.stdout), (0, "done\n"))
                 heard = self.heard(self.asked[-1])
                 self.assertEqual([heard.count(t) for t in ('begin"', "resume", '"one', "late")], [1, 1, 1, 0])

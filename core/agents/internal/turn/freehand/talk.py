@@ -86,7 +86,7 @@ class Window(turn.Worker):
         with self._session_lock():
             (self.h / "wanted").unlink(missing_ok=True)
             self.sync()
-            if turn.ended(self.h) in turn.DONE and not turn.messages(self.h):
+            if turn.ended(self.h) in turn.DONE and not turn.messages():
                 return "replied", ""
             try:
                 status, said = self.run_turn(interactive=True)
