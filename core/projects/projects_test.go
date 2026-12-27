@@ -301,6 +301,10 @@ func TestStartBringsRecordsAndFileTogether(t *testing.T) {
 	w.start()
 	step("a folder by hand", "the folder /moved for /b.git does not count, but /away in the records; core projects move", a, b, c)
 	w.has(`{` + first + all)
+
+	w.orders["/c.git"] = 0
+	w.UpdateFile()
+	w.has(`{` + first + strings.Replace(all, `"orders": 3`, `"orders": 0`, 1))
 }
 
 // Protects the user's pages: the box opens them for writing, and a trial must not get them.
