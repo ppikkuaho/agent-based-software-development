@@ -514,23 +514,27 @@ class ClaudeProgram(unittest.TestCase):
         self.assertEqual(["Write the summary" in self.heard(body) for body in self.asked], [False, True, True, False])
         self.assertEqual(self.heard(self.asked[-1]).count("Continue here."), 1)
 
-        # If a window takes over during that wait, it must see the edit, not the conversation sent for shortening.
-        agent = self.agent(**astra)
-        transcript = agent.h / "transcript.json"
-        (self.work / "result").write_text("the command result.")
-        self.answers = [call("echo x >> runs; cat result", usage={"input_tokens": 260_000}), busy]
+        # At handoff after either wait, the window must see the edit, not the conversation sent to the maker.
+        original, edited, result = "original message.", "edited message.", "the command result."
+        (self.work / "result").write_text(result)
 
         def open_window(_):
-            self.assertIn("Write the summary", self.heard(self.asked[-1]))
             fcntl.flock(window, fcntl.LOCK_EX)
-            transcript.write_text(transcript.read_text().replace("original message.", "edited message."))
+            transcript.write_text(transcript.read_text().replace(original, edited))
 
-        with ((agent.h / "window").open("a") as window, patch.object(agent, "_sleep", open_window),
-              contextlib.redirect_stdout(io.StringIO()), self.assertRaises(turn.GiveWay)):
-            self.turn(agent, "original message.", "news " * 18_000)
-        saved = transcript.read_text()
-        self.assertEqual([saved.count(t) for t in ("edited message.", "original message.", "the command result.")], [1, 0, 1])
-        self.assertEqual((self.work / "runs").read_text(), "x\n")
+        for tokens, summary in ((1_000, False), (260_000, True)):
+            with self.subTest(summary=summary):
+                agent = self.agent(**astra)
+                transcript = agent.h / "transcript.json"
+                self.asked = []
+                self.answers = [call('echo x >> "$FREEHAND_SESSION/runs"; cat result', usage={"input_tokens": tokens}), busy]
+                with ((agent.h / "window").open("a") as window, patch.object(agent, "_sleep", open_window),
+                      contextlib.redirect_stdout(io.StringIO()), self.assertRaises(turn.GiveWay)):
+                    self.turn(agent, original, "news " * 18_000)
+                self.assertEqual(["Write the summary" in self.heard(body) for body in self.asked], [False, summary])
+                saved = transcript.read_text()
+                self.assertEqual([saved.count(t) for t in (edited, original, result)], [1, 0, 1])
+                self.assertEqual((agent.h / "runs").read_text(), "x\n")
 
     def test_no_login_waits_for_the_owner(self):
         # Protects the agents' work while the login is gone, and the word to the owner, which comes only as long as each
