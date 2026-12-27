@@ -2,6 +2,7 @@
 The same command begins a conversation, goes on with it, and goes on after a break."""
 import contextlib
 import fcntl
+import hashlib
 import json
 import os
 import signal
@@ -166,6 +167,7 @@ class GiveWay(Exception):
 
 
 class Worker(shorten.Agent):
+    supplied = frozenset()                              # names in the front this worker actually gave the agent
     taken, added = (), 0                                # messages that are in self.items, but not yet saved; all new items
     told = answered = False                             # why this step waits; an answer whose commands have not begun
 
@@ -209,9 +211,8 @@ class Worker(shorten.Agent):
     def take_pending(self, limit=None):
         self.give_way()
         self.taken = messages(".quiet")
-        texts = [self.with_files(f, f.with_suffix(".files")) for f in self.taken]
-        if not self.items:
-            texts.insert(0, self.front())
+        texts = [] if self.items else [self.front()]
+        texts.extend(self.with_files(f, f.with_suffix(".files")) for f in self.taken)
         self.added = len(texts)
         return [(t, []) for t in texts]
 
@@ -219,11 +220,26 @@ class Worker(shorten.Agent):
         """What begins the conversation: Freehand's context, then front and files, which crew has written, files first."""
         return session.context_block(Path.cwd(), project=False) + self.with_files(self.h / "front", self.h / "files")
 
-    @staticmethod
-    def with_files(message, files):
+    def with_files(self, message, files):
         """The front or a numbered message, followed by the files crew put beside it."""
-        text = message.read_text(encoding="utf-8")
-        names = files.read_text(encoding="utf-8").splitlines() if files.exists() else []
+        with open(self.h / "front.lock", "a") if message.name == "front" else contextlib.nullcontext() as lock:
+            if lock:
+                fcntl.flock(lock, fcntl.LOCK_SH)
+            raw = message.read_bytes()
+            names = files.read_text(encoding="utf-8").splitlines() if files.exists() else []
+            index = message.with_suffix(".index")
+            data = index.read_text(encoding="utf-8") if index.exists() else ""
+        if message.name == "front":
+            digest, _, docs = data.partition("\n")
+            self.supplied = set(names)
+            if digest == hashlib.sha256(raw).hexdigest():
+                self.supplied.update(name for name, (_, end) in (json.loads(docs) or {}).items() if end)
+        elif data:
+            ranges = json.loads(data)
+            for start, end in sorted((ranges[n] for n in self.supplied.intersection(ranges)), reverse=True):
+                raw = raw[:start] + raw[end:]
+            names = [name for name in names if name not in self.supplied]
+        text = raw.decode("utf-8").replace("\r\n", "\n").replace("\r", "\n")
         if names:
             text += shorten.FILES
         return text + "".join(map(in_full, names))

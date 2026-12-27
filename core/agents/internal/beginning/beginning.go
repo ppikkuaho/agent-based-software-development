@@ -17,7 +17,7 @@ type Beginning struct {
 	Files []string       // the paths whose text belongs behind it
 	Known map[string]int // of the steering texts in it and of the text of the role, the version
 	Role  string         // the text of the role in it
-	seen  map[string]bool
+	Index turn.Index
 }
 
 // Edit is the last edit of a steering text.
@@ -40,8 +40,7 @@ func Of(a *storage.Act, d documents.Door, project, role string, order ...string)
 	var x Beginning
 	x.Role, x.Known = roleText(a, d, project, role)
 	texts := append([]string{x.Role}, order...)
-	x.seen = map[string]bool{}
-	x.Front, x.Files = x.WithFiles(a, d, project, texts...)
+	x.Front, x.Files, x.Index = WithFiles(a, d, project, texts...)
 	for _, s := range turn.RoleOf(role).Steering {
 		if text, ok := d.Read(a, project, s.Name, 0); ok {
 			x.Front += fmt.Sprintf("\n\n%s, version %d\n%s", s.Name, text.Version, text.Text)
@@ -52,23 +51,26 @@ func Of(a *storage.Act, d documents.Door, project, role string, order ...string)
 }
 
 // WithFiles puts the named documents behind the texts and returns the remaining
-// paths. A name already supplied with this beginning does not come a second time.
-func (x *Beginning) WithFiles(a *storage.Act, d documents.Door, project string, texts ...string) (body string, files []string) {
+// paths and an index for these texts alone: the role may change before the order arrives.
+func WithFiles(a *storage.Act, d documents.Door, project string, texts ...string) (body string, files []string, index turn.Index) {
+	index = turn.Index{}
 	body = strings.Join(texts, "\n\n")
 	for _, part := range texts {
 		for _, name := range named(part) {
-			if x.seen[name] {
+			if _, seen := index[name]; seen {
 				continue
 			}
-			x.seen[name] = true
 			if text, ok := d.Read(a, project, name, 0); ok {
+				start := len(body)
 				body += "\n\n<file path=\"" + name + "\">\n" + text.Text + "\n</file>"
+				index[name] = [2]int{start, len(body)}
 			} else {
 				files = append(files, name)
+				index[name] = [2]int{}
 			}
 		}
 	}
-	return body, files
+	return body, files, index
 }
 
 // roleText gives what every agent of that role is told: the text of the role, and before

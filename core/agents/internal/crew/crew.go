@@ -44,6 +44,7 @@ type agent struct {
 	Again               bool           // this turn was begun because the one before broke off
 	Front               string         // what begins its conversation, as long as it is not written; no turn begins before
 	Files               []string       // written with it: the paths whose text belongs behind it
+	Index               turn.Index     // names supplied by this front alone
 	Known               map[string]int // of the steering texts and that of its role, the version it began with or was last told of
 	Told                string         // the mark of the text of its role that Known means; "": from a version that kept none
 }
@@ -59,6 +60,7 @@ type message struct {
 	Person bool   // the person says it
 
 	Files []string // paths that come with the first order of a lasting agent
+	Index turn.Index
 }
 
 // Person is the name by which the other parts call the person.
@@ -103,6 +105,7 @@ func (c *Crew) Tell(a *storage.Act, project, by, who, text string) string {
 		to, there = one(a, project, who)
 	}
 	var files []string
+	var index turn.Index
 	if !there {
 		var order []string
 		if !turn.One(who) { // else an order from days ago would stand in front for ever
@@ -111,11 +114,11 @@ func (c *Crew) Tell(a *storage.Act, project, by, who, text string) string {
 		begins := beginning.Of(a, c.documents, project, who, order...)
 		to = c.fresh(a, project, who, begins)
 		if text != "" {
-			text, files = begins.WithFiles(a, c.documents, project, text)
+			text, files, index = beginning.WithFiles(a, c.documents, project, text)
 		}
 	}
 	if text != "" {
-		to.Waiting = append(to.Waiting, message{N: a.Number(), Text: text, Files: files, Person: by == Person})
+		to.Waiting = append(to.Waiting, message{N: a.Number(), Text: text, Files: files, Index: index, Person: by == Person})
 	}
 	to.Due = to.Run == 0
 	agents.Put(a, to.Name, to)
@@ -132,6 +135,7 @@ func (c *Crew) Knows(a *storage.Act, project, who string) bool {
 // there for one, the order.
 func (c *Crew) fresh(a *storage.Act, project, role string, begins beginning.Beginning) agent {
 	x := agent{Name: fmt.Sprintf("%s-%d", role, a.Number()), Project: project, Role: role, Since: time.Now(),
+		Index:      begins.Index,
 		Generation: turn.RoleOf(role).Generation, Front: begins.Front, Files: begins.Files, Known: begins.Known, Told: mark(begins.Role)}
 	x.Folder = c.machines.Folder(a, project, x.Name, "")
 	return x
@@ -143,7 +147,7 @@ func (c *Crew) fresh(a *storage.Act, project, role string, begins beginning.Begi
 // the newest text. Known stays: of the steering texts this tells x nothing.
 func (c *Crew) anew(a *storage.Act, x *agent) {
 	begins := beginning.Of(a, c.documents, x.Project, x.Role)
-	x.Front, x.Files = begins.Front, begins.Files
+	x.Front, x.Files, x.Index = begins.Front, begins.Files, begins.Index
 	before := x.Told
 	x.Told = mark(begins.Role)
 	if before == "" || before == x.Told {
@@ -313,11 +317,11 @@ func (c *Crew) bring() map[number.N]bool {
 	there := map[number.N]bool{}
 	for _, x := range all {
 		if x.Front != "" {
-			c.turns.Front(x.Name, x.Generation, x.Front, x.Files)
+			c.turns.Front(x.Name, x.Generation, x.Front, x.Files, x.Index)
 			c.store.Act(func(a *storage.Act) error {
 				// A newer one can have been recorded meanwhile. It stays for the next round.
 				if now, _ := agents.Get(a, x.Name); now.Front == x.Front && slices.Equal(now.Files, x.Files) {
-					now.Front, now.Files = "", nil
+					now.Front, now.Files, now.Index = "", nil, nil
 					agents.Put(a, x.Name, now)
 				}
 				return nil
@@ -325,7 +329,7 @@ func (c *Crew) bring() map[number.N]bool {
 		}
 		for _, m := range x.Waiting {
 			if loud(m) {
-				c.turns.Put(x.Name, m.N, m.Text, m.Files)
+				c.turns.Put(x.Name, m.N, m.Text, m.Files, m.Index)
 			} else {
 				c.turns.PutQuiet(x.Name, m.N, m.Text)
 			}

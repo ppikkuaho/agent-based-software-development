@@ -4,6 +4,7 @@
 package turn
 
 import (
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -11,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"time"
 
 	"core/number"
@@ -65,20 +67,23 @@ func quoted(words ...string) (line string) {
 	return line
 }
 
+// Index gives each named document's byte range in the text, [0,0] for a path in files.
+type Index map[string][2]int
+
 // Put lays a message into the agent's inbox, unless it has been there already.
 // The turn takes the lowest number first.
 // The paths in files are read with the message in the agent's folder.
-func (t Turns) Put(agent string, n number.N, text string, files []string) {
-	t.put(t.file(agent, n), agent, n, text, files)
+func (t Turns) Put(agent string, n number.N, text string, files []string, index Index) {
+	t.put(t.file(agent, n), agent, n, text, files, index)
 }
 
 // PutQuiet is Put for a message that is heard like any other, but is no reason for a
 // turn to begin or to go on. Until it is heard, another text takes the place of the one there.
 func (t Turns) PutQuiet(agent string, n number.N, text string) {
-	t.put(t.file(agent, n)+".quiet", agent, n, text, nil)
+	t.put(t.file(agent, n)+".quiet", agent, n, text, nil, nil)
 }
 
-func (t Turns) put(file, agent string, n number.N, text string, files []string) {
+func (t Turns) put(file, agent string, n number.N, text string, files []string, index Index) {
 	// In this order: the turn may rename the file between the two questions.
 	before, err := os.ReadFile(file)
 	if err == nil && string(before) == text || err != nil && t.Heard(agent, n) {
@@ -87,13 +92,24 @@ func (t Turns) put(file, agent string, n number.N, text string, files []string) 
 	if len(files) > 0 {
 		place(file+".files", strings.Join(files, "\n")) // before the turn can see the message
 	}
+	if len(index) > 0 {
+		data, _ := json.Marshal(index) // only strings and integers
+		place(file+".index", string(data))
+	}
 	place(file, text)
 }
 
 // Front lays down what begins the agent's conversation, in place of what was
 // there, and the paths whose text belongs behind it.
-func (t Turns) Front(agent, generation, front string, files []string) {
+func (t Turns) Front(agent, generation, front string, files []string, index Index) {
 	own := t.Own(agent, generation)
+	must(os.MkdirAll(own, 0700))
+	lock, err := os.OpenFile(filepath.Join(own, "front.lock"), os.O_CREATE|os.O_WRONLY, 0600)
+	must(err)
+	defer lock.Close()
+	must(syscall.Flock(int(lock.Fd()), syscall.LOCK_EX)) // a turn reads all three together
+	data, _ := json.Marshal(index)                       // an older writer can replace front without its index
+	place(filepath.Join(own, "front.index"), fmt.Sprintf("%x\n%s", sha256.Sum256([]byte(front)), data))
 	place(filepath.Join(own, "files"), strings.Join(files, "\n"))
 	place(filepath.Join(own, "front"), front) // last: where it is, files is there too
 }
