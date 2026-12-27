@@ -192,10 +192,19 @@ def copy(job):
            "PATH": "/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin",
            "GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": "maintenance.autoDetach", "GIT_CONFIG_VALUE_0": "false"}
 
-    def shell(command):
-        # In the box from the first line on, because a copy before can have written the .profile.
-        return step([*(job["Box"] or []), "/bin/bash", "-c", '[ ! -f "$HOME/.profile" ] || . "$HOME/.profile"\n' + command],
-                    files, env)
+    def shell(which):
+        # A previous copy can have written a .profile that exits successfully. Only the
+        # shell reaching the next line counts, not anything printed on stdout or stderr.
+        read, write = os.pipe()
+        with os.fdopen(read, "rb", buffering=0) as started, os.fdopen(write, "wb"):
+            os.set_blocking(read, False)  # Never wait for a background process to close its end.
+            script = ('[ ! -f "$HOME/.profile" ] || . "$HOME/.profile"\n'
+                      f'builtin printf + >&{write}\nexec {write}>&-\n' + job[which])
+            exit = step([*(job["Box"] or []), "/bin/bash", "-c", script], files, env, pass_fds=(write,))
+            if exit == 0 and started.read(1) != b"+":
+                print(f"{which} did not start. Check $HOME/.profile.", file=sys.stderr)
+                return 1
+            return exit
 
     exit = step(["git", "--git-dir", job["Repository"], "--work-tree", files, "-c", "core.hooksPath=/dev/null",
                  "read-tree", "--reset", "-u", job["Commit"]], files, dict(os.environ, GIT_INDEX_FILE=index))
@@ -207,9 +216,9 @@ def copy(job):
                     break
                 except BlockingIOError:
                     time.sleep(0.1)
-            exit = shell(job["Prepare"])
+            exit = shell("Prepare")
     if exit == 0:
-        exit = shell(job["Command"])
+        exit = shell("Command")
     end_all(PLACE, memory)
     clear(memory)
     if exit is None:  # Said only now, when nobody is left who could write after it.
@@ -218,7 +227,7 @@ def copy(job):
     return exit
 
 
-def step(command, folder, env=None):
+def step(command, folder, env=None, pass_fds=()):
     """Runs one command to its end, or to a stop, and ends its process group.
     After a stop it never gives 0, so that no other step follows. None: the limit
     has ended it, or was over before it."""
@@ -228,7 +237,7 @@ def step(command, folder, env=None):
         return None
     stopped = over = False
     child = subprocess.Popen(command, cwd=folder, env=env, stdin=subprocess.DEVNULL, stdout=sys.stderr,
-                             start_new_session=True,
+                             start_new_session=True, pass_fds=pass_fds,
                              preexec_fn=lambda: signal.pthread_sigmask(signal.SIG_UNBLOCK, WAKE))
     while child.returncode is None:
         woken = signal.sigwait(WAKE)
