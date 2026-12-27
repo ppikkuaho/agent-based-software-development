@@ -201,7 +201,7 @@ func (t Items) Pass(a *storage.Act, item number.N, by, to, text string, after Af
 	if to == "" {
 		to = r.Next
 		if waited && !r.Queued { // whoever ends an order before it has begun wants no builder for it
-			to = r.With
+			to, effort = r.With, r.Effort
 		}
 		if to == "" || to == by || to == Dropped {
 			to = Done
@@ -303,6 +303,7 @@ func (t Items) Met(a *storage.Act, id number.N, bad string) bool {
 		if !t.builds(a, r.With) { // nobody who hands in without a name means another builder
 			r.Next = r.With
 		}
+		t.oldChoice(a, &r)
 		t.assign(a, &r, r.From, "")
 		from, _, _ = strings.Cut(bad, ":") // the number, because From is now he who reads it
 		t.write(a, r, r.From, t.text(a, r)+"\n\n"+bad)
