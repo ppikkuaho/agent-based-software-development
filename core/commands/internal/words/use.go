@@ -58,6 +58,8 @@ func exchanged(p Parts, r way.Request, folder string) way.Answer {
 		return refused(r, fmt.Errorf("%s is coming into use now, and what became of %s is not known any more.", now.Coming, folder))
 	case now.Failed == folder:
 		return refused(r, fmt.Errorf("%s did not come into use: %s\nThe one before goes on. %s", folder, now.Reason, this(now)))
+	case now.Failed != "":
+		return refused(r, fmt.Errorf("%s did not come into use, and what became of %s is not known any more.", now.Failed, folder))
 	}
 	return way.Answer{Text: folder + " is in use. " + this(now) + "\n" + p.Machines.BoxStands() + "\n"}
 }

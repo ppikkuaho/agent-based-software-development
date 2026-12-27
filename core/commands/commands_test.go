@@ -333,3 +333,26 @@ func TestCommandWithoutTextDoesNotWaitForStdin(t *testing.T) {
 		t.Errorf("list got %+v", a)
 	}
 }
+
+type failedExchange struct{ housekeeping.Door }
+
+func (failedExchange) Look(*storage.Act) housekeeping.Report {
+	return housekeeping.Report{Failed: "/second", Reason: "second failed"}
+}
+
+// Two builds can be turned back between polls. Only the second caller can
+// still learn why; the first must not take the lost result for success.
+func TestUseWaitAfterTwoFailures(t *testing.T) {
+	p := newProgram(t, func(string) commands.Parts {
+		return commands.Parts{Housekeeping: failedExchange{}}
+	})
+	p.start(t)
+	first := receive(t, p.call("", "use", "wait", "/first"))
+	if first.exit != 1 || !strings.Contains(first.text, "what became of /first is not known any more") || strings.Contains(first.text, "second failed") {
+		t.Errorf("the first caller got %+v", first)
+	}
+	second := receive(t, p.call("", "use", "wait", "/second"))
+	if second.exit != 1 || !strings.Contains(second.text, "/second did not come into use: second failed") {
+		t.Errorf("the second caller got %+v", second)
+	}
+}
