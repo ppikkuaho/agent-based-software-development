@@ -210,10 +210,12 @@ class Turn(Conversation):
         words = [f"message number {n}." for n in range(1, 4)]
         paid = [{"status": "allowed", "isUsingOverage": True, "resetsAt": time.time() + 7200}]
         busy = "Server is temporarily limiting requests (not your usage limit) · Rate limit exceeded (retry after 32s)"
+        usage = {"input_tokens": 72_000, "cache_read_input_tokens": 200_000}
         self.tell(1, words[0])
         self.answers = [call("echo x >> first", limits=paid), call("echo x >> second; until test -e go; do sleep 0.02; done"),
                         refusal(429, "rate_limit", busy), refusal(429, "rate_limit", busy.replace("32", "60")),
-                        call("echo x >> third", model="gpt-6.3-astra"), say("All is done."), say("And more.")]
+                        call("echo x >> third", model="gpt-6.3-astra"), say("All is done.", usage=usage),
+                        say("And more.", usage={**usage, "input_tokens": 72_001})]
         first = turn()
         self.comes(self.work / "second")
         self.tell(2, words[1])
@@ -228,6 +230,11 @@ class Turn(Conversation):
         self.assertEqual([heard.count(p) for p in parts], [1] * len(parts))
         self.assertEqual(sorted(parts, key=heard.index), parts)
         self.assertEqual([(self.work / f).read_text() for f in ("first", "second", "third")], ["x\n"] * 3)
+
+        # The program reports Claude's cost. The journal needs Astra's, for the whole call above 272,000 inputs.
+        journal = [json.loads(line) for line in (self.talk / "log/journal.jsonl").read_text().splitlines()]
+        self.assertEqual([e["cost_usd"] for e in journal if e["kind"] == "model_call"][-2:],
+                         [(72_000 * 8 + 200_000 * 0.40 + 9 * 40) / 1e6, (72_001 * 16 + 200_000 * 0.80 + 9 * 60) / 1e6])
 
         router = "All accounts are cooling down."
         for n, (status, kind, *after) in enumerate((
