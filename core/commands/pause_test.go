@@ -162,7 +162,7 @@ func TestOnlyTheUserUndoesWhatTheyHaveSet(t *testing.T) {
 	set("person")
 	change(`update record set value = '{"On":true,"Why":"older","Since":"2026-12-26T15:00:00Z"}' where part = 'housekeeping' and kind = 'pause'`)
 	change("update record set value = '75' where part = 'machines' and kind = 'leave free'")
-	// core/to-astra.sh reads the first line, and core/bring-in.sh its ", built from".
+	// core/bring-in.sh reads ", built from" on the first line.
 	if use := do("builder-1", "", "use").text; !strings.HasPrefix(use, "This is ") || !strings.Contains(use, "older") || !strings.Contains(use, "75 percent of this Mac stay free\n") {
 		t.Errorf("after the older version core use shows %s", use)
 	}

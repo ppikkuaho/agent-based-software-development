@@ -22,6 +22,8 @@ import (
 
 const project = "/projects/a.git"
 
+var lasting = []string{"architect", "manager", "planner", "coordinator", "qa-lead", "test-architect"}
+
 // world is the program with the real Storage, and stand-ins that stay when the
 // program is exchanged. The test plays the turns.
 type world struct {
@@ -92,8 +94,8 @@ func (d itsDocuments) Read(_ *storage.Act, _, name string, _ int) (documents.Tex
 	if text, ok := d.w.texts[name]; ok {
 		return text, true
 	}
-	roles := []string{"role builder", "role architect", "role designer", "role manager", "every role"}
-	return documents.Text{Text: "text of " + name}, slices.Contains(roles, name)
+	role, named := strings.CutPrefix(name, "role ")
+	return documents.Text{Text: "text of " + name}, name == "every role" || named && slices.Contains(agents.Roles, role)
 }
 
 func (d itsDocuments) Look(_ *storage.Act, _, name string) (version int, at time.Time, by string, ok bool) {
@@ -168,7 +170,11 @@ func (w *world) end(is number.Is, exchanged bool) {
 
 // front is what the agent's conversation begins with, "" if it is not there.
 func (w *world) front(agent string) string {
-	text, _ := os.ReadFile(filepath.Join(w.home, "agents/sessions", agent, "front"))
+	home := filepath.Join(w.home, "agents")
+	if slices.Contains(lasting, agent[:strings.LastIndexByte(agent, '-')]) {
+		home = filepath.Join(home, "sessions/2")
+	}
+	text, _ := os.ReadFile(filepath.Join(home, "sessions", agent, "front"))
 	return string(text)
 }
 
@@ -289,20 +295,29 @@ func TestTurnThatBrokeOffIsBegunAgainOnce(t *testing.T) {
 	})
 }
 
-// Protects the user's files: an agent, or the manager in the user's window, would work
-// outside the box while it is on.
+// Opening the wrong folder to a turn or window could expose the previous conversation.
 func TestTurnAndWindowGetTheBox(t *testing.T) {
 	inWorld(t, func(w *world) {
 		w.boxed = true
-		manager := w.tell("manager", "a message")
-		w.act(func(a *storage.Act) { w.door.Talk(a, project, "manager") })
-		if len(w.runs) != 2 {
-			t.Fatalf("%d runs", len(w.runs))
-		}
-		for _, r := range w.runs {
-			box := `CORE_BOX=["in the box of","` + project + " " + manager + `","` + w.home + "/agents/sessions/" + manager + `"]`
-			if strings.Count(r.line, box) != 1 {
-				t.Errorf("not in the box %s:\n%s", box, r.line)
+		home := filepath.Join(w.home, "agents/sessions/2")
+		for _, role := range lasting {
+			before := len(w.runs)
+			agent := w.tell(role, "a message")
+			want := 1
+			if role == "manager" {
+				w.act(func(a *storage.Act) { w.door.Talk(a, project, role) })
+				want++
+			}
+			if got := len(w.runs) - before; got != want {
+				t.Fatalf("%s: %d runs, not %d", role, got, want)
+			}
+			box := `CORE_BOX=["in the box of","` + project + " " + agent + `","` + home + "/sessions/" + agent + `"]`
+			for _, r := range w.runs[before:] {
+				for _, word := range []string{box, "FREEHAND_HOME=" + home, "claude-gpt-6-3-astra"} {
+					if strings.Count(r.line, word) != 1 {
+						t.Errorf("expected %s once in:\n%s", word, r.line)
+					}
+				}
 			}
 		}
 	})
@@ -525,9 +540,14 @@ func TestLastingAgentHearsANewTextOfItsRoleOnce(t *testing.T) {
 			records := storage.Of[map[string]any]("agents", "agent")
 			record, _ := records.Get(a, architect)
 			delete(record, "Told")
+			delete(record, "Generation")
+			record["Said"] = "private last answer"
 			records.Put(a, architect, record)
 		})
 		exchange("unmarked")
+		if r := w.look(architect); r.Ended != "" {
+			t.Error("the previous agent's last answer could go into an order")
+		}
 		w.begins(architect, "unmarked\nfor all")
 		w.hear(architect)
 		exchange("marked")

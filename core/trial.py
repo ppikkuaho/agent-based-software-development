@@ -18,7 +18,8 @@ from pathlib import Path
 AGENT = r'''#!/usr/bin/env python3
 import os, pathlib, subprocess, sys
 h = pathlib.Path(os.environ["FREEHAND_HOME"], "sessions", os.environ["CORE_AGENT"])
-news = sorted((f for f in (h / "inbox").glob("*") if f.name.isdigit()), key=lambda f: int(f.name))
+inbox = pathlib.Path(os.environ["CORE_HOME"], "agents/sessions", h.name, "inbox")
+news = sorted((f for f in inbox.glob("*") if f.name.isdigit()), key=lambda f: int(f.name))
 with open(h / "heard", "a") as heard:
     for f in news:
         heard.write(f.read_text() + "\n"); f.rename(f"{f}.heard")

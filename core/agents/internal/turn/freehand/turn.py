@@ -63,12 +63,17 @@ def shell(argv, **how):
 freehand.subprocess = types.SimpleNamespace(**{**vars(subprocess), "Popen": shell})
 
 
+def agents():
+    """The inbox, login alarm and SSH settings outlast a conversation, unlike Freehand's own home."""
+    return Path(os.environ["CORE_HOME"], "agents")
+
+
 def lend_ssh(h):
     """Has commands reach the pool's machines with a key that they cannot read: an ssh-agent holds it, bound to these
     machines. What ssh has to know, and no secret, lies where commands can read and not write: it decides what the key may
     do. Only the socket is in h, because the box opens none elsewhere."""
     turn = Path(sys.argv[0]).stem                       # the window's is another: it can be open beside a turn
-    own, sock = auth.home() / "ssh" / f"{h.name}-{turn}", h / f"ssh-{turn}.sock"
+    own, sock = agents() / "ssh" / f"{h.name}-{turn}", h / f"ssh-{turn}.sock"
     first, config, known = own / "sock", own / "config", own / "known_hosts"
     own.mkdir(parents=True, exist_ok=True)
     first.unlink(missing_ok=True)                       # of a turn that was killed before it moved it
@@ -146,7 +151,8 @@ def window(h):
 
 def messages(h, *quiet):
     """What waits, the lowest number first. With ".quiet" also what is heard at the next step, but begins no turn."""
-    return sorted((f for f in (h / "inbox").glob("*") if f.stem.isdigit() and f.suffix in ("", *quiet)),
+    inbox = agents() / "sessions" / h.name / "inbox"
+    return sorted((f for f in inbox.glob("*") if f.stem.isdigit() and f.suffix in ("", *quiet)),
                   key=lambda f: int(f.stem))
 
 
@@ -237,7 +243,7 @@ class Worker(shorten.Agent):
         try:
             return super()._send_request(token, kind)
         except auth.NeedLogin as exc:
-            (auth.home() / "no-login").write_text(f"{exc}\n", encoding="utf-8")
+            (agents() / "no-login").write_text(f"{exc}\n", encoding="utf-8")
             raise
 
     def call_model(self):
@@ -255,11 +261,7 @@ class Worker(shorten.Agent):
                     if exc.code in self.maker.ends_the_turn:    # by its code Freehand would put words of its own there
                         raise freehand.ModelError(exc.status, self.maker.why(exc)) from None
                     raise
-                why = self.maker.why(exc)
-                if isinstance(exc, freehand.ModelError) and exc.code == freehand.USAGE_LIMIT_CODE:
-                    # core/to-astra.md shows it as long as it is new. Nobody clears it away.
-                    (auth.home() / "plan-used-up").write_text(f"{why}\n", encoding="utf-8")
-                self.tell(why)
+                self.tell(self.maker.why(exc))
                 self._sleep(wait)
                 self.give_way()
 

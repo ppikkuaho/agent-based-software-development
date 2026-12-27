@@ -72,7 +72,8 @@ class ClaudeProgram(unittest.TestCase):
         (self.gui2 / "api").write_text(f"http://127.0.0.1:{server.server_port}/")
         self.addCleanup(lambda: self.assertEqual([f.read_text() for f in self.gui2.glob("refused")], []))
         for p in (patch.dict(os.environ, {
-                "HOME": str(self.dir / "home"), "FREEHAND_HOME": str(self.dir / "agents"), "USER": "no/account", "LOGNAME": "no/account",
+                "CORE_HOME": str(self.dir), "HOME": str(self.dir / "home"),
+                "FREEHAND_HOME": str(self.dir / "agents"), "USER": "no/account", "LOGNAME": "no/account",
                 "ANTHROPIC_API_KEY": "secret-key", "ANTHROPIC_AUTH_TOKEN": "secret-token", "ANTHROPIC_BASE_URL": "http://elsewhere",
                 "CLAUDE_CODE_OAUTH_TOKEN": "secret-login", "CLAUDE_CODE_EFFORT_LEVEL": "low", "CLAUDECODE": "1",
                 "OPENAI_API_KEY": "secret-other", "MAX_THINKING_TOKENS": "1"}),
@@ -451,23 +452,20 @@ class ClaudeProgram(unittest.TestCase):
     def test_failures_are_told_apart(self):
         # Protects the allowance and the wait for it. A mistake here repeats calls for nothing, spends paid credits, or
         # ends a turn over a failure that is over in seconds. Where nobody answers, the turn says why, waits a minute and
-        # asks again, and the message is heard once. And the page to-astra.md, which nobody follows before the plan is used
-        # up: it shows a file that each such refusal renews, and no other failure.
+        # asks again, and the message is heard once.
         limit = "You've hit your session limit · resets 3:45pm"
         offline = {"failed": "529", "more": {"error": "unknown"}, "ending": {"api_error_status": None}}
-        short, waits, used_up = "fine", "waits", "used up"
-        file, page = self.dir / "agents/plan-used-up", HERE.parents[3] / "to-astra.md"
-        self.assertIn(f"-name {file.name} ", page.read_text())
+        short, waits = "fine", "waits"
         for failed, times, outcome, words in (
                 ({"failed": "529"}, 1, short, ""),
                 ({"failed": "429", "words": "API Error: Server is temporarily limiting requests (not your usage limit)"}, 1, short, ""),
                 ({**offline, "words": "API Error: Internal server error"}, 1, short, ""),
                 ({**offline, "words": "Unable to connect to API (ENOTFOUND)"}, 1, short, ""),
-                ({"failed": "429", "words": limit}, 2, used_up, limit),
-                ({"failed": "429", "words": "You've reached your monthly spend limit"}, 1, used_up, "spend limit"),
-                ({"failed": "429", "words": "You're out of usage credits"}, 1, used_up, "usage credits"),
-                ({"failed": "429", "words": "Credit balance is too low"}, 1, used_up, "Credit balance"),
-                ({"failed": "429", "limits": [{"status": "rejected"}]}, 1, used_up, "scripted"),
+                ({"failed": "429", "words": limit}, 2, waits, limit),
+                ({"failed": "429", "words": "You've reached your monthly spend limit"}, 1, waits, "spend limit"),
+                ({"failed": "429", "words": "You're out of usage credits"}, 1, waits, "usage credits"),
+                ({"failed": "429", "words": "Credit balance is too low"}, 1, waits, "Credit balance"),
+                ({"failed": "429", "limits": [{"status": "rejected"}]}, 1, waits, "scripted"),
                 ({"failed": "529"}, 2, waits, ""),
                 ({"failed": "429", "words": "Server is temporarily limiting requests"}, 6, waits, "temporarily limiting"),
                 ({"failed": "529", "ending": {"api_error_status": None}}, 6, waits, ""),
@@ -487,20 +485,13 @@ class ClaudeProgram(unittest.TestCase):
                 (say("paid", limits=[{"status": "allowed", "isUsingOverage": True}]), 1, "error", "paid credits")):
             with self.subTest(failed=failed, times=times):
                 self.asked, self.answers = [], [failed] * times + [say("fine")]
-                agent, told, written = self.agent(request_max_retries=1), io.StringIO(), []
-
-                def sleep(*_):
-                    if file.exists():
-                        written.append(file.read_text())
-                        file.unlink()
-                with patch.object(freehand.Agent, "_sleep", sleep), contextlib.redirect_stdout(told):
+                agent, told = self.agent(request_max_retries=1), io.StringIO()
+                with patch.object(freehand.Agent, "_sleep"), contextlib.redirect_stdout(told):
                     status, said = self.turn(agent, "only once")
-                goes_on = outcome in (short, waits, used_up)
+                goes_on = outcome in (short, waits)
                 self.assertEqual((status, len(self.asked)), ("done" if goes_on else outcome, times + goes_on))
                 self.assertIn(words, told.getvalue() if goes_on else said)
-                self.assertEqual(bool(told.getvalue()), outcome in (waits, used_up), told.getvalue())
-                self.assertEqual(written, [told.getvalue()] * times if outcome == used_up else [])
-                self.assertFalse(file.exists())
+                self.assertEqual(bool(told.getvalue()), outcome == waits, told.getvalue())
                 self.assertEqual(self.heard(self.asked[-1]).count("only once"), 1)
                 self.assertNotIn("'paid'", str(agent.items))
 
