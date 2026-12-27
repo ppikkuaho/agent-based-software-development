@@ -495,6 +495,22 @@ class ClaudeProgram(unittest.TestCase):
                 self.assertEqual(self.heard(self.asked[-1]).count("only once"), 1)
                 self.assertNotIn("'paid'", str(agent.items))
 
+        # A summary that gives up on a short refusal sends the whole conversation straight back into the same limit.
+        with patch.object(turn.makers, "GUI2", self.gui2):
+            agent = self.agent(model=claude.ASTRA, compaction={"enabled": True}, **turn.makers.of(claude.ASTRA).prepare())
+        busy = {"failed": "429", "words": "API Error: Rate limit exceeded (retry after 32s)"}
+        self.asked, pauses = [], []
+        self.answers = [call("echo one", usage={"input_tokens": 260_000}), busy, say("## Goal\nContinue here."), say("done")]
+
+        def wait(seconds):
+            pauses.append((len(self.asked), seconds))
+        with patch.object(agent, "_sleep", wait), contextlib.redirect_stdout(io.StringIO()):
+            outcome = self.turn(agent, "first", "news " * 18_000)
+        self.assertEqual(pauses, [(2, 60)])
+        self.assertEqual(outcome, ("done", "done"))
+        self.assertEqual(["Write the summary" in self.heard(body) for body in self.asked], [False, True, True, False])
+        self.assertEqual(self.heard(self.asked[-1]).count("Continue here."), 1)
+
     def test_no_login_waits_for_the_owner(self):
         # Protects the agents' work while the login is gone, and the word to the owner, which comes only as long as each
         # refusal renews the file. And the owner's own login: without a folder of its own the program would take that,
