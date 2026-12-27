@@ -188,11 +188,8 @@ func (v *Versions) read(name string) string {
 	return strings.TrimSuffix(string(text), "\n")
 }
 
-// write never leaves a file half written.
 func (v *Versions) write(name, text string) {
-	path := filepath.Join(v.folder, name)
-	must(os.WriteFile(path+".new", []byte(text+"\n"), 0600))
-	must(os.Rename(path+".new", path))
+	must(storage.Replace(filepath.Join(v.folder, name), text+"\n", 0600))
 }
 
 func must(err error) {

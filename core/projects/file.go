@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
+
+	"core/storage"
 )
 
 // file is the path of projects.json, from which the versions that keep no records of
@@ -56,20 +58,10 @@ func (f file) load() (map[string]fields, error) {
 	return all, nil
 }
 
-// save replaces the file in one step, and the text is on the disk before it: with half a
-// file every project would be gone for the versions that read it.
 func (f file) save(all map[string]fields) error {
 	text, err := json.MarshalIndent(all, "", "  ")
 	if err != nil {
 		return err
 	}
-	coming, err := os.Create(string(f) + ".new")
-	if err != nil {
-		return err
-	}
-	_, err = coming.Write(append(text, '\n'))
-	if err := errors.Join(err, coming.Sync(), coming.Close()); err != nil {
-		return err
-	}
-	return os.Rename(string(f)+".new", string(f))
+	return storage.Replace(string(f), string(text)+"\n", 0666)
 }

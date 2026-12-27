@@ -6,6 +6,8 @@ import (
 	"os"
 	"path/filepath"
 	"time"
+
+	"core/storage"
 )
 
 // steering has the texts that are files in the person's own folder of a project.
@@ -47,21 +49,10 @@ func readFile(path string) (text string, at time.Time, there bool, err error) {
 	return "", time.Time{}, false, err
 }
 
-// writeFile replaces the file in one step, so nobody ever reads half of it. The text
-// is on the disk before that. Otherwise a crash of the Mac could leave an empty file,
-// which would be taken up as the newest version.
 func writeFile(path, text string) error {
 	// Only .gui2 is made: a project's folder that is gone does not come back empty.
 	if err := os.Mkdir(filepath.Dir(path), 0755); err != nil && !errors.Is(err, fs.ErrExist) {
 		return err
 	}
-	file, err := os.OpenFile(path+".new", os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0644)
-	if err != nil {
-		return err
-	}
-	_, err = file.WriteString(text)
-	if err := errors.Join(err, file.Sync(), file.Close()); err != nil {
-		return err
-	}
-	return os.Rename(path+".new", path)
+	return storage.Replace(path, text, 0644)
 }
