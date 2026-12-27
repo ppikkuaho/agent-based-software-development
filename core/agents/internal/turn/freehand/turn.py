@@ -255,7 +255,11 @@ class Worker(shorten.Agent):
                     if exc.code in self.maker.ends_the_turn:    # by its code Freehand would put words of its own there
                         raise freehand.ModelError(exc.status, self.maker.why(exc)) from None
                     raise
-                self.tell(self.maker.why(exc))
+                why = self.maker.why(exc)
+                if isinstance(exc, freehand.ModelError) and exc.code == freehand.USAGE_LIMIT_CODE:
+                    # core/to-astra.md shows it as long as it is new. Nobody clears it away.
+                    (auth.home() / "plan-used-up").write_text(f"{why}\n", encoding="utf-8")
+                self.tell(why)
                 self._sleep(wait)
                 self.give_way()
 
