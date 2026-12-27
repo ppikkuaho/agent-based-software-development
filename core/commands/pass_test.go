@@ -192,6 +192,7 @@ func TestASlipIsRefusedAndNothingIsDone(t *testing.T) {
 		if a := receive(t, p.call("", "builders", try.n)); a != want {
 			t.Errorf("core builders %s by %s gave %+v", try.n, try.who, a)
 		}
+		// core/to-astra.sh reads this line.
 		if a := receive(t, p.call("", "projects")); a != (answer{fmt.Sprintf("/some/project.git: /some/folder (is not there now), builders: %d\n", n), 0}) {
 			t.Errorf("after core builders %s by %s, core projects gave %+v", try.n, try.who, a)
 		}
