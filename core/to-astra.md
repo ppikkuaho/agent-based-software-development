@@ -2,7 +2,7 @@
 
 **Is it?** This shows the last word of each agent that waits for it. It is, as long as the time named there lies ahead:
 
-    find ~/.local/share/gui2/core/machines/output -type f -mtime -8 -exec tail -qn 1 {} + | grep -E "hit your .*limit|^The plan is used up until"
+    find ~/.local/share/gui2/core/machines/output -type f -mtime -8 | xargs -n 99 tail -qn 1 | grep -E "hit your .*limit|^The plan is used up until"
 
 **Go on with Astra**, in `~/Documents/gui2-app`, naming the roles in which Astra was judged good:
 
