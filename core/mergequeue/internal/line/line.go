@@ -4,6 +4,7 @@ package line
 
 import (
 	"errors"
+	"fmt"
 	"log"
 	"slices"
 	"strings"
@@ -35,6 +36,7 @@ type change struct {
 	Again           time.Time  // not before
 	Items           []number.N // that it was handed in for; none if that was before they were recorded
 	Alone           bool       // was in a red round of several, and is tried by itself until the fault is found
+	Dropped         bool       // so was the order of the item left in Items, before main had this
 }
 
 // round is those changes of a project that are being tried. They get in together
@@ -97,10 +99,12 @@ func (l *Line) HandIn(a *storage.Act, project, commit string, item number.N) num
 
 func (l *Line) Withdraw(a *storage.Act, item number.N) (last number.N, there bool) {
 	for _, c := range changes.All(a) {
-		if c.State.Is == number.Bad || !slices.Contains(c.Items, item) {
+		if !slices.Contains(c.Items, item) {
 			continue
 		}
-		last = c.N
+		if c.State.Is != number.Bad {
+			last = c.N
+		}
 		switch {
 		case c.State.Is == number.Good: // Nothing is taken from main.
 		case len(c.Items) > 1:
@@ -113,11 +117,16 @@ func (l *Line) Withdraw(a *storage.Act, item number.N) (last number.N, there boo
 	return last, last != 0
 }
 
-// takeBack takes a change out of the line at once, whatever the loop is doing with it.
-// The others of its round are in line again. The check goes on, and nobody looks at it.
+// takeBack takes a change out of the line at once, whatever the loop is doing with it. One
+// that is bad already is not in line, and its builder keeps the reason that he knows. The
+// round ends also without the change in it, because another there can have it below. Its
+// changes are in line again. The check goes on, and nobody looks at it.
 func (l *Line) takeBack(a *storage.Act, c change) {
-	if tried, _ := rounds.Get(a, c.Project); slices.Contains(tried.Changes, c.N) {
-		rounds.Put(a, c.Project, round{})
+	rounds.Put(a, c.Project, round{})
+	c.Dropped = true
+	if c.State.Is == number.Bad {
+		changes.Put(a, c.N, c)
+		return
 	}
 	c.State = number.State{Is: number.Bad, Why: "taken back: its order was dropped"}
 	changes.Put(a, c.N, c)
@@ -210,8 +219,9 @@ func (l *Line) loop() {
 // turn is the round of a project, and what its next step has to know.
 type turn struct {
 	round
-	changes []change     // of the round; without one, those that can begin one
-	result  number.State // of the check that runs
+	changes []change            // of the round; without one, those that can begin one
+	dropped map[string]number.N // without a round: the commits that nobody wants on main, and the order of each
+	result  number.State        // of the check that runs
 }
 
 // turns gives the turn of each project that has something to do. One that is paused
@@ -231,6 +241,7 @@ func (l *Line) turns() (turns []turn, open bool) {
 			t.round, _ = rounds.Get(a, project)
 			if len(t.Changes) == 0 {
 				if t.changes = due(line); len(t.changes) > 0 {
+					t.dropped = dropped(a, project)
 					turns = append(turns, t)
 				}
 				continue
@@ -260,6 +271,22 @@ func due(line []change) []change {
 	return slices.DeleteFunc(due, func(c change) bool { return c.Alone })
 }
 
+// dropped gives the commits of the project whose order was dropped, and that order. The
+// last change of a commit counts: whoever hands it in anew wants it.
+func dropped(a *storage.Act, project string) map[string]number.N {
+	orders := map[string]number.N{}
+	for _, c := range changes.All(a) {
+		switch {
+		case c.Project != project:
+		case c.Dropped:
+			orders[c.Commit] = c.Items[0]
+		default:
+			delete(orders, c.Commit)
+		}
+	}
+	return orders
+}
+
 // result is how a check came out. How a red one ended comes first, because a list
 // shows only the first line, and the output of one that was stopped can look green.
 func result(r machines.Report, command string) number.State {
@@ -276,7 +303,7 @@ func result(r machines.Report, command string) number.State {
 func (l *Line) step(t turn) bool {
 	switch {
 	case len(t.Changes) == 0:
-		l.begin(t.changes)
+		l.begin(t.changes, t.dropped)
 	case t.result.Is == number.Open:
 		return false
 	case t.result.Is == number.Bad && len(t.changes) > 1:
@@ -297,8 +324,9 @@ func (l *Line) step(t turn) bool {
 // top of the one before, and has the last commit checked, if that is needed. A main
 // that cannot be read is no change's fault, so all wait together. What Git says after
 // that against the first is its own fault. Another that cannot be joined stays in
-// line until it is the first, because what is before it is not on main yet.
-func (l *Line) begin(due []change) {
+// line until it is the first, because what is before it is not on main yet. One that
+// would bring a commit of dropped cannot be joined either.
+func (l *Line) begin(due []change, dropped map[string]number.N) {
 	git := repository.At(due[0].Project)
 	main, err := git.Main()
 	if err != nil {
@@ -312,6 +340,9 @@ func (l *Line) begin(due []change) {
 		if has { // The others begin anew, because their Again is cleared.
 			l.good([]change{c}, main)
 			return
+		}
+		if err == nil {
+			err = bringsNone(git, dropped, top, c.Commit)
 		}
 		var joined string
 		var conflicts []string
@@ -354,6 +385,24 @@ func (l *Line) begin(due []change) {
 		}
 		rounds.Put(a, fit[0].Project, r)
 	})
+}
+
+// bringsNone is an error if commit would bring one of dropped to top. It names the newest,
+// because whoever leaves that out leaves out those below it too.
+func bringsNone(git repository.Repository, dropped map[string]number.N, top, commit string) error {
+	brings, err := git.Brings(top, commit)
+	if err != nil {
+		return err
+	}
+	for _, b := range brings {
+		if order, is := dropped[b]; is {
+			return fmt.Errorf(`it has work of %d, which was dropped: commit %s
+To leave it out: git rebase --onto origin/main %[2]s
+If this order needs it: git rebase --no-ff origin/main
+Then hand in again.`, order, b)
+		}
+	}
+	return nil
 }
 
 // separate has each change of a red round tried alone. Nobody is told, because
@@ -512,8 +561,8 @@ func (l *Line) run(a *storage.Act, project, commit string, check repository.Chec
 	return l.machines.Run(a, folder, check.Run, machines.Check, 0)
 }
 
-// recordIfOpen records nothing if one of the changes tried was taken back meanwhile. Only
-// that ends a round behind the back of the loop, and the others are in line again already.
+// recordIfOpen records nothing if one of the changes tried was taken back meanwhile: that
+// has ended the round behind the back of the loop, and the others are in line again already.
 func (l *Line) recordIfOpen(tried []change, do func(a *storage.Act)) {
 	l.record(func(a *storage.Act) {
 		for _, c := range tried {
