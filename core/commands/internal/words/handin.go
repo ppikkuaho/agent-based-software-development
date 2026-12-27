@@ -22,14 +22,26 @@ func handIn(p Parts, r way.Request) way.Answer {
 	if len(r.Words) > 3 {
 		return refused(r, errForm)
 	}
-	if len(r.Words) == 3 && parseNumber(r.Words[1]) == 0 {
+	var item number.N
+	if len(r.Words) > 1 {
+		item = parseNumber(r.Words[1])
+	}
+	implicit := item == 0
+	if len(r.Words) == 3 && implicit {
 		return refused(r, isNo("number", r.Words[1]))
 	}
 	if slices.Contains(r.Words, "") {
 		return refused(r, errNoName)
 	}
 	var by caller
-	err := p.Store.Act(func(a *storage.Act) (err error) { by, err = whoCalls(a, p, r); return err })
+	err := p.Store.Act(func(a *storage.Act) (err error) {
+		by, err = whoCalls(a, p, r)
+		if err != nil || !implicit {
+			return err
+		}
+		item, err = openItem(a, p, by)
+		return err
+	})
 	if err != nil {
 		return refused(r, err)
 	}
@@ -42,14 +54,16 @@ func handIn(p Parts, r way.Request) way.Answer {
 		return refused(r, fmt.Errorf("Nothing was handed in: %w", err))
 	}
 	return inOneAct(func(a *storage.Act, p Parts, by caller, words []string, report string) (string, error) {
-		var item number.N
-		if len(words) > 0 {
-			item = parseNumber(words[0])
-		}
-		if item != 0 {
+		if implicit {
+			current, err := openItem(a, p, by)
+			if err != nil {
+				return "", err
+			}
+			if current != item {
+				return "", fmt.Errorf("Nothing was handed in: %s's open item changed from %d to %d.", by.name, item, current)
+			}
+		} else {
 			words = words[1:]
-		} else if item, err = openItem(a, p, by); err != nil {
-			return "", err
 		}
 		to := "" // a second commit does not take it from the reviewer
 		if len(words) > 0 {

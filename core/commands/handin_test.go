@@ -43,6 +43,17 @@ type queueOfTest struct {
 	called string
 }
 
+func (q queueOfTest) Take(project, folder string) (string, error) {
+	hold := filepath.Join(project, "hold")
+	if exists(hold) {
+		called(filepath.Join(project, "taking"))
+		for exists(hold) {
+			time.Sleep(10 * time.Millisecond)
+		}
+	}
+	return q.Door.Take(project, folder)
+}
+
 func (q queueOfTest) HandIn(a *storage.Act, project, commit string, item number.N) number.N {
 	called(q.called)
 	n := a.Number()
@@ -71,14 +82,13 @@ func (q queueOfTest) Look(a *storage.Act, n number.N) (mergequeue.Report, bool) 
 	return mergequeue.Report{State: c.State}, ok
 }
 
-// notedTracker is the Tracker, but it notes its calls, and List knows no time.
+// notedTracker is the Tracker, but it notes calls to Pass, and List knows no time.
 type notedTracker struct {
 	tracker.Door
 	called string
 }
 
 func (t notedTracker) List(a *storage.Act, project string) []tracker.Item {
-	called(t.called)
 	list := t.Door.List(a, project)
 	for i := range list {
 		list[i].Since = time.Time{}
@@ -204,7 +214,7 @@ func TestHandInTiesTheItemToTheCommit(t *testing.T) {
 	write("forgotten")
 	expect(answer{"Not committed, nothing was handed in:\n?? forgotten\n", 1}, "report", "hand-in")
 	if _, err := os.Stat(filepath.Join(p.home, "called")); !os.IsNotExist(err) {
-		t.Errorf("with an uncommitted file the queue or the Tracker was called (%v)", err)
+		t.Errorf("with an uncommitted file HandIn or Pass was called (%v)", err)
 	}
 	if err := os.Remove(filepath.Join(folder, "forgotten")); err != nil {
 		t.Fatal(err)
@@ -305,4 +315,32 @@ func TestHandInTiesTheItemToTheCommit(t *testing.T) {
 	drop("ITEM: dropped after 27 Dec 2099 09:40; a change that was handed in for it is not taken back then", true, "after", "2099-12-27", "09:40")
 	commit("five")
 	drop("ITEM: dropped, and its change CHANGE is taken back", true)
+
+	// The commit belongs to the order the builder had when Take began, not its replacement.
+	expect(answer{"20\n", 0}, "first job", "open", "builder-4")
+	t.Setenv("CORE_AGENT", "builder-4")
+	commit("for-20")
+	hold := filepath.Join(project, "hold")
+	called(hold)
+	handingIn := p.call("report for the first job", "hand-in")
+	taking := filepath.Join(project, "taking")
+	for end := time.Now().Add(20 * time.Second); !exists(taking); time.Sleep(10 * time.Millisecond) {
+		if time.Now().After(end) {
+			t.Fatal("Take did not begin")
+		}
+	}
+	t.Setenv("CORE_AGENT", "coordinator-1")
+	expect(answer{"20: dropped\n", 0}, "not needed", "pass", "20", "dropped")
+	expect(answer{"21\n", 0}, "unrelated job", "open", "builder-4")
+	replacement := receive(t, p.call("", "read", "21"))
+	if err := os.Remove(hold); err != nil {
+		t.Fatal(err)
+	}
+	if got := receive(t, handingIn); got != (answer{"Nothing was handed in: builder-4's open item changed from 20 to 21.\n", 1}) {
+		t.Errorf("hand-in for the dropped job answered %+v", got)
+	}
+	if got := receive(t, p.call("", "read", "21")); got != replacement {
+		t.Errorf("the hand-in changed %+v to %+v", replacement, got)
+	}
+	expect(answer{"There is no 22.\n", 1}, "", "read", "22")
 }
