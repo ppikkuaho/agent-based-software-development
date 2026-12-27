@@ -136,7 +136,7 @@ func (r Repository) Check(commit, main, joined string) (Check, error) {
 // below says whether file is the one at place, or in the folder there.
 func below(file, place string) bool {
 	place = path.Clean(place)
-	return file == place || strings.HasPrefix(file, place+"/")
+	return place == "." || file == place || strings.HasPrefix(file, place+"/")
 }
 
 // Move moves main from one commit to the other, and only from that one. There
