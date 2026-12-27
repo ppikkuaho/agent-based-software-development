@@ -69,9 +69,18 @@ func Of(a *storage.Act, d documents.Door, project, role string, order ...string)
 func roleText(a *storage.Act, d documents.Door, project, name string) (string, map[string]int) {
 	role, _ := d.Read(a, project, "role "+name, 0)
 	every, _ := d.Read(a, project, "every role", 0) // it comes with the program
-	end := strings.Index(role.Text+"\n## Files\n", "\n## Files\n")
-	role.Text = role.Text[:end] + "\n" + every.Text + role.Text[end:]
-	return role.Text, roleVersions(name, role.Version, every.Version)
+	return withEveryRole(role.Text, every.Text), roleVersions(name, role.Version, every.Version)
+}
+
+func withEveryRole(role, every string) string {
+	start := 0
+	for line := range strings.Lines(role) {
+		if filesHeading(line) {
+			return role[:start] + every + "\n" + role[start:]
+		}
+		start += len(line)
+	}
+	return role + "\n" + every
 }
 
 // Keep the sum for older programs. Either text can return to version zero, so
@@ -107,16 +116,18 @@ func (x Beginning) NewRole() string { return newRole + x.Role }
 // EndOfMessage is the line that ends a message of core tell.
 const EndOfMessage = "[End of message]"
 
+func filesHeading(line string) bool { return strings.TrimSpace(line) == "## Files" }
+
 // named gives the names below every "## Files" in a text, without a bullet or
 // backticks. A section ends at an empty line after its first name, at the next
 // heading, or where core tell ends a message.
 func named(text string) (names []string) {
 	inside, empty := false, false
-	for _, line := range strings.Split(text, "\n") {
+	for line := range strings.Lines(text) {
 		line = strings.TrimSpace(line)
 		switch {
 		case strings.HasPrefix(line, "## "), line == EndOfMessage:
-			inside, empty = line == "## Files", true
+			inside, empty = filesHeading(line), true
 		case line == "":
 			inside = inside && empty
 		case inside:
