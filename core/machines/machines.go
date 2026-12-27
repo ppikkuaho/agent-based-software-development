@@ -81,6 +81,10 @@ type Door interface {
 	// it runs and since when, or how it ended, with its output. False: n is no run.
 	Look(a *storage.Act, n number.N) (Report, bool)
 
+	// Status gives the same report as Look without reading the run's output.
+	// Output is always empty, even when the run has ended. False: n is no run.
+	Status(a *storage.Act, n number.N) (Report, bool)
+
 	// Stop ends the run. If it does not end well, its report says "stopped". When a
 	// copy has ended, stopped or not, nothing of it goes on; on this Mac only what it
 	// has put into a process group of its own and that works outside its folder does.

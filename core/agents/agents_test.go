@@ -82,6 +82,12 @@ func (m itsMachines) Box(_ *storage.Act, f machines.Folder, own ...string) []str
 	return nil
 }
 
+func (m itsMachines) Status(a *storage.Act, n number.N) (machines.Report, bool) {
+	r, ok := m.Look(a, n)
+	r.Output = ""
+	return r, ok
+}
+
 func (m itsMachines) Look(_ *storage.Act, n number.N) (machines.Report, bool) {
 	i := slices.IndexFunc(m.w.runs, func(r run) bool { return r.n == n })
 	if i < 0 {

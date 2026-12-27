@@ -243,10 +243,10 @@ func (c *Crew) login() {
 // broke off is begun again; not if it was begun for that reason, or one that
 // breaks off each time would be begun for ever.
 func (c *Crew) follow(a *storage.Act, x agent) {
-	run, _ := c.machines.Look(a, x.Run)
-	if run.Is == number.Open {
+	if status, _ := c.machines.Status(a, x.Run); status.Is == number.Open {
 		return
 	}
+	run, _ := c.machines.Look(a, x.Run)
 	broke := run.Is == number.Bad
 	x.Run, x.Since, x.Said = 0, time.Now(), strings.TrimSpace(run.Output)
 	if x.Said == "" {

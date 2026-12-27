@@ -153,7 +153,7 @@ func (l *Line) Look(a *storage.Act, n number.N) (Report, bool) {
 	case slices.Contains(tried.Changes, n):
 		r.Why = tried.Red
 		// The reason comes first, because a list shows only the first line.
-		if check, _ := l.machines.Look(a, tried.check()); check.Is == number.Open && check.Why != "" {
+		if check, _ := l.machines.Status(a, tried.check()); check.Is == number.Open && check.Why != "" {
 			r.Why = strings.TrimSpace(check.Why + "\n" + tried.Red)
 		}
 	case c.State.Is == number.Open && !c.Again.IsZero():
@@ -275,11 +275,7 @@ func (l *Line) next() (next *turn, open bool) {
 				continue
 			}
 			t.changes = slices.DeleteFunc(line, func(c change) bool { return !slices.Contains(t.Changes, c.N) })
-			t.result.Is = number.Good
-			if run := t.check(); run != 0 {
-				report, _ := l.machines.Look(a, run)
-				t.result = result(report, t.Command)
-			}
+			l.readResult(a, &t)
 			if t.result.Is != number.Open {
 				next = &t
 				return
@@ -318,13 +314,24 @@ func dropped(a *storage.Act, project string) map[string]number.N {
 	return orders
 }
 
-// result is how a check came out. How a red one ended comes first, because a list
-// shows only the first line, and the output of one that was stopped can look green.
-func result(r machines.Report, command string) number.State {
-	if r.Is == number.Bad {
-		return number.State{Is: number.Bad, Why: strings.TrimSpace(command + ": " + r.Why + "\n" + r.Output)}
+// A red round of several is tried again one by one. Nobody gets its report.
+func (t turn) redTogether() bool { return t.result.Is == number.Bad && len(t.changes) > 1 }
+
+// readResult gives how a red check ended first, because a list shows only the
+// first line, and the output of one that was stopped can look green.
+func (l *Line) readResult(a *storage.Act, t *turn) {
+	n := t.check()
+	if n == 0 {
+		t.result.Is = number.Good
+		return
 	}
-	return number.State{Is: r.Is}
+	status, _ := l.machines.Status(a, n)
+	t.result.Is = status.Is
+	if status.Is != number.Bad || t.redTogether() {
+		return
+	}
+	report, _ := l.machines.Look(a, n)
+	t.result.Why = strings.TrimSpace(t.Command + ": " + report.Why + "\n" + report.Output)
 }
 
 // step does what comes next for a round and records it. If the program ends before
@@ -336,7 +343,7 @@ func (l *Line) step(t turn) {
 		l.reconcile(t)
 	case len(t.Changes) == 0:
 		l.begin(t.changes, t.dropped)
-	case t.result.Is == number.Bad && len(t.changes) > 1:
+	case t.redTogether():
 		l.separate(t.changes, nil)
 	case t.OnMain != 0 && t.result.Is == number.Good:
 		l.refuse(t.changes[0], t.Red, nil)

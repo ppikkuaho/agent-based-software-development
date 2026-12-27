@@ -84,11 +84,12 @@ func begin(p Parts, r way.Request, command string, limit time.Duration) way.Answ
 // open, so its end cannot slip through between the two.
 func wait(p Parts, r way.Request, n number.N, since time.Time, command string) (answer way.Answer) {
 	err := p.Store.Act(func(a *storage.Act) error {
-		report, ok := p.Machines.Look(a, n)
+		status, ok := p.Machines.Status(a, n)
 		if !ok {
 			return noRun(n)
 		}
-		if report.Is != number.Open {
+		if status.Is != number.Open {
+			report, _ := p.Machines.Look(a, n)
 			answer = ended(n, report)
 			return nil
 		}
@@ -97,8 +98,8 @@ func wait(p Parts, r way.Request, n number.N, since time.Time, command string) (
 			return nil
 		}
 		stands := "goes on"
-		if report.Where == "" {
-			stands = "has not begun" + because(report.State)
+		if status.Where == "" {
+			stands = "has not begun" + because(status.State)
 		}
 		answer = way.Answer{
 			Text: fmt.Sprintf("%d %s. You will be told when it ends; core read %d shows it.\n", n, stands, n),
@@ -134,18 +135,18 @@ func stop(a *storage.Act, p Parts, by caller, words []string, _ string) (string,
 	if n == 0 {
 		return "", isNo("number", words[1])
 	}
-	report, ok := p.Machines.Look(a, n)
+	status, ok := p.Machines.Status(a, n)
 	if !ok {
 		return "", noRun(n)
 	}
-	if report.Is != number.Open {
+	if status.Is != number.Open {
 		return "", fmt.Errorf("%d has already ended.", n)
 	}
-	if by.name != tracker.Person && by.project != report.Project {
-		return "", fmt.Errorf("Nothing was stopped: %d is of the project %s", n, report.Project)
+	if by.name != tracker.Person && by.project != status.Project {
+		return "", fmt.Errorf("Nothing was stopped: %d is of the project %s", n, status.Project)
 	}
 	p.Machines.Stop(a, n)
-	return fmt.Sprintf("%d stopped%s", n, by.elsewhere(report.Project)), nil
+	return fmt.Sprintf("%d stopped%s", n, by.elsewhere(status.Project)), nil
 }
 
 func noRun(n number.N) error { return fmt.Errorf("There is no run %d.", n) }

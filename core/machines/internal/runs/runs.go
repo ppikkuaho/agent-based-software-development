@@ -150,13 +150,20 @@ func (r *Runs) BoxAt(project, folder string) []string {
 
 func (r *Runs) BoxStands() string { return r.box.Stands() }
 
-func (r *Runs) Look(a *storage.Act, n number.N) (Report, bool) {
+func (r *Runs) Status(a *storage.Act, n number.N) (Report, bool) {
 	x, ok := all.Get(a, n)
+	return Report{State: x.State, Project: x.Project, Where: x.Where, Since: x.Since,
+		Starts: x.Starts, Exit: x.Exit, Used: x.Used}, ok
+}
+
+func (r *Runs) Look(a *storage.Act, n number.N) (Report, bool) {
+	report, ok := r.Status(a, n)
 	output, err := os.ReadFile(r.output(n))
 	if err != nil && !errors.Is(err, fs.ErrNotExist) { // There is none before it has begun.
 		output = fmt.Appendf(output, "\ncore: %v\n", err)
 	}
-	return Report{x.State, x.Project, x.Where, x.Since, x.Starts, x.Exit, string(output), x.Used}, ok
+	report.Output = string(output)
+	return report, ok
 }
 
 func (r *Runs) Stop(a *storage.Act, n number.N) {
