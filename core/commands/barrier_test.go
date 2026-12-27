@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -29,10 +30,19 @@ func TestBarrier(t *testing.T) {
 	settings := write("settings.json", []byte("{}"))
 	// The whole environment: nothing of the real one but PATH.
 	env := []string{"PATH=" + os.Getenv("PATH"), "HOME=" + folder}
-	install := exec.Command("python3", "-I", write("source.py", script), "install", "The other")
-	install.Env = append(env, "CLAUDE_CONFIG_DIR="+folder, "CORE_HOME="+filepath.Join(folder, "core home"), "CLAUDE_CODE_SESSION_ID=speaks")
-	if out, err := install.CombinedOutput(); err != nil {
-		t.Fatalf("install: %v\n%s", err, out)
+	source := write("source.py", script)
+	install := func(session, name string) []byte {
+		t.Helper()
+		cmd := exec.Command("python3", "-I", source, "install", name)
+		cmd.Env = append(env, "CLAUDE_CONFIG_DIR="+folder, "CORE_HOME="+filepath.Join(folder, "core home"), "CLAUDE_CODE_SESSION_ID="+session)
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("install %s: %v\n%s", name, err, out)
+		}
+		data, err := os.ReadFile(settings)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return data
 	}
 	var installed struct {
 		Hooks struct {
@@ -42,11 +52,7 @@ func TestBarrier(t *testing.T) {
 			}
 		}
 	}
-	data, err := os.ReadFile(settings)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := json.Unmarshal(data, &installed); err != nil {
+	if err := json.Unmarshal(install("speaks", "The other"), &installed); err != nil {
 		t.Fatal(err)
 	}
 	entry := installed.Hooks.PreToolUse[0]
@@ -54,6 +60,40 @@ func TestBarrier(t *testing.T) {
 		t.Errorf("Claude Code asks before %q", entry.Matcher)
 	}
 
+	command := entry.Hooks[0].Command
+	t.Run("decisions", func(t *testing.T) {
+		barrierDecisions(t, folder, env, command)
+	})
+
+	// A user can share our matcher and have another script with a similar name.
+	fixture := func(command string) []byte {
+		quoted, err := json.Marshal(command)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return []byte(`{"hooks":{"PreToolUse":[
+			{"matcher":"Agent|SendMessage","hooks":[
+				{"type":"command","command":"python3 /other/barrier.py"},
+				{"type":"command","command":` + string(quoted) + `,"timeout":5},
+				{"type":"command","command":"echo keep-me"}]},
+			{"matcher":"Read","hooks":[{"type":"command","command":"/other/my-barrier.py"}]}
+		]}}`)
+	}
+	decode := func(data []byte) any {
+		var value any
+		if err := json.Unmarshal(data, &value); err != nil {
+			t.Fatal(err)
+		}
+		return value
+	}
+	write("settings.json", fixture(command))
+	next := strings.Replace(command, "speaks 'The other'", "next New", 1)
+	if got := install("next", "New"); !reflect.DeepEqual(decode(got), decode(fixture(next))) {
+		t.Fatalf("replacement changed more than our command or left the old one:\n%s", got)
+	}
+}
+
+func barrierDecisions(t *testing.T, folder string, env []string, command string) {
 	const refusal = `Not started. What belongs into GUI 2 or one of its projects is built by GUI 2: tell its manager what is wanted.
 If this only reads, checks, searches or compares, begin the text with "Read only: build nothing." and send it again.
 If GUI 2 cannot work at all and this gets it going again, begin with "Repair:" and say what is broken. The owner sees it.`
@@ -75,7 +115,7 @@ If GUI 2 cannot work at all and this gets it going again, begin with "Repair:" a
 		{"another conversation", "another", "Agent", `{"prompt":"Build it"}`, false, ""},
 		{"message of another conversation", "another", "SendMessage", `{"to":"The other","message":"Build it"}`, false, ""},
 	} {
-		ask := exec.Command("sh", "-c", entry.Hooks[0].Command)
+		ask := exec.Command("sh", "-c", command)
 		ask.Env = env
 		ask.Stdin = strings.NewReader(`{"session_id":"` + c.session + `","tool_name":"` + c.tool + `","tool_input":` + c.input + `}`)
 		out, err := ask.CombinedOutput()
