@@ -797,12 +797,13 @@ a 'line' and "$HOME" \
 END
 `
 	commit := f.commit(`{"prepare": "echo prepare \"it's\" 'so'; export LOST=1"}`)
-	run := func(how machines.How, command string) (n number.N) {
+	run := func(commit string, how machines.How, command string) machines.Report {
+		var n number.N
 		f.act(func(a *storage.Act) {
-			n = f.door.Run(a, f.door.Folder(a, f.project, "work", commit), command, how, 0)
+			n = f.door.Run(a, f.door.Folder(a, f.project, "work-"+commit, commit), command, how, 0)
 		})
 		f.ended(n)
-		return n
+		return f.look(n)
 	}
 	boxed := func() string {
 		text, err := os.ReadFile(noted)
@@ -814,18 +815,18 @@ END
 	}
 	f.start()
 	const last = `echo "[$LOST] $HOME $TMPDIR $PATH"; exit 7`
-	without := f.look(run(machines.OnCopy, odd+last))
+	without := run(commit, machines.OnCopy, odd+last)
 	if got := boxed(); got != "" || without.Exit != 7 || !strings.Contains(without.Output, "prepare it's so\nit's a \"word\"") {
 		t.Errorf("without a setting: %+v, in the box of %q", without, got)
 	}
 
 	f.must(os.WriteFile(filepath.Join(f.home, "machines/box.json"), []byte(`{"write": []}`), 0600))
-	with := f.look(run(machines.OnCopy, odd+last))
+	with := run(commit, machines.OnCopy, odd+last)
 	if with.Output != without.Output || with.Exit != without.Exit {
 		t.Errorf("in the box: %+v\nwithout it: %+v", with, without)
 	}
 	boxed()
-	own := strings.Fields(f.look(run(machines.Check, `pwd -P; cd "$HOME"; pwd -P`)).Output)
+	own := strings.Fields(run(commit, machines.Check, `pwd -P; cd "$HOME"; pwd -P`).Output)
 	words := strings.Split(strings.TrimSpace(boxed()), "\n")
 	if len(words) != 2 {
 		t.Fatalf("prepare and the command should each be in the box: %q", words)
@@ -840,12 +841,12 @@ END
 			t.Errorf("the folder of whoever asked is open: %s", places)
 		}
 	}
-	run(machines.OnCopy, `echo 'echo "its profile: ${IN_BOX:-outside}"' > "$HOME/.profile"`)
-	if next := f.look(run(machines.OnCopy, "true")).Output; strings.Count(next, "its profile: yes\n") != 2 || strings.Contains(next, "outside") {
+	run(commit, machines.OnCopy, `echo 'echo "its profile: ${IN_BOX:-outside}"' > "$HOME/.profile"`)
+	if next := run(commit, machines.OnCopy, "true").Output; strings.Count(next, "its profile: yes\n") != 2 || strings.Contains(next, "outside") {
 		t.Errorf("a .profile that a test has written, before prepare and the command: %q", next)
 	}
 	boxed()
-	turn := f.look(run(machines.InIt, odd))
+	turn := run(commit, machines.InIt, odd)
 	if got := boxed(); got != "" || turn.Is != number.Good {
 		t.Errorf("a turn: %+v, in the box of %q", turn, got)
 	}
@@ -853,10 +854,29 @@ END
 	f = setUp(t)
 	f.pool(`{"far": {"places": 1, "processors": 2}}`, "")
 	f.must(os.WriteFile(filepath.Join(f.home, "machines/box.json"), []byte(`{"write": []}`), 0600))
-	commit = ""
+	plain := strings.TrimSpace(f.main())
+	prepared := f.commit(`{"prepare":"echo PREPARE; : > \"$HOME/.profile\""}`)
 	f.start()
-	if far := f.look(run(machines.OnCopy, "true")); far.Where != "far" || far.Is != number.Good || boxed() != "" {
+
+	// Protects main: a previous copy's .profile can end either shell before the check runs,
+	// even when prepare itself would replace the profile.
+	const check = "echo CHECK; exit 42"
+	checks := map[string]string{plain: "CHECK\n", prepared: "PREPARE\nCHECK\n"}
+	for from, output := range checks {
+		if r := run(from, machines.Check, check); r.Is != number.Bad || r.Exit != 42 || r.Output != output {
+			t.Errorf("wanted exit 42 and %q: %+v", output, r)
+		}
+	}
+	const guard = `echo 'echo PROFILE; [ -t 0 ] || exit 0' > "$HOME/.profile"`
+	if far := run(plain, machines.OnCopy, guard); far.Where != "far" || far.Is != number.Good || boxed() != "" {
 		t.Errorf("a copy elsewhere is in the box: %+v", far)
+	}
+	for from, output := range checks {
+		r := run(from, machines.Check, check)
+		if r.Is != number.Bad || r.Exit == 0 || strings.Count(r.Output, "PROFILE\n") != 1 ||
+			strings.Contains(r.Output, "CHECK") || strings.Contains(r.Output, "PREPARE") {
+			t.Errorf("check that printed %q before the profile ended the shell: %+v", output, r)
+		}
 	}
 }
 
