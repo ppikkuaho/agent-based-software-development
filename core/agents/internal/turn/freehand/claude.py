@@ -373,6 +373,9 @@ class Astra(Claude):
     def failure(self, run: Run, status: int | None, text: str) -> None:
         if not status and run.error == "authentication_failed":
             super().failure(run, status, text)
+        named = re.search(r"\(retry after (\d+)s\)", text)
+        if status == 429 and named and int(named[1]) <= 60:     # too many at once: over before the turn asks again
+            return
         if status or not re.search(CONNECTION, text):   # with 401 Freehand would tell the person to give it a key
             raise error(403 if status == 401 else status or 200, ROUTER_REFUSED, text)
 

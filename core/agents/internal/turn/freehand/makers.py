@@ -46,7 +46,8 @@ class Claude:
 
 
 class Astra(Claude):
-    """Through the same program, but each refusal of the router ends the turn. Only where nobody answers it waits."""
+    """Through the same program, but a refusal of the router ends the turn, unless it names at most a minute. That is waited
+    out, as where nobody answers."""
     ends_the_turn = frozenset({claude.ROUTER_REFUSED})
 
     def prepare(self):

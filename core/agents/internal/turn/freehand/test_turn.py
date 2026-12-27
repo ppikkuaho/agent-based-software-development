@@ -3,6 +3,7 @@ import contextlib
 import http.server
 import json
 import os
+import re
 import signal
 import socket
 import subprocess
@@ -193,18 +194,25 @@ class Turn(Conversation):
 
     def test_works_with_astra_through_the_router(self):
         # Protects the first role that gets this model: until then no real use would show that its turns lose a message
-        # or work, or that another model answers in its place. Protects every other role from it: a refusal of the router
-        # must not pass for Claude's used-up plan or its lost login. And the login, which goes to this one address alone.
+        # or work, that another model answers in its place, or that a refusal for seconds ends them. Protects every other
+        # role from it: a refusal of the router must not pass for Claude's used-up plan or its lost login. And the login,
+        # which goes to this one address alone.
         def turn():
-            return self.start(setting=("claude-gpt-6-3-astra", "high"), ANTHROPIC_BASE_URL="http://elsewhere")
+            return self.start(self.both, setting=("claude-gpt-6-3-astra", "high"), ANTHROPIC_BASE_URL="http://elsewhere")
+
+        def refusal(status, kind, words):
+            return {"failed": "429", "words": f"API Error: {words}", "more": {"error": kind},
+                    "limits": [{"status": "rejected"}], "ending": {"api_error_status": status}}
         login, shared = self.gui2 / "claude/.credentials.json", self.gui2 / "freehand/claude-plan-used-up-until"
         login.write_text("secret-login")
         shared.parent.mkdir()
         shared.write_text(until := str(time.time() + 3600))
         words = [f"message number {n}." for n in range(1, 4)]
         paid = [{"status": "allowed", "isUsingOverage": True, "resetsAt": time.time() + 7200}]
+        busy = "Server is temporarily limiting requests (not your usage limit) · Rate limit exceeded (retry after 32s)"
         self.tell(1, words[0])
         self.answers = [call("echo x >> first", limits=paid), call("echo x >> second; until test -e go; do sleep 0.02; done"),
+                        refusal(429, "rate_limit", busy), refusal(429, "rate_limit", busy.replace("32", "60")),
                         call("echo x >> third", model="gpt-6.3-astra"), say("All is done."), say("And more.")]
         first = turn()
         self.comes(self.work / "second")
@@ -212,7 +220,7 @@ class Turn(Conversation):
         os.killpg(first.pid, signal.SIGKILL)
         self.ends(first, -signal.SIGKILL, "")
         (self.work / "go").touch()
-        self.ends(turn(), 0, "All is done.\n")
+        self.ends(turn(), 0, f"API Error: {busy}\nAll is done.\n")
         self.tell(3, words[2])
         self.ends(turn(), 0, "And more.\n")
         parts = [*words[:2], "All is done.", words[2]]
@@ -222,16 +230,18 @@ class Turn(Conversation):
         self.assertEqual([(self.work / f).read_text() for f in ("first", "second", "third")], ["x\n"] * 3)
 
         router = "All accounts are cooling down."
-        for n, (status, kind) in enumerate(((400, "invalid_request"), (401, "authentication_failed"), (403, "oauth_org_not_allowed"),
-                                            (408, "unknown"), (429, "billing_error"), (429, "rate_limit"), (503, "server_error")), 4):
-            with self.subTest(status=status, kind=kind):
+        for n, (status, kind, *after) in enumerate((
+                (400, "invalid_request"), (401, "authentication_failed"), (403, "oauth_org_not_allowed"), (408, "unknown"),
+                (429, "billing_error"), (429, "rate_limit"), (503, "server_error"),
+                (429, "rate_limit", 61), (429, "rate_limit", 7200), (503, "server_error", 32)), 4):
+            with self.subTest(status=status, kind=kind, after=after):
                 self.tell(n, "go on.")
                 asked = len(self.asked)
-                self.answers = [{"failed": "429", "words": f"API Error: {status} {router}", "more": {"error": kind},
-                                 "limits": [{"status": "rejected"}], "ending": {"api_error_status": status}}]
+                refused_with = f"{status} " + "".join(f"(retry after {s}s) " for s in after) + router
+                self.answers = [refusal(status, kind, refused_with)]
                 said, _ = (refused := turn()).communicate(timeout=30)
                 self.assertEqual((refused.returncode, len(self.asked) - asked), (1, 1), said)
-                self.assertRegex(said, rf"^127\.0\.0\.1 [^\n]*: API Error: {status} {router}\n$")
+                self.assertRegex(said, rf"^127\.0\.0\.1 [^\n]*: API Error: {re.escape(refused_with)}\n$")
                 self.assertNotRegex(said, "auth login|key")
         for other in ("claude-opus-5-6", "claude-gpt-6-3-astra-mini"):
             self.tell(n := n + 1, "go on.")

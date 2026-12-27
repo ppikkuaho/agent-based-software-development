@@ -21,7 +21,10 @@ type Steering struct {
 	Called string // in the notice of an edit
 }
 
-const opus = "claude-opus-5-6"
+const (
+	opus  = "claude-opus-5-6"
+	astra = "claude-gpt-6-3-astra"
+)
 
 var steering = []Steering{{Name: "charter", Called: "charter"}, {Name: "current work", Called: "current work list"}}
 
@@ -35,13 +38,13 @@ var (
 		"test-architect": {One: true, Model: opus, Effort: "high", Cache: "1h", Limit: 400_000},
 		"architect":      {One: true, Model: opus, Effort: "xhigh", Cache: "1h", Limit: 400_000},
 		"coordinator":    {One: true, Model: opus, Effort: "medium", Cache: "1h", Limit: 400_000},
-		"design-planner": {Model: opus, Effort: "high", Cache: "1h"},
-		"builder":        {Model: opus, Effort: "medium", Cache: "5m"},
-		"designer":       {Model: opus, Effort: "high", Cache: "5m"},
-		"reviewer":       {Model: opus, Effort: "high", Cache: "5m"},
-		"tester":         {Model: opus, Effort: "high", Cache: "5m"},
+		"design-planner": {Model: astra, Effort: "high", Cache: "1h"},
+		"builder":        {Model: astra, Effort: "high", Cache: "5m"},
+		"designer":       {Model: astra, Effort: "high", Cache: "5m"},
+		"reviewer":       {Model: astra, Effort: "high", Cache: "5m"},
+		"tester":         {Model: astra, Effort: "high", Cache: "5m"},
 	}
-	other = Role{Model: opus, Effort: "high", Cache: "1h"}
+	other = Role{Model: astra, Effort: "high", Cache: "1h"}
 )
 
 // Names has the names of these roles, in the order of the alphabet.
