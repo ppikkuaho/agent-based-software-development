@@ -183,9 +183,10 @@ func (l *Line) wake() {
 	}
 }
 
-// loop takes steps as long as one leads to the next. Then it waits for news, and
-// while a change is open at most a second, for Again and the end of a pause. At
-// first the folders catch up, because the program can end between a move and follow.
+// loop takes one step after the other, as long as there is one. Then it waits for
+// news, and while a change is open at most a second, for Again and the end of a
+// pause. At first the folders catch up, because the program can end between a move
+// and follow.
 func (l *Line) loop() {
 	projects := map[string]bool{}
 	l.record(func(a *storage.Act) {
@@ -197,12 +198,9 @@ func (l *Line) loop() {
 		l.follow(project)
 	}
 	for {
-		turns, open := l.turns()
-		on := false
-		for _, t := range turns {
-			on = l.step(t) || on
-		}
-		if on {
+		t, open := l.next()
+		if t != nil {
+			l.step(*t)
 			continue
 		}
 		var second <-chan time.Time
@@ -221,12 +219,15 @@ type turn struct {
 	round
 	changes []change            // of the round; without one, those that can begin one
 	dropped map[string]number.N // without a round: the commits that nobody wants on main, and the order of each
-	result  number.State        // of the check that runs
+	result  number.State        // of the check that has ended; good if none was needed
 }
 
-// turns gives the turn of each project that has something to do. One that is paused
-// takes no step; open has the loop look again, so it goes on when the pause ends.
-func (l *Line) turns() (turns []turn, open bool) {
+// next gives the turn of one project that has a step to take now, nil if none has. It is
+// one and not all, because a step rests on what holds right before it: while the step of
+// another project is in Git, this one can be paused or its change taken back. Go goes
+// through a map in a changing order, so no project keeps another from its turn. One that is
+// paused takes no step; open has the loop look again, so it goes on when the pause ends.
+func (l *Line) next() (next *turn, open bool) {
 	l.record(func(a *storage.Act) {
 		lines := map[string][]change{}
 		for _, c := range inLine.All(a) {
@@ -242,7 +243,8 @@ func (l *Line) turns() (turns []turn, open bool) {
 			if len(t.Changes) == 0 {
 				if t.changes = due(line); len(t.changes) > 0 {
 					t.dropped = dropped(a, project)
-					turns = append(turns, t)
+					next = &t
+					return
 				}
 				continue
 			}
@@ -252,10 +254,13 @@ func (l *Line) turns() (turns []turn, open bool) {
 				report, _ := l.machines.Look(a, run)
 				t.result = result(report, t.Command)
 			}
-			turns = append(turns, t)
+			if t.result.Is != number.Open {
+				next = &t
+				return
+			}
 		}
 	})
-	return turns, open
+	return next, open
 }
 
 // due gives, of the open changes of a project, those whose Again has passed, the
@@ -296,16 +301,13 @@ func result(r machines.Report, command string) number.State {
 	return number.State{Is: r.Is}
 }
 
-// step does what comes next for a round and records it. False: there is nothing
-// to do until there is news. If the program ends before the record, the same step
-// is taken again. A change can be taken back meanwhile, so t can be old by then:
-// whatever is written over is read anew in the same act.
-func (l *Line) step(t turn) bool {
+// step does what comes next for a round and records it. If the program ends before
+// the record, the same step is taken again. A change can be taken back meanwhile, so t
+// can be old by then: whatever is written over is read anew in the same act.
+func (l *Line) step(t turn) {
 	switch {
 	case len(t.Changes) == 0:
 		l.begin(t.changes, t.dropped)
-	case t.result.Is == number.Open:
-		return false
 	case t.result.Is == number.Bad && len(t.changes) > 1:
 		l.separate(t.changes)
 	case t.OnMain != 0 && t.result.Is == number.Good:
@@ -317,7 +319,6 @@ func (l *Line) step(t turn) bool {
 	default:
 		l.move(t)
 	}
-	return true
 }
 
 // begin joins the first change that is due with the newest main and each other on

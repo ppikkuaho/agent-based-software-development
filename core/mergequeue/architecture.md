@@ -21,7 +21,7 @@ It hides how changes are joined; who is next; which checks a change needs; whom 
 | Git starts what a folder's settings name. So `Take` reads it only in the box. | `TestWhatAFolderNamesRunsInTheBox` |
 | Our Git never tidies in the background. | `TestGitWaitsForItsTidying` |
 | The name of a commit not on main never goes, thanks to `--merged`. | `TestTakenCommitIsKeptUntilMainHasIt` |
-| In a pause the project takes no step: no check begins, main stands still, results wait. | `TestInAPauseAProjectTakesNoStepAndAnotherDoes` |
+| In a pause no check begins, main stands still. The loop looks anew before each step. | `TestInAPauseAProjectTakesNoStepAndAnotherDoes` |
 | No file in the user's folder is overwritten that the user has changed or Git ignores. | `TestFolderFollowsMainAndKeepsThePersonsWork` |
 
 ## Why it is so
