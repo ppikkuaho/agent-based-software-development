@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"log"
 	"math"
 	"os"
 	"path/filepath"
@@ -223,8 +224,12 @@ func (r *Runs) step(x run) error {
 	place, there, usedUp := r.places.Find(x.Place)
 	switch {
 	case x.Stopped && !begun:
-		if there { // It may have begun without a record of it.
-			holder.Stop(place.Socket, x.N)
+		if there {
+			// The holder may have seen Begin. Stop is best effort here:
+			// without a recorded start there is no confirmed run to follow.
+			if err := holder.Stop(place.Socket, x.N); err != nil {
+				log.Printf("precautionary stop of run %d: %v", x.N, err)
+			}
 		}
 		r.end(x.N, "stopped")
 		return nil
@@ -280,7 +285,12 @@ func (r *Runs) path(x run) (string, error) {
 // project says on which kind of machine its checks run, and how long a copy may last;
 // that needs Git, so it is asked once, before the round.
 func (r *Runs) await(x run) {
-	says, err := r.settings(x)
+	from, err := r.repository(x)
+	if err != nil {
+		r.end(x.N, err.Error())
+		return
+	}
+	says, err := r.settings(x, from)
 	if err != nil {
 		r.end(x.N, err.Error())
 		return
@@ -295,16 +305,15 @@ func (r *Runs) await(x run) {
 }
 
 // settings are those of the project for a copy, with the copy's own limit if it has one.
-func (r *Runs) settings(x run) (folders.Settings, error) {
-	from, err := r.repository(x)
+func (r *Runs) settings(x run, from string) (folders.Settings, error) {
+	says, err := r.folders.Settings(from, x.Commit)
 	if err != nil {
 		return folders.Settings{}, err
 	}
-	says, err := r.folders.Settings(from, x.Commit)
 	if x.Limit != 0 {
 		says.Limit = int(math.Ceil(x.Limit.Seconds())) // To the holder 0 is no limit.
 	}
-	return says, err
+	return says, nil
 }
 
 // repository is one that has the commit of a copy, and that no agent can write: for a check
@@ -403,7 +412,7 @@ func (r *Runs) begin(x run, place places.Place) error {
 			return err
 		}
 		job.Repository, job.Commit = place.Repository, x.Commit
-		says, err := r.settings(x)
+		says, err := r.settings(x, from)
 		if err != nil {
 			r.end(x.N, err.Error())
 			return nil
