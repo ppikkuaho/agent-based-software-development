@@ -18,8 +18,8 @@ It hides how changes are joined; who is next; which checks a change needs; whom 
 | The checks needed are one command, and the first red one ends it. A later green one would hide it. | `core/trial.py` |
 | What the loop writes over, it reads anew in the same act: a change can be taken back meanwhile. One no longer open stays as it is, a round that lost one is not written. Only "good" is: main has it. | `TestTakenBackStaysOffMain` |
 | No change gets in with a dropped commit below it. Otherwise the builder's next one brings it. | `TestTakenBackStaysOffMain` |
-| Git starts what a folder's settings name. So `Take` reads it only in the box. | `TestWhatAFolderNamesRunsInTheBox` |
-| Our Git never tidies in the background. | `TestGitWaitsForItsTidying` |
+| Git starts what a folder's settings name. So `Take` reads it only in the box. | `TestTakeRunsWhatAFolderNamesInTheBox` |
+| Our Git never tidies in the background. | `TestQueueGitWaitsForItsTidying` |
 | The name of a commit not on main never goes, thanks to `--merged`. | `TestTakenCommitIsKeptUntilMainHasIt` |
 | In a pause no check begins, main stands still. The loop looks anew before each step. | `TestInAPauseAProjectTakesNoStepAndAnotherDoes` |
 | No file in the user's folder is overwritten that the user has changed or Git ignores. | `TestFolderFollowsMainAndKeepsThePersonsWork` |
