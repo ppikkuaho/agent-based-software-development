@@ -1,19 +1,19 @@
 # Agents
 
 ## What it is for
-Agents starts agents, continues them after a break and brings them messages. A *turn* is one run of `core-freehand`.
+Agents starts agents, resumes them and delivers messages. One *turn*: one `core-freehand` run.
 
-It hides Freehand, the models, their makers and logins, and how conversations are kept, shortened and shown. Its promises stand at `Door` in `agents.go`.
+Its `Door` (`agents.go`) hides Freehand, models, makers, logins and how conversations are kept, shortened and shown.
 
 ## What is fixed
-The regular look reviews this part every 15 changes. `Test…` is in `agents_test.go`, `test_…` in `internal/turn/freehand`, with check.sh.
+Regular look: every 15 changes. `Test…`: `agents_test.go`; `test_…`: `internal/turn/freehand`, with check.sh.
 
 | Fixed | Who checks it |
 |---|---|
 | Go and Python share only a command line, conversation files, inbox, login alarm and Machines' setting. A turn never asks `core`. | `test_messages_and_work_survive_a_kill` |
 | Files keep their names and meaning: turns survive an exchange. | One side changed: `TestMessageThatATurnMissedBeginsTheNext`, `test_messages_and_work_survive_a_kill`. Both: the regular look |
 | A new generation starts without the previous conversation or last answer. Address, inbox (including receipts), folder and work stay. | `TestLastingAgentHearsANewTextOfItsRoleOnce`, `test_an_open_window_answers`, the regular look |
-| Generation switch (either way): pause all, turns ended, windows closed (even detached), no person input. No lasting agent holds an item (waiting items excepted) or must retry an interrupted turn. Manager and coordinator inboxes settled. | Whoever switches |
+| Generation switches (either way): [script only](../housekeeping/architecture.md), pause all throughout, turns ended, windows closed (even detached), no person input. No lasting agent holds an item (waiting items excepted) or must retry an interrupted turn. Manager and coordinator inboxes settled. Before resuming or switching again, check each lasting agent's renewed destination `front` for its role and `every role`. | Whoever switches |
 | Commands (tools: `internal/turn/freehand/in-box`) and order files go through the box, the login never. Of the user's profile they get only `FROM_LOGIN`. | `test_only_the_commands_are_in_the_box`, `test_only_a_list_of_the_login_shell_goes_into_the_box`, `TestTurnAndWindowGetTheBox` |
 | With reading shut, `ssh` (not `/usr/bin/ssh`) reaches only the pool, its key held by an `ssh-agent` outside until the turn ends. | `test_commands_use_a_key_that_they_cannot_read` |
 | A message is heard only once saved in the conversation. | `test_goes_on_with_a_conversation_of_another_maker` |
