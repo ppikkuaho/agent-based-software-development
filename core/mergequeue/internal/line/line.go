@@ -147,7 +147,7 @@ func (l *Line) Look(a *storage.Act, n number.N) (Report, bool) {
 		if check, _ := l.machines.Look(a, tried.check()); check.Is == number.Open && check.Why != "" {
 			r.Why = strings.TrimSpace(check.Why + "\n" + tried.Red)
 		}
-	case c.State.Is == number.Open && c.Waits != "":
+	case c.State.Is == number.Open && !c.Again.IsZero():
 		r.Why = "waits because of main, not because of this change\n" + c.Waits
 	}
 	return r, ok
@@ -521,7 +521,7 @@ func (l *Line) forget(project string) {
 
 // mainMoved has all that wait in the project tried again at once.
 func mainMoved(a *storage.Act, project string) {
-	eachOpen(a, project, func(c *change) { c.Again = time.Time{} })
+	eachOpen(a, project, func(c *change) { c.Waits, c.Again = "", time.Time{} })
 }
 
 // eachOpen does the same to every change of the project that is still in line.
