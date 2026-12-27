@@ -61,11 +61,19 @@ func pass(a *storage.Act, p Parts, by caller, words []string, text string) (stri
 		}
 	}
 	if err := p.Tracker.Pass(a, item, by.name, to, text, after); err != nil {
+		if i, _ := p.Tracker.Look(a, item); to == tracker.Dropped && i.State.Is != number.Open {
+			n, _ := p.Queue.Withdraw(a, item) // only for its number: the act fails, and nothing of it is recorded
+			if change, _ := p.Queue.Look(a, n); change.Is == number.Good {
+				err = fmt.Errorf("%w"+onMain, err, n)
+			}
+		}
 		return "", nothing("passed", err)
 	}
 	i, _ := p.Tracker.Look(a, item) // it may go on to a reviewer, or wait for his findings
 	return fmt.Sprintf("%d: %s%s%s", item, i.With, waits(" after ", i.After), by.elsewhere(i.Project)) + withdrawn(a, p, i), nil
 }
+
+const onMain = "; its change %d is on main already"
 
 // withdrawn takes back what was handed in for an item once it is dropped, and says what
 // has become of it. It is empty if there is nothing, or if the item goes on.
@@ -82,7 +90,7 @@ func withdrawn(a *storage.Act, p Parts, i tracker.Item) string {
 	case !there:
 		return ""
 	case change.Is == number.Good:
-		return fmt.Sprintf("; its change %d is on main already", n)
+		return fmt.Sprintf(onMain, n)
 	case change.Is == number.Open:
 		return fmt.Sprintf("; its change %d stays in line, because it was handed in for another item too", n)
 	}

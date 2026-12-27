@@ -268,6 +268,8 @@ func TestHandInTiesTheItemToTheCommit(t *testing.T) {
 		if i, _ = tracker.Look(a, 5); i.With != "reviewer" || len(i.After.Numbers) > 0 || i.State.Is != number.Open {
 			t.Errorf("the finding is %+v", i)
 		}
+		testChanges.Put(a, 4, handedIn{4, project, second, number.State{Is: number.Good}, 1})
+		tracker.Changed(a, 4)
 	})
 
 	p.start(t) // whoever typed the number of another project's item sees it
@@ -278,7 +280,14 @@ func TestHandInTiesTheItemToTheCommit(t *testing.T) {
 
 	// Whoever drops an item reads what becomes of its change.
 	t.Setenv("CORE_AGENT", "coordinator-1")
+	expect(answer{"Nothing was passed: 5 waits for 5\n", 1}, "not needed", "pass", "5", "dropped", "after", "5")
 	expect(answer{"5: dropped; its change 8 is on main already\n", 0}, "not needed", "pass", "5", "dropped")
+	ended := receive(t, p.call("", "read", "1"))
+	expect(answer{"Nothing was passed: 1 is done; its change 4 is on main already\n", 1}, "not needed", "pass", "1", "dropped")
+	expect(answer{"Nothing was passed: 1 is done\n", 1}, "go on", "pass", "1", "builder-1")
+	if after := receive(t, p.call("", "read", "1")); after != ended {
+		t.Errorf("the refused drop changed %+v to %+v", ended, after)
+	}
 	drop := func(want string, handIn bool, words ...string) {
 		t.Helper()
 		item := strings.TrimSpace(receive(t, p.call("an order", "open", "builder-9")).text)

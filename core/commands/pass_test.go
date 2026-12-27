@@ -210,7 +210,7 @@ func TestASlipIsRefusedAndNothingIsDone(t *testing.T) {
 	if a := receive(t, p.call("a text", "whenever", "main is red", "1", "changes", "to", "tester")); a.exit != 1 {
 		t.Errorf("counting changes for main is red gave %+v", a)
 	}
-	if after := receive(t, p.call("", "whenever")); after != automations || !strings.Contains(after.text, "main is red: each time main is red") {
+	if after := receive(t, p.call("", "whenever")); after != automations || !strings.Contains(after.text, "main is red: each time main is red, to test-architect. Sent only then:\n\n") {
 		t.Errorf("the refusal changed what runs by itself from %+v to %+v", automations, after)
 	}
 }
