@@ -33,14 +33,17 @@ func (t Turns) Command(agent string, role Role, box []string) string {
 }
 
 // Own is the place of the agent's conversation.
-func (t Turns) Own(agent string) string { return filepath.Join(t.home, "sessions", agent) }
+func (t Turns) Own(agent, generation string) string {
+	return filepath.Join(t.home, generation, "sessions", agent)
+}
 
 // begin is how the line of a turn and that of a window begin. turn.py puts the words of
 // box before each command of the agent, and before nothing else: the login is not in it.
 func (t Turns) begin(agent string, role Role, box []string) string {
 	words := []string{"HOME=" + os.Getenv("HOME"), "USER=local", "LOGNAME=local", "TMPDIR=" + os.TempDir()}
 	words = append(words, t.env...)
-	words = append(words, "CORE_AGENT="+agent, "FREEHAND_HOME="+t.home, "CLAUDE_CODE_PROMPT_CACHE_TTL="+role.Cache)
+	words = append(words, "CORE_AGENT="+agent, "FREEHAND_HOME="+filepath.Join(t.home, role.Generation),
+		"CLAUDE_CODE_PROMPT_CACHE_TTL="+role.Cache)
 	if role.Limit != 0 {
 		words = append(words, fmt.Sprint("CORE_SHORTEN_AT=", role.Limit))
 	}
@@ -85,18 +88,17 @@ func (t Turns) put(file, agent string, n number.N, text string) {
 
 // Front lays down what begins the agent's conversation, in place of what was
 // there, and the paths whose text belongs behind it.
-func (t Turns) Front(agent, front string, files []string) {
-	place(filepath.Join(filepath.Dir(t.front(agent)), "files"), strings.Join(files, "\n"))
-	place(t.front(agent), front) // last: where it is, files is there too
+func (t Turns) Front(agent, generation, front string, files []string) {
+	own := t.Own(agent, generation)
+	place(filepath.Join(own, "files"), strings.Join(files, "\n"))
+	place(filepath.Join(own, "front"), front) // last: where it is, files is there too
 }
-
-func (t Turns) front(agent string) string { return filepath.Join(t.Own(agent), "front") }
 
 // Heard says whether the conversation has the message.
 func (t Turns) Heard(agent string, n number.N) bool { return exists(t.file(agent, n) + ".heard") }
 
 func (t Turns) file(agent string, n number.N) string {
-	return filepath.Join(t.Own(agent), "inbox", fmt.Sprint(n))
+	return filepath.Join(t.Own(agent, ""), "inbox", fmt.Sprint(n)) // one inbox across generations, also on the way back
 }
 
 // logins has for each login the file that turn.py renews about once a minute while the

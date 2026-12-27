@@ -37,6 +37,7 @@ type agent struct {
 	Folder              machines.Folder
 	Run                 number.N // its turn; 0 at rest
 	Since               time.Time
+	Generation          string         // the conversation to which Said belongs
 	Said                string         // at the end of its last turn
 	Waiting             []message      // what it had not heard when its last turn ended, and all that came since
 	Due                 bool           // at rest, and a turn has to begin
@@ -125,7 +126,7 @@ func (c *Crew) Knows(a *storage.Act, project, who string) bool {
 func (c *Crew) fresh(a *storage.Act, project, role string, order ...string) agent {
 	begins := beginning.Of(a, c.documents, project, role, order...)
 	x := agent{Name: fmt.Sprintf("%s-%d", role, a.Number()), Project: project, Role: role, Since: time.Now(),
-		Front: begins.Front, Files: begins.Files, Known: begins.Known, Told: mark(begins.Role)}
+		Generation: turn.RoleOf(role).Generation, Front: begins.Front, Files: begins.Files, Known: begins.Known, Told: mark(begins.Role)}
 	x.Folder = c.machines.Folder(a, project, x.Name, "")
 	return x
 }
@@ -189,7 +190,7 @@ func (c *Crew) Talk(a *storage.Act, project, role string) (attach []string, ok b
 
 // box has the words that go before each command of x.
 func (c *Crew) box(a *storage.Act, x agent) []string {
-	return c.machines.Box(a, x.Folder, c.turns.Own(x.Name))
+	return c.machines.Box(a, x.Folder, c.turns.Own(x.Name, x.Generation))
 }
 
 func (c *Crew) Changed(a *storage.Act, n number.N) {
@@ -204,6 +205,9 @@ func (c *Crew) Changed(a *storage.Act, n number.N) {
 func (c *Crew) Start(a *storage.Act) {
 	for _, x := range active.All(a) { // this version can have another text of the role
 		if turn.One(x.Role) {
+			if generation := turn.RoleOf(x.Role).Generation; x.Generation != generation {
+				x.Generation, x.Said = generation, "" // a later reminder can put the last answer in an order
+			}
 			c.anew(a, &x)
 			agents.Put(a, x.Name, x)
 		}
@@ -303,7 +307,7 @@ func (c *Crew) bring() map[number.N]bool {
 	there := map[number.N]bool{}
 	for _, x := range all {
 		if x.Front != "" {
-			c.turns.Front(x.Name, x.Front, x.Files)
+			c.turns.Front(x.Name, x.Generation, x.Front, x.Files)
 			c.store.Act(func(a *storage.Act) error {
 				// A newer one can have been recorded meanwhile. It stays for the next round.
 				if now, _ := agents.Get(a, x.Name); now.Front == x.Front && slices.Equal(now.Files, x.Files) {

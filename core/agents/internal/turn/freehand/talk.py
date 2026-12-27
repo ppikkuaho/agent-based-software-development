@@ -16,7 +16,7 @@ from freehand import ui  # noqa: E402
 from freehand.runtime import agent as freehand, auth  # noqa: E402
 
 GO_ON = "(goes on without a new word)"
-PLAN = "Claude plan"
+PLAN = "Claude program"
 
 
 class Window(turn.Worker):
@@ -173,8 +173,8 @@ def main(model, effort):
     ui.Agent, ui.Renderer = Window, Renderer
     ui.WARM = False                                     # it would ask the maker's address for a list of models
     ui.PLAN_SERVICES += (PLAN,)
-    ui.service_text = lambda cfg, kind="": PLAN         # Freehand knows no Claude plan, and would ask for a login
-    ui.plan_text = lambda agent: "Using the Claude plan through the claude program"
+    ui.service_text = lambda cfg, kind="": PLAN         # Freehand knows no Claude program, and would ask for a login
+    ui.plan_text = lambda agent: f"Using the {PLAN}"
     (h / "wanted").unlink(missing_ok=True)              # of a turn that broke off
     with open(h / "window", "a") as there:
         fcntl.flock(there, fcntl.LOCK_EX)

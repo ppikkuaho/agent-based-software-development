@@ -17,11 +17,11 @@ from test_turn import Conversation, call, say  # noqa: E402
 
 
 class Talk(Conversation):
-    def open(self):
+    def open(self, **more):
         """The person's window, once a word can be typed into it."""
         self.keys, screen = pty.openpty()
         fcntl.ioctl(screen, termios.TIOCSWINSZ, struct.pack("HHHH", 40, 120, 0, 0))
-        window = self.start("core-window", screen, screen, TERM="xterm-256color", CORE_WINDOW="1")
+        window = self.start("core-window", screen, screen, TERM="xterm-256color", CORE_WINDOW="1", **more)
         os.close(screen)
         self.addCleanup(os.close, self.keys)
         self.shown = b""
@@ -80,14 +80,25 @@ class Talk(Conversation):
         # Protects against a manager without its role, because the person was faster than the first message, and against
         # a message that nobody answers, or two do, while the window is open. And the owner against a key that costs
         # money, which Freehand's own first line asks for.
-        words = ["the text of the role.", "typed word.", "message number 1."]
-        (self.talk / "front").write_text(words[0])
+        # A new manager has the same address, but none of the last one's conversation.
+        self.tell(0, "no-cross-128 before the switch")
+        self.answers = [say("no-cross-128 reply")]
+        self.ends(self.start(CORE_WINDOW="1"), 0, "no-cross-128 reply\n")
+        self.assertIn("no-cross-128 before", self.asked.pop()[1])
+        home = self.dir / "core/agents/sessions/2"
+        new = home / "sessions" / self.talk.name
+        new.mkdir(parents=True)
+        astra = dict(FREEHAND_HOME=str(home), setting=("claude-gpt-6-3-astra", "high"))
+        words = ["the text of the role now.", "typed word.", "message number 1."]
+        (new / "front").write_text(words[0])
         self.answers = [lambda: self.tell(1, words[2]) or say("Hello."), say("All is done.")]
-        window = self.open()
-        self.assertIn(b"the Claude plan through the claude program", self.shown)
+        window = self.open(**astra)
+        self.assertIn(b"Claude program", self.shown)
         os.write(self.keys, b"typed word.\r")
         self.until(lambda: b"Worked for" in self.shown)
-        self.ends(self.start(CORE_WINDOW="1"), 0, "All is done.\n")
+        self.ends(self.start(CORE_WINDOW="1", **astra), 0, "All is done.\n")
+        self.assertNotIn("no-cross-128", str(self.asked))
+        self.assertTrue((self.talk / "inbox/1.heard").exists())
         heard = self.asked[1][1]
         self.assertEqual([heard.count(w) for w in words], [1] * 3)
         self.assertEqual(sorted(words, key=heard.index), words)

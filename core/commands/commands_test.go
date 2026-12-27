@@ -305,7 +305,6 @@ func TestCommandWithoutTextDoesNotWaitForStdin(t *testing.T) {
 	p.start(t)
 	in, open := io.Pipe()
 	defer open.Close()
-	// core/to-astra.sh reads this line.
 	if a := receive(t, p.callWith(in, "list")); a != (answer{"Nothing is open.\n", 0}) {
 		t.Errorf("list got %+v", a)
 	}
