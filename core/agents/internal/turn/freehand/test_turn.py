@@ -1,5 +1,6 @@
 """core-freehand as core/build.sh makes it, with a scripted Claude: test_turn.py BUILD. Each test has a HOME of its own."""
 import contextlib
+import hashlib
 import http.server
 import json
 import os
@@ -112,15 +113,29 @@ class Turn(Conversation):
         words = {n: f"message number {n}." for n in (9, 10, 11, 12, 13)}
         self.tell(10, words[10])
         (self.work / "notes.md").write_text("behind the first order.")
-        (self.talk / "inbox/9.files").write_text("notes.md")
-        self.tell(9, words[9])
+        # The role now supplies one of the order's documents and one of its paths.
+        (self.work / "shared.md").write_text("shared path.")
+        front = b"the role. newest copy."
+        (self.talk / "front").write_bytes(front)
+        (self.talk / "files").write_text("shared.md")
+        docs = json.dumps({"doc": [9, len(front)], "shared.md": [0, 0]})
+        (self.talk / "front.index").write_text(hashlib.sha256(front).hexdigest() + "\n" + docs)
+        (self.talk / "inbox/9.files").write_text("notes.md\nshared.md")
+        order = words[9] + " é."
+        start = len(order.encode())
+        index = {"doc": [start, start + 10], "other": [start + 10, start + 21], "shared.md": [0, 0]}
+        (self.talk / "inbox/9.index").write_text(json.dumps(index))
+        self.tell(9, order + " old copy. only here.")
         (self.work / "later").write_text(words[11])
         put = 'cp later "$FREEHAND_SESSION/inbox/new"; mv "$FREEHAND_SESSION/inbox/new" "$FREEHAND_SESSION/inbox/11"'
         self.answers = [call(put), call("echo x >> began; until test -e go; do sleep 0.02; done; echo x >> finished"),
                         say("All is done."), say("And more."), say("No", stop_reason="refusal")]
         turn = self.start()
         self.comes(self.work / "began")
-        self.assertEqual({f.name for f in (self.talk / "inbox").iterdir()}, {"9.files", "9.heard", "10.heard", "11.heard"})
+        self.assertEqual({f.name for f in (self.talk / "inbox").iterdir()}, {"9.index", "9.files", "9.heard", "10.heard", "11.heard"})
+        self.assertNotIn("old copy.", self.asked[0][1])
+        for part in ("newest copy.", "shared path.", "only here."):
+            self.assertEqual(self.asked[0][1].count(part), 1)
         self.assertIn(words[9], self.asked[0][1])
         self.assertIn("behind the first order.", self.asked[0][1].split(words[9])[1].split(words[10])[0])
         self.assertNotIn(words[11], self.asked[0][1])

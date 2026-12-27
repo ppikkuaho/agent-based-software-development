@@ -331,6 +331,7 @@ func TestOneArchitectButADesignerForEachOrder(t *testing.T) {
 		w.texts["shared"] = documents.Text{Text: "for the role"}
 		w.texts["sample"] = documents.Text{Text: "for the order"}
 		const order = "first\n## Files\nshared\nsample\nnotes.md\nsample\nnotes.md"
+		const shared = "\n\n<file path=\"shared\">\nfor the role\n</file>"
 		const sample = "\n\n<file path=\"sample\">\nfor the order\n</file>"
 		both := func(role string) (first, second string) {
 			w.act(func(a *storage.Act) {
@@ -355,7 +356,7 @@ func TestOneArchitectButADesignerForEachOrder(t *testing.T) {
 		if line := w.runs[0].line; !strings.Contains(line, " 'CORE_SHORTEN_AT=400000' ") {
 			t.Errorf("its conversation would grow until the model's window is full: %s", line)
 		}
-		w.begins(architect, "architect\ntext of every role\n## Files\nshared\n\n<file path=\"shared\">\nfor the role\n</file>")
+		w.begins(architect, "architect\ntext of every role\n## Files\nshared"+shared)
 		mail, _ := w.inbox(architect)
 		paths, err := os.ReadFile(mail[0] + ".files")
 		if err != nil {
@@ -364,7 +365,7 @@ func TestOneArchitectButADesignerForEachOrder(t *testing.T) {
 		if string(paths) != "notes.md" {
 			t.Errorf("the first order sends the turn to read %q, not just notes.md", paths)
 		}
-		w.hear(architect, order+sample, "second", order, "fourth")
+		w.hear(architect, order+shared+sample, "second", order, "fourth")
 
 		var elsewhere string
 		w.act(func(a *storage.Act) { elsewhere = w.door.Tell(a, "/projects/b.git", "", "architect", "first") })
