@@ -1,6 +1,7 @@
 """core-window beside core-freehand, in a pseudo-terminal and with a scripted Claude: test_talk.py BUILD."""
 import contextlib
 import fcntl
+import json
 import os
 import pty
 import struct
@@ -89,20 +90,30 @@ class Talk(Conversation):
         new = home / "sessions" / self.talk.name
         new.mkdir(parents=True)
         astra = dict(FREEHAND_HOME=str(home), setting=("claude-gpt-6-3-astra", "high"))
-        words = ["the text of the role now.", "typed word.", "message number 1."]
+        # The window must not give the manager a disk copy or a false read error beside an order document.
+        words = ["the text of the role now.", "typed word.", "first draft.", "second draft.", "message number 2."]
         (new / "front").write_text(words[0])
-        self.answers = [lambda: self.tell(1, words[2]) or say("Hello."), say("All is done.")]
+        (new / "files").write_text("missing\nshadow")
+        (self.work / "shadow").write_text("disk copy.")
+        order = " ".join(words[2:4])
+        index = {"missing": [0, len(words[2])], "shadow": [len(words[2]), len(order)]}
+        (self.talk / "inbox/1.index").write_text(json.dumps(index))
+        self.tell(1, order)
+        self.answers = [lambda: self.tell(2, words[4]) or say("Hello."), say("All is done.")]
         window = self.open(**astra)
         self.assertIn(b"Claude program", self.shown)
         os.write(self.keys, b"typed word.\r")
         self.until(lambda: b"Worked for" in self.shown)
         self.ends(self.start(CORE_WINDOW="1", **astra), 0, "All is done.\n")
         self.assertNotIn("no-cross-128", str(self.asked))
-        self.assertTrue((self.talk / "inbox/1.heard").exists())
-        heard = self.asked[1][1]
-        self.assertEqual([heard.count(w) for w in words], [1] * 3)
-        self.assertEqual(sorted(words, key=heard.index), words)
+        self.assertEqual((self.talk / "inbox/1.heard").read_text(), order)
+        self.assertTrue((self.talk / "inbox/2.heard").exists())
         self.assertEqual(len(self.asked), 2)
+        for (_, heard), expected in zip(self.asked, (words[:-1], words)):
+            self.assertEqual([heard.count(w) for w in expected], [1] * len(expected))
+            self.assertEqual(sorted(expected, key=heard.index), expected)
+            self.assertNotIn("missing: no such file", heard)
+            self.assertNotIn("disk copy.", heard)
         self.assertNotIn(b"Not signed in", self.shown)
         self.close(window)
 
