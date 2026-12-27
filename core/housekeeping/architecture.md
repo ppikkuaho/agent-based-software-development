@@ -24,6 +24,7 @@ It hides how a version is tried and turned back, how macOS keeps the program run
 - **A script turns a version back, not `core`:** one that cannot start cannot do it. Nor does macOS start `core`: its permission to read the user's folders hangs on the helper that runs the script, which must not end with each version.
 - **A version counts as up after ten seconds, not at once.** One that cannot read the records ends in its first seconds.
 - **At night the whole home is copied, not a list of what matters,** which somebody would have to keep. Of the versions only the one in use goes along.
+- **A missing copy shows in `core list` by its age:** a try that hangs or never began leaves no error.
 - **Before a new version only the records are copied.** Going back needs nothing else. No version or copy goes until the user has said when (2357).
 - **One loop for copies and versions,** so they never meet. The price: a version waits for a copy under way.
 - **`tell` alone knows how often the user is told.** At first `core` and `keep.sh` each had a rule for it.
@@ -31,6 +32,5 @@ It hides how a version is tried and turned back, how macOS keeps the program run
 ## What was left out
 | Left out | Time for it |
 |---|---|
-| Telling somebody that a nightly copy is missing; `core use` shows the last | When one was missing for days unnoticed |
 | Noticing a version that hangs. By hand: `pkill -f 'core serve'`; `keep.sh` then turns back one on trial | When one has hung |
 | Clearing old versions and copies away; Git has it | When the user has said |

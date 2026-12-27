@@ -25,7 +25,11 @@ type Copies struct {
 	free   int // KB that have to be free where the copy goes
 }
 
-type record struct{ Day string } // of the last good copy
+type record struct {
+	Day  string    // the night of the last good copy
+	Made time.Time // when that was begun; zero if only the night is known
+	Why  string    // what the last try said, if it failed
+}
 
 const only = "only" // the key of the record
 
@@ -35,11 +39,31 @@ func New(s *storage.Store) *Copies {
 	return &Copies{s, s.Folder("housekeeping"), time.Now, 11 << 20}
 }
 
-// Last is the day of the last good copy; zero: there is none.
-func Last(a *storage.Act) time.Time {
-	r, _ := done.Get(a, only)
-	day, _ := time.ParseInLocation(time.DateOnly, r.Day, time.Local) // without a record the zero time
-	return day
+// Report is how the nightly copy stands. All is empty if nobody has said where copies go.
+type Report struct {
+	Wanted bool      // somebody has said where copies go
+	Late   bool      // for more than a day and a half there was no good copy
+	Made   time.Time // the last good copy; zero: there is none
+	Hour   bool      // whether the hour of Made is known, and not only the day
+	Why    string    // what the last try said, if it failed; its last line says what was wrong
+}
+
+// Look goes by the age alone: a try that hangs or never began leaves no error.
+func (c *Copies) Look(a *storage.Act) Report {
+	place, err := os.Stat(filepath.Join(c.folder, "copy-to"))
+	if err != nil {
+		return Report{}
+	}
+	last, _ := done.Get(a, only)
+	made, since := last.Made, last.Made
+	if last.Day == "" {
+		since = place.ModTime()
+	} else if made.IsZero() {
+		day, _ := time.ParseInLocation(time.DateOnly, last.Day, time.Local)
+		made = day.Add(3 * time.Hour) // no copy of that night is older
+		since = made
+	}
+	return Report{Wanted: true, Late: c.now().Sub(since) > 36*time.Hour, Made: made, Hour: !last.Made.IsZero(), Why: last.Why}
 }
 
 // Step makes the copy if one is due. When it is called, and what it returns, is
@@ -48,6 +72,12 @@ func Last(a *storage.Act) time.Time {
 func (c *Copies) Step() (again time.Time) {
 	if err := c.night(); err != nil {
 		log.Printf("no copy was made tonight, the next try is in ten minutes: %v", err)
+		c.store.Act(func(a *storage.Act) error {
+			r, _ := done.Get(a, only)
+			r.Why = err.Error()
+			done.Put(a, only, r)
+			return nil
+		})
 	}
 	return c.now().Add(10 * time.Minute)
 }
@@ -63,7 +93,8 @@ func (c *Copies) night() error {
 	if err != nil {
 		return err
 	}
-	day := c.now().Add(-3 * time.Hour).Format(time.DateOnly)
+	began := c.now()
+	day := began.Add(-3 * time.Hour).Format(time.DateOnly)
 	var last record
 	c.store.Act(func(a *storage.Act) error { last, _ = done.Get(a, only); return nil })
 	if last.Day == day {
@@ -72,7 +103,7 @@ func (c *Copies) night() error {
 	if err := c.send(strings.TrimSpace(string(text)), day); err != nil {
 		return err
 	}
-	return c.store.Act(func(a *storage.Act) error { done.Put(a, only, record{day}); return nil })
+	return c.store.Act(func(a *storage.Act) error { done.Put(a, only, record{Day: day, Made: began}); return nil })
 }
 
 // send makes the copy and brings it to the folder to. If the program ends, its cp
@@ -82,7 +113,7 @@ func (c *Copies) send(to, day string) error {
 	try := strconv.FormatInt(time.Now().UnixNano(), 10)
 	machine, folder, far := strings.Cut(to, ":")
 	if !far {
-		folder = to
+		machine, folder = "this machine", to
 	}
 	shell := []string{"sh", "-s"}
 	// ssh ends by itself a minute after the connection has died.
@@ -92,7 +123,7 @@ func (c *Copies) send(to, day string) error {
 		shell = append(append(ssh, machine), shell...)
 	}
 
-	before, err := run(ready, append(shell, folder, day, strconv.Itoa(c.free))...)
+	before, err := run(ready, append(shell, folder, day, strconv.Itoa(c.free), machine)...)
 	if err != nil || before == day {
 		return err
 	}
@@ -166,7 +197,7 @@ func onlyInUse(home string) error {
 // a try whose connection died cannot make its half removed copy a good one. The
 // braces see to it that a script that arrives in part does nothing.
 
-// ready is given FOLDER DAY KB. It says which night is the last; if that is DAY,
+// ready is given FOLDER DAY KB MACHINE. It says which night is the last; if that is DAY,
 // the copy is there already, and only the program had not heard of it.
 const ready = `{
 set -eu
@@ -176,7 +207,8 @@ for old in *.part; do test ! -e "$old" || mv "$old" "$old.gone"; done
 rm -rf ./*.gone || :
 if test -e "$2"; then echo "$2"; exit; fi
 free=$(df -Pk . | awk 'END { print $4 }')
-test "$free" -ge "$3" || { echo "only $free KB are free, and $3 are needed" >&2; exit 1; }
+gb=1048576 # rounded down, or 10.99 would look like enough
+test "$free" -ge "$3" || { echo "only $((free / gb)).$((free % gb * 10 / gb)) GB are free on $4, and $(($3 / gb)) are needed." >&2; exit 1; }
 ls -d ????-??-?? 2> /dev/null | tail -n 1
 }`
 
@@ -191,7 +223,7 @@ ls -d ????-??-?? | sort -r | tail -n +8 | while read -r old; do mv "$old" "$old.
 rm -rf ./*.gone || :
 }`
 
-// run gives what the command writes. The error has all its words.
+// run gives what the command writes. The error has all its words, on lines of their own.
 func run(input string, command ...string) (string, error) {
 	cmd := exec.Command(command[0], command[1:]...)
 	cmd.Stdin = strings.NewReader(input)
@@ -199,7 +231,7 @@ func run(input string, command ...string) (string, error) {
 	cmd.Stderr = &words
 	out, err := cmd.Output()
 	if err != nil {
-		return "", fmt.Errorf("%s: %w: %s%s", strings.Join(command, " "), err, words.Bytes(), out)
+		return "", fmt.Errorf("%s: %w\n%s%s", strings.Join(command, " "), err, words.Bytes(), out)
 	}
 	return strings.TrimSpace(string(out)), nil
 }
