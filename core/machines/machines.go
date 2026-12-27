@@ -25,7 +25,8 @@ const (
 	Check  = runs.Check  // on a copy of the commit that the folder was given, before all others; only the merge queue says it
 )
 
-// Report is how a run stands.
+// Report is how a run stands. Unsaved is true only for an OnCopy run whose
+// copy has not been saved. It is always false for Check and InIt.
 type Report = runs.Report
 
 // Used is what a run has cost.
@@ -49,9 +50,9 @@ type Door interface {
 
 	// Run accepts command for f and returns a run number at once. For OnCopy,
 	// Machines saves f as a commit only after the act, before seeking a place.
-	// Leave f unchanged until Look shows the copy waiting for a place, running
-	// or finished. Every retry uses the same commit. Check uses the commit
-	// given to Folder from the start.
+	// Leave f unchanged while Status shows an open, Unsaved run unless you
+	// call Stop. Every retry uses the same commit. Check uses the commit given
+	// to Folder from the start.
 	//
 	// News comes through changed. The pool can take a place back at any moment: a copy
 	// then begins anew elsewhere, with its whole limit. That is limit, or what
@@ -85,9 +86,11 @@ type Door interface {
 	// Output is always empty, even when the run has ended. False: n is no run.
 	Status(a *storage.Act, n number.N) (Report, bool)
 
-	// Stop ends the run. If it does not end well, its report says "stopped". When a
-	// copy has ended, stopped or not, nothing of it goes on; on this Mac only what it
-	// has put into a process group of its own and that works outside its folder does.
+	// Stop ends the run. If Status in this act says Unsaved, the command will
+	// never start, even if saving the copy takes longer. If the run does not
+	// end well, its report says "stopped". When a copy has ended, stopped or not,
+	// nothing of it goes on; on this Mac only what it has put into a process group
+	// of its own and that works outside its folder does.
 	// What a turn leaves running in a process group of its own goes on, and is meant to.
 	Stop(a *storage.Act, n number.N)
 

@@ -223,11 +223,14 @@ func TestCopySeesTheFolderAndLeavesItAlone(t *testing.T) {
 
 	// He works on while his test waits for the only place.
 	before, waits := f.run(f.waiting(), machines.OnCopy), f.run("cat old", machines.OnCopy)
-	f.until(waits, "waiting for a place", func(r machines.Report) bool { return r.Why == "waits for a place" })
+	waiting := f.until(waits, "waiting for a place", func(r machines.Report) bool { return r.Why == "waits for a place" })
+	if waiting.Unsaved {
+		t.Errorf("waiting without a saved copy: %+v", waiting)
+	}
 	f.ended(f.run("echo later > old", machines.InIt))
 	f.letGo()
 	f.ended(before, waits)
-	if r := f.look(waits); r.Is != number.Good || r.Output != "changed\n" {
+	if r := f.look(waits); r.Is != number.Good || r.Starts != 1 || r.Output != "changed\n" {
 		t.Errorf("the copy that waited: %+v", r)
 	}
 }
@@ -1053,13 +1056,21 @@ func TestStopBeforeACopyBegins(t *testing.T) {
 	if r := f.look(third); r.Starts != 0 {
 		t.Fatalf("the long copy got ahead of the one still in Git: %+v", r)
 	}
-	f.act(func(a *storage.Act) { f.door.Stop(a, slow) })
+	f.act(func(a *storage.Act) {
+		if r, _ := f.door.Status(a, slow); !r.Unsaved {
+			t.Errorf("still in Git: %+v", r)
+		}
+		f.door.Stop(a, slow)
+	})
 	f.until(third, "under way", saysWaiting)
 	if r := f.look(slow); r.Is != number.Open {
 		t.Fatalf("Git should still be in the filter: %+v", r)
 	}
 	f.letGo()
 	f.ended(slow, third)
+	if r := f.look(slow); !r.Unsaved {
+		t.Errorf("saved the copy after the stop: %+v", r)
+	}
 	for _, n := range []number.N{slow, second} {
 		if r := f.look(n); r.Is != number.Bad || r.Why != "stopped" || r.Starts != 0 {
 			t.Errorf("stopped before it began: %+v", r)

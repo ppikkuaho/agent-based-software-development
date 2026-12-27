@@ -34,25 +34,38 @@ func (s signs) has(name string) bool {
 type oneRun struct {
 	machines.Door
 	signs
+	asked *storage.Act
 }
 
-func (m oneRun) Run(a *storage.Act, f machines.Folder, command string, how machines.How, limit time.Duration) number.N {
+func (m *oneRun) Run(a *storage.Act, f machines.Folder, command string, how machines.How, limit time.Duration) number.N {
 	if f != "its folder" || command != "go test" || how != machines.OnCopy || limit != 0 {
 		panic(fmt.Sprint("a wrong run: ", f, command, how, limit))
 	}
 	return a.Number()
 }
 
-func (m oneRun) Status(_ *storage.Act, n number.N) (machines.Report, bool) {
+func (m *oneRun) Status(a *storage.Act, n number.N) (machines.Report, bool) {
+	m.asked = a
 	m.set(fmt.Sprint("asked for ", n))
-	if !m.has("ended") {
-		return machines.Report{State: number.State{Why: "waits for a place"}}, true
+	const project = "/some/project.git"
+	if m.has("saving") {
+		return machines.Report{Project: project, Unsaved: true}, true
 	}
-	return machines.Report{State: number.State{Is: number.Bad}, Where: "srv1", Exit: 3,
+	if !m.has("ended") {
+		return machines.Report{Project: project, State: number.State{Why: "waits for a place"}}, true
+	}
+	return machines.Report{Project: project, State: number.State{Is: number.Bad}, Where: "srv1", Exit: 3,
 		Used: machines.Used{Took: 12 * time.Second}}, true
 }
 
-func (m oneRun) Look(a *storage.Act, n number.N) (machines.Report, bool) {
+func (m *oneRun) Stop(a *storage.Act, n number.N) {
+	if a != m.asked {
+		panic("the copy could have been saved between Status and Stop")
+	}
+	m.set(fmt.Sprint("stopped ", n))
+}
+
+func (m *oneRun) Look(a *storage.Act, n number.N) (machines.Report, bool) {
 	r, ok := m.Status(a, n)
 	if r.Is == number.Open {
 		m.set("read while waiting")
@@ -90,20 +103,18 @@ func (w waits) Wait(_ *storage.Act, who, text string, n number.N) error {
 	return nil
 }
 
-// An agent that waits for a run is never left without news of it: it reads how
-// the run ended, or it goes on and the Tracker is asked once to bring it. Both also when
-// the program is exchanged meanwhile.
+// Even across an exchange the caller gets the result or a single follow-up.
+// A copy not yet saved must be stopped before the caller can edit the folder.
 func TestRunNeverLeavesAnAgentWaiting(t *testing.T) {
 	p := newProgram(t, func(home string) commands.Parts {
-		return commands.Parts{Machines: oneRun{signs: signs(home)}, Agents: oneAgent{signs: signs(home)},
+		return commands.Parts{Machines: &oneRun{signs: signs(home)}, Agents: oneAgent{signs: signs(home)},
 			Tracker: waits{file: filepath.Join(home, "waits")}}
 	})
 	t.Setenv("CORE_AGENT", "ann")
 	home := signs(p.home)
 
-	// exchanged runs a command, and while it waits for run n, sign happens
-	// between two programs.
-	exchanged := func(n int, sign string) answer {
+	// The signs appear between programs, while the caller waits for run n.
+	exchanged := func(n int, signs ...string) answer {
 		t.Helper()
 		p.start(t)
 		came := p.call("", "run", "go test")
@@ -113,15 +124,21 @@ func TestRunNeverLeavesAnAgentWaiting(t *testing.T) {
 			}
 		}
 		p.end()
-		home.set(sign)
+		for _, sign := range signs {
+			home.set(sign)
+		}
 		p.start(t)
 		a := receive(t, came)
 		p.end()
-		os.Remove(filepath.Join(p.home, sign))
+		for _, sign := range signs {
+			if err := os.Remove(filepath.Join(p.home, sign)); err != nil {
+				t.Fatal(err)
+			}
+		}
 		return a
 	}
 
-	if a := exchanged(1, "ended"); a != (answer{"1\none is red\n1 on srv1: exit 3, 12 s\n", 3}) {
+	if a := exchanged(1, "ended", "message"); a != (answer{"1\none is red\n1 on srv1: exit 3, 12 s\n", 3}) {
 		t.Errorf("the run that ended gave %+v", a)
 	}
 	if home.has("waits") {
@@ -130,6 +147,21 @@ func TestRunNeverLeavesAnAgentWaiting(t *testing.T) {
 
 	if a := exchanged(2, "message"); a != (answer{"2\n2 has not begun (waits for a place). You will be told when it ends; core read 2 shows it.\n", 75}) {
 		t.Errorf("with a message waiting the answer was %+v", a)
+	}
+	home.set("saving")
+	if a := exchanged(3, "message"); a != (answer{"3\n3: stop requested before its copy was saved. No test will run.\n", 1}) {
+		t.Errorf("interrupted before saving: %+v", a)
+	}
+	p.start(t)
+	since := fmt.Sprint(time.Now().Add(-10 * time.Minute).Unix())
+	if a := receive(t, p.call("", "run", "wait", "4", since, "go test")); a != (answer{"4: stop requested before its copy was saved. No test will run.\n", 1}) {
+		t.Errorf("ten minutes before saving: %+v", a)
+	}
+	p.end()
+	for n := 1; n <= 4; n++ {
+		if stopped := home.has(fmt.Sprint("stopped ", n)); stopped != (n >= 3) {
+			t.Errorf("run %d: stop requested = %v", n, stopped)
+		}
 	}
 	if home.has("read while waiting") {
 		t.Error("waiting for a run read its output")
