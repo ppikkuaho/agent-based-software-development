@@ -45,8 +45,13 @@ type Door interface {
 	// git push leads nowhere, so no work in it moves the project's main.
 	Folder(a *storage.Act, project, name, commit string) Folder
 
-	// Run has command run in f and gives the run a number at once. News of it
-	// comes through changed. The pool can take a place back at any moment: a copy
+	// Run accepts command for f and returns a run number at once. For OnCopy,
+	// Machines saves f as a commit only after the act, before seeking a place.
+	// Leave f unchanged until Look shows the copy waiting for a place, running
+	// or finished. Every retry uses the same commit. Check uses the commit
+	// given to Folder from the start.
+	//
+	// News comes through changed. The pool can take a place back at any moment: a copy
 	// then begins anew elsewhere, with its whole limit. That is limit, or what
 	// the project says if limit is 0. A run with a limit of its own never runs on
 	// this Mac. One that may last longer than five minutes, whoever set the limit, keeps

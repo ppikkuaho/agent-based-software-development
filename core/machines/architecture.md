@@ -10,7 +10,7 @@ On each machine our program `internal/holder/holder.py`, the *holder*, keeps a *
 
 | Fixed | Who checks it |
 |---|---|
-| A copy is the folder as it was when the run was asked for, also if made again. | `TestCopySeesTheFolderAndLeavesItAlone`, `TestHolderIsGone` |
+| Run numbers confirm acceptance. `OnCopy` saves the folder after the act, before seeking a place. Edit once the copy is waiting, running or finished. Checks use specified commits. Retries reuse commits. | `TestCopySeesTheFolderAndLeavesItAlone` (edits while waiting), `TestHolderIsGone` (retry) |
 | Checks get a place before all other copies. | `TestCheckGetsAPlaceBeforeBuilders` |
 | Copies that may last over five minutes leave checks a place on each kind of machine, unless the setting has only one. After five minutes a check takes the place of such a copy, once it begins there. | `TestMachinesAreAskedAsTheSettingSays` |
 | Holders outlive the program's version. So each version and the one before understand each other's holders, or turns under way never end. | `core/trial.py`, only if given the code of the version in use |
