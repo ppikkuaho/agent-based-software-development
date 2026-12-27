@@ -9,6 +9,7 @@ somebody who asks for the place, it ends. Holder and callers send lines of JSON;
 the caller asks one thing for each connection. Runs with Python 3.9, macOS and
 Linux.
 """
+import contextlib
 import ctypes
 import fcntl
 import glob
@@ -27,6 +28,8 @@ import time
 INSIDE = sys.argv[1] == "inside"
 FOLDER, NAME, PROCESSORS, IDLE = sys.argv[-4:]
 PLACE = os.path.join(FOLDER, NAME)
+if not INSIDE:
+    GONE, ALIVE = os.pipe()  # Only the holder has the writing end, for its whole life.
 
 
 class Run:
@@ -34,10 +37,19 @@ class Run:
         self.output = os.path.join(PLACE, "%d.output" % job["N"])
         self.end = None
         self.ended = threading.Event()
-        with open(self.output, "wb") as output:
+        with contextlib.ExitStack() as files:
+            output = files.enter_context(open(self.output, "wb"))
+            inherit = ()
+            if not job["Commit"]:
+                # Lock before launch. The helper keeps this open until it has ended the group.
+                # Not the descriptor for stderr: even detached work can keep that one.
+                lock = files.enter_context(open(self.output, "rb"))
+                fcntl.flock(lock, fcntl.LOCK_EX)
+                job["Holder"] = GONE
+                inherit = (lock.fileno(), GONE)
             self.helper = subprocess.Popen(
                 [sys.executable, os.path.abspath(__file__), "inside", FOLDER, NAME, PROCESSORS, IDLE],
-                stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                stdin=subprocess.PIPE, stdout=subprocess.PIPE, pass_fds=inherit,
                 # On Linux, who opens /dev/stderr by name would empty a file, but not a pipe.
                 stderr=subprocess.PIPE if job["Commit"] else output, start_new_session=True)
         threading.Thread(target=self.wait, args=(job,), daemon=True).start()
@@ -160,7 +172,10 @@ def inside():
     began = time.monotonic_ns()
     job = json.load(sys.stdin)
     signal.alarm(job["Limit"])  # 0 is never.
-    exit = copy(job) if job["Commit"] else step(["/bin/bash", "-c", job["Command"]], job["Folder"])
+    if job["Commit"]:
+        exit = copy(job)
+    else:
+        exit = step(["/bin/bash", "-c", job["Command"]], job["Folder"], holder=job["Holder"])
     used = resource.getrusage(resource.RUSAGE_CHILDREN)
     print(json.dumps({"Exit": exit, "Used": {
         "Took": time.monotonic_ns() - began,
@@ -227,7 +242,12 @@ def copy(job):
     return exit
 
 
-def step(command, folder, env=None, pass_fds=()):
+def stop_on_loss(holder):
+    os.read(holder, 1)  # EOF: the holder itself is gone, not just its caller.
+    os.kill(os.getpid(), signal.SIGTERM)
+
+
+def step(command, folder, env=None, pass_fds=(), holder=None):
     """Runs one command to its end, or to a stop, and ends its process group.
     After a stop it never gives 0, so that no other step follows. None: the limit
     has ended it, or was over before it."""
@@ -239,6 +259,13 @@ def step(command, folder, env=None, pass_fds=()):
     child = subprocess.Popen(command, cwd=folder, env=env, stdin=subprocess.DEVNULL, stdout=sys.stderr,
                              start_new_session=True, pass_fds=pass_fds,
                              preexec_fn=lambda: signal.pthread_sigmask(signal.SIG_UNBLOCK, WAKE))
+    if holder is not None:  # After the fork: preexec_fn needs a single thread.
+        try:
+            threading.Thread(target=stop_on_loss, args=(holder,), daemon=True).start()
+        except RuntimeError:  # No thread available. Never leave the turn running unsupervised.
+            end_group(child.pid)
+            child.wait()
+            raise
     while child.returncode is None:
         woken = signal.sigwait(WAKE)
         if woken != signal.SIGCHLD:

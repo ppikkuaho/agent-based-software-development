@@ -248,8 +248,7 @@ func (r *Runs) step(x run) error {
 	case !there && begun && x.How == OnCopy && usedUp:
 		return r.usedUp(x.N)
 	case !there:
-		r.lost(x)
-		return nil
+		return r.lost(x, place)
 	case !begun:
 		return r.begin(x, place)
 	case x.Stopped:
@@ -467,12 +466,16 @@ func (r *Runs) follow(n number.N, place places.Place) error {
 
 // lost is what follows when the place is gone. A copy harms nobody and is made
 // again. A turn has changed its folder; whoever wanted it decides how to go on.
-func (r *Runs) lost(x run) {
-	if x.How == InIt {
-		r.end(x.N, "broken off")
-		return
+func (r *Runs) lost(x run, place places.Place) error {
+	if x.How == OnCopy {
+		r.record(x.N, (*run).waitAnew)
+		return nil
 	}
-	r.record(x.N, (*run).waitAnew)
+	if err := holder.WaitTurn(place.Socket, x.N); err != nil {
+		return err
+	}
+	r.end(x.N, "broken off")
+	return nil
 }
 
 func (x *run) waitAnew() { x.Place, x.Where, x.Since = "", "", time.Time{} }

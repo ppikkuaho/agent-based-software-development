@@ -14,6 +14,8 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"strings"
+	"syscall"
 	"time"
 
 	"core/number"
@@ -95,6 +97,24 @@ func Begin(socket string, job Job) error {
 func Stop(socket string, n number.N) error {
 	_, err := once(socket, question{Do: "stop", N: n}, patience)
 	return err
+}
+
+// WaitTurn waits for a local turn to finish cleaning up after its holder is
+// lost. It returns at once if the turn never started or predates this promise.
+func WaitTurn(socket string, n number.N) error {
+	output := filepath.Join(strings.TrimSuffix(socket, ".sock"), fmt.Sprintf("%d.output", n))
+	file, err := os.Open(output)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil // No helper was started.
+	}
+	if err != nil {
+		return err
+	}
+	defer file.Close()
+	if err := syscall.Flock(int(file.Fd()), syscall.LOCK_SH); err != nil {
+		return fmt.Errorf("wait for turn %d: %w", n, err)
+	}
+	return nil
 }
 
 // Follow writes what is still missing of the run's output into the file output,
