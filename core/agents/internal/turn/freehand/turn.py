@@ -276,11 +276,14 @@ class Worker(shorten.Agent):
 def prepare(model, effort):
     makers.of(model)                                    # a name of no maker shows now, not only once it is this model's turn
     h = auth.home() / "sessions" / os.environ["CORE_AGENT"]
-    if not (h / "prompt.md").exists():
-        (h / "prompt.md").write_text(session.PROMPT.read_text(encoding="utf-8"), encoding="utf-8")
-    setting = shorten.setting(h, model, effort)
-    freehand.write_json(h / "config.json", {
-        **makers.of(setting["model"]).prepare(), "workdir": os.getcwd(), "bash_timeout_s": 660, **setting})
+    # The window and the turn share the prompt and settings, but the window must open while a command runs.
+    with open(h / "prepare", "a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        if not (h / "prompt.md").exists():
+            (h / "prompt.md").write_text(session.PROMPT.read_text(encoding="utf-8"), encoding="utf-8")
+        setting = shorten.setting(h, model, effort)
+        freehand.write_json(h / "config.json", {
+            **makers.of(setting["model"]).prepare(), "workdir": os.getcwd(), "bash_timeout_s": 660, **setting})
     if BOX and subprocess.run([*BOX, "ls", Path.home() / ".ssh"], capture_output=True).returncode:      # reading is shut
         lend_ssh(h)
     return h
