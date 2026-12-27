@@ -65,7 +65,7 @@ A review goes the same way: it is an item that waits for the change. A finding i
 | Only the merge queue moves main | `TestFolderFollowsMainAndNeverMovesIt` |
 | Agents talk to Claude only on the user's Mac. What runs on other machines gets no login, and none lies in the program's own folder, the *home*, which is copied to another machine each night | the regular look |
 
-The regular look: a new reviewer holds a part against its page after 15 changes to it, and the whole against this one after 150.
+The regular look: a new reviewer checks a part against its page and the whole against this one; `core whenever` shows the current change counts under “review: one part” and “review: the whole”.
 
 For the owner: Use `core read N` with the change number to see the results of the required checks and whether the change reached main. Use the item, review or finding number for its outcome.
 
