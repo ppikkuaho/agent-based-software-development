@@ -480,6 +480,29 @@ func TestAWakeBringsOneMessage(t *testing.T) {
 		w.end(red, number.Bad, "exit 1")
 		w.end(other, number.Bad, "exit 1")
 		wake(fmt.Sprintf("%d is bad (exit 1)", red), red)
+
+		// A reply lost after recording Wait brings the same request again. Even a
+		// Wake with the same words is a separate promise, as are other Waits.
+		wait := func(who, text string, run number.N) {
+			w.step(func(a *storage.Act) {
+				if err := w.tracker.Wait(a, who, text, run); err != nil {
+					w.Fatal(err)
+				}
+			})
+		}
+		first, second := w.change(), w.change()
+		wake("", first)
+		wait("builder-1", "they have ended", first)
+		wait("builder-2", "they have ended", first)
+		wait("builder-1", "another message", first)
+		wait("builder-1", "they have ended", second)
+		wait("builder-1", "they have ended", first)
+		w.end(first, number.Good, "",
+			"builder-1 hears: they have ended",
+			"builder-1 hears: they have ended",
+			"builder-2 hears: they have ended",
+			"builder-1 hears: another message")
+		w.end(second, number.Good, "", "builder-1 hears: they have ended")
 	})
 }
 
