@@ -75,7 +75,7 @@ def setting(h, model, effort):
 
 class Agent(freehand.Agent):
     """Has from Worker: front() and hear()."""
-    unfinished = False                                  # Freehand's own way has a summary, but not yet what belongs to it
+    unfinished = False                                  # until either summary is ready, only edits may change the transcript
     converted = False                                   # the files still have the form of another maker
 
     @property
@@ -104,17 +104,17 @@ class Agent(freehand.Agent):
         limit = compaction.threshold(self.cfg, opts)
         if not force and (limit is None or tokens <= limit):
             return False
-        self.hear()                                     # before: while the summary is written, only an edit changes the file
+        self.hear()
         before, saved = self.items, self.transcript_sha
         cut = compaction.prepare(before[1:], opts["keep_recent_tokens"])
         if cut is None:
             return False
+        self.unfinished = True
         try:
             made = said = None if force else self.ask()
             if said is None:
-                self.unfinished = True
                 made = super().compact_context(force=force)
-        finally:                                        # whatever came of it, the file is what the agent has written
+        finally:
             self.unfinished = False
             self.load_transcript_if_edited()
         if not made:
