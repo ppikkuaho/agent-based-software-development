@@ -31,7 +31,7 @@ class Window(turn.Worker):
             finally:
                 self.mine = False
 
-    def give_way(self):
+    def give_way(self, *, transcript_saved):
         pass
 
     def repair_tool_pairs(self):

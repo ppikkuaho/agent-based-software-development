@@ -8,6 +8,7 @@ import os
 import signal
 import subprocess
 import sys
+import tempfile
 import time
 import types
 from pathlib import Path
@@ -201,15 +202,16 @@ class Worker(shorten.Agent):
         self.maker.apply_window(self)
         return resumed
 
-    def give_way(self):
+    def give_way(self, *, transcript_saved):
         if window(self.h):
             self.meta["status"] = "running"
-            self.save_transcript()
+            if not transcript_saved:
+                self.save_transcript()
             self.save_meta()
             raise GiveWay
 
     def take_pending(self, limit=None):
-        self.give_way()
+        self.give_way(transcript_saved=False)           # a command result may still be in memory only
         self.taken = messages(".quiet")
         texts = [] if self.items else [self.front()]
         texts.extend(self.with_files(f, f.with_suffix(".files")) for f in self.taken)
@@ -290,7 +292,7 @@ class Worker(shorten.Agent):
     def wait(self, exc, seconds):
         self.tell(self.maker.why(exc))
         self._sleep(seconds)
-        self.give_way()
+        self.give_way(transcript_saved=True)            # an edit since hear() must stand
 
     def tool_bash(self, args, k):
         if self.answered:                               # once for an answer: a second time would undo an edit of the
@@ -306,8 +308,11 @@ def prepare(model, effort):
     # The window and the turn share the prompt and settings, but the window must open while a command runs.
     with open(h / "prepare", "a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
-        if not (h / "prompt.md").exists():
-            (h / "prompt.md").write_text(session.PROMPT.read_text(encoding="utf-8"), encoding="utf-8")
+        prompt = h / "prompt.md"
+        if not prompt.exists():                         # even an empty prompt can be the person's edit
+            with tempfile.NamedTemporaryFile(dir=h, prefix=".prompt-", delete=False) as part:
+                part.write(session.PROMPT.read_bytes())
+            os.replace(part.name, prompt)
         setting = shorten.setting(h, model, effort)
         freehand.write_json(h / "config.json", {
             **makers.of(setting["model"]).prepare(), "workdir": os.getcwd(), "bash_timeout_s": 660, **setting})
