@@ -93,7 +93,8 @@ func parseAutomation(words []string) (w tracker.Automation, err error) {
 	return w, nil
 }
 
-// holds says what an automation does, with its text.
+// holds says what an automation does, with its text. The word before the text keeps it from
+// being read as news.
 func holds(w tracker.Automation) string {
 	said := fmt.Sprintf("%s: after %d changes", w.Name, w.When.Changes)
 	if w.When.Red {
@@ -106,5 +107,5 @@ func holds(w tracker.Automation) string {
 		// 24h, not 24h0m0s
 		said += ", at the latest after " + strings.NewReplacer("h0m0s", "h", "m0s", "m").Replace(w.When.Latest.String())
 	}
-	return said + ", to " + w.To + below(w.Text)
+	return said + ", to " + w.To + ". Sent only then:" + below(w.Text)
 }

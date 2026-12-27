@@ -192,6 +192,7 @@ func TestASlipIsRefusedAndNothingIsDone(t *testing.T) {
 		if a := receive(t, p.call("", "builders", try.n)); a != want {
 			t.Errorf("core builders %s by %s gave %+v", try.n, try.who, a)
 		}
+		// core/to-astra.sh reads this line.
 		if a := receive(t, p.call("", "projects")); a != (answer{fmt.Sprintf("/some/project.git: /some/folder (is not there now), builders: %d\n", n), 0}) {
 			t.Errorf("after core builders %s by %s, core projects gave %+v", try.n, try.who, a)
 		}
@@ -210,7 +211,7 @@ func TestASlipIsRefusedAndNothingIsDone(t *testing.T) {
 	if a := receive(t, p.call("a text", "whenever", "main is red", "1", "changes", "to", "tester")); a.exit != 1 {
 		t.Errorf("counting changes for main is red gave %+v", a)
 	}
-	if after := receive(t, p.call("", "whenever")); after != automations || !strings.Contains(after.text, "main is red: each time main is red") {
+	if after := receive(t, p.call("", "whenever")); after != automations || !strings.Contains(after.text, "main is red: each time main is red, to test-architect. Sent only then:\n\n") {
 		t.Errorf("the refusal changed what runs by itself from %+v to %+v", automations, after)
 	}
 }

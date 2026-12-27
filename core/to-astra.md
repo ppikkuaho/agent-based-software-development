@@ -4,11 +4,11 @@
 
     find ~/.local/share/gui2/core/machines/output -type f -mtime -8 | xargs -n 99 tail -qn 1 | grep -E "hit your .*limit|^The plan is used up until"
 
-**Go on with Astra**, in `~/Documents/gui2-app`, naming the roles in which Astra was judged good:
+**Go on with Astra**, in `~/Documents/gui2-app`, only with these three roles, which were judged good (27 December 2026):
 
-    sh core/to-astra.sh builder reviewer
+    sh core/to-astra.sh builder reviewer tester
 
-New agents of these roles then begin with Astra. One line says whether it is done, or why not.
+Their new agents begin with Astra. One line says whether it is done, or why not.
 
 **Make room:** builders that wait for Claude keep their places. `core projects` shows how many places there are: note the number. `core list` shows the builders at work as `with builder-` and a number, without `after`. Before the switch, all of them wait for Claude. Raise the number by as many, not more, because too many beginnings at once are refused:
 
