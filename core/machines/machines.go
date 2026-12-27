@@ -39,8 +39,10 @@ type Projects = box.Projects
 
 // Door is all that the other parts know of Machines.
 type Door interface {
-	// Folder gives a folder of the project to work in, from commit, or from the
-	// newest main if commit is empty. It is a clone without a branch main.
+	// Folder gives the same folder for the same project and name. The first call
+	// decides where it starts, even before it is made: at commit, or at the newest
+	// main if commit is empty. For another commit use another name.
+	// The folder is a clone without a branch main.
 	// git fetch there brings the newest main as origin/main, also during a run, and
 	// git push leads nowhere, so no work in it moves the project's main.
 	Folder(a *storage.Act, project, name, commit string) Folder
