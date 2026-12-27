@@ -37,9 +37,9 @@ func IsRole(a *storage.Act, d documents.Door, project, name string) bool {
 // texts of Documents that they name, and last the steering texts of the role, which
 // the project has to have. Every other name is a path in Files.
 func Of(a *storage.Act, d documents.Door, project, role string, order ...string) Beginning {
-	text := roleText(a, d, project, role)
-	x := Beginning{Role: text.Text, Known: map[string]int{"role " + role: text.Version}}
-	texts := append([]string{text.Text}, order...)
+	var x Beginning
+	x.Role, x.Known = roleText(a, d, project, role)
+	texts := append([]string{x.Role}, order...)
 	x.Front = strings.Join(texts, "\n\n")
 	var names []string
 	for _, text := range texts {
@@ -65,15 +65,19 @@ func Of(a *storage.Act, d documents.Door, project, role string, order ...string)
 }
 
 // roleText gives what every agent of that role is told: the text of the role, and before
-// its "## Files" the paragraph "every role". Its version changes with each
-// edit of either.
-func roleText(a *storage.Act, d documents.Door, project, name string) documents.Text {
+// its "## Files" the paragraph "every role".
+func roleText(a *storage.Act, d documents.Door, project, name string) (string, map[string]int) {
 	role, _ := d.Read(a, project, "role "+name, 0)
 	every, _ := d.Read(a, project, "every role", 0) // it comes with the program
 	end := strings.Index(role.Text+"\n## Files\n", "\n## Files\n")
 	role.Text = role.Text[:end] + "\n" + every.Text + role.Text[end:]
-	role.Version += every.Version
-	return role
+	return role.Text, roleVersions(name, role.Version, every.Version)
+}
+
+// Keep the sum for older programs. Either text can return to version zero, so
+// two edits between looks can leave the sum unchanged.
+func roleVersions(role string, own, every int) map[string]int {
+	return map[string]int{"role " + role: own + every, "every role": every}
 }
 
 // Newest gives the versions that Known of a beginning would have now, and the last edit
@@ -81,7 +85,7 @@ func roleText(a *storage.Act, d documents.Door, project, name string) documents.
 func Newest(a *storage.Act, d documents.Door, project, role string) (versions map[string]int, edits []Edit) {
 	own, _, _, _ := d.Look(a, project, "role "+role)
 	every, _, _, _ := d.Look(a, project, "every role")
-	versions = map[string]int{"role " + role: own + every} // the version that roleText gives
+	versions = roleVersions(role, own, every)
 	for _, s := range turn.RoleOf(role).Steering {
 		if version, at, by, ok := d.Look(a, project, s.Name); ok {
 			versions[s.Name] = version

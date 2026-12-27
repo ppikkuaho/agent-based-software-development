@@ -521,12 +521,25 @@ func TestLastingAgentHearsANewTextOfItsRoleOnce(t *testing.T) {
 
 		write("role architect", "written 1", 1)
 		write("role builder", "written 1", 1)
-		write("role architect", "written 2", 2)
-		write("every role", "for all", 1)
-		w.begins(architect, "written 2\nfor all")
-		w.begins(builder, "text of role builder\ntext of every role\n\nthe order")
+		w.hear(architect, changed("written 1\ntext of every role"))
 		w.runs[0].Is = number.Good
 		w.act(func(a *storage.Act) { w.door.Changed(a, w.runs[0].n) })
+
+		// The versions trade places between looks when the project restores the shipped role.
+		w.act(func(*storage.Act) {
+			w.texts["role architect"] = documents.Text{Text: "shipped"}
+			w.texts["every role"] = documents.Text{Text: "for everyone", Version: 1}
+		})
+		second()
+		w.begins(architect, "shipped\nfor everyone")
+		w.hear(architect, changed("shipped\nfor everyone"))
+		exchange("shipped")
+		w.hear(architect)
+
+		write("role architect", "written 2", 2)
+		write("every role", "for all", 2)
+		w.begins(architect, "written 2\nfor all")
+		w.begins(builder, "text of role builder\ntext of every role\n\nthe order")
 		time.Sleep(time.Minute)
 		if r := w.look(architect); len(w.runs) != 2 || r.AtWork || r.Waiting {
 			t.Errorf("a new text of its role began a turn, or counts as waiting: %d turns, %+v", len(w.runs), r)
