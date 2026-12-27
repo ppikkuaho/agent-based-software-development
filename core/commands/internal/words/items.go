@@ -38,7 +38,7 @@ func open(a *storage.Act, p Parts, by caller, words []string, text string) (stri
 }
 
 var _ = textCommand("pass", always, `core pass N WHO|done|dropped [after [N...] [[DATE] TIME]]
-                                               a text on stdin, if there is something to say`, inOneAct(pass))
+                                               a text on stdin; with done and dropped there has to be one`, inOneAct(pass))
 
 func pass(a *storage.Act, p Parts, by caller, words []string, text string) (string, error) {
 	if len(words) < 2 {
@@ -55,7 +55,7 @@ func pass(a *storage.Act, p Parts, by caller, words []string, text string) (stri
 	if err != nil {
 		return "", err
 	}
-	if to == tracker.Dropped { // whoever opened it has to hear why
+	if to == tracker.Done || to == tracker.Dropped { // whoever opened it has to hear what came of it
 		if err := needText(text); err != nil {
 			return "", err
 		}

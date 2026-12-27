@@ -68,7 +68,8 @@ func (badRun) Look(_ *storage.Act, n number.N) (machines.Report, bool) {
 // the number of builders, which the user pays for, only he and the manager set.
 // Whoever slips in the form of any command reads how that one goes, and not the
 // whole list. An empty name, as "$WHO" that is not set, does not end an item or an
-// automation. Whoever opened an item reads why it was dropped.
+// automation. Whoever opened an item reads what came of it, done or dropped: a script
+// that fails before "| core pass N done" does not end it.
 func TestASlipIsRefusedAndNothingIsDone(t *testing.T) {
 	p := newProgram(t, func(home string) commands.Parts {
 		p := commands.Parts{Agents: anyAgent{project: "/some/project.git", heard: filepath.Join(home, "heard")}, Queue: noChanges{}, Machines: badRun{},
@@ -101,6 +102,12 @@ func TestASlipIsRefusedAndNothingIsDone(t *testing.T) {
 		if after := receive(t, p.call("", "read", "1")); after != before {
 			t.Errorf("the pass to %s changed %+v to %+v", to, before, after)
 		}
+	}
+	if a := receive(t, p.call(" \n", "pass", "1", "done")); a != (answer{"The text on stdin is empty. Nothing was done.\n", 1}) {
+		t.Errorf("done without a text gave %+v", a)
+	}
+	if after := receive(t, p.call("", "read", "1")); after != before {
+		t.Errorf("done without a text changed %+v to %+v", before, after)
 	}
 	list := receive(t, p.call("", "list"))
 	names := map[string]bool{}
@@ -206,6 +213,10 @@ func TestASlipIsRefusedAndNothingIsDone(t *testing.T) {
 	}
 	if heard, _ := os.ReadFile(filepath.Join(p.home, "heard")); !strings.Contains(string(heard), "dropped by builder-2: “a slip”.") {
 		t.Errorf("after the drop %q", heard)
+	}
+	t.Setenv("CORE_AGENT", "builder-1")
+	if a := receive(t, p.call("the report", "pass", "1", "done")); a != (answer{"1: done\n", 0}) {
+		t.Errorf("done with a text gave %+v", a)
 	}
 	automations := receive(t, p.call("", "whenever"))
 	if a := receive(t, p.call("a text", "whenever", "main is red", "1", "changes", "to", "tester")); a.exit != 1 {
