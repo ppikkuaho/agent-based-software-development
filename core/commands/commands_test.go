@@ -65,6 +65,11 @@ func newProgram(t *testing.T, parts func(home string) commands.Parts) *program {
 		}
 		os.Exit(0)
 	}
+	return emptyProgram(t)
+}
+
+func emptyProgram(t *testing.T) *program {
+	t.Helper()
 	home, err := os.MkdirTemp("", "core") // t.TempDir is too long for a socket on macOS
 	if err != nil {
 		t.Fatal(err)

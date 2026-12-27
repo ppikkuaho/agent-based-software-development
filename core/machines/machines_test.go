@@ -706,7 +706,19 @@ func TestCopiesAreLongWhoeverSetTheLimit(t *testing.T) {
 	first := begin(f, "work", "", f.waiting(), machines.OnCopy, time.Hour)
 	f.until(first, "under way", saysWaiting)
 	f.ended(begin(f, "work", "", "true", machines.OnCopy, 0)) // Now the place here is ready for whoever may have it.
-	f.act(func(a *storage.Act) { f.door.LeaveFree(a, 75, "", true) })
+	// An older version has changed the user's share without recording who did it.
+	f.act(func(a *storage.Act) { f.door.LeaveFree(a, 50, "person", true) })
+	f.act(func(a *storage.Act) {
+		if is := f.door.Free(a); !is.ByUser || is.Percent != 50 {
+			t.Fatalf("the user's share before the older version: %+v", is)
+		}
+		storage.Of[int]("machines", "leave free").Put(a, "", 75)
+	})
+	f.act(func(a *storage.Act) {
+		if is := f.door.Free(a); is != (machines.Free{Percent: 75}) {
+			t.Fatalf("the share set by the older version: %+v", is)
+		}
+	})
 	byProject := begin(f, "slow", f.commit(`{"limit": 3600}`), "true", machines.OnCopy, 0)
 	f.until(byProject, "waiting for this Mac", says("waits for a place: this Mac is full"))
 	stop(f, byProject)

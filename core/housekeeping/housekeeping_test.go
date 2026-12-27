@@ -38,8 +38,8 @@ func TestPauseLastsUntilResume(t *testing.T) {
 		{"look", "[]", ""},
 		{"pause a", "[a]", "Only for a,"},
 		{"pause all", "[a b]", "somebody: why"},
-		{"resume a", "[a b]", "somebody: why"},
-		{"resume all", "[]", ""},
+		{"resume a: start this project", "[a b]", "somebody: why"},
+		{"resume all: go ahead now", "[]", ""},
 		{"pause all", "[a b]", "somebody: why"},
 		{"pause a", "[a b]", "somebody: why"},
 		{"resume all", "[a]", "Only for a,"},
@@ -50,6 +50,13 @@ func TestPauseLastsUntilResume(t *testing.T) {
 		{"older resume", "[]", ""},
 		{"pause a", "[a]", "Only for a,"},
 		{"resume a", "[]", ""},
+		{"user a", "[a]", "Only for a,"},
+		{"user all", "[a b]", "person: why"},
+		{"resume a: go on here", "[a b]", "person: why"},
+		{"resume all: start all projects", "[]", ""},
+		{"user all", "[a b]", "person: why"},
+		{"older pause", "[a b]", "older"},
+		{"resume all", "[]", ""},
 	} {
 		p := start(t, home)
 		p.ask(step.do, new(any))
@@ -58,9 +65,20 @@ func TestPauseLastsUntilResume(t *testing.T) {
 		var is struct {
 			Paused string
 			Older  before
+			All    housekeeping.Pause
+			Words  []string
 		}
 		p.ask("paused", &is)
 		p.kill()
+		if _, said, ok := strings.Cut(step.do, ": "); ok && !slices.Contains(is.Words, said) {
+			t.Errorf("after %q the user's words on record are %q", step.do, is.Words)
+		}
+		if step.do == "user all" && !is.All.ByUser {
+			t.Fatalf("the user's pause is not theirs: %+v", is.All)
+		}
+		if step.do == "older pause" && (is.All.ByUser || is.All.By != "" || is.All.Why != "older") {
+			t.Fatalf("a new pause by an older version must have no owner: %+v", is.All)
+		}
 		if is.Paused != step.paused || is.Older.On != (step.older != "") || !strings.HasPrefix(is.Older.Why, step.older) {
 			t.Fatalf("after %q %s of a and b are paused, not %s, and an older version reads %+v", step.do, is.Paused, step.paused, is.Older)
 		}
@@ -119,29 +137,34 @@ func standIn(home string) {
 	}
 }
 
-// pauses does what line says of the pause, if it does: `pause`, `resume` with all or a
-// project, `older pause`, `older resume` as an older version records them. It answers
-// which of a and b are paused, and what an older version reads.
+// `user` sets a pause as the user, `older` writes as the older version did.
+// A resume can give the user's words after a colon.
 func pauses(d housekeeping.Door, a *storage.Act, line string) (answer any, ok bool) {
-	do, project, _ := strings.Cut(line, " ")
+	command, said, _ := strings.Cut(line, ": ")
+	do, project, _ := strings.Cut(command, " ")
 	if project == "all" {
 		project = ""
 	}
 	older, _ := pauseBefore.Get(a, "only")
 	switch {
 	case line == "older pause":
-		pauseBefore.Put(a, "only", before{true, "older", older.Since})
+		// A new beginning distinguishes this pause from the user's, not just a new reason.
+		pauseBefore.Put(a, "only", before{true, "older", older.Since.Add(time.Hour)})
 	case line == "older resume":
 		pauseBefore.Put(a, "only", before{})
+	case do == "user":
+		d.Pause(a, project, "person", true, "why")
 	case do == "pause":
 		d.Pause(a, project, "somebody", false, "why")
 	case do == "resume":
-		d.Resume(a, project, "")
+		d.Resume(a, project, said)
 	case do != "paused":
 		return nil, false
 	}
 	paused := slices.DeleteFunc([]string{"a", "b"}, func(p string) bool { return !d.Paused(a, p) })
-	return map[string]any{"Paused": fmt.Sprint(paused), "Older": older}, true
+	all, _ := d.PauseOf(a, "")
+	words := storage.Of[string]("housekeeping", "pause of the user").All(a)
+	return map[string]any{"Paused": fmt.Sprint(paused), "Older": older, "All": all, "Words": words}, true
 }
 
 type program struct {
