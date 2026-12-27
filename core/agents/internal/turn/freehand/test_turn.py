@@ -291,10 +291,10 @@ class Turn(Conversation):
     def test_git_of_a_command_waits_for_its_tidying(self):
         # Protects this Mac: tidying that nobody waits for goes on after the turn and piles up until the memory is full.
         commit = "git -c user.name=a -c user.email=a@localhost commit -q --allow-empty -m x"
-        look = f"cd $(mktemp -d); git init -q; GIT_TRACE=1 {commit} 2>&1 | grep -o 'git maintenance run.*'"
+        look = f"GIT_TRACE=1 {commit} 2>&1 | grep -o 'git maintenance run.*'"
         for n, box in enumerate(([], ["env"])):
             self.tell(n + 1, "go on.")
-            self.answers = [call(look), say("All is done.")]
+            self.answers = [call(f"git init -q repo-{n} && cd repo-{n} && {look}"), say("All is done.")]
             self.ends(self.start(CORE_BOX=json.dumps(box)), 0, "All is done.\n")
             said = self.asked[-1][1].split("go on.")[-1]
             self.assertRegex(said, "git maintenance run [^\"]*--no-detach")
