@@ -258,7 +258,7 @@ func TestChangesInLineGetInTogether(t *testing.T) {
 // one that it does not need.
 func TestChangeGetsTheChecksItsFilesNeed(t *testing.T) {
 	f := setUp(t, never)
-	checks := []string{"test core", "test build", "test always"}
+	checks := []string{"test core", "test build", "test always", "test root"}
 	for _, c := range []struct{ file, text, needs string }{
 		{"project.json", `{"checks": [{"run": "test core", "uses": ["core"]}, {"run": "test build", "uses": ["build.sh"]}]}`,
 			"test core, test build"},
@@ -269,6 +269,10 @@ func TestChangeGetsTheChecksItsFilesNeed(t *testing.T) {
 		{"project.json", `{"checks": [{"run": "test core", "uses": ["core"]}, {"run": "test always"}]}`,
 			"test core, test always"},
 		{"core2/a", "another", "test always"},
+		{"project.json", `{"checks": [{"run": "test core", "uses": ["core"]}, {"run": "test root", "uses": ["."]}]}`,
+			"test core, test root"},
+		{"build.sh", "new build", "test root"},
+		{"core/a", "new code", "test core, test root"},
 	} {
 		f.pool.given = nil
 		r := f.good(f.handIn(f.commit("main", c.file, c.text))[0])
