@@ -39,12 +39,11 @@ var Patience = 5 * time.Minute
 
 const least = 11 // GB free where a copy begins: 10 stay free on every machine, and a run writes some
 
-// Round goes once through the copies that wait, checks before all others, long runs last.
-// Among each, the project with the fewest copies that have a place is next, then the order
-// given. A copy not yet ready holds up those behind it unless it is stopped. A stopped
-// copy gets an answer only if it is already waiting. Round answers each with its place,
-// or with why it has none, before it asks a machine for the next. percent of this Mac
-// is to stay free.
+// Round answers stopped copies already waiting before giving places to live copies,
+// checks first, long runs last. Among each, the project with the fewest copies that
+// have a place is next, then the order given. A live copy not yet ready holds up those
+// behind it. Round answers each with its place, or with why it has none, before it asks
+// a machine for the next. percent of this Mac is to stay free.
 //
 // A long run gets a place that a check can use only if another on the same kind of machine
 // answers that no long run has, or if the setting has no other. A check that has waited for
@@ -57,7 +56,11 @@ func (p *Places) Round(copies []Copy, percent int, answer func(c Copy, why strin
 	under := map[string]int{} // how many copies of a project have a place
 	for _, c := range copies {
 		if c.Place == "" {
-			waiting = append(waiting, c)
+			if !c.Stopped {
+				waiting = append(waiting, c)
+			} else if !c.Since.IsZero() {
+				answer(c, "")
+			}
 			continue
 		}
 		_, two := has[c.Place]
@@ -75,12 +78,6 @@ func (p *Places) Round(copies []Copy, percent int, answer func(c Copy, why strin
 			return cmp.Or(cmp.Compare(a.rank(), b.rank()), cmp.Compare(under[a.Project], under[b.Project]))
 		})
 		waiting = slices.DeleteFunc(waiting, func(other Copy) bool { return other.N == c.N })
-		if c.Stopped {
-			if !c.Since.IsZero() {
-				answer(c, "")
-			}
-			continue
-		}
 		if c.Since.IsZero() {
 			return
 		}
