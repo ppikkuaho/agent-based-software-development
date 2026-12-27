@@ -720,7 +720,19 @@ func TestQueueGitWaitsForItsTidying(t *testing.T) {
 		t.Fatal(err)
 	}
 	// Git itself notes what it starts: its own programs it does not look for in PATH.
-	if err := os.WriteFile(filepath.Join(own, "git"), []byte("#!/bin/sh\nGIT_TRACE="+noted+" exec "+git+" \"$@\"\n"), 0700); err != nil {
+	// Good comes before the person's folder follows and the queue drops the refs.
+	// Keep the repository and trace until that last Git has exited.
+	quote := func(s string) string { return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'" }
+	wrapper := fmt.Sprintf(`#!/bin/sh
+export GIT_TRACE=%s
+%s "$@"
+status=$?
+case " $*" in
+    *%s) echo "update-ref exited $status" >> "$GIT_TRACE" ;;
+esac
+exit "$status"
+`, quote(noted), quote(git), quote(" --git-dir "+f.project()+" update-ref --stdin"))
+	if err := os.WriteFile(filepath.Join(own, "git"), []byte(wrapper), 0700); err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv("PATH", own+":"+os.Getenv("PATH"))
@@ -729,13 +741,28 @@ func TestQueueGitWaitsForItsTidying(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.good(f.handIn(commit)[0])
-	// That of the hand-in, and those of the fetch and merge with which the person's folder follows.
-	var starts []string
-	for end := time.Now().Add(20 * time.Second); len(starts) < 3; time.Sleep(20 * time.Millisecond) {
-		text, _ := os.ReadFile(noted)
-		if starts = regexp.MustCompile("run_command: git (maintenance|gc) .*").FindAllString(string(text), -1); time.Now().After(end) {
-			t.Fatalf("Git has not tidied three times, so nothing is tried: %s", text)
+	finished := regexp.MustCompile(`(?m)^update-ref exited [0-9]+$`)
+	var trace string
+	for end := time.Now().Add(20 * time.Second); ; time.Sleep(5 * time.Millisecond) {
+		text, err := os.ReadFile(noted)
+		if err != nil {
+			t.Fatal(err)
 		}
+		trace = string(text)
+		if exit := finished.FindString(trace); exit != "" {
+			if exit != "update-ref exited 0" {
+				t.Fatal(exit)
+			}
+			break
+		}
+		if time.Now().After(end) {
+			t.Fatalf("no exit of git update-ref --stdin: %s", trace)
+		}
+	}
+	// That of the hand-in, and those of the fetch and merge with which the person's folder follows.
+	starts := regexp.MustCompile("run_command: git (maintenance|gc) .*").FindAllString(trace, -1)
+	if len(starts) < 3 {
+		t.Fatalf("Git has not tidied three times, so nothing is tried: %s", trace)
 	}
 	for _, start := range starts {
 		if !strings.Contains(start, " --no-detach") {
