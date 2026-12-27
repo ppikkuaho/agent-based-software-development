@@ -132,27 +132,21 @@ func (d *door) wake() {
 	}
 }
 
-// loop has the slow work of versions and copies, one Step after the other, so the
-// two never meet. Each Step is called outside an act: at the start, after each Use,
-// and at the time again that it returned; the zero time asks for none. Because one
-// loop serves both, a Step also comes when only the other has something to do.
+// loop has the slow work of versions and copies in one line, so the two never meet.
+// Each Step is called outside an act: at the start, after each Use, and at the time
+// again that it returned. That of versions returns the zero time if it waits for
+// nothing, and only then is that of copies asked: a version on trial would otherwise
+// stay on trial for as long as a copy takes. Because one loop serves both, a Step
+// also comes when only the other has something to do.
 func (d *door) loop() {
 	for {
-		var next <-chan time.Time
-		if again := earlier(d.versions.Step(), d.copies.Step()); !again.IsZero() {
-			next = time.After(time.Until(again))
+		again := d.versions.Step()
+		if again.IsZero() {
+			again = d.copies.Step()
 		}
 		select {
 		case <-d.news:
-		case <-next:
+		case <-time.After(time.Until(again)):
 		}
 	}
-}
-
-// earlier is the earlier of two times, of which the zero time is none.
-func earlier(x, y time.Time) time.Time {
-	if x.IsZero() || !y.IsZero() && y.Before(x) {
-		return y
-	}
-	return x
 }
