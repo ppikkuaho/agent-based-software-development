@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"maps"
 	"slices"
 	"strings"
 	"time"
@@ -47,6 +48,11 @@ type round struct {
 	Command      string   // of the check that runs, to be read
 	Run, OnMain  number.N // the check of Joined, 0 if it needs none; once that is red, the same on Main alone
 	Red          string   // how Run came out, while OnMain runs
+
+	// After withdrawal only Joined and its members matter. Changes must be
+	// empty so even an older queue cannot move main on their behalf.
+	Cancelled []number.N
+	Retry     time.Time // after a failed read of main
 }
 
 // check is the run that the round waits for, 0 if there is none.
@@ -56,6 +62,7 @@ var (
 	changes = storage.Of[change]("mergequeue", "change")
 	inLine  = changes.Where(func(c change) bool { return c.State.Is == number.Open })
 	rounds  = storage.Of[round]("mergequeue", "round") // by project
+	pending = rounds.Where(func(r round) bool { return len(r.Cancelled) != 0 })
 )
 
 // later is when a change is tried again that waits for no fault of its own and
@@ -106,7 +113,7 @@ func (l *Line) Withdraw(a *storage.Act, item number.N) (last number.N, there boo
 			last = c.N
 		}
 		switch {
-		case c.State.Is == number.Good: // Nothing is taken from main.
+		case c.State.Is == number.Good || c.Dropped: // Nothing left to take back.
 		case len(c.Items) > 1:
 			c.Items = slices.DeleteFunc(c.Items, func(n number.N) bool { return n == item })
 			changes.Put(a, c.N, c)
@@ -122,7 +129,9 @@ func (l *Line) Withdraw(a *storage.Act, item number.N) (last number.N, there boo
 // round ends also without the change in it, because another there can have it below. Its
 // changes are in line again. The check goes on, and nobody looks at it.
 func (l *Line) takeBack(a *storage.Act, c change) {
-	rounds.Put(a, c.Project, round{})
+	if r, _ := rounds.Get(a, c.Project); len(r.Changes) != 0 {
+		rounds.Put(a, c.Project, round{Joined: r.Joined, Cancelled: r.Changes})
+	}
 	c.Dropped = true
 	if c.State.Is == number.Bad {
 		changes.Put(a, c.N, c)
@@ -230,6 +239,12 @@ type turn struct {
 func (l *Line) next() (next *turn, open bool) {
 	l.record(func(a *storage.Act) {
 		lines := map[string][]change{}
+		// Even when the last change was taken back, Git may have moved main.
+		for _, r := range pending.All(a) {
+			c, _ := changes.Get(a, r.Cancelled[0])
+			lines[c.Project] = nil
+			open = true
+		}
 		for _, c := range inLine.All(a) {
 			open = true
 			lines[c.Project] = append(lines[c.Project], c)
@@ -240,6 +255,17 @@ func (l *Line) next() (next *turn, open bool) {
 			}
 			var t turn
 			t.round, _ = rounds.Get(a, project)
+			if len(t.Cancelled) != 0 {
+				if time.Now().Before(t.Retry) {
+					continue
+				}
+				for _, n := range t.Cancelled {
+					c, _ := changes.Get(a, n)
+					t.changes = append(t.changes, c)
+				}
+				next = &t
+				return
+			}
 			if len(t.Changes) == 0 {
 				if t.changes = due(line); len(t.changes) > 0 {
 					t.dropped = dropped(a, project)
@@ -306,12 +332,14 @@ func result(r machines.Report, command string) number.State {
 // can be old by then: whatever is written over is read anew in the same act.
 func (l *Line) step(t turn) {
 	switch {
+	case len(t.Cancelled) != 0:
+		l.reconcile(t)
 	case len(t.Changes) == 0:
 		l.begin(t.changes, t.dropped)
 	case t.result.Is == number.Bad && len(t.changes) > 1:
-		l.separate(t.changes)
+		l.separate(t.changes, nil)
 	case t.OnMain != 0 && t.result.Is == number.Good:
-		l.refuse(t.changes[0], t.Red)
+		l.refuse(t.changes[0], t.Red, nil)
 	case t.OnMain != 0:
 		l.wait(t.changes, t.result.Why)
 	case t.result.Is == number.Bad:
@@ -360,20 +388,20 @@ func (l *Line) begin(due []change, dropped map[string]number.N) {
 			top = joined
 			fit = append(fit, c)
 		} else if len(fit) == 0 {
-			l.refuse(c, err.Error())
+			l.refuse(c, err.Error(), dropped)
 			return
 		}
 	}
 	check, err := git.Check(top, main, top)
 	if err != nil && len(fit) > 1 {
-		l.separate(fit)
+		l.separate(fit, dropped)
 		return
 	}
 	if err != nil {
-		l.refuse(fit[0], err.Error())
+		l.refuse(fit[0], err.Error(), dropped)
 		return
 	}
-	l.recordIfOpen(fit, func(a *storage.Act) {
+	l.recordIfCurrent(fit, dropped, func(a *storage.Act) {
 		r := round{Main: main, Joined: top, Command: check.Checks}
 		if check.Run != "" {
 			r.Run = l.run(a, fit[0].Project, top, check)
@@ -411,8 +439,8 @@ Then hand in again.`, order, b, commit)
 
 // separate has each change of a red round tried alone. Nobody is told, because
 // nothing is decided about any of them.
-func (l *Line) separate(round []change) {
-	l.recordIfOpen(round, func(a *storage.Act) { end(a, round, func(c *change) { c.Alone = true }) })
+func (l *Line) separate(round []change, excluded map[string]number.N) {
+	l.recordIfCurrent(round, excluded, func(a *storage.Act) { end(a, round, func(c *change) { c.Alone = true }) })
 }
 
 // tryMain has main alone checked, after the check of a single change was red. It
@@ -422,7 +450,7 @@ func (l *Line) tryMain(t turn) {
 	c := t.changes[0]
 	check, err := repository.At(c.Project).Check(t.Main, t.Main, t.Joined)
 	if errors.Is(err, repository.NoCheck) || err == nil && check.Run == "" { // counts as green
-		l.refuse(c, t.result.Why)
+		l.refuse(c, t.result.Why, nil)
 		return
 	}
 	if err != nil {
@@ -431,10 +459,36 @@ func (l *Line) tryMain(t turn) {
 	}
 	r := t.round
 	r.Red, r.Command = t.result.Why, check.Checks
-	l.recordIfOpen(t.changes, func(a *storage.Act) {
+	l.recordIfCurrent(t.changes, nil, func(a *storage.Act) {
 		r.OnMain = l.run(a, c.Project, r.Main, check)
 		rounds.Put(a, c.Project, r)
 	})
+}
+
+// reconcile settles a cancelled round before its survivors can be tried
+// again. Only the exact join counts: a commit can be handed in anew.
+func (l *Line) reconcile(t turn) {
+	project := t.changes[0].Project
+	git := repository.At(project)
+	main, err := git.Main()
+	var there bool
+	if err == nil {
+		there, err = git.Has(main, t.Joined)
+	}
+	if err != nil {
+		// Keep the evidence, but let other projects go ahead in the meantime.
+		if t.Retry.IsZero() {
+			log.Printf("cannot tell whether %s has %s on main: %v", project, t.Joined, err)
+		}
+		t.Retry = time.Now().Add(time.Second)
+		l.record(func(a *storage.Act) { rounds.Put(a, project, t.round) })
+		return
+	}
+	if there {
+		l.good(t.changes, t.Joined)
+		return
+	}
+	l.record(func(a *storage.Act) { rounds.Put(a, project, round{}) })
 }
 
 // move puts a round that is green, or needs no check, on main, if main is still
@@ -449,7 +503,9 @@ func (l *Line) move(t turn) {
 		l.good(t.changes, t.Joined)
 	default:
 		l.record(func(a *storage.Act) {
-			rounds.Put(a, project, round{})
+			if r, _ := rounds.Get(a, project); len(r.Cancelled) == 0 {
+				rounds.Put(a, project, round{})
+			}
 			mainMoved(a, project)
 		})
 		l.follow(project)
@@ -461,7 +517,7 @@ func (l *Line) move(t turn) {
 // in a red round, that is explained: main is the fault.
 func (l *Line) wait(round []change, why string) {
 	again := time.Now().Add(later)
-	l.record(func(a *storage.Act) {
+	l.recordIfCurrent(round, nil, func(a *storage.Act) {
 		ended := end(a, round, func(c *change) { c.Waits, c.Again = why, again })
 		explained(a, round[0])
 		l.tell(a, ended)
@@ -481,8 +537,8 @@ func (l *Line) good(round []change, main string) {
 
 // refuse takes a change out of the line for its own fault. If it was in a red round,
 // that is explained: the change is the fault.
-func (l *Line) refuse(c change, why string) {
-	l.record(func(a *storage.Act) {
+func (l *Line) refuse(c change, why string, excluded map[string]number.N) {
+	l.recordIfCurrent([]change{c}, excluded, func(a *storage.Act) {
 		ended := end(a, []change{c}, func(c *change) { c.State = number.State{Is: number.Bad, Why: why} })
 		explained(a, c)
 		l.tell(a, ended)
@@ -565,10 +621,16 @@ func (l *Line) run(a *storage.Act, project, commit string, check repository.Chec
 	return l.machines.Run(a, folder, check.Run, machines.Check, 0)
 }
 
-// recordIfOpen records nothing if one of the changes tried was taken back meanwhile: that
-// has ended the round behind the back of the loop, and the others are in line again already.
-func (l *Line) recordIfOpen(tried []change, do func(a *storage.Act)) {
+// A withdrawal can cancel a round without taking back any of its members.
+// Before there is a round, check the exclusions used to join or refuse as
+// well: a withdrawal can add one and a new hand-in can lift one.
+func (l *Line) recordIfCurrent(tried []change, excluded map[string]number.N, do func(a *storage.Act)) {
 	l.record(func(a *storage.Act) {
+		project := tried[0].Project
+		r, _ := rounds.Get(a, project)
+		if len(r.Cancelled) != 0 || excluded != nil && !maps.Equal(excluded, dropped(a, project)) {
+			return
+		}
 		for _, c := range tried {
 			if now, _ := changes.Get(a, c.N); now.State.Is != number.Open {
 				return
