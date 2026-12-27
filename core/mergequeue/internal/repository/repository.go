@@ -49,6 +49,12 @@ func (r Repository) Has(main, commit string) (bool, error) {
 	return err == nil, err
 }
 
+// Brings gives the commits that main would get with commit, the newest first.
+func (r Repository) Brings(main, commit string) ([]string, error) {
+	out, err := r.git("rev-list", commit, "--not", main)
+	return strings.Fields(out), err
+}
+
 // Join makes a commit with main as its first and commit as its second parent,
 // on no branch. If they are in conflict it makes none and names the files.
 func (r Repository) Join(main, commit string) (joined string, conflicts []string, err error) {

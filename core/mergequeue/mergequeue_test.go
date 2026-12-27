@@ -2,6 +2,7 @@ package mergequeue_test
 
 import (
 	"errors"
+	"fmt"
 	"maps"
 	"os"
 	"os/exec"
@@ -763,7 +764,7 @@ func TestInAPauseAProjectTakesNoStepAndAnotherDoes(t *testing.T) {
 }
 
 // What the user has dropped does not get to main, whatever the queue is doing with it
-// at that moment, and nobody else in line loses by it.
+// at that moment, nor below a later change, and nobody else in line loses by it.
 func TestTakenBackStaysOffMain(t *testing.T) {
 	const why = "taken back: its order was dropped"
 	never := func() bool { return false }
@@ -903,4 +904,59 @@ func TestTakenBackStaysOffMain(t *testing.T) {
 			t.Errorf("once it is on main, Withdraw gave %d, %v, and the change is %+v", got, there, r)
 		}
 	})
+
+	// Work of a dropped order lies below a later change, as in the folder of its builder.
+	handIn := func(commit string, item number.N) (n number.N) {
+		f.act(func(a *storage.Act) { n = f.queue.HandIn(a, f.project(), commit, item) })
+		return n
+	}
+	names := func(what string, n, order number.N, dropped string) {
+		t.Helper()
+		why := fmt.Sprintf("it has work of %d, which was dropped: commit %s\n", order, dropped)
+		if r := f.next(n); r.Is != number.Bad || !strings.HasPrefix(r.Why, why) {
+			t.Errorf("%s: %+v", what, r)
+		}
+	}
+	above := f.commit(one, "i", "above")
+	names("on top of a dropped one", handIn(above, 1004), 1003, one)
+
+	fault := f.commit(first, "fault", "red before")
+	n = handIn(fault, 1005)
+	was := f.next(n)
+	begun := make(chan struct{})
+	f.act(func(*storage.Act) {
+		f.pool.check = func(string) machines.Report { close(begun); return machines.Report{} }
+	})
+	onTop := handIn(f.commit(fault, "j", "above"), 1006)
+	<-begun
+	f.act(func(a *storage.Act) {
+		f.pool.check = faulty
+		if n, there := f.queue.Withdraw(a, 1005); there {
+			t.Errorf("only a red change was handed in for the item, and Withdraw gave %d", n)
+		}
+	})
+	if r := look(n); r.Is != number.Bad || r.Why != was.Why {
+		t.Errorf("red before its order was dropped: it was %+v and is %+v", was, r)
+	}
+	names("being checked on top of a red one, whose order is dropped then", onTop, 1005, fault)
+
+	below := f.commit(one, "k", "below")
+	var under number.N
+	f.act(func(a *storage.Act) {
+		asked = func() bool { return true }
+		under = f.queue.HandIn(a, f.project(), below, 1007)
+		n = f.queue.HandIn(a, f.project(), f.commit(below, "l", "above"), 1008)
+		f.queue.Withdraw(a, 1007)
+	})
+	f.next(under)
+	f.act(func(*storage.Act) { asked = never })
+	names("both in line, on top of two dropped ones", n, 1007, below) // the newest, so that the way out leaves out both
+
+	f.git("checkout", "-q", "--detach", above)
+	f.git("rebase", "-q", "--onto", "main", one)
+	f.good(handIn(f.git("rev-parse", "HEAD"), 1004))
+	if onMain(one) || f.has("main", "f") {
+		t.Error("the change was made anew without the dropped work, and that is on main")
+	}
+	f.good(handIn(one, 1009))
 }

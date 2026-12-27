@@ -14,8 +14,9 @@ import (
 // Report is how a change stands. Good: it is on main, and Main is the commit that
 // was checked and has it, the same for all that were checked together. Files are
 // then those that it touched itself, and empty before. Bad: Why names the files in
-// conflict, says that the change was taken back, or has the check that failed and how
-// it ended in its first line, and its output below. Open: Why is what its check
+// conflict, says that the change was taken back, names the dropped order whose work it
+// has and the way out, or has the check that failed and how it ended in its first line,
+// and its output below. Open: Why is what its check
 // or main keeps it waiting for, if anything does. Project is the one it was handed in
 // for, however it stands.
 type Report = line.Report
@@ -39,9 +40,10 @@ type Door interface {
 	// a change can be handed in for several.
 	HandIn(a *storage.Act, project, commit string, item number.N) number.N
 
-	// Withdraw takes out of the line, at once and also in a pause, all that was handed in
-	// for item and is not on main yet. The change is bad then, and it has news. One that was
-	// handed in for another item too stays in line until the last of them is withdrawn.
+	// Withdraw keeps off main all that was handed in for item and is not there yet. What is
+	// in line is bad at once, also in a pause, and has news. A later change that has such a
+	// commit below it is refused, until that commit is handed in anew. One that was handed in
+	// for another item too stays as it is until the last of them is withdrawn.
 	// It gives the last change handed in for item that was not bad before, and Look says
 	// what has become of it: bad, on main already, or still open for another item. False:
 	// there is none. If Git is just moving main, a change can be bad first and then good.
