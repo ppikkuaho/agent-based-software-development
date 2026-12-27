@@ -44,9 +44,9 @@ class Window(turn.Worker):
             self.load_config()                          # each turn beside the window writes it, see shorten.setting()
             self.maker.apply_window(self)
             self.repair_tool_pairs()
-            if not self.items:                          # it comes before the person's first word
-                text = self.front()
-                self.items.append(self.provider.user([{"type": "input_text", "text": text}]))
+            if not self.items:
+                text = self.initial_front()
+                self.items.append(self.message(text))
                 self.journal("user", text=text, queued=True)
         if changed:
             self.redraw()

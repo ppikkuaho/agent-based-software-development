@@ -162,6 +162,11 @@ def messages(*quiet):
                   key=lambda f: int(f.stem))
 
 
+def pending_mail():
+    """The waiting messages and their file indexes, without taking them."""
+    return {f: freehand.read_json(f.with_suffix(".index"), {}) for f in messages(".quiet")}
+
+
 def ended(h):
     """How the last turn ended, or "running" if it is not over: at work, given away or broken off."""
     return freehand.read_json(h / ".state/meta.json", {}).get("status", "running")
@@ -216,12 +221,18 @@ class Worker(shorten.Agent):
 
     def take_pending(self, limit=None):
         self.give_way(transcript_saved=False)           # a command result may still be in memory only
-        self.taken = messages(".quiet")
-        mail = {f: freehand.read_json(f.with_suffix(".index"), {}) for f in self.taken}
-        texts = [] if self.items else [self.front(mail.values())]
+        mail = pending_mail()
+        self.taken = tuple(mail)
+        texts = [] if self.items else [self.initial_front(mail)]
         texts.extend(self.with_files(f.read_bytes(), paths(f.with_suffix(".files")), index) for f, index in mail.items())
         self.added = len(texts)
         return [(t, []) for t in texts]
+
+    def initial_front(self, mail=None):
+        """The window needs the front before the person's first word, before take_pending takes the mail."""
+        if mail is None:
+            mail = pending_mail()
+        return self.front(mail.values())
 
     def front(self, orders=()):
         """What begins the conversation: Freehand's context, then front and files, which crew has written, files first."""
