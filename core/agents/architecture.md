@@ -33,7 +33,7 @@ Regular look: every 15 changes. `Test…`: `agents_test.go`; `test_…`: `intern
 - **The window takes over:** a view would be deaf while `core` is down.
 - **Agents write their own summaries** for the cache. Freehand caps the 400,000-token threshold at the window minus 16,384 (Astra: at most 272,000 − 16,384 = 255,616).
 - **Model and generation belong in `internal/turn/roles.go`,** not role texts. `internal/turn/freehand/makers.py` knows the makers.
-- **Builders cache five minutes:** a fifth cheaper. Below a tenth in use, the hour returns.
+- For builders we request a five-minute prompt cache. Astra’s compliance and any savings are unverified.
 
 ## What was left out
 | Left out | Time for it |
