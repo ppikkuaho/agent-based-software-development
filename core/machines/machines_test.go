@@ -308,23 +308,34 @@ func TestEndArrivesOnceAcrossARestart(t *testing.T) {
 	}
 }
 
-// Protects: an order that waits for ever, and a check that is stopped because its
-// waiting for another place counted.
+// Protects a folder from two turns at once, and a copy that must start again
+// from taking in work done since.
 func TestHolderIsGone(t *testing.T) {
 	t.Parallel()
 	f := setUp(t)
 	f.start()
-	turn, onCopy := f.run(f.waiting(), machines.InIt), f.run("cat old; "+f.waiting(), machines.OnCopy)
-	f.until(turn, "under way", saysWaiting)
+	late := filepath.Join(f.home, "late")
+	turn := f.run("echo $$; "+f.waiting()+"; echo $$ > "+late, machines.InIt)
+	// A copy can outlive its holder. Keep the first out of the way until the
+	// retry has finished cleaning up the same place.
+	onCopy := f.run(`cat old; cd `+f.home+`
+if mkdir first 2>/dev/null; then
+    echo waiting; until [ -e leave ]; do sleep 0.02; done
+else
+    `+f.waiting()+`
+fi`, machines.OnCopy)
+	r := f.until(turn, "under way", saysWaiting)
+	pid, err := strconv.Atoi(strings.Fields(r.Output)[0])
+	f.must(err)
 	first := f.until(onCopy, "under way", saysWaiting)
 	f.must(os.WriteFile(f.folder(), []byte("later\n"), 0600))
 
-	// The holders stand still first. Otherwise they would tell that their runs were killed.
-	holders, runs := `\.py `+f.home, `\.py inside `+f.home+`|-e `+f.home+`/go`
-	for _, kill := range [][]string{{"-STOP", holders}, {"-KILL", runs}, {"-KILL", holders}} {
-		f.must(exec.Command("pkill", kill[0], "-f", "--", kill[1]).Run())
+	// Only the holders die. The turn itself must be gone before its replacement can begin.
+	f.must(exec.Command("pkill", "-KILL", "-f", "--", `\.py `+regexp.QuoteMeta(f.home)+`/machines/cache/here `).Run())
+	f.until(turn, "over", func(r machines.Report) bool { return r.Is != number.Open })
+	if err := syscall.Kill(pid, 0); !errors.Is(err, syscall.ESRCH) {
+		t.Errorf("the original shell is still there after the end: %v", err)
 	}
-
 	f.ended(turn)
 	if r := f.look(turn); r.Is != number.Bad || r.Why != "broken off" || r.Used.Took == 0 {
 		t.Errorf("the turn: %+v", r)
@@ -337,6 +348,10 @@ func TestHolderIsGone(t *testing.T) {
 	f.ended(onCopy)
 	if r := f.look(onCopy); r.Is != number.Good || r.Output != "old\nwaiting\ndone\n" {
 		t.Errorf("the copy: %+v", r)
+	}
+	f.must(os.WriteFile(filepath.Join(f.home, "leave"), nil, 0600))
+	if _, err := os.Stat(late); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("the original shell wrote after the end: %v", err)
 	}
 }
 
