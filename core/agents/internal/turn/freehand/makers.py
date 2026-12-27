@@ -53,6 +53,9 @@ class Astra(Claude):
     def prepare(self):
         return {**super().prepare(), "provider": "claude-astra", "api_base": claude.Astra.api_base,
                 "context_window": 272_000,              # with which OpenAI's own Codex works with it; the program says 1,000,000
+                # The program reports Opus prices for this name. Use OpenAI's list of 27 December 2026 instead.
+                "pricing_per_token": {"input": 8e-6, "cached_input": 0.40e-6, "output": 40e-6, "long_above": 272_000,
+                                      "long": {"input": 16e-6, "cached_input": 0.80e-6, "output": 60e-6}},
                 "request_max_retries": 0, "stream_max_retries": 0}
 
     def until_the_plan_is_back(self):
