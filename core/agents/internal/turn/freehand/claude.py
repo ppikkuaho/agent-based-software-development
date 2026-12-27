@@ -356,6 +356,10 @@ class Claude(providers.Anthropic):
         return argv
 
 
+class RetryRequest(providers.HTTPStatusError):
+    """The router asks for a short wait before repeating this request."""
+
+
 class Astra(Claude):
     """The one model that the program reaches through the router on this machine. Claude's plan says nothing about it,
     nor it about Claude's plan. The login is the same, but only the program can say that it is gone, not the router."""
@@ -374,8 +378,8 @@ class Astra(Claude):
         if not status and run.error == "authentication_failed":
             super().failure(run, status, text)
         named = re.search(r"\(retry after (\d+)s\)", text)
-        if status == 429 and named and int(named[1]) <= 60:     # too many at once: over before the turn asks again
-            return
+        if status == 429 and named and int(named[1]) <= 60:
+            raise RetryRequest(status, error_body("rate_limit_error", text))
         if status or not re.search(CONNECTION, text):   # with 401 Freehand would tell the person to give it a key
             raise error(403 if status == 401 else status or 200, ROUTER_REFUSED, text)
 
@@ -648,8 +652,12 @@ CONNECTION = (r"Unable to connect to API|Connection (refused|dropped|lost)|Can't
 SERVICE = r"^API Error: (Internal server error|Stream ended without receiving any events)"
 
 
+def error_body(kind: str, text: str) -> str:
+    return json.dumps({"error": {"type": kind, "message": text}})
+
+
 def error(status: int, kind: str, text: str) -> providers.HTTPStatusError:
-    return providers.HTTPStatusError(status, json.dumps({"error": {"type": kind, "message": text}}))
+    return providers.HTTPStatusError(status, error_body(kind, text))
 
 
 def limit(text: str) -> providers.HTTPStatusError:

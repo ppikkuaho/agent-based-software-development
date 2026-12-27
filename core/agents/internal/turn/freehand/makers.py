@@ -11,6 +11,7 @@ from freehand.runtime import agent as freehand, auth, providers
 
 GUI2 = Path.home() / ".local/share/gui2"                # not in the home of core, which the nightly copy takes along
 AGAIN_S = 60
+RetryRequest = claude.RetryRequest
 providers.PROVIDERS |= {"claude": claude.Claude, "claude-astra": claude.Astra}
 
 
@@ -46,8 +47,7 @@ class Claude:
 
 
 class Astra(Claude):
-    """Through the same program, but a refusal of the router ends the turn, unless it names at most a minute. That is waited
-    out, as where nobody answers."""
+    """Router refusals end the turn except HTTP 429 naming a retry within 60 seconds, which is waited out."""
     ends_the_turn = frozenset({claude.ROUTER_REFUSED})
 
     def prepare(self):

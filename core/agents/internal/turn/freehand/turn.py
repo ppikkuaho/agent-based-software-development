@@ -240,11 +240,14 @@ class Worker(shorten.Agent):
 
     def _send_request(self, token, kind):
         """Every request goes through here, also one for a summary. crew tells the person as long as the file is new."""
-        try:
-            return super()._send_request(token, kind)
-        except auth.NeedLogin as exc:
-            (agents() / "no-login").write_text(f"{exc}\n", encoding="utf-8")
-            raise
+        while True:
+            try:
+                return super()._send_request(token, kind)
+            except makers.RetryRequest as exc:
+                self.wait(exc, makers.AGAIN_S)
+            except auth.NeedLogin as exc:
+                (agents() / "no-login").write_text(f"{exc}\n", encoding="utf-8")
+                raise
 
     def call_model(self):
         if not self._compacting:                        # compact_context() has done it, and an edit since then counts
@@ -261,9 +264,12 @@ class Worker(shorten.Agent):
                     if exc.code in self.maker.ends_the_turn:    # by its code Freehand would put words of its own there
                         raise freehand.ModelError(exc.status, self.maker.why(exc)) from None
                     raise
-                self.tell(self.maker.why(exc))
-                self._sleep(wait)
-                self.give_way()
+                self.wait(exc, wait)
+
+    def wait(self, exc, seconds):
+        self.tell(self.maker.why(exc))
+        self._sleep(seconds)
+        self.give_way()
 
     def tool_bash(self, args, k):
         if self.answered:                               # once for an answer: a second time would undo an edit of the
