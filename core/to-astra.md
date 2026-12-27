@@ -1,8 +1,10 @@
 # When Claude's plan is used up
 
-**Is it?** This shows the last word of each agent that waits for it. It is, as long as the time named there lies ahead:
+**Is it?** Claude's words, if its plan refused an agent in the last three minutes:
 
-    find ~/.local/share/gui2/core/machines/output -type f -mtime -8 | xargs -n 99 tail -qn 1 | grep -E "hit your .*limit|^The plan is used up until"
+    find ~/.local/share/gui2/core/agents -maxdepth 1 -name plan-used-up -mmin -3 -exec cat {} +
+
+Nothing: it is not, or nobody asks Claude.
 
 **Go on with Astra**, in `~/Documents/gui2-app`, only with these three roles, which were judged good (27 December 2026):
 
@@ -18,8 +20,8 @@ Their new agents begin with Astra. One line says whether it is done, or why not.
 
 **No work in another project until you are back:** only GUI 2's own data may go to Astra, and the command looks at the other projects only when it is called.
 
-**Back**, as soon as that time has come:
+**Back**, once the first command shows nothing. Too early does no harm: agents wait, and the words are there again.
 
     sh core/to-astra.sh back
 
-Then set `core builders` to the number from before. Agents that began with Astra finish their work with it.
+Then set `core builders` to the number from before. Agents that began with Astra usually finish their work with it.
