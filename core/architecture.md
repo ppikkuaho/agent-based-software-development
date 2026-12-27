@@ -17,7 +17,7 @@ This page says how the parts fit together. What one part promises stands in its 
 | **Tracker** | What is open, who has it, and what it waits for | When a review comes due, who is reminded and when, how many orders are under way at once |
 | **Agents** | Which program and model an agent is, and how its conversation goes on | Another model or maker, how a long conversation is shortened |
 | **Merge queue** | How changes are joined, ordered and checked together | How many are checked at once, which checks a change needs |
-| **Machines** | On which machine something runs, where a folder lies, and what an agent's command can reach on the Mac | Another machine or pool, how much of the Mac stays free, how a command is shut in |
+| **Machines** | On which machine something runs, where a folder lies, and what an agent's command can reach on the Mac | How much of the Mac stays free, how a command is shut in |
 | **Projects** | Which projects there are, where the folder and the pages of each one are, and how a folder becomes one | Where the list is kept, what a folder needs to begin |
 | **Documents** | Every version of every text | How texts are kept and searched |
 | **Interface** (`commands`) | Who is calling, for which project, and what the commands are called | The commands, and one day a window in place of the terminal |
@@ -52,7 +52,9 @@ A review goes the same way: it is an item that waits for the change. A finding i
 ## What is fixed, and who checks it
 | Rule | Checked by |
 |---|---|
-| A part uses another one only through its door, and only as listed above | `TestPartsKnowOnlyWhomTheyMay`; Go closes everything in a folder called internal |
+| A part uses another only through its door and only as listed above. Each keeps its own records and files; no other reads them. The sole exception is below. | Go keeps `internal` private. `TestPartsKnowOnlyWhomTheyMay` checks Go imports and part names in Go calls to Storage, not arbitrary paths or Python. The regular look checks those and what `main.go` hands on. |
+| **Only for commands with reading shut** (5904; the box stays off), Agents takes SSH host names from the keys in Machines' machines.json, skipping `here`. Without the file Agents gets none; Machines uses `srv1` and `here`. | `test_commands_use_a_key_that_they_cannot_read` checks configured names, not whether defaults agree. |
+| Machines owns the pool. Changes to its format or defaults can affect both parts. The restrictive box names agents/ssh so commands can read it; Machines does not read Agents' records. | The regular look checks these paths against the Agents and Machines pages. A breach is a finding to close before the next version. |
 | What the parts record together, for a command or for news, is one *act*: it is recorded whole or not at all, and there is one act at a time | `TestActThatFailsLeavesNothing` |
 | Nothing slow inside an act: Git, machines and programs come after it, because all others wait meanwhile | the regular look |
 | What follows from news is recorded in the same act as the news: the test has ended, the change is good, the item is done | the regular look |
@@ -61,9 +63,10 @@ A review goes the same way: it is an item that waits for the change. A finding i
 | A kind of record keeps its name, and the key by which a record is found stays as it is. Otherwise what was recorded is still there, and nobody finds it | `core/bring-in.sh`, for the items and their texts; otherwise the regular look |
 | Only the merge queue moves main | `TestFolderFollowsMainAndNeverMovesIt` |
 | Agents talk to Claude only on the user's Mac. What runs on other machines gets no login, and none lies in the program's own folder, the *home*, which is copied to another machine each night | the regular look |
-| A part keeps its own records and files, and no other reads them | `TestPartsKnowOnlyWhomTheyMay`; what `main.go` hands on, the regular look |
 
 The regular look: a new reviewer holds a part against its page after 15 changes to it, and the whole against this one after 150.
+
+For the owner: `core read N` gives the result of the required checks by change number, the review and each finding by their own numbers.
 
 ## Why it is like this
 | Decided | Compared with | Because |
