@@ -21,7 +21,7 @@ type Repository struct{ path string }
 // nothing has to.
 type Check struct {
 	Run    string
-	Checks string // those in Run as project.json has them, to be read
+	Checks string // the commands in Run, on one line so the result fits beside them
 }
 
 // NoCheck is the error of Check for a commit that names no checks or has no
@@ -116,6 +116,7 @@ func (r Repository) Check(commit, main, joined string) (Check, error) {
 	if len(says.Checks) == 0 {
 		return Check{}, NoCheck
 	}
+	oneLine := strings.NewReplacer("\r", `\r`, "\n", `\n`)
 	var needed, named []string
 	for _, c := range says.Checks {
 		if strings.TrimSpace(c.Run) == "" { // An empty command would be green.
@@ -125,7 +126,7 @@ func (r Repository) Check(commit, main, joined string) (Check, error) {
 			return file == "project.json" || slices.ContainsFunc(c.Uses, func(use string) bool { return below(file, use) })
 		}) {
 			needed = append(needed, "(\n"+c.Run+"\n)\n") // so that each begins in the root of the files
-			named = append(named, c.Run)
+			named = append(named, oneLine.Replace(c.Run))
 		}
 	}
 	// Not with && or ||, which would switch off a set -e inside the check.
