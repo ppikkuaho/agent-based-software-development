@@ -13,10 +13,10 @@ import (
 )
 
 const (
-	// longest is how long an agent sits waiting for a run before it is told later.
+	// longest is how long an agent sits waiting for a run.
 	longest = 10 * time.Minute
 
-	// goesOn is the exit when the run has not ended yet. It is not 0, so that
+	// goesOn is the exit when the result will come later. It is not 0, so that
 	// `core run ... && core hand-in` does not go on.
 	goesOn = 75
 )
@@ -80,8 +80,9 @@ func begin(p Parts, r way.Request, command string, limit time.Duration) way.Answ
 	}
 }
 
-// wait looks once. The act that ends the waiting also sees that the run is still
-// open, so its end cannot slip through between the two.
+// wait looks once. The caller can edit the folder as soon as we answer, so
+// neither saving the copy nor ending the run may slip between looking and
+// deciding what to stop or wait for.
 func wait(p Parts, r way.Request, n number.N, since time.Time, command string) (answer way.Answer) {
 	err := p.Store.Act(func(a *storage.Act) error {
 		status, ok := p.Machines.Status(a, n)
@@ -93,8 +94,17 @@ func wait(p Parts, r way.Request, n number.N, since time.Time, command string) (
 			answer = ended(n, report)
 			return nil
 		}
-		if agent, _ := p.Agents.Look(a, r.Agent); !agent.Waiting && time.Since(since) < longest {
+		agent, _ := p.Agents.Look(a, r.Agent)
+		if !agent.Waiting && time.Since(since) < longest {
 			answer = way.Answer{Ask: r.Words}
+			return nil
+		}
+		if status.Unsaved && status.Project == agent.Project {
+			p.Machines.Stop(a, n)
+			answer = way.Answer{
+				Text: fmt.Sprintf("%d: stop requested before its copy was saved. No test will run.\n", n),
+				Exit: 1,
+			}
 			return nil
 		}
 		stands := "goes on"

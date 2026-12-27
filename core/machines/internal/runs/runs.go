@@ -36,6 +36,7 @@ const (
 type Report struct {
 	number.State
 	Project string
+	Unsaved bool
 	Where   string
 	Since   time.Time
 	Starts  int // more than one if a machine was taken back and the run made again
@@ -153,7 +154,8 @@ func (r *Runs) BoxStands() string { return r.box.Stands() }
 func (r *Runs) Status(a *storage.Act, n number.N) (Report, bool) {
 	x, ok := all.Get(a, n)
 	return Report{State: x.State, Project: x.Project, Where: x.Where, Since: x.Since,
-		Starts: x.Starts, Exit: x.Exit, Used: x.Used}, ok
+		Unsaved: x.How == OnCopy && !x.Check && x.Commit == "",
+		Starts:  x.Starts, Exit: x.Exit, Used: x.Used}, ok
 }
 
 func (r *Runs) Look(a *storage.Act, n number.N) (Report, bool) {
@@ -277,7 +279,11 @@ func (r *Runs) take(x run) {
 		r.end(x.N, err.Error())
 		return
 	}
-	r.record(x.N, func(now *run) { now.Commit = x.Commit })
+	r.record(x.N, func(now *run) {
+		if !now.Stopped { // After Stop the folder may already have changed.
+			now.Commit = x.Commit
+		}
+	})
 }
 
 // path is where the folder of a run lies. It is made if it is not there yet.
