@@ -20,7 +20,7 @@ func tell(a *storage.Act, p Parts, by caller, words []string, text string) (stri
 	}
 	message := fmt.Sprintf("[Agent message from %s]\n%s\n%s", by.name, text, agents.EndOfMessage)
 	began := time.Now()
-	agent := p.Agents.Tell(a, by.project, by.name, words[0], message)
+	agent := p.Agents.Tell(a, by.project, by.name, words[0], message, "")
 	if agent == "" {
 		return "", tracker.Nobody(words[0])
 	}

@@ -3,7 +3,7 @@
 ## What it is for
 The Tracker knows what is open and who is next. Whatever somebody owes is an *item*: an order, a review, a finding, a question. Once its wait is over, the Tracker hands it on.
 
-It hides how waiting works, also across a restart; who may move an item; where it goes if something fails; when an order gets a *place*, one of the few for orders under way, whose number `core builders` sets; who is reminded when. Its promises stand at `Door` in `tracker.go`.
+It hides waits across restarts, who may move an item, where failures send it, reminders and when an order gets a *place*. `core builders` sets how many orders may run at once. Its promises stand at `Door` in `tracker.go`.
 
 ## What is fixed
 "The regular look" is the review of this part after every 15 changes.
@@ -16,10 +16,11 @@ It hides how waiting works, also across a restart; who may move an item; where i
 | An item's text keeps what was said about the task, and why it came back. What is true only now, as "the agent stopped again", is a message of its own. | `TestAnAgentThatStopsIsRemindedOnce` |
 | Whether an item still waits is asked of `Waits`, never worked out from `After`, which is empty while an order waits for a place. | The regular look |
 | Nothing is given to a name that nobody has in the project of the item: it would lie unnoticed. | `TestNobodyIsGivenAnything` |
-| Of the orders that wait only for a place, the oldest begins first. | `TestTheOldestOrderBeginsWhenAPlaceIsFree` |
+| Orders waiting only for a place begin oldest first, whatever the effort. | `TestTheOldestOrderBeginsWhenAPlaceIsFree` |
+| The last builder choice stays with the item and heads deliveries, independent of text and holder. | `TestAnOrderReachesMain`, `TestAnAgentThatStopsIsRemindedOnce` |
 
 ## Why it is so
-- **One kind of item.** Orders, reviews and findings differ only in text, so kinds with required fields were rejected. The few special rules depend on the role of whoever opened or had the item.
+- **One kind of item.** Orders, reviews and findings need no separate kinds with required fields. The roles of opener and holder decide the special rules.
 - **It follows news.** A second, independent design looked through everything open after each step. It is simpler, and a partial model was faster then: at worst 0.1 seconds, not 1.5, with a hundred orders. That did not justify replacing one that had passed its trials. The price: line 2 of the table.
 - **What an item waits for stands at the item; `core wake` only brings a message.** When it also held off reminders, a coordinator could wait for itself unnoticed.
 - **An order keeps its place** during a question, a conflict or a failed check. Otherwise eight builders failing for one reason let in eight more.

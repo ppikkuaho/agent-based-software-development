@@ -186,7 +186,7 @@ func (x Automations) due(a *storage.Act, c count) {
 	case x.open(a, c.Last):
 		x.Waiting.Until(a, c.ID, []number.N{c.Last}, time.Time{})
 	default:
-		c.Last = x.Items.Open(a, w.Project, w.Name, w.To, withChanges(w.Text, c.Folder, c.Changes), items.After{})
+		c.Last = x.Items.Open(a, w.Project, w.Name, w.To, withChanges(w.Text, c.Folder, c.Changes), items.After{}, "")
 		c.Changes = nil
 		counts.Put(a, c.key(), c)
 	}

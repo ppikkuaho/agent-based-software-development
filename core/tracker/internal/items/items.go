@@ -34,6 +34,7 @@ type Item struct {
 
 	// Opener is who opened it, also when others have passed it on since.
 	Opener string
+	Effort agents.Effort // last builder assignment, even after it has gone on
 
 	// Waits: nobody has it yet, because it waits for After or for a place. With is
 	// only who gets it afterwards, or done or dropped if it ends then.
@@ -101,6 +102,7 @@ type record struct {
 	// meanwhile; the item of a red main is one from the time it is opened. Queued:
 	// it waits only for a place, or for Fill to begin it.
 	Place, Queued bool
+	Effort        agents.Effort // as in Item
 
 	// Next is whom the item was going to, or done or dropped, when a number turned
 	// bad and it came back. It is empty if that was a builder. A pass with after
@@ -137,24 +139,24 @@ var (
 )
 
 // Open makes an item.
-func (t Items) Open(a *storage.Act, project, by, to, text string, after After) number.N {
-	return t.open(a, record{Project: project, Opener: by}, to, text, after)
+func (t Items) Open(a *storage.Act, project, by, to, text string, after After, effort agents.Effort) number.N {
+	return t.open(a, record{Project: project, Opener: by}, to, text, after, effort)
 }
 
 // OpenWithPlace makes an item that has a place from the start, so for a builder
 // Fill begins it also if all places are taken, but not if there are none.
 func (t Items) OpenWithPlace(a *storage.Act, project, by, to, text string) number.N {
-	return t.open(a, record{Project: project, Opener: by, Place: true}, to, text, After{})
+	return t.open(a, record{Project: project, Opener: by, Place: true}, to, text, After{}, "")
 }
 
 // open gives the new item r its number and its text, and hands it to whoever gets it.
-func (t Items) open(a *storage.Act, r record, to, text string, after After) number.N {
+func (t Items) open(a *storage.Act, r record, to, text string, after After, effort agents.Effort) number.N {
 	r.N = a.Number()
 	t.write(a, r, r.Opener, text)
 	if checks(t.role(a, r.Opener)) {
 		t.found(a, r.Opener, r.N)
 	}
-	t.move(a, r, r.Opener, to, text, after)
+	t.move(a, r, r.Opener, to, text, after, effort)
 	return r.N
 }
 
@@ -180,7 +182,7 @@ func (t Items) Known(a *storage.Act, project, who string) error {
 	return Nobody(who)
 }
 
-func (t Items) Pass(a *storage.Act, item number.N, by, to, text string, after After) error {
+func (t Items) Pass(a *storage.Act, item number.N, by, to, text string, after After, effort agents.Effort) error {
 	r, err := t.movable(a, item, by)
 	if err != nil {
 		return err
@@ -218,14 +220,14 @@ func (t Items) Pass(a *storage.Act, item number.N, by, to, text string, after Af
 	if text != "" {
 		t.write(a, r, by, added(t.text(a, r), by, text))
 	}
-	t.move(a, r, by, to, text, after)
+	t.move(a, r, by, to, text, after, effort)
 
 	// Only now is it certain who has the item: to may be a role, and after may be
 	// good or bad already.
 	r, _ = records.Get(a, item)
 	heard := r.State.Is == number.Bad && had == r.Opener // from Met, that it was dropped
 	if !waited && !heard && !t.knows(a, by, had) && (t.reader(a, r.With) != t.reader(a, had) || t.waits(a, r)) {
-		t.tell(a, r.Project, by, had, taken(item, text))
+		t.tell(a, r.Project, by, had, taken(item, text), "")
 	}
 	return nil
 }
@@ -237,7 +239,7 @@ func (t Items) Change(a *storage.Act, item number.N, by, text string) error {
 	}
 	t.write(a, r, by, text)
 	if !t.knows(a, by, r.With) && !t.waits(a, r) {
-		t.tell(a, r.Project, by, r.With, message(r, by, by, text))
+		t.tell(a, r.Project, by, r.With, message(r, by, by, text), "")
 	}
 	return nil
 }
@@ -301,7 +303,7 @@ func (t Items) Met(a *storage.Act, id number.N, bad string) bool {
 		if !t.builds(a, r.With) { // nobody who hands in without a name means another builder
 			r.Next = r.With
 		}
-		r.With = r.From
+		t.assign(a, &r, r.From, "")
 		from, _, _ = strings.Cut(bad, ":") // the number, because From is now he who reads it
 		t.write(a, r, r.From, t.text(a, r)+"\n\n"+bad)
 	}
@@ -333,15 +335,16 @@ func (t Items) Met(a *storage.Act, id number.N, bad string) bool {
 	}
 	// The program opens items too, by a name that is no agent but could be a role.
 	if r.With == Dropped && !t.knows(a, r.From, r.Opener) && (r.Opener == Person || t.role(a, r.Opener) != "") {
-		t.tell(a, r.Project, r.speaker(), r.Opener, dropped(r))
+		t.tell(a, r.Project, r.speaker(), r.Opener, dropped(r), "")
 	}
 	return true
 }
 
 // hand gives the item to r.With and tells him from whom or what it comes.
 func (t Items) hand(a *storage.Act, r record, from string) {
+	t.oldChoice(a, &r)
 	r.Since = waiting.Now()
-	if agent := t.tell(a, r.Project, r.speaker(), r.With, message(r, from, r.From, t.text(a, r))); agent != "" {
+	if agent := t.tell(a, r.Project, r.speaker(), r.With, message(r, from, r.From, t.text(a, r)), r.Effort); agent != "" {
 		r.With = agent
 	}
 	records.Put(a, r.N, r)
@@ -433,11 +436,29 @@ func (t Items) judge(a *storage.Act, r record, by string) string {
 	return ""
 }
 
+// assign keeps the last builder choice when the order goes on to somebody else.
+func (t Items) assign(a *storage.Act, r *record, to string, effort agents.Effort) {
+	r.With = to
+	if to == Builder {
+		r.Effort = effort.For(to)
+	} else if agent, _ := t.agents.Look(a, to); agent.Effort != "" {
+		r.Effort = agent.Effort
+	}
+}
+
+// An order from before choices has no Effort, even while it waits for a builder.
+func (t Items) oldChoice(a *storage.Act, r *record) {
+	if r.Effort == "" {
+		t.assign(a, r, r.With, "")
+	}
+}
+
 // move records who gets the item, and from whom. Met does the rest, maybe before
 // Until returns, so nobody may record the r of before after this. Whoever hands
 // something over himself that waits for nothing, and did not before, is not told.
-func (t Items) move(a *storage.Act, r record, by, to, reason string, after After) {
-	r.From, r.With, r.Reason, r.Since = by, to, reason, waiting.Now()
+func (t Items) move(a *storage.Act, r record, by, to, reason string, after After, effort agents.Effort) {
+	t.assign(a, &r, to, effort)
+	r.From, r.Reason, r.Since = by, reason, waiting.Now()
 	r.Queued, r.Waited = false, after.Numbers
 	r.Now = after.Time.IsZero() && !slices.ContainsFunc(after.Numbers, func(n number.N) bool {
 		state, _ := t.look(a, n)
@@ -467,6 +488,7 @@ func (t Items) movable(a *storage.Act, item number.N, by string) (record, error)
 	case number.Bad:
 		return r, errors.New(stands(item, Dropped+": "+r.State.Why))
 	}
+	t.oldChoice(a, &r)
 	has, how := r.With, "with "+r.With
 	if t.waits(a, r) {
 		has = r.From
@@ -483,12 +505,12 @@ func (t Items) movable(a *storage.Act, item number.N, by string) (record, error)
 
 // tell has by say it, and gives the agent that has the message. What is for the person the manager
 // gets, but it gives "" then: the item stays with the person.
-func (t Items) tell(a *storage.Act, project, by, who, text string) string {
+func (t Items) tell(a *storage.Act, project, by, who, text string, effort agents.Effort) string {
 	if who == Person {
-		t.agents.Tell(a, project, by, Manager, text)
+		t.agents.Tell(a, project, by, Manager, text, "")
 		return ""
 	}
-	return t.agents.Tell(a, project, by, who, text)
+	return t.agents.Tell(a, project, by, who, text, effort)
 }
 
 // knows says that who need not be told what by does: it is himself, or by is the
@@ -543,8 +565,9 @@ func (t Items) waits(a *storage.Act, r record) bool {
 }
 
 func (t Items) item(a *storage.Act, r record) Item {
+	t.oldChoice(a, &r)
 	numbers, at := t.waiting.Left(a, r.N)
-	return Item{N: r.N, Project: r.Project, Opener: r.Opener, From: r.From, With: r.With, Text: t.text(a, r),
+	return Item{N: r.N, Effort: r.Effort, Project: r.Project, Opener: r.Opener, From: r.From, With: r.With, Text: t.text(a, r),
 		After: After{numbers, at}, State: r.State, Since: r.Since, Waits: t.waits(a, r), Waited: r.Waited}
 }
 

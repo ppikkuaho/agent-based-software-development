@@ -1,9 +1,9 @@
 # Agents
 
 ## What it is for
-Agents starts agents, resumes them and delivers messages. One *turn*: one `core-freehand` run.
+Agents starts and resumes agents and delivers messages. One *turn*: one `core-freehand` run.
 
-Its `Door` (`agents.go`) hides Freehand, models, makers, logins and how conversations are kept, shortened and shown.
+Its `Door` (`agents.go`) hides Freehand, models, makers, logins and conversation handling.
 
 ## What is fixed
 Regular look: every 15 changes. `Test…`: `agents_test.go`; `test_…`: `internal/turn/freehand`, with check.sh.
@@ -16,11 +16,12 @@ Regular look: every 15 changes. `Test…`: `agents_test.go`; `test_…`: `intern
 | Generation switches (either way): [script only](../housekeeping/architecture.md), pause all throughout, turns ended, windows closed (even detached), no person input. No lasting agent holds an item (waiting items excepted) or must retry an interrupted turn. Manager and coordinator inboxes settled. Before resuming or switching again, check each lasting agent's renewed destination `front` for its role and `every role`. | Whoever switches |
 | Commands (tools: `internal/turn/freehand/in-box`) and order files go through the box, the login never. Of the user's profile they get only `FROM_LOGIN`. | `test_only_the_commands_are_in_the_box`, `test_only_a_list_of_the_login_shell_goes_into_the_box`, `TestTurnAndWindowGetTheBox` |
 | With reading shut, `ssh` (not `/usr/bin/ssh`) reaches only the pool, its key held by an `ssh-agent` outside until the turn ends. | `test_commands_use_a_key_that_they_cannot_read` |
-| A message is heard only once saved in the conversation. | `test_goes_on_with_a_conversation_of_another_maker` |
+| Heard means saved in the conversation. | `test_goes_on_with_a_conversation_of_another_maker` |
 | Every agent gets `every role`. | `TestOneArchitectButADesignerForEachOrder` |
-| A lasting agent hears a new role text once, but none from during a way back. | `TestLastingAgentHearsANewTextOfItsRoleOnce` |
+| Lasting agents hear new role texts once, none during rollback. | `TestLastingAgentHearsANewTextOfItsRoleOnce` |
 | While nobody answers (Claude's plan used up, login gone, service down), turns wait. Direct OpenAI limits end them. | `test_failures_are_told_apart`, `test_works_with_a_model_of_openai` |
-| All roles default to Astra. Only its exact name uses the user's router; no other address gets Claude's login. Router refusals end turns except HTTP 429 naming a retry within 60 seconds. | Lasting roles: `TestTurnAndWindowGetTheBox`. Other roles: the regular look. Router: `test_works_with_astra_through_the_router` |
+| All roles default to Astra. Only its exact name uses the user's router; no other address gets Claude's login. Router refusals end turns except HTTP 429 naming a retry within 60 seconds. | Lasting: `TestTurnAndWindowGetTheBox`. Others: regular look. Router: `test_works_with_astra_through_the_router` |
+| Builders keep their assigned effort (default high), even across summaries. | `TestTurnThatBrokeOffIsBegunAgainOnce`, the regular look |
 | Window and turns share tools. Within a conversation, model, maker and effort change only with a summary. Else all is paid again. | `test_a_turn_gives_way_and_takes_over_again`, `test_goes_on_with_its_own_summary`, `TestManagerHearsOfEachEditOnce` |
 | Only the user's plan pays: no key; Claude is not asked while answers would use paid credits. | `test_a_used_up_plan_costs_nothing`, `test_works_with_a_model_of_openai` |
 | The ChatGPT sign-in stays outside `core`'s home, which is copied elsewhere. | `test_works_with_a_model_of_openai` |

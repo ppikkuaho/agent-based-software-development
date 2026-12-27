@@ -41,12 +41,14 @@ const MainIsRed = automations.MainIsRed
 type Change = automations.Change
 
 // Door is all that the other parts know of the Tracker. by is who calls.
+// Open and Pass take effort only for a new builder. A named builder brings
+// its own. Look and List give the last such choice in Item.Effort.
 type Door interface {
 	// Open makes an item: to owes this now, or once after is good. to is an agent,
 	// a role or the person. If a number in after turns bad, the item goes to by, who
 	// opened it, with the reason. It returns an error if one is bad already or does
 	// not exist, and Nobody if to is none of these; the caller then takes the act back.
-	Open(a *storage.Act, project, by, to, text string, after After) (number.N, error)
+	Open(a *storage.Act, project, by, to, text string, after After, effort agents.Effort) (number.N, error)
 
 	// Pass hands an item on, or ends it: done or dropped. An empty to means on to
 	// whom the item was going, otherwise done; never back to by, and never dropped.
@@ -71,7 +73,7 @@ type Door interface {
 	// has ended, for a number in after as Open does, or if one of them waits for the
 	// item itself, also through others. That the item is already
 	// handed in is no error: the new after takes the place of the old one.
-	Pass(a *storage.Act, item number.N, by, to, text string, after After) error
+	Pass(a *storage.Act, item number.N, by, to, text string, after After, effort agents.Effort) error
 
 	// Change gives an item a new text, also after the start. Whoever has it is
 	// told. It returns an error if by may not pass the item, or if there is none or
@@ -181,23 +183,23 @@ func (t *door) met(a *storage.Act, id number.N, bad string) {
 	}
 }
 
-func (t *door) Open(a *storage.Act, project, by, to, text string, after After) (number.N, error) {
+func (t *door) Open(a *storage.Act, project, by, to, text string, after After, effort agents.Effort) (number.N, error) {
 	if err := t.items.Known(a, project, to); err != nil {
 		return 0, err
 	}
 	if err := t.waiting.Refuse(a, after.Numbers); err != nil {
 		return 0, err
 	}
-	n := t.items.Open(a, project, by, to, text, after)
+	n := t.items.Open(a, project, by, to, text, after, effort)
 	t.items.Fill(a)
 	return n, nil
 }
 
-func (t *door) Pass(a *storage.Act, item number.N, by, to, text string, after After) error {
+func (t *door) Pass(a *storage.Act, item number.N, by, to, text string, after After, effort agents.Effort) error {
 	if err := t.waiting.Refuse(a, after.Numbers); err != nil {
 		return err
 	}
-	if err := t.items.Pass(a, item, by, to, text, after); err != nil {
+	if err := t.items.Pass(a, item, by, to, text, after, effort); err != nil {
 		return err
 	}
 	t.items.Fill(a)

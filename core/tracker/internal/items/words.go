@@ -17,6 +17,9 @@ func message(r record, from, by, text string) string {
 	if r.Opener != by {
 		from += ", opened by " + r.Opener
 	}
+	if r.Effort != "" {
+		from += ", builder: " + string(r.Effort)
+	}
 	return fmt.Sprintf("%d from %s\n\n%s", r.N, from, text)
 }
 

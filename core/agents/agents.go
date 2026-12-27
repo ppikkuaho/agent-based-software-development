@@ -13,6 +13,10 @@ import (
 	"core/storage"
 )
 
+// Effort is the choice for a new builder. Valid accepts medium, high and xhigh.
+// For gives the choice or its default (high) for builder, empty for other roles.
+type Effort = turn.Effort
+
 // Report is how an agent stands: its role, at work or at rest, since when, and
 // how its last turn ended. At work, it has a turn or is about to have one.
 type Report = crew.Report
@@ -44,8 +48,9 @@ type Door interface {
 	// by is who says it: an agent or Person; anything else, such as "", is the program
 	// itself. In a pause no turn begins, but for one: what the person says to the agent
 	// with whom he can Talk begins its turn, and that brings it all that waits for it.
+	// Only a new builder takes effort. Look gives its fixed Effort; for others it is empty.
 	// Tell only records. It calls nobody back within the act.
-	Tell(a *storage.Act, project, by, who, text string) (agent string)
+	Tell(a *storage.Act, project, by, who, text string, effort Effort) (agent string)
 
 	// Knows says whether who is an agent, of whatever project, or a role that this project
 	// has: whom Tell reaches.

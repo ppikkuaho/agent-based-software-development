@@ -148,7 +148,7 @@ func (w *world) act(do func(a *storage.Act)) {
 func (w *world) tell(who, text string) (agent string) { return w.say("", who, text) }
 
 func (w *world) say(by, who, text string) (agent string) {
-	w.act(func(a *storage.Act) { agent = w.door.Tell(a, project, by, who, text) })
+	w.act(func(a *storage.Act) { agent = w.door.Tell(a, project, by, who, text, "") })
 	return agent
 }
 
@@ -222,14 +222,14 @@ func (w *world) hear(agent string, want ...string) {
 
 // stands checks how many turns have begun, all with the same line, and how often
 // rested was called.
-func (w *world) stands(agent string, runs, rested int) {
+func (w *world) stands(agent string, effort agents.Effort, runs, rested int) {
 	w.t.Helper()
 	if len(w.runs) != runs || len(w.rested) != rested {
 		w.t.Fatalf("%d turns have begun and rested came %d times, not %d and %d", len(w.runs), len(w.rested), runs, rested)
 	}
 	line := `env -i 'HOME=/home/it'\''s me' 'USER=local' 'LOGNAME=local' 'TMPDIR=/its/tmp/' 'CORE_HOME=` + w.home +
 		`' 'PATH=/its folder:/bin' 'CORE_AGENT=` + agent + `' 'FREEHAND_HOME=` + w.home +
-		`/agents' 'CLAUDE_CODE_PROMPT_CACHE_TTL=5m' 'core-freehand' 'claude-gpt-6-3-astra' 'high'`
+		`/agents' 'CLAUDE_CODE_PROMPT_CACHE_TTL=5m' 'core-freehand' 'claude-gpt-6-3-astra' '` + string(effort) + `'`
 	for _, r := range w.runs {
 		if r.line != line || r.folder != machines.Folder(project+" "+agent) {
 			w.t.Fatalf("a turn began in %q with\n%s\nnot with\n%s", r.folder, r.line, line)
@@ -243,8 +243,8 @@ func TestMessageThatATurnMissedBeginsTheNext(t *testing.T) {
 		t.Run(fmt.Sprintf("exchanged=%v", exchanged), func(t *testing.T) {
 			inWorld(t, func(w *world) {
 				builder := w.tell("builder", "the order")
-				w.stands(builder, 1, 0)
-				if r := w.look(builder); !r.AtWork || r.Waiting || r.Role != "builder" || r.Project != project {
+				w.stands(builder, "high", 1, 0)
+				if r := w.look(builder); !r.AtWork || r.Waiting || r.Role != "builder" || r.Effort != "high" || r.Project != project {
 					t.Errorf("with its order in front it stands so: %+v", r)
 				}
 				w.begins(builder, "text of role builder\ntext of every role\n\nthe order")
@@ -253,13 +253,13 @@ func TestMessageThatATurnMissedBeginsTheNext(t *testing.T) {
 				if r := w.look(builder); !r.AtWork || !r.Waiting {
 					t.Errorf("at work, and a message is not heard: %+v", r)
 				}
-				w.stands(builder, 1, 0)
+				w.stands(builder, "high", 1, 0)
 				w.end(number.Good, exchanged)
-				w.stands(builder, 2, 0)
+				w.stands(builder, "high", 2, 0)
 
 				w.hear(builder, "just before the end")
 				w.end(number.Good, exchanged)
-				w.stands(builder, 2, 1)
+				w.stands(builder, "high", 2, 1)
 				if r := w.look(builder); r.AtWork || r.Waiting || r.Ended != "last words" {
 					t.Errorf("at rest: %+v", r)
 				}
@@ -267,7 +267,7 @@ func TestMessageThatATurnMissedBeginsTheNext(t *testing.T) {
 					w.door.Start(a)
 					w.door.Changed(a, w.runs[1].n)
 				})
-				w.stands(builder, 2, 1)
+				w.stands(builder, "high", 2, 1)
 			})
 		})
 	}
@@ -275,30 +275,35 @@ func TestMessageThatATurnMissedBeginsTheNext(t *testing.T) {
 
 // Without this a turn that broke off is silence, or is begun for ever.
 func TestTurnThatBrokeOffIsBegunAgainOnce(t *testing.T) {
-	inWorld(t, func(w *world) {
-		builder := w.tell("builder", "the order")
-		w.begins(builder, "text of role builder\ntext of every role\n\nthe order")
-		w.tell(builder, "second")
-		w.end(number.Bad, false)
-		w.stands(builder, 2, 0)
+	for _, effort := range []agents.Effort{"medium", "high", "xhigh"} {
+		t.Run(string(effort), func(t *testing.T) {
+			inWorld(t, func(w *world) {
+				var builder string
+				w.act(func(a *storage.Act) { builder = w.door.Tell(a, project, "", "builder", "the order", effort) })
+				w.begins(builder, "text of role builder\ntext of every role\n\nthe order")
+				w.tell(builder, "second")
+				w.end(number.Bad, true)
+				w.stands(builder, effort, 2, 0)
 
-		w.end(number.Bad, false)
-		time.Sleep(time.Hour)
-		w.stands(builder, 2, 1)
-		if r := w.look(builder); r.AtWork || !r.Waiting {
-			t.Errorf("no turn is coming, and a message is not heard: %+v", r)
-		}
+				w.end(number.Bad, false)
+				time.Sleep(time.Hour)
+				w.stands(builder, effort, 2, 1)
+				if r := w.look(builder); r.AtWork || !r.Waiting || r.Effort != effort {
+					t.Errorf("after two breaks at %s: %+v", effort, r)
+				}
 
-		w.tell(builder, "third")
-		w.stands(builder, 3, 1)
-		w.end(number.Bad, false)
-		w.stands(builder, 4, 1)
-		w.end(number.Good, false) // it counts anew; the next begins for the messages
-		w.stands(builder, 5, 1)
-		w.end(number.Bad, false)
-		w.stands(builder, 6, 1)
-		w.hear(builder, "second", "third")
-	})
+				w.tell(builder, "third")
+				w.stands(builder, effort, 3, 1)
+				w.end(number.Bad, false)
+				w.stands(builder, effort, 4, 1)
+				w.end(number.Good, false) // it counts anew; the next begins for the messages
+				w.stands(builder, effort, 5, 1)
+				w.end(number.Bad, false)
+				w.stands(builder, effort, 6, 1)
+				w.hear(builder, "second", "third")
+			})
+		})
+	}
 }
 
 // Opening the wrong folder to a turn or window could expose the previous conversation.
@@ -341,8 +346,8 @@ func TestOneArchitectButADesignerForEachOrder(t *testing.T) {
 		const sample = "\n\n<file path=\"sample\">\nfor the order\n</file>"
 		both := func(role string) (first, second string) {
 			w.act(func(a *storage.Act) {
-				first = w.door.Tell(a, project, "", role, order)
-				second = w.door.Tell(a, project, "", role, "second")
+				first = w.door.Tell(a, project, "", role, order, "")
+				second = w.door.Tell(a, project, "", role, "second", "")
 			})
 			return first, second
 		}
@@ -374,7 +379,7 @@ func TestOneArchitectButADesignerForEachOrder(t *testing.T) {
 		w.hear(architect, order+shared+sample, "second", order, "fourth")
 
 		var elsewhere string
-		w.act(func(a *storage.Act) { elsewhere = w.door.Tell(a, "/projects/b.git", "", "architect", "first") })
+		w.act(func(a *storage.Act) { elsewhere = w.door.Tell(a, "/projects/b.git", "", "architect", "first", "") })
 		if elsewhere == architect {
 			t.Error("two projects have the same architect")
 		}
@@ -422,7 +427,7 @@ func TestInAPauseOnlyThePersonsWordBeginsATurnOfTheManager(t *testing.T) {
 		w.hear(manager, "an agent again", "in the window") // he hears it there, with no turn
 		w.say("coordinator-9", "manager", "the last")
 		begun(3, "what the person said is heard, and an agent's message waits")
-		w.act(func(a *storage.Act) { w.door.Tell(a, "/projects/b.git", "", "architect", "in another project") })
+		w.act(func(a *storage.Act) { w.door.Tell(a, "/projects/b.git", "", "architect", "in another project", "") })
 		begun(4, "an agent of a project that is not paused has come after those that wait")
 
 		w.act(func(*storage.Act) { w.paused = nil }) // in an act, because the loop reads it in one

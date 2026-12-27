@@ -1029,7 +1029,7 @@ func TestTakenBackStaysOffMain(t *testing.T) {
 	} {
 		commit := f.commit(first, c.file, c.what)
 		other := f.commit(first, "other"+string(rune('0'+i)), "other")
-		var n, o number.N
+		var n, o, last number.N
 		met := make(chan mergequeue.Report, 1)
 		withdraw := func(a *storage.Act) {
 			got, there := f.queue.Withdraw(a, mine)
@@ -1050,6 +1050,9 @@ func TestTakenBackStaysOffMain(t *testing.T) {
 			}
 			n = f.queue.HandIn(a, f.project(), commit, mine)
 			o = f.queue.HandIn(a, f.project(), other, others)
+			if c.file == "fault" { // Only with two left can we tell whether they are tried together again.
+				last = f.queue.HandIn(a, f.project(), f.commit(first, "another", "another"), others)
+			}
 		})
 		f.nextWithMain(n)
 		if r := <-met; r.Is != number.Bad || r.Why != why {
@@ -1059,6 +1062,9 @@ func TestTakenBackStaysOffMain(t *testing.T) {
 			f.good(n)
 		}
 		f.good(o)
+		if last != 0 {
+			f.good(last)
+		}
 		if !c.getsIn {
 			takenBack(c.what, n)
 		}
