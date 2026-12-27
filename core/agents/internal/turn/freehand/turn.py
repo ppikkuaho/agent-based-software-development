@@ -70,6 +70,14 @@ def agents():
     return Path(os.environ["CORE_HOME"], "agents")
 
 
+def session_dir(home):
+    """Go's Turns.Own keeps a chain of child names under sessions even when the address starts with a slash."""
+    address = os.environ["CORE_AGENT"]
+    if address.startswith("/") and all(part not in ("", ".", "..") for part in address[1:].split("/")):
+        address = address[1:]
+    return home / "sessions" / address
+
+
 def lend_ssh(h):
     """Has commands reach the pool's machines with a key that they cannot read: an ssh-agent holds it, bound to these
     machines. What ssh has to know, and no secret, lies where commands can read and not write: it decides what the key may
@@ -157,7 +165,7 @@ def window(h):
 
 def messages(*quiet):
     """What waits, the lowest number first. With ".quiet" also what is heard at the next step, but begins no turn."""
-    inbox = agents() / "sessions" / os.environ["CORE_AGENT"] / "inbox"
+    inbox = session_dir(agents()) / "inbox"
     return sorted((f for f in inbox.glob("*") if f.stem.isdigit() and f.suffix in ("", *quiet)),
                   key=lambda f: int(f.stem))
 
@@ -320,7 +328,7 @@ class Worker(shorten.Agent):
 
 def prepare(model, effort):
     makers.of(model)                                    # a name of no maker shows now, not only once it is this model's turn
-    h = auth.home() / "sessions" / os.environ["CORE_AGENT"]
+    h = session_dir(auth.home())
     # The window and the turn share the prompt and settings, but the window must open while a command runs.
     with open(h / "prepare", "a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)

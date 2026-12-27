@@ -73,7 +73,8 @@ class Conversation(unittest.TestCase):
 
     def agent(self, address):
         self.address = address
-        self.talk = self.dir / "core/agents/sessions" / address
+        self.session = Path("sessions", address.removeprefix("/"))  # where Go puts the front and mail
+        self.talk = self.dir / "core/agents" / self.session
         (self.talk / "inbox").mkdir(parents=True)
         (self.talk / "front").write_text("the text of the role.")
 

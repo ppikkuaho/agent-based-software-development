@@ -81,13 +81,15 @@ class Talk(Conversation):
         # Protects against a manager without its role, because the person was faster than the first message, and against
         # a message that nobody answers, or two do, while the window is open. And the owner against a key that costs
         # money, which Freehand's own first line asks for.
+        # Even with a leading slash, both processes must find the whole address under their sessions roots.
+        self.agent(str(self.dir / "design/editor-43"))             # a wrong lookup stays in the test too
         # A new manager has the same address, but none of the last one's conversation.
         self.tell(0, "no-cross-128 before the switch")
         self.answers = [say("no-cross-128 reply")]
         self.ends(self.start(CORE_WINDOW="1"), 0, "no-cross-128 reply\n")
         self.assertIn("no-cross-128 before", self.asked.pop()[1])
         home = self.dir / "core/agents/sessions/2"
-        new = home / "sessions" / self.talk.name
+        new = home / self.session
         new.mkdir(parents=True)
         astra = dict(FREEHAND_HOME=str(home), setting=("claude-gpt-6-3-astra", "high"))
         # The window must not give the manager a disk copy or a false read error beside an order document.
@@ -107,7 +109,7 @@ class Talk(Conversation):
         self.ends(self.start(CORE_WINDOW="1", **astra), 0, "All is done.\n")
         self.assertNotIn("no-cross-128", str(self.asked))
         self.assertEqual((self.talk / "inbox/1.heard").read_text(), order)
-        self.assertTrue((self.talk / "inbox/2.heard").exists())
+        self.assertEqual((self.talk / "inbox/2.heard").read_text(), words[4])
         self.assertEqual(len(self.asked), 2)
         for (_, heard), expected in zip(self.asked, (words[:-1], words)):
             self.assertEqual([heard.count(w) for w in expected], [1] * len(expected))
