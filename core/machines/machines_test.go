@@ -991,36 +991,48 @@ func (f *fixture) folder() string {
 // Protects other projects from waiting for Git in a stopped copy, and a builder
 // from never hearing that his waiting copy was stopped.
 func TestStopBeforeACopyBegins(t *testing.T) {
-	t.Parallel()
 	f := setUp(t)
-	other := setUp(t).project
+	f.pool(`{"far": {"places": 1, "processors": 2}}`, "")
+	other := setUp(t)
 	f.start()
 	held := filepath.Join(f.home, "held")
 	filter := fmt.Sprintf("(%s) > %s; cat", f.waiting(), held)
 	f.ended(f.run(`echo 'old filter=slow' > .git/info/attributes
 		git config filter.slow.clean '`+filter+`'`, machines.InIt))
+
+	var first, second, third number.N
+	f.act(func(a *storage.Act) {
+		folder := f.door.Folder(a, other.project, "work", "")
+		first = f.door.Run(a, folder, other.waiting(), machines.OnCopy, 0)
+		second = f.door.Run(a, folder, "true", machines.OnCopy, time.Hour)
+		third = f.door.Run(a, folder, f.waiting(), machines.OnCopy, time.Hour)
+	})
+	f.until(first, "under way", saysWaiting)
+	for _, n := range []number.N{second, third} {
+		f.until(n, "waiting for a place", func(r machines.Report) bool { return r.Why == "waits for a place" })
+	}
+
+	// The ordinary copy goes before both long ones, but not before a stop.
 	slow := f.run("true", machines.OnCopy)
 	f.until(slow, "in the filter", func(r machines.Report) bool {
 		_, err := os.Stat(held)
 		return err == nil
 	})
-	f.act(func(a *storage.Act) { f.door.Stop(a, slow) })
-
-	var first, second number.N
-	f.act(func(a *storage.Act) {
-		folder := f.door.Folder(a, other, "work", "")
-		first = f.door.Run(a, folder, f.waiting(), machines.OnCopy, 0)
-		second = f.door.Run(a, folder, "true", machines.OnCopy, 0)
-	})
-	f.until(first, "under way", saysWaiting)
-	f.until(second, "waiting for a place", func(r machines.Report) bool { return r.Why == "waits for a place" })
 	f.act(func(a *storage.Act) { f.door.Stop(a, second) })
 	f.ended(second)
+
+	other.letGo()
+	f.ended(first)
+	if r := f.look(third); r.Starts != 0 {
+		t.Fatalf("the long copy got ahead of the one still in Git: %+v", r)
+	}
+	f.act(func(a *storage.Act) { f.door.Stop(a, slow) })
+	f.until(third, "under way", saysWaiting)
 	if r := f.look(slow); r.Is != number.Open {
 		t.Fatalf("Git should still be in the filter: %+v", r)
 	}
 	f.letGo()
-	f.ended(slow, first)
+	f.ended(slow, third)
 	for _, n := range []number.N{slow, second} {
 		if r := f.look(n); r.Is != number.Bad || r.Why != "stopped" || r.Starts != 0 {
 			t.Errorf("stopped before it began: %+v", r)
