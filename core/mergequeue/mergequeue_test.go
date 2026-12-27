@@ -662,50 +662,82 @@ func TestGitWaitsForItsTidying(t *testing.T) {
 // Nobody would notice for months that a paused project still has checks run or main
 // moved, that another one stands still with it, or that it does not go on afterwards.
 func TestInAPauseAProjectTakesNoStepAndAnotherDoes(t *testing.T) {
-	paused := false // read and changed in acts
-	var f *fixture
-	f = setUp(t, func(project string) bool { return paused && project == f.project() })
+	paused := "" // the project that is; read and changed in acts, as asked
+	nothing := func(string) {}
+	asked := nothing // is called when the queue asks whether the project is paused
+	f := setUp(t, func(project string) bool { asked(project); return project == paused })
 	first := f.git("rev-parse", "main")
 	other := filepath.Join(t.TempDir(), "other.git")
 	f.git("clone", "-q", "--bare", f.project(), other)
 	others := 0
 	mine := func() int { return len(f.pool.checked) - others }
-	// inPause has do done in a pause, in which nothing may follow from it. The loop looks
-	// at all projects each time, so once the change of the other one is on main, it has
-	// passed this one over too.
+	// commit makes one that both projects have, with a file of its own, so there is no conflict.
+	commit := func(file string) string {
+		c := f.commit(first, file, file)
+		f.git("push", "-q", other, c+":refs/changes/"+c)
+		return c
+	}
+	// passedOver waits until the loop has come to this project twice. By the second time a
+	// step that it took the first time is over.
+	passedOver := func() {
+		t.Helper()
+		for range 2 {
+			met := make(chan struct{})
+			f.act(func(a *storage.Act) {
+				asked = func(project string) {
+					if project == f.project() {
+						asked = nothing
+						close(met)
+					}
+				}
+				f.queue.Changed(a, 0)
+			})
+			select {
+			case <-met:
+			case <-time.After(20 * time.Second):
+				t.Fatal("the loop does not come to the project, so it has no change in line")
+			}
+		}
+	}
+	// inPause has do done in a pause, in which nothing may follow from it, and the other
+	// project brings a change to main.
 	inPause := func(what string, do func(a *storage.Act)) {
 		t.Helper()
 		var n number.N
 		before, main := mine(), f.git("rev-parse", "main")
 		others++
-		commit := f.commit(first, what, what) // a file of its own, so there is no conflict
-		f.git("push", "-q", other, commit+":refs/changes/"+commit)
+		c := commit(what)
 		f.act(func(a *storage.Act) {
-			paused = true
+			paused = f.project()
 			do(a)
-			n = f.queue.HandIn(a, other, commit, 0)
+			n = f.queue.HandIn(a, other, c, 0)
 		})
 		if r, _ := f.nextWithMain(n); r.Is != number.Good {
 			t.Fatalf("%s: the change of the other project: %+v", what, r)
 		}
+		passedOver()
 		if mine() != before || f.git("rev-parse", "main") != main {
 			t.Fatalf("%s: in the pause %d checks have begun, and main went from %s to %s", what, mine()-before, main, f.git("rev-parse", "main"))
 		}
 	}
 	// goesOn ends the pause. Nobody brings the queue news of that.
-	goesOn := func() { f.act(func(*storage.Act) { paused = false }) }
+	goesOn := func() { f.act(func(*storage.Act) { paused = "" }) }
 	after := func(what string, want int) {
 		t.Helper()
 		if mine() != want {
 			t.Fatalf("%s: %d checks in all, not %d", what, mine(), want)
 		}
 	}
+	items := map[string]number.N{f.project(): 1001, other: 1002}
 	// runs hands in a change whose check goes on, and gives that too.
-	runs := func(file string) (n, run number.N) {
+	runs := func(project, file string) (n, run number.N) {
 		t.Helper()
 		before := len(f.pool.checked)
-		f.act(func(*storage.Act) { f.pool.check = func(string) machines.Report { return machines.Report{} } })
-		n = f.handIn(f.commit(first, file, file))[0]
+		c := commit(file)
+		f.act(func(a *storage.Act) {
+			f.pool.check = func(string) machines.Report { return machines.Report{} }
+			n = f.queue.HandIn(a, project, c, items[project])
+		})
 		for end := time.Now().Add(20 * time.Second); run == 0; time.Sleep(5 * time.Millisecond) {
 			if time.Now().After(end) {
 				t.Fatal("no check has begun")
@@ -723,13 +755,13 @@ func TestInAPauseAProjectTakesNoStepAndAnotherDoes(t *testing.T) {
 		return func(a *storage.Act) { f.pool.runs[run] = how; f.queue.Changed(a, run) }
 	}
 
-	n, run := runs("a")
+	n, run := runs(f.project(), "a")
 	inPause("a check has come out green", ends(run, green))
 	goesOn()
 	f.good(n)
 	after("the green check counts", 1)
 
-	n, run = runs("b")
+	n, run = runs(f.project(), "b")
 	inPause("a check has come out red", ends(run, red("red")))
 	goesOn()
 	if r := f.next(n); r.Is != number.Bad || r.Why != "test: exit 1\nred" {
@@ -737,7 +769,7 @@ func TestInAPauseAProjectTakesNoStepAndAnotherDoes(t *testing.T) {
 	}
 	after("main alone is checked once", 3)
 
-	n, run = runs("c")
+	n, run = runs(f.project(), "c")
 	f.act(func(a *storage.Act) {
 		f.pool.check = func(string) machines.Report { return red("main is red") }
 		ends(run, red("red"))(a)
@@ -761,6 +793,69 @@ func TestInAPauseAProjectTakesNoStepAndAnotherDoes(t *testing.T) {
 	goesOn()
 	f.good(n)
 	after("the change handed in is checked once", 7)
+
+	// Both have a green check. While the project that the queue asks about first is in
+	// Git, the second is paused, or its change is taken back.
+	for _, what := range []string{"paused", "taken back"} {
+		changes, checks := map[string]number.N{}, map[string]number.N{}
+		for project := range items {
+			changes[project], checks[project] = runs(project, what)
+		}
+		c := commit("after " + what)
+		mainOf := func(project string) string { return f.git("--git-dir", project, "rev-parse", "main") }
+		var one, second, main string
+		var begun int
+		met := make(chan struct{})
+		f.act(func(a *storage.Act) {
+			asked = func(project string) {
+				asked = nothing
+				one, second = project, other
+				if one == other {
+					second = f.project()
+				}
+				go f.act(func(a *storage.Act) {
+					if what == "paused" {
+						paused = second
+					} else {
+						f.queue.Withdraw(a, items[second])
+					}
+					main, begun = mainOf(second), len(f.pool.checked)
+					close(met)
+				})
+			}
+			for _, run := range checks {
+				ends(run, green)(a)
+			}
+		})
+		<-met
+		// Once one more of the first is on main, a step of the second would be over.
+		var last number.N
+		f.act(func(a *storage.Act) { last = f.queue.HandIn(a, one, c, 0) })
+		for told := (news{}); told.n != last; {
+			select {
+			case told = <-f.news:
+			case <-time.After(20 * time.Second):
+				t.Fatalf("%s: no news of the first project", what)
+			}
+		}
+		f.act(func(a *storage.Act) {
+			for _, n := range []number.N{changes[one], last} {
+				if r, _ := f.queue.Look(a, n); r.Is != number.Good {
+					t.Errorf("%s: the change %d of the first project: %+v", what, n, r)
+				}
+			}
+			begun = len(f.pool.checked) - begun
+		})
+		if now := mainOf(second); now != main || begun != 1 {
+			t.Fatalf("%s: then main of the second went from %s to %s, and %d checks began; one is of the first", what, main, now, begun)
+		}
+		if what == "paused" {
+			goesOn()
+			if r, _ := f.nextWithMain(changes[second]); r.Is != number.Good {
+				t.Errorf("after the pause: %+v", r)
+			}
+		}
+	}
 }
 
 // What the user has dropped does not get to main, whatever the queue is doing with it
