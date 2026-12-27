@@ -149,9 +149,9 @@ def window(h):
     return False
 
 
-def messages(h, *quiet):
+def messages(*quiet):
     """What waits, the lowest number first. With ".quiet" also what is heard at the next step, but begins no turn."""
-    inbox = agents() / "sessions" / h.name / "inbox"
+    inbox = agents() / "sessions" / os.environ["CORE_AGENT"] / "inbox"
     return sorted((f for f in inbox.glob("*") if f.stem.isdigit() and f.suffix in ("", *quiet)),
                   key=lambda f: int(f.stem))
 
@@ -208,7 +208,7 @@ class Worker(shorten.Agent):
 
     def take_pending(self, limit=None):
         self.give_way()
-        self.taken = messages(self.h, ".quiet")
+        self.taken = messages(".quiet")
         texts = [f.read_text(encoding="utf-8") for f in self.taken]
         if not self.items:
             texts.insert(0, self.front())
@@ -302,7 +302,7 @@ def main(model, effort):
         with contextlib.suppress(freehand.SessionBusy, GiveWay), agent._session_lock():
             beside, status = window(h), ended(h)
             # An earlier failure is a reason to try again, but not one that came while this turn waited.
-            left = messages(h) or status == "running" or not waited and status not in DONE
+            left = messages() or status == "running" or not waited and status not in DONE
             if not left and not (beside and wanted.exists()):
                 print(last_words(agent))
                 return 0 if status in DONE else 1

@@ -37,10 +37,9 @@ class Conversation(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         self.dir = Path(tmp.name).resolve()
         self.gui2, self.work = self.dir / "home/.local/share/gui2", self.dir / "work"
-        self.talk = self.dir / "core/agents/sessions/builder-43"
-        for d in (self.gui2 / "claude", self.work, self.talk / "inbox"):
+        self.agent("builder-43")
+        for d in (self.gui2 / "claude", self.work):
             d.mkdir(parents=True)
-        (self.talk / "front").write_text("the text of the role.")
         (self.gui2 / "claude/.credentials.json").touch()            # the scripted Claude looks only whether it is there
         program = self.gui2 / "claude-program"
         program.write_text(f"#!{sys.executable} -I\nimport runpy\n"
@@ -71,6 +70,12 @@ class Conversation(unittest.TestCase):
         self.both = str(self.dir / "both")                          # core-freehand, with a stand-in for each maker
         self.openai.program(BUILD, Path(self.both))
 
+    def agent(self, address):
+        self.address = address
+        self.talk = self.dir / "core/agents/sessions" / address
+        (self.talk / "inbox").mkdir(parents=True)
+        (self.talk / "front").write_text("the text of the role.")
+
     def tell(self, n, text):
         (self.talk / "inbox/new").write_text(text)
         (self.talk / "inbox/new").rename(self.talk / f"inbox/{n}")
@@ -81,7 +86,7 @@ class Conversation(unittest.TestCase):
             [program, *setting], cwd=self.work, start_new_session=True, text=True,
             stdin=stdin, stdout=stdout, stderr=subprocess.STDOUT, env={
                 "HOME": str(self.dir / "home"), "USER": "local", "LOGNAME": "local", "CORE_HOME": str(self.dir / "core"),
-                "PATH": f"{BUILD}:{os.environ['PATH']}", "CORE_AGENT": "builder-43",
+                "PATH": f"{BUILD}:{os.environ['PATH']}", "CORE_AGENT": self.address,
                 "FREEHAND_HOME": str(self.dir / "core/agents"), "CLAUDE_CODE_PROMPT_CACHE_TTL": "5m", **more})
         if turn.stdout:
             self.addCleanup(turn.stdout.close)
@@ -103,6 +108,7 @@ class Conversation(unittest.TestCase):
 class Turn(Conversation):
     def test_messages_and_work_survive_a_kill(self):
         # Protects against a message or work that is lost, or heard or done twice, and nobody notices.
+        self.agent("design/editor-43")
         words = {n: f"message number {n}." for n in (9, 10, 11, 12, 13)}
         self.tell(10, words[10])
         self.tell(9, words[9])
@@ -127,6 +133,7 @@ class Turn(Conversation):
         self.tell(13, words[13])
         self.ends(self.start(), 0, "And more.\n")
         self.ends(self.start(), 0, "And more.\n")                   # nothing is left, so Claude is not asked
+        self.assertTrue((self.talk / "inbox/13.heard").exists())
         heard = self.asked[3][1]                                    # the whole conversation, as Claude has it
         self.assertEqual([heard.count(w) for w in words.values()], [1] * 5)
         self.assertEqual(sorted(words.values(), key=heard.index), list(words.values()))
