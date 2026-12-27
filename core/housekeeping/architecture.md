@@ -1,12 +1,10 @@
 # Housekeeping
 
 ## What it is for
-Housekeeping has pauses, the version in use, the backup, and the word to the user when no agent can bring it.
-
-It hides trials, rollback, how macOS keeps `core` running, backup times and places, and notifications. It owns `keep.sh`, which restarts `core`. See `Door` in `housekeeping.go`.
+Housekeeping owns pauses, versions, backups and notifications when agents cannot reach the user. It hides trials, rollback, macOS restarts (`keep.sh`), backup times and places. See `Door` in `housekeeping.go`.
 
 ## What is fixed
-"The regular look" is the review of this part after every 15 changes; no test checks those lines.
+The regular look: review after every 15 changes.
 
 | Fixed | Who checks it |
 |---|---|
@@ -16,6 +14,7 @@ It hides trials, rollback, how macOS keeps `core` running, backup times and plac
 | `keep.sh` and `internal/versions/versions.go` mean the same by `current`, `next` and `failed`. Each is tested with a stand-in for the other. Differ about `failed`, and a version that cannot start is tried for ever. | `core/trial.py` |
 | `core use` brings in only the build; `keep.sh` and `tell` change only with `keep.sh install`. So a new `core` has to work with the older two. | `core/bring-in.sh` says when they differ; otherwise the regular look |
 | Within one conversation generation: `core/bring-in.sh` after trial, `core use` alone to go back. | Whoever switches |
+| A fresh tester must end the script's item with done within three minutes. Otherwise go back unless paused. | `core/bring-in.sh`, running under the previous version |
 | Cross generations only with exchange.sh (8439) under [Agents' conditions](../agents/architecture.md). From later builds return within generation 2 to 629863c5, then run **exchange.sh back** to reach 4bb037c3. GOOD does not verify instructions. Jumping straight to 9441ace risks acting on mail without them. | Whoever switches |
 | A pause outlives the program and a way back. | `TestPauseLastsUntilResume` |
 | Only `keep.sh install` says where copies go. A place in the code, and every trial writes among the real ones. | The regular look |
