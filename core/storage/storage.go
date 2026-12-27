@@ -151,6 +151,26 @@ func (s *Store) Folder(part string) string {
 	return folder
 }
 
+// Replace puts text at path in one step after syncing it to disk, with mode as
+// for a new file (before umask). On error path stays as it was. The caller
+// reserves path + ".new" for Replace and has only one writer at a time.
+func Replace(path, text string, mode fs.FileMode) error {
+	beside := path + ".new"
+	// Unlink leaves a folder alone and lets no old rights carry over.
+	if err := syscall.Unlink(beside); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return &os.PathError{Op: "unlink", Path: beside, Err: err}
+	}
+	file, err := os.OpenFile(beside, os.O_CREATE|os.O_EXCL|os.O_WRONLY, mode)
+	if err != nil {
+		return err
+	}
+	_, err = file.WriteString(text)
+	if err := errors.Join(err, file.Sync(), file.Close()); err != nil {
+		return err
+	}
+	return os.Rename(beside, path)
+}
+
 // Copy makes a home in the new folder to, while work goes on: everything but
 // sockets, the locks of Git in folders, what lies in a folder cache directly in a
 // part's folder, and the files of folders that Git can lay out again from the copy.

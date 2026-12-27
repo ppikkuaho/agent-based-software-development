@@ -3,6 +3,7 @@ package storage_test
 import (
 	"errors"
 	"fmt"
+	"io/fs"
 	"maps"
 	"math/rand/v2"
 	"net"
@@ -11,6 +12,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -194,6 +196,50 @@ func TestSecondOpenWaitsForClose(t *testing.T) {
 	if err := <-opened; err != nil {
 		t.Fatal(err)
 	}
+}
+
+// What a previous try left beside the file must not change its text or rights.
+func TestReplace(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "current")
+	mask := syscall.Umask(0027)
+	defer syscall.Umask(mask)
+	check := func(text string, mode fs.FileMode) {
+		t.Helper()
+		got, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		info, err := os.Stat(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if string(got) != text || info.Mode().Perm() != mode {
+			t.Errorf("got %q with mode %04o, want %q with %04o", got, info.Mode().Perm(), text, mode)
+		}
+	}
+	if err := storage.Replace(path, "first\n", 0666); err != nil {
+		t.Fatal(err)
+	}
+	check("first\n", 0640)
+
+	if err := os.WriteFile(path+".new", []byte("unfinished"), 0777); err != nil {
+		t.Fatal(err)
+	}
+	if err := storage.Replace(path, "next", 0600); err != nil {
+		t.Fatal(err)
+	}
+	check("next", 0600)
+	if _, err := os.Lstat(path + ".new"); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("after replacement .new should be gone: %v", err)
+	}
+
+	if err := os.Mkdir(path+".new", 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := storage.Replace(path, "last", 0644); err == nil {
+		t.Error("Replace succeeded with a folder in the way")
+	}
+	check("next", 0600)
 }
 
 // One can go on from a copy that was made while everybody worked, and nothing is
