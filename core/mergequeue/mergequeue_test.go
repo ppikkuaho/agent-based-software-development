@@ -668,7 +668,7 @@ func TestTakenCommitIsKeptUntilMainHasIt(t *testing.T) {
 
 // Protects the user's files and logins from what an agent, a test or an installer writes into
 // the settings of a folder: Git starts it, and Git is started by us, outside the box.
-func TestWhatAFolderNamesRunsInTheBox(t *testing.T) {
+func TestTakeRunsWhatAFolderNamesInTheBox(t *testing.T) {
 	f := setUp(t, never)
 	folder, own := filepath.Join(t.TempDir(), "it's one"), t.TempDir()
 	noted, trap := filepath.Join(own, "noted"), filepath.Join(own, "trap")
@@ -707,7 +707,7 @@ case $1 in fsmonitor) exit 1;; hook) shift; exec "$@";; *) cat;; esac
 
 // Protects this Mac: tidying that Git does in the background loses its lock, so with large
 // files it piles up until the memory is full.
-func TestGitWaitsForItsTidying(t *testing.T) {
+func TestQueueGitWaitsForItsTidying(t *testing.T) {
 	f := setUp(t, never)
 	own := t.TempDir()
 	folder, noted := filepath.Join(own, "folder"), filepath.Join(own, "noted")
