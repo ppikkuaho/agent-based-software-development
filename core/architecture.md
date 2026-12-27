@@ -45,7 +45,7 @@ A lower part says "number 44 has news" without knowing who listens. `main.go` is
 2. When 41 and 42 are good, a new builder gets it, in a folder of its own. *(Tracker, Agents, Machines)*
 3. Its tests run on another machine, on a copy of the folder. *(Machines)*
 4. It hands in its change, number 44. Item 43 now waits for 44, and then it is done. *(Merge queue, Tracker)*
-5. 44 is joined with the newest main and checked. Green: main moves, and 43 is done. Conflict or red: the same builder has 43 again, with the reason, in the same conversation. If main itself is red, 44 waits, and the test architect gets an item.
+5. 44 is joined with the newest main and checked. Even on green, 43 waits until the queue reports 44 on main. Conflict or red: the same builder has 43 again, with the reason, in the same conversation. If main itself is red, 44 waits, and the test architect gets an item.
 
 A review goes the same way: it is an item that waits for the change. A finding is an item that the review waits for.
 
@@ -56,8 +56,9 @@ A review goes the same way: it is an item that waits for the change. A finding i
 | **Only for commands with reading shut** (5904; the box stays off), Agents takes SSH host names from the keys in Machines' machines.json, skipping `here`. Without the file Agents gets none; Machines uses `srv1` and `here`. | `test_commands_use_a_key_that_they_cannot_read` checks configured names, not whether defaults agree. |
 | Machines owns the pool. Changes to its format or defaults can affect both parts. The restrictive box names agents/ssh so commands can read it; Machines does not read Agents' records. | The regular look checks these paths against the Agents and Machines pages. A breach is a finding to close before the next version. |
 | What the parts record together, for a command or for news, is one *act*: it is recorded whole or not at all, and there is one act at a time | `TestActThatFailsLeavesNothing` |
-| Nothing slow inside an act: Git, machines and programs come after it, because all others wait meanwhile | the regular look |
-| What follows from news is recorded in the same act as the news: the test has ended, the change is good, the item is done | the regular look |
+| Nothing slow inside an act: Git, machines and programs stay outside because everyone else waits. The only Git exception: in the first act, before serving anyone, Projects checks the history of each inherited unmarked folder once to see whether to mark it. | The regular look; `TestFirstStartMarksOnlyWhatCanBeTheProject` checks which folders get marked. |
+| What each piece of news settles is recorded in the same act as the news. Machines records the end of the check and notifies the queue in one act. The queue wakes after that act. | The regular look |
+| A pause or restart can come between green and the move of main. The queue moves main with Git outside any act. Only once main has 44 does the queue record 44 as good and notify Tracker in a new act. In that same act Tracker clears the wait for 44 and ends 43 if nothing else is owed. | The regular look; `TestInAPauseAProjectTakesNoStepAndAnotherDoes` and the restart checks below |
 | Starting and going on are the same code. A part looks in its records for what is open and takes the next step, so a step has to bear being begun twice | `TestEndArrivesOnceAcrossARestart`, `TestEndAfterTheMoveGetsInOnce`; `core/trial.py` ends the program in the middle |
 | The version before can read what a new one records: a field keeps its type and meaning and is not taken out, what is new gets a new field. Otherwise there is no way back | `core/bring-in.sh` tries it with the version in use, before a new one replaces it |
 | A kind of record keeps its name, and the key by which a record is found stays as it is. Otherwise what was recorded is still there, and nobody finds it | `core/bring-in.sh`, for the items and their texts; otherwise the regular look |
@@ -66,7 +67,7 @@ A review goes the same way: it is an item that waits for the change. A finding i
 
 The regular look: a new reviewer holds a part against its page after 15 changes to it, and the whole against this one after 150.
 
-For the owner: `core read N` gives the result of the required checks by change number, the review and each finding by their own numbers.
+For the owner: Use `core read N` with the change number to see the results of the required checks and whether the change reached main. Use the item, review or finding number for its outcome.
 
 ## Why it is like this
 | Decided | Compared with | Because |
