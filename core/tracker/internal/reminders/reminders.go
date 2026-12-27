@@ -32,8 +32,9 @@ var reminded = storage.Of[time.Time]("tracker", "reminded")
 
 // Reminders brings its messages through Agents.
 type Reminders struct {
-	Agents agents.Door
-	Items  items.Items
+	Agents  agents.Door
+	Items   items.Items
+	Waiting waiting.Waiting
 }
 
 // Wake records that who gets text once, and gives the number under which Met is
@@ -50,6 +51,27 @@ func (r Reminders) Wake(a *storage.Act, who, text string, at time.Time) number.N
 	}
 	wakes.Put(a, all, append(list, wake{id, who, text, at, end}))
 	return id
+}
+
+// HasWait says whether who already waits for this message when n ends.
+// Only Wait puts an untimed silent wake right after its message. Both wait
+// for the same number, so they stay together until it ends.
+func (r Reminders) HasWait(a *storage.Act, who, text string, n number.N) bool {
+	list, _ := wakes.Get(a, all)
+	for i := 1; i < len(list); i++ {
+		message, silent := list[i-1], list[i]
+		if silent.Who != who || silent.Text != "" || !silent.Time.IsZero() {
+			continue
+		}
+		if message.Who != who || message.Text != text {
+			continue
+		}
+		left, _ := r.Waiting.Left(a, silent.ID)
+		if len(left) == 1 && left[0] == n {
+			return true
+		}
+	}
+	return false
 }
 
 // Met brings the message of the wake id, which is then gone. bad is empty, or the

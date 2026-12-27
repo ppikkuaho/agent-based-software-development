@@ -87,7 +87,8 @@ type Door interface {
 
 	// Wait is a Wake for an agent that can do nothing until n has ended: until then it is
 	// also left alone, and after the message, if it is at rest with no turn about to
-	// begin, looked at as by Rested.
+	// begin, looked at as by Rested. Repeating the same Wait for who, text and n
+	// while it is open does nothing.
 	Wait(a *storage.Act, who, text string, n number.N) error
 
 	// Asked says that who has written to somebody. An agent is then left alone for 15
@@ -167,7 +168,7 @@ func New(s *storage.Store, x agents.Door, d documents.Door,
 	t := &door{}
 	t.waiting = waiting.New(s, look, t.met, t.Start)
 	t.items = items.New(x, d, t.waiting, look, func(a *storage.Act, n number.N) bool { _, ok := change(a, n); return ok })
-	t.reminders = reminders.Reminders{Agents: x, Items: t.items}
+	t.reminders = reminders.Reminders{Agents: x, Items: t.items, Waiting: t.waiting}
 	t.automations = automations.Automations{Items: t.items, Waiting: t.waiting, Change: change}
 	return t
 }
@@ -217,6 +218,9 @@ func (t *door) Wake(a *storage.Act, who, text string, after After) error {
 }
 
 func (t *door) Wait(a *storage.Act, who, text string, n number.N) error {
+	if t.reminders.HasWait(a, who, text, n) {
+		return nil
+	}
 	after := After{Numbers: []number.N{n}}
 	if err := t.Wake(a, who, text, after); err != nil {
 		return err
