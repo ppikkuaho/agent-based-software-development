@@ -308,9 +308,16 @@ func TestNobodyIsGivenAnything(t *testing.T) {
 func TestAnOrderReachesMain(t *testing.T) {
 	bothWays(t, func(w *world) {
 		first := w.order("planner-1", "builder medium", "build it", nil, "builder-1 hears: # from planner-1, builder: medium\n\nbuild it")
-		second := w.order("planner-1", "builder xhigh", "build on it", []number.N{first})
-
 		mistaken, conflicting, right := w.change(), w.change(), w.change()
+		second := w.order("planner-1", "builder xhigh", "build on it", []number.N{mistaken})
+		third := w.order("planner-1", "builder medium", "check it", []number.N{mistaken})
+
+		// Only an explicit builder is a fresh choice when replacing the wait.
+		w.pass(second, "planner-1", "", "", []number.N{first})
+		w.pass(third, "planner-1", "builder", "", []number.N{first})
+		if i := w.item(second); i.Effort != "xhigh" || !slices.Equal(i.After.Numbers, []number.N{first}) {
+			t.Errorf("changed wait: %+v", i)
+		}
 		w.pass(first, "builder-1", "done", "", []number.N{mistaken})
 		w.pass(first, "builder-1", "done", "", []number.N{conflicting})
 		if i := w.item(first); i.Effort != "medium" || i.With != "done" {
@@ -321,9 +328,10 @@ func TestAnOrderReachesMain(t *testing.T) {
 			fmt.Sprintf("builder-1 hears: %d from %d, opened by planner-1, builder: medium\n\nbuild it\n\n%[2]d: conflict in a.go", first, conflicting))
 		w.pass(first, "builder-1", "done", "", []number.N{right})
 		w.end(right, number.Good, "",
-			fmt.Sprintf("builder-2 hears: %d from planner-1 after %d, builder: xhigh\n\nbuild on it", second, first))
+			fmt.Sprintf("builder-2 hears: %d from planner-1 after %d, builder: xhigh\n\nbuild on it", second, first),
+			fmt.Sprintf("builder-3 hears: %d from planner-1 after %d, builder: high\n\ncheck it", third, first))
 		w.end(right, number.Good, "")
-		if w.efforts["builder-1"] != "medium" || w.efforts["builder-2"] != "xhigh" {
+		if w.efforts["builder-1"] != "medium" || w.efforts["builder-2"] != "xhigh" || w.efforts["builder-3"] != "high" {
 			t.Errorf("builders started with %v", w.efforts)
 		}
 		if is := w.item(first).State.Is; is != number.Good {
@@ -342,10 +350,24 @@ func TestAStageOutlivesADroppedOrder(t *testing.T) {
 		review := w.order("planner-1", "reviewer", "review", []number.N{kept, dropped})
 		acceptance := w.order("planner-1", "qa-lead-1", "accept", []number.N{test, review})
 
+		old := w.order("planner-1", "builder", "follow up", []number.N{dropped})
+		w.step(func(a *storage.Act) { // an order from before builder choices
+			records := storage.Of[map[string]any]("tracker", "item")
+			r, _ := records.Get(a, old)
+			delete(r, "Effort")
+			records.Put(a, old, r)
+		})
+		if i := w.item(old); i.Effort != "high" || i.With != "builder" {
+			t.Errorf("waiting: %+v", i)
+		}
 		w.pass(dropped, "planner-1", "dropped", "new design", nil,
 			fmt.Sprintf("planner-1 hears: %d from %d\n\ntest\n\n%[2]d: new design", test, dropped),
 			fmt.Sprintf("planner-1 hears: %d from %d\n\nreview\n\n%[2]d: new design", review, dropped),
+			fmt.Sprintf("planner-1 hears: %d from %d, builder: high\n\nfollow up\n\n%[2]d: new design", old, dropped),
 			fmt.Sprintf("builder-2 hears: Ticket %d was taken from you: “new design”. Nothing more is needed on it.", dropped))
+		if i := w.item(old); i.Effort != "high" || i.With != "planner-1" {
+			t.Errorf("returned: %+v", i)
+		}
 		instead := w.order("planner-1", "builder", "three", nil, "builder-3 hears: # from planner-1, builder: high\n\nthree")
 		w.pass(test, "planner-1", "tester", "", []number.N{kept, instead})
 		w.pass(review, "planner-1", "reviewer", "", []number.N{kept, instead})
