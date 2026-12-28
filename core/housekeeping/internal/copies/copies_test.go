@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -247,23 +248,33 @@ func TestPackedNightsComeBack(t *testing.T) {
 	}
 	write("agents/sessions/busy/gone", "gone")
 	write("agents/single", "single")
+	write("agents/sessions/wrong/work", "work")
+	write(`agents/trace/idle/z\n`, "literal")
+	write("agents/trace/idle/z\n", "line end")
+	write("agents/trace/idle/zz \t\"[?]*\\  ", "spaces")
 	for _, name := range []string{"one", "two"} {
 		write("machines/folders/project/"+name+"/file", name)
 		write("machines/folders/project/"+name+"/.git", "gitdir: nowhere")
 	}
 	f.must(os.Mkdir(filepath.Join(f.home, "agents/sessions/omitted"), 0700))
 	f.must(os.Mkdir(filepath.Join(f.home, "agents/sessions/idle/empty"), 0700))
-	f.must(os.Symlink("said", filepath.Join(f.home, "agents/sessions/idle/link")))
+	// A link is data: even a .git at its destination must not split idle and leave the pipe loose.
+	outside := t.TempDir()
+	f.must(os.Mkdir(filepath.Join(outside, ".git"), 0700))
+	f.must(os.Symlink(outside, filepath.Join(f.home, "agents/sessions/idle/link")))
+	pipe := filepath.Join(f.home, "agents/sessions/idle/pipe")
+	f.must(syscall.Mkfifo(pipe, 0600))
 	f.must(exec.Command("git", "init", "-q", "--bare", filepath.Join(f.home, "projects/p.git")).Run())
 
 	f.must(errors.Join(os.Chmod(filepath.Join(f.home, "projects"), 0700), os.Chmod(filepath.Join(f.home, "projects/p.git"), 0700)))
 
-	// This tar fails for stuck, breaks off torn, and silently skips the only entry for omitted.
+	// This tar fails for stuck, breaks off torn, silently skips omitted, and substitutes a name for wrong.
 	// This rsync fails while there is a file refuse.
 	programs := t.TempDir()
 	for name, script := range map[string]string{"tar": `test "$4" = -cJf || exec "$REAL" "$@"
 cat > "$0.names"
 if grep -q /omitted "$0.names"; then exec "$REAL" -cJf "$5" -T /dev/null; fi
+if grep -q /wrong "$0.names"; then exec "$REAL" --no-recursion -cJf "$5" ./sessions/wrong ./single; fi
 "$REAL" "$@" < "$0.names" || exit
 if grep -q /stuck "$0.names"; then echo stuck >&2; exit 1; fi
 if grep -q /torn "$0.names"; then head -c 100 "$5" > "$0.half"; cp "$0.half" "$5"; fi
@@ -305,22 +316,36 @@ exec "$REAL" "$@"
 	}
 	f.must(os.Rename(filepath.Join(f.home, "agents/sessions/busy/said \n\"1\""), filepath.Join(f.home, "agents/sessions/busy/longer")))
 	f.must(os.Remove(filepath.Join(f.home, "agents/sessions/busy/gone")))
+	f.must(os.Remove(filepath.Join(outside, ".git")))
 	second := f.listing(f.home)
-	sent, err := os.ReadFile(filepath.Join(f.to, "2026-01-01/housekeeping/used.packed.txz"))
-	f.must(err)
-	for name, info := range made() { // one byte of this pack is damaged here
-		path := filepath.Join(f.home, "housekeeping/cache/packs", name)
-		if text, _ := os.ReadFile(path); string(text) == string(sent) {
-			text[len(text)/2] ^= 1
-			f.must(errors.Join(os.WriteFile(path, text, 0600), os.Chtimes(path, info.ModTime(), info.ModTime())))
-			sent = nil
+	sent := func(pack string) []byte {
+		text, err := os.ReadFile(filepath.Join(f.to, "2026-01-01", pack+".packed.txz"))
+		f.must(err)
+		return text
+	}
+	damage := func(pack string, change func([]byte) []byte) {
+		f.Helper()
+		want := sent(pack)
+		for name, info := range made() {
+			path := filepath.Join(f.home, "housekeeping/cache/packs", name)
+			text, err := os.ReadFile(path)
+			f.must(err)
+			if slices.Equal(text, want) {
+				f.must(os.WriteFile(path, change(text), 0600))
+				f.must(os.Chtimes(path, info.ModTime(), info.ModTime()))
+				return
+			}
 		}
+		t.Fatalf("%s is not in the cache", pack)
 	}
-	if sent != nil {
-		t.Error("the pack that was sent is not in the cache")
-	}
+	damage("housekeeping/used", func(text []byte) []byte {
+		text[len(text)/2] ^= 1
+		return text
+	})
+	damage("machines/one", func([]byte) []byte { return sent("machines/two") }) // valid, same count, wrong names
 	f.now = f.now.AddDate(0, 0, 1)
 	f.step()
+	f.must(os.Remove(pipe)) // rsync does not send loose pipes when nothing can be packed.
 	write("housekeeping/keep.sh", "of a version before there were packs")
 	third := f.listing(f.home)
 	f.now = f.now.AddDate(0, 0, 1)

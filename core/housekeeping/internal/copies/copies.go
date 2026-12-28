@@ -239,7 +239,11 @@ func pack(home, cache string, repositories []string) error {
 			case len(parts) < 3 || !d.IsDir():
 				return nil
 			case len(parts) == 3: // A folder of repositories is not one pack: each has its own.
-				if inner, _ := fs.Glob(os.DirFS(path), "*/.git"); inner != nil {
+				inner, err := hasRepositories(path)
+				if err != nil {
+					return err
+				}
+				if inner {
 					return nil
 				}
 			}
@@ -250,7 +254,11 @@ func pack(home, cache string, repositories []string) error {
 			top, p = name, packs[of]
 			p.tops = append(p.tops, name)
 		}
-		p.names = append(p.names, "./"+strings.TrimPrefix(name, parts[0]+"/"))
+		member := "./" + strings.TrimPrefix(name, parts[0]+"/")
+		if d.IsDir() {
+			member += "/" // tar lists directories with their final slash.
+		}
+		p.names = append(p.names, member)
 		info, err := d.Info()
 		if err != nil {
 			return err
@@ -301,10 +309,30 @@ func pack(home, cache string, repositories []string) error {
 	return err
 }
 
+// hasRepositories looks for NAME/.git. A link is data to pack, not a way to
+// discover a repository, even when it points back into the copy.
+func hasRepositories(folder string) (bool, error) {
+	children, err := os.ReadDir(folder)
+	if err != nil {
+		return false, err
+	}
+	for _, child := range children {
+		if !child.IsDir() {
+			continue
+		}
+		_, err := os.Lstat(filepath.Join(folder, child.Name(), ".git"))
+		if errors.Is(err, fs.ErrNotExist) {
+			continue
+		}
+		return err == nil, err
+	}
+	return false, nil
+}
+
 // keep makes the pack at path of the names in folder, unless it is there and whole.
 // A new one gets its name only when it is whole.
 func keep(path, folder string, names []string) error {
-	if whole(path, len(names)) == nil {
+	if whole(path, names) == nil {
 		return nil
 	}
 	// A tar that has outlived its program may still write to the one before.
@@ -312,7 +340,7 @@ func keep(path, folder string, names []string) error {
 	if _, err := run(strings.Join(names, "\x00"), "sh", "-c", packed, "sh", folder, work); err != nil {
 		return err
 	}
-	if err := whole(work, len(names)); err != nil {
+	if err := whole(work, names); err != nil {
 		return err
 	}
 	return os.Rename(work, path)
@@ -321,17 +349,33 @@ func keep(path, folder string, names []string) error {
 // packed is given FOLDER PACK, and on stdin the names in FOLDER.
 const packed = `cd "$1" && COPYFILE_DISABLE=1 tar --no-xattrs --no-recursion --null -cJf "$2" -T -`
 
-// whole reads the pack from end to end, with the sums that xz has put in, and says
-// what is wrong if it is damaged or has not so many names.
-func whole(pack string, names int) error {
-	list, err := run("", "tar", "-tJf", pack)
-	if err == nil && list == "" {
-		return errors.New("the pack is empty")
+// whole checks xz integrity and every name in the order given to tar. In the C
+// locale both tars escape backslashes and nonprinting bytes as in Go strings
+// (including octal escapes), but leave quotes literal. Do not trim the listing:
+// even the final spaces of a name matter.
+func whole(pack string, names []string) error {
+	cmd := exec.Command("tar", "-tJf", pack)
+	cmd.Env = append(os.Environ(), "LC_ALL=C", "TAR_OPTIONS=", "COPYFILE_DISABLE=1")
+	out, err := cmd.Output()
+	if err != nil {
+		return fmt.Errorf("list %s: %w", pack, err)
 	}
-	if n := strings.Count(list, "\n") + 1; err == nil && n != names {
-		return fmt.Errorf("the pack has %d names, not %d", n, names)
+	list := string(out)
+	for _, want := range names {
+		line, rest, found := strings.Cut(list, "\n")
+		if !found {
+			return fmt.Errorf("%s is missing %q", pack, want)
+		}
+		got, err := strconv.Unquote(`"` + strings.ReplaceAll(line, `"`, `\"`) + `"`)
+		if err != nil || got != want {
+			return fmt.Errorf("%s lists %q instead of %q", pack, line, want)
+		}
+		list = rest
 	}
-	return err
+	if list != "" {
+		return fmt.Errorf("%s has extra entries", pack)
+	}
+	return nil
 }
 
 // The two scripts run where the copy goes. A folder gets another name before it is
