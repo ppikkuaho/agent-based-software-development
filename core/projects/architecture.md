@@ -8,7 +8,7 @@ It hides where that is kept and how a folder is known again. To everybody else a
 **A home with a copy of the records works on the real projects:** it has the full paths of folder and repository, and the mark fits. Start it only where it can write nowhere else, and show that first.
 
 ## What is fixed
-"The regular look" is the review of this part after every 15 changes; no test checks those lines.
+The regular look is “review: one part”; `core whenever` gives the interval; no test checks those lines.
 
 | Fixed | Who checks it |
 |---|---|

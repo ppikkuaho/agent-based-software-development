@@ -6,7 +6,7 @@ Machines runs an agent's *turn* in its folder on this Mac, or a test on a *copy*
 It hides which machine it is, the pool (the user's other machines), where folders lie, who gets a place first, when this Mac is full, and how a *box* keeps a command to certain places. Its promises: `machines.go`.
 
 ## What is fixed
-On each machine our program `internal/holder/holder.py`, the *holder*, keeps a *place* and runs what it is given. "The regular look" is the review after every 15 changes.
+On each machine our program `internal/holder/holder.py`, the *holder*, keeps a *place* and runs what it is given. Regular look: “review: one part” (interval in `core whenever`).
 
 | Fixed | Who checks it |
 |---|---|

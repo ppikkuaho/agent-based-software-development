@@ -6,7 +6,7 @@ Agents starts and resumes agents and delivers messages. One *turn*: one `core-fr
 Its `Door` (`agents.go`) hides Freehand, models, makers, logins and conversation handling.
 
 ## What is fixed
-Regular look: every 15 changes. `Test…`: `agents_test.go`; `test_…`: `internal/turn/freehand`, with check.sh.
+Regular look: “review: one part”—`core whenever`. `Test…`: `agents_test.go`; `test_…`: `internal/turn/freehand`, with check.sh.
 
 | Fixed | Who checks it |
 |---|---|

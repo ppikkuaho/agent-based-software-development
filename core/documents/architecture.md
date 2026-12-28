@@ -6,7 +6,7 @@ Documents keeps every text of a project in all its versions: the charter, the li
 It hides where a text lies: in the records, in a file of the user's, or in the program itself, which brings the texts that a project begins with. What it promises the other parts stands in the comments of its `Door`, in `documents.go`.
 
 ## What is fixed
-"The regular look" is the review of this part after every 15 changes.
+The regular look is “review: one part”; `core whenever` gives the interval.
 
 | Fixed | Who checks it |
 |---|---|

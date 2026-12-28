@@ -4,7 +4,7 @@
 Housekeeping owns pauses, versions, backups and notifications when agents cannot reach the user. It hides trials, rollback, macOS restarts (`keep.sh`), backup times and places. See `Door` in `housekeeping.go`.
 
 ## What is fixed
-The regular look: review after every 15 changes.
+The regular look is “review: one part”; `core whenever` gives the interval.
 
 | Fixed | Who checks it |
 |---|---|

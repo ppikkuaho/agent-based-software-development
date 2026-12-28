@@ -53,10 +53,13 @@ type Door interface {
 	// Look says how the program stands.
 	Look(a *storage.Act) Report
 
-	// Use brings the version in folder into use, once the act is recorded; the
-	// program ends for it. If the new version does not come up, the one before goes
-	// on. It returns an error if folder is none that core/build.sh has made, and
-	// while another version is still coming, which the error names.
+	// Use starts an exchange when the act is recorded. The caller must supply
+	// a complete build in folder. If another exchange is pending, Use returns
+	// an error naming that build. It also returns an error if it cannot find
+	// folder/core as an executable. Use does not check who made the build or
+	// whether it is complete. A nil error does not guarantee startup: the program
+	// ends for the new version, and if that version does not come up, the
+	// previous one goes on.
 	Use(a *storage.Act, folder string) error
 
 	// Alarm has the script tell bring the person a word, and does not wait for it. Call it
