@@ -4,7 +4,7 @@
 Agents and the AI speaking for the user talk to GUI 2 through `core` commands. The Interface hides the caller, project, contact with the program during an exchange and which parts a command needs. It keeps no records. Its promises stand at its door, `commands.go`.
 
 ## What is fixed
-"The regular look" is the review of this part after every 15 changes.
+The regular look is “review: one part”; `core whenever` gives the interval.
 
 | Fixed | Who checks it |
 |---|---|

@@ -6,7 +6,7 @@ The Tracker knows what is open and who is next. Whatever somebody owes is an *it
 It hides waits across restarts, who may move an item, where failures send it, reminders and when an order gets a *place*. `core builders` sets how many orders may run at once. Its promises stand at `Door` in `tracker.go`.
 
 ## What is fixed
-"The regular look" is the review of this part after every 15 changes.
+The regular look is “review: one part”; `core whenever` gives the interval.
 
 | Fixed | Who checks it |
 |---|---|

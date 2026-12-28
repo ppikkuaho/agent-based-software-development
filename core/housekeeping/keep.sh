@@ -17,7 +17,10 @@
 #     find . -path '*/.git/left-out' -execdir sh -c 'cd .. && git checkout-index -f -z --stdin < .git/left-out && rm .git/left-out' ';'
 #     find . -maxdepth 2 -name '*.packed.txz' -print && find . -path '*/.git/left-out' -print
 #   4. Freehand's Python is ~/.local/share/gui2/inputs/python. `sh inputs.sh ~/.local/share/gui2/inputs` makes it, in a
-#   clone of ~/.local/share/gui2/core/projects/gui2.git; it needs python3.14 and the network. 5. install. Make
+#   clone of ~/.local/share/gui2/core/projects/gui2.git; it needs python3.14 and the network.
+#   The model services required by Agents lie outside the copy too (core/agents/architecture.md in that clone).
+#   Astra needs the user’s local model router.
+#   5. install. Make
 #   anew what lies outside: ~/.local/bin/core, executable, with the lines `#!/bin/sh` and
 #   `exec "$(cat ~/.local/share/gui2/core/housekeeping/current)/core" "$@"`; and from the clone of step 4
 #   core/commands/outside.md as ~/.claude/skills/gui2/SKILL.md. The session that speaks for the user puts the barrier back:

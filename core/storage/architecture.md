@@ -4,7 +4,7 @@
 Storage keeps every part's records and files under one folder, the *home*. It hides the database, how changes are recorded together, how it keeps a second program away and copies the home during work. See `storage.go`.
 
 ## What is fixed
-"The regular look" is the review of this part after every 15 changes; no test checks those lines.
+The regular look is “review: one part”; `core whenever` gives the interval; no test checks those lines.
 
 | Fixed | Who checks it |
 |---|---|
