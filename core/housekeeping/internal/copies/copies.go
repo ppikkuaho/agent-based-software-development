@@ -4,13 +4,16 @@ package copies
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"errors"
 	"fmt"
+	"hash"
 	"io/fs"
 	"log"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -155,15 +158,19 @@ func (c *Copies) send(to, day string) error {
 			return err
 		}
 	}
+	if err := pack(home, filepath.Join(c.folder, "cache", "packs"), repositories); err != nil {
+		log.Printf("packing the copy: %v", err)
+	}
 	part := day + "." + try + ".part"
-	rsync := []string{"rsync", "-rlpt", "-e", strings.Join(ssh, " ")}
+	// c, or a pack that was damaged there would be linked, damaged, into every night.
+	rsync := []string{"rsync", "-rlptc", "-e", strings.Join(ssh, " ")}
 	if before != "" {
 		rsync = append(rsync, "--link-dest=../"+before)
 	}
 	if _, err := run("", append(rsync, home+"/", to+"/"+part+"/")...); err != nil {
 		return err
 	}
-	_, err = run(whole, append(shell, folder, day, part)...)
+	_, err = run(arrived, append(shell, folder, day, part)...)
 	return err
 }
 
@@ -192,6 +199,141 @@ func onlyInUse(home string) error {
 	return err
 }
 
+// pack puts packs in place of what lies in the copy in home: of the folders
+// PART/KIND/NAME one for each NAME in a part, PART/NAME.packed.txz, and one of the
+// records. If repositories lie one deeper, as PART/KIND/X/NAME, NAME is theirs. The
+// repositories of projects stay: Git has packed them, and only what is new in them
+// has to be sent. The head of keep.sh says how packs are unpacked; with one that
+// does not, nothing is packed.
+//
+// The packs stay in the folder cache until what they hold has changed. So the same
+// file goes along the next night, and is not sent again.
+func pack(home, cache string, repositories []string) error {
+	steps, err := os.ReadFile(filepath.Join(home, "housekeeping", "keep.sh"))
+	if !bytes.Contains(steps, []byte("packed.txz")) {
+		return fmt.Errorf("its keep.sh does not say how to unpack it: %v", err)
+	}
+	if err := os.MkdirAll(cache, 0700); err != nil {
+		return err
+	}
+	type content struct {
+		tops, names []string // from home, and from the folder of the pack
+		sum         hash.Hash
+	}
+	packs := map[string]*content{}
+	var top string // the folder that the walk is in, one of p.tops
+	var p *content
+	err = filepath.WalkDir(home, func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		name, _ := filepath.Rel(home, path)
+		parts := strings.Split(name, "/")
+		if !strings.HasPrefix(name, top+"/") {
+			of := filepath.Join(parts[0], filepath.Base(name))
+			switch {
+			case slices.Contains(repositories, path):
+				return fs.SkipDir
+			case name == "records.db":
+				of = name
+			case len(parts) < 3 || !d.IsDir():
+				return nil
+			case len(parts) == 3: // A folder of repositories is not one pack: each has its own.
+				if inner, _ := fs.Glob(os.DirFS(path), "*/.git"); inner != nil {
+					return nil
+				}
+			}
+			if packs[of] == nil {
+				packs[of] = &content{sum: sha256.New()}
+				fmt.Fprintln(packs[of].sum, packed) // Packed in another way it is another pack.
+			}
+			top, p = name, packs[of]
+			p.tops = append(p.tops, name)
+		}
+		p.names = append(p.names, "./"+strings.TrimPrefix(name, parts[0]+"/"))
+		info, err := d.Info()
+		if err != nil {
+			return err
+		}
+		fmt.Fprintf(p.sum, "%q %v\n", name, info.Mode())
+		if !d.IsDir() { // The time of a folder can be new in each copy.
+			fmt.Fprintln(p.sum, info.Size(), info.ModTime().UnixNano())
+		}
+		if d.Type() == fs.ModeSymlink {
+			to, err := os.Readlink(path)
+			fmt.Fprintf(p.sum, "%q\n", to)
+			return err
+		}
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	root, err := os.OpenRoot(home) // and nothing outside it is removed
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	used := map[string]bool{}
+	for of, p := range packs {
+		name := fmt.Sprintf("%x", p.sum.Sum(nil))
+		used[name] = true
+		err := keep(filepath.Join(cache, name), filepath.Join(home, filepath.Dir(of)), p.names)
+		if err == nil {
+			err = os.Link(filepath.Join(cache, name), filepath.Join(home, of+".packed.txz"))
+		}
+		if err != nil { // A copy that is too large is better than none.
+			log.Printf("%q goes unpacked: %v", p.tops, err)
+			continue
+		}
+		for _, top := range p.tops {
+			if err := root.RemoveAll(top); err != nil {
+				log.Printf("%s goes packed and unpacked: %v", top, err)
+			}
+		}
+	}
+	old, err := os.ReadDir(cache)
+	for _, o := range old {
+		if !used[o.Name()] {
+			err = errors.Join(err, os.Remove(filepath.Join(cache, o.Name())))
+		}
+	}
+	return err
+}
+
+// keep makes the pack at path of the names in folder, unless it is there and whole.
+// A new one gets its name only when it is whole.
+func keep(path, folder string, names []string) error {
+	if whole(path, len(names)) == nil {
+		return nil
+	}
+	// A tar that has outlived its program may still write to the one before.
+	work := path + "." + strconv.FormatInt(time.Now().UnixNano(), 10)
+	if _, err := run(strings.Join(names, "\x00"), "sh", "-c", packed, "sh", folder, work); err != nil {
+		return err
+	}
+	if err := whole(work, len(names)); err != nil {
+		return err
+	}
+	return os.Rename(work, path)
+}
+
+// packed is given FOLDER PACK, and on stdin the names in FOLDER.
+const packed = `cd "$1" && COPYFILE_DISABLE=1 tar --no-xattrs --no-recursion --null -cJf "$2" -T -`
+
+// whole reads the pack from end to end, with the sums that xz has put in, and says
+// what is wrong if it is damaged or has not so many names.
+func whole(pack string, names int) error {
+	list, err := run("", "tar", "-tJf", pack)
+	if err == nil && list == "" {
+		return errors.New("the pack is empty")
+	}
+	if n := strings.Count(list, "\n") + 1; err == nil && n != names {
+		return fmt.Errorf("the pack has %d names, not %d", n, names)
+	}
+	return err
+}
+
 // The two scripts run where the copy goes. A folder gets another name before it is
 // removed: a removal that is broken off leaves nothing that looks like a night, and
 // a try whose connection died cannot make its half removed copy a good one. The
@@ -212,9 +354,9 @@ test "$free" -ge "$3" || { echo "only $((free / gb)).$((free % gb * 10 / gb)) GB
 ls -d ????-??-?? 2> /dev/null | tail -n 1
 }`
 
-// whole is given FOLDER DAY PART. PART has arrived whole and becomes the copy of
+// arrived is given FOLDER DAY PART. PART has arrived whole and becomes the copy of
 // DAY; then seven nights stay.
-const whole = `{
+const arrived = `{
 set -eu
 cd "$1"
 sync

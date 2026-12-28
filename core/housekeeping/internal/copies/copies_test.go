@@ -1,6 +1,8 @@
 package copies
 
 import (
+	"errors"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -222,6 +224,202 @@ rm "$COPIES_TEST_STOP"
 	f.now = f.now.AddDate(0, 0, 1)
 	f.step()
 	f.nights("2026-01-01", "2026-01-02") // and nothing unfinished
+}
+
+// Protects: a night that cannot be put back, or has a pack of the night before. Nobody would notice for months.
+func TestPackedNightsComeBack(t *testing.T) {
+	f := setUp(t)
+	f.copyTo()
+	write := func(name, text string) {
+		f.Helper()
+		path := filepath.Join(f.home, name)
+		f.must(os.MkdirAll(filepath.Dir(path), 0700))
+		f.must(os.WriteFile(path, []byte(text), 0600))
+		old := time.Date(2025, 12, 1, 0, 0, 0, 5000, time.Local)
+		f.must(os.Chtimes(path, old, old))
+	}
+	keep, err := os.ReadFile("../../keep.sh")
+	f.must(err)
+	write("housekeeping/keep.sh", string(keep))
+	for _, name := range []string{"idle", "busy", "stuck", "torn"} {
+		write("agents/sessions/"+name+"/said \n\"1\"", name)
+		write("agents/trace/"+name+"/deep/log", name)
+	}
+	write("agents/sessions/busy/gone", "gone")
+	write("agents/single", "single")
+	for _, name := range []string{"one", "two"} {
+		write("machines/folders/project/"+name+"/file", name)
+		write("machines/folders/project/"+name+"/.git", "gitdir: nowhere")
+	}
+	f.must(os.Mkdir(filepath.Join(f.home, "agents/sessions/omitted"), 0700))
+	f.must(os.Mkdir(filepath.Join(f.home, "agents/sessions/idle/empty"), 0700))
+	f.must(os.Symlink("said", filepath.Join(f.home, "agents/sessions/idle/link")))
+	f.must(exec.Command("git", "init", "-q", "--bare", filepath.Join(f.home, "projects/p.git")).Run())
+
+	f.must(errors.Join(os.Chmod(filepath.Join(f.home, "projects"), 0700), os.Chmod(filepath.Join(f.home, "projects/p.git"), 0700)))
+
+	// This tar fails for stuck, breaks off torn, and silently skips the only entry for omitted.
+	// This rsync fails while there is a file refuse.
+	programs := t.TempDir()
+	for name, script := range map[string]string{"tar": `test "$4" = -cJf || exec "$REAL" "$@"
+cat > "$0.names"
+if grep -q /omitted "$0.names"; then exec "$REAL" -cJf "$5" -T /dev/null; fi
+"$REAL" "$@" < "$0.names" || exit
+if grep -q /stuck "$0.names"; then echo stuck >&2; exit 1; fi
+if grep -q /torn "$0.names"; then head -c 100 "$5" > "$0.half"; cp "$0.half" "$5"; fi
+`, "rsync": `test ! -e "$0.refuse" || exit 1
+exec "$REAL" "$@"
+`} {
+		real, err := exec.LookPath(name)
+		f.must(err)
+		f.must(os.WriteFile(filepath.Join(programs, name), []byte("#!/bin/sh\nREAL='"+real+"'\n"+script), 0700))
+	}
+	t.Setenv("PATH", programs+string(os.PathListSeparator)+os.Getenv("PATH"))
+	made := func() map[string]fs.FileInfo {
+		all := map[string]fs.FileInfo{}
+		entries, err := os.ReadDir(filepath.Join(f.home, "housekeeping/cache/packs"))
+		f.must(err)
+		for _, e := range entries {
+			info, err := e.Info()
+			f.must(err)
+			all[e.Name()] = info
+		}
+		return all
+	}
+
+	first := f.listing(f.home)
+	f.must(os.WriteFile(filepath.Join(programs, "rsync.refuse"), nil, 0600))
+	f.step()
+	f.nights()
+	before := made()
+	f.must(os.Remove(filepath.Join(programs, "rsync.refuse")))
+	f.step()
+	kept := 0
+	for name, info := range made() {
+		if old := before[name]; old != nil && os.SameFile(old, info) {
+			kept++
+		}
+	}
+	if len(before) != 6 || len(made()) != 6 || kept != 5 { // the records are new each time
+		t.Errorf("after a try that failed there were %d packs, then %d, and %d of them were not made again", len(before), len(made()), kept)
+	}
+	f.must(os.Rename(filepath.Join(f.home, "agents/sessions/busy/said \n\"1\""), filepath.Join(f.home, "agents/sessions/busy/longer")))
+	f.must(os.Remove(filepath.Join(f.home, "agents/sessions/busy/gone")))
+	second := f.listing(f.home)
+	sent, err := os.ReadFile(filepath.Join(f.to, "2026-01-01/housekeeping/used.packed.txz"))
+	f.must(err)
+	for name, info := range made() { // one byte of this pack is damaged here
+		path := filepath.Join(f.home, "housekeeping/cache/packs", name)
+		if text, _ := os.ReadFile(path); string(text) == string(sent) {
+			text[len(text)/2] ^= 1
+			f.must(errors.Join(os.WriteFile(path, text, 0600), os.Chtimes(path, info.ModTime(), info.ModTime())))
+			sent = nil
+		}
+	}
+	if sent != nil {
+		t.Error("the pack that was sent is not in the cache")
+	}
+	f.now = f.now.AddDate(0, 0, 1)
+	f.step()
+	write("housekeeping/keep.sh", "of a version before there were packs")
+	third := f.listing(f.home)
+	f.now = f.now.AddDate(0, 0, 1)
+	f.step()
+	nights := []string{"2026-01-01", "2026-01-02", "2026-01-03"}
+	f.nights(nights...)
+
+	packs := func(night string) (all []string) {
+		for _, pattern := range []string{"*.packed.txz", "*/*.packed.txz"} {
+			some, _ := filepath.Glob(filepath.Join(f.to, night, pattern))
+			for _, path := range some {
+				all = append(all, strings.TrimPrefix(path, filepath.Join(f.to, night)+"/"))
+			}
+		}
+		return all
+	}
+	want := []string{"records.db.packed.txz", "agents/busy.packed.txz", "agents/idle.packed.txz", "housekeeping/used.packed.txz", "machines/one.packed.txz", "machines/two.packed.txz"}
+	for i, want := range [][]string{want, want, nil} {
+		if got := packs(nights[i]); !slices.Equal(got, want) {
+			t.Errorf("the packs of %s: %q, not %q", nights[i], got, want)
+		}
+	}
+	same := func(name string) bool {
+		a, err := os.Stat(filepath.Join(f.to, nights[0], name))
+		b, err2 := os.Stat(filepath.Join(f.to, nights[1], name))
+		f.must(errors.Join(err, err2))
+		return os.SameFile(a, b)
+	}
+	if !same("agents/idle.packed.txz") || same("agents/busy.packed.txz") {
+		t.Error("the pack of an agent that did nothing was sent again, or that of one at work was not")
+	}
+
+	var steps []string
+	for _, line := range strings.Split(string(keep), "\n") {
+		if line, is := strings.CutPrefix(line, "#     find "); is {
+			steps = append(steps, "find "+line)
+		}
+	}
+	if len(steps) != 2 {
+		t.Fatalf("the steps in keep.sh: %q", steps)
+	}
+	for i, want := range []map[string]string{first, second, third} {
+		put := filepath.Join(t.TempDir(), "home")
+		f.must(exec.Command("rsync", "-rlpt", filepath.Join(f.to, nights[i])+"/", put+"/").Run())
+		for _, step := range steps {
+			cmd := exec.Command("sh", "-c", step)
+			cmd.Dir = put
+			if said, err := cmd.CombinedOutput(); err != nil {
+				t.Errorf("%s: %v: %s", step, err, said)
+			}
+		}
+		got := f.listing(put)
+		for name := range want {
+			if got[name] != want[name] {
+				t.Errorf("put back, %s has %q as %q, and the home had %q", nights[i], name, got[name], want[name])
+			}
+		}
+		if len(got) != len(want) {
+			t.Errorf("put back, %s has %d files and folders, and the home had %d", nights[i], len(got), len(want))
+		}
+		if s, err := os.ReadFile(filepath.Join(put, "records.db")); err != nil || !strings.HasPrefix(string(s), "SQLite") {
+			t.Errorf("the records of %s: %v", nights[i], err)
+		}
+	}
+}
+
+// listing is what the files and folders of a home are, but for the records and what the copy leaves out.
+func (f *fixture) listing(home string) map[string]string {
+	f.Helper()
+	all := map[string]string{}
+	f.must(filepath.WalkDir(home, func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		name, _ := filepath.Rel(home, path)
+		switch name {
+		case ".", "lock", "records.db", "records.db-wal", "records.db-shm", "housekeeping/versions/old":
+			return nil
+		case "housekeeping/cache":
+			return fs.SkipDir
+		}
+		info, err := d.Info()
+		if err != nil {
+			return err
+		}
+		all[name] = info.Mode().String()
+		if d.Type() == fs.ModeSymlink {
+			to, err := os.Readlink(path)
+			all[name] += to
+			return err
+		}
+		if d.Type().IsRegular() {
+			text, err := os.ReadFile(path)
+			all[name] += info.ModTime().Format(time.DateTime) + string(text) // the rsync of macOS sends whole seconds
+			return err
+		}
+		return nil
+	}))
+	return all
 }
 
 func (f *fixture) until(what string, is func() bool) {

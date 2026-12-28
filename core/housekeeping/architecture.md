@@ -22,11 +22,12 @@ The regular look: review after every 15 changes.
 
 ## Why it is so
 - **A script turns a version back, not `core`:** one that cannot start cannot do it. Nor does macOS start `core`: its permission to read the user's folders hangs on the helper that runs the script, which must not end with each version.
-- **A version counts as up after ten seconds, not at once.** One that cannot read the records ends in its first seconds.
-- **At night the whole home is copied, not a list of what matters,** which somebody would have to keep. Of the versions only the one in use goes along.
+- **A version counts as up after ten seconds.** One that cannot read the records ends sooner.
+- **Copying the whole home nightly** avoids maintaining a list. Only the version in use goes along.
+- **Packs stay in `cache` until their contents change.** Even on retries only new packs need sending. Without unpacking instructions in `keep.sh` nothing is packed.
 - **A missing copy shows in `core list` by its age:** a try that hangs or never began leaves no error.
 - **Before a new version only the records need copying.** No version or copy goes until the user has said when (2357).
-- **One loop for copies and versions,** so they never meet. The price: a version waits for a copy under way.
+- **One loop for copies and versions** prevents overlap. A version waits for a copy.
 - **`tell` alone knows how often the user is told.** At first `core` and `keep.sh` each had a rule for it.
 
 ## What was left out
