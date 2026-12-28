@@ -17,6 +17,7 @@ import hashlib
 import json
 import os
 import resource
+import shlex
 import shutil
 import signal
 import socketserver
@@ -208,12 +209,13 @@ def copy(job):
            "GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": "maintenance.autoDetach", "GIT_CONFIG_VALUE_0": "false"}
 
     def shell(which):
-        # A previous copy can have written a .profile that exits successfully. Only the
-        # shell reaching the next line counts, not anything printed on stdout or stderr.
+        # A previous copy's .profile can change directory or exit successfully. Only the
+        # shell back in the checkout counts, not anything printed on stdout or stderr.
         read, write = os.pipe()
         with os.fdopen(read, "rb", buffering=0) as started, os.fdopen(write, "wb"):
             os.set_blocking(read, False)  # Never wait for a background process to close its end.
             script = ('[ ! -f "$HOME/.profile" ] || . "$HOME/.profile"\n'
+                      f'builtin cd -- {shlex.quote(os.path.abspath(files))} || builtin exit $?\n'
                       f'builtin printf + >&{write}\nexec {write}>&-\n' + job[which])
             exit = step([*(job["Box"] or []), "/bin/bash", "-c", script], files, env, pass_fds=(write,))
             if exit == 0 and started.read(1) != b"+":

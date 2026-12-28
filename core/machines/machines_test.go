@@ -884,28 +884,69 @@ END
 	f = setUp(t)
 	f.pool(`{"far": {"places": 1, "processors": 2}}`, "")
 	f.must(os.WriteFile(filepath.Join(f.home, "machines/box.json"), []byte(`{"write": []}`), 0600))
+	// Protects main: a previous copy's .profile can send either shell to a
+	// different tree, where even a check that should fail can pass.
+	out, err := exec.Command("sh", "-ec", `cd "$1/work"
+cat > prepare.sh <<'END'
+echo "PREPARE ${SETTING:-clean}"
+if [ -f "$HOME/.profile" ]; then
+    echo 'cd "$HOME" && export SETTING=changed' > "$HOME/.profile"
+fi
+END
+echo 'echo "CHECK ${SETTING:-clean}"; exit 42' > check.sh
+git add prepare.sh check.sh
+git -c user.name=a -c user.email=a@localhost commit -qm scripts
+git push -q "$2" main`, "sh", f.home, f.project).CombinedOutput()
+	if err != nil {
+		t.Fatalf("%v: %s", err, out)
+	}
 	plain := strings.TrimSpace(f.main())
-	prepared := f.commit(`{"prepare":"echo PREPARE; : > \"$HOME/.profile\""}`)
+	prepared := f.commit(`{"prepare":"sh prepare.sh"}`)
 	f.start()
 
-	// Protects main: a previous copy's .profile can end either shell before the check runs,
-	// even when prepare itself would replace the profile.
-	const check = "echo CHECK; exit 42"
-	checks := map[string]string{plain: "CHECK\n", prepared: "PREPARE\nCHECK\n"}
-	for from, output := range checks {
+	const check = "sh check.sh"
+	fails := func(from, output string) {
+		t.Helper()
 		if r := run(from, machines.Check, check); r.Is != number.Bad || r.Exit != 42 || r.Output != output {
 			t.Errorf("wanted exit 42 and %q: %+v", output, r)
 		}
 	}
-	const guard = `echo 'echo PROFILE; [ -t 0 ] || exit 0' > "$HOME/.profile"`
-	if far := run(plain, machines.OnCopy, guard); far.Where != "far" || far.Is != number.Good || boxed() != "" {
+	fails(plain, "CHECK clean\n")
+	fails(prepared, "PREPARE clean\nCHECK clean\n")
+
+	const divert = `echo 'echo STALE_PREPARE' > "$HOME/prepare.sh"
+echo 'echo STALE_CHECK' > "$HOME/check.sh"
+echo 'cd "$HOME" && export SETTING=first' > "$HOME/.profile"`
+	if far := run(plain, machines.OnCopy, divert); far.Where != "far" || far.Is != number.Good || boxed() != "" {
 		t.Errorf("a copy elsewhere is in the box: %+v", far)
 	}
-	for from, output := range checks {
+	fails(plain, "CHECK first\n")
+	fails(prepared, "PREPARE first\nCHECK changed\n")
+	if r := run(plain, machines.Check, "cat old"); r.Is != number.Good || r.Output != "old\n" {
+		t.Errorf("reading the commit after the profile changed directory: %+v", r)
+	}
+
+	// Even when the checkout is gone, never fall back to the profile's directory.
+	const move = `echo 'cd "$HOME" && mv "${OLDPWD:?}" moved && : > .profile && echo MOVED' > "$HOME/.profile"`
+	if r := run(plain, machines.OnCopy, move); r.Is != number.Good {
+		t.Fatal(r)
+	}
+	if r := run(plain, machines.Check, check); r.Is != number.Bad || r.Exit == 0 ||
+		!strings.HasPrefix(r.Output, "MOVED\n") || strings.Contains(r.Output, "CHECK") {
+		t.Errorf("check without its checkout: %+v", r)
+	}
+
+	// A profile can end either shell before the check runs, even when prepare
+	// itself would replace the profile.
+	const guard = `echo 'echo PROFILE; [ -t 0 ] || exit 0' > "$HOME/.profile"`
+	if r := run(plain, machines.OnCopy, guard); r.Is != number.Good {
+		t.Fatal(r)
+	}
+	for _, from := range []string{plain, prepared} {
 		r := run(from, machines.Check, check)
 		if r.Is != number.Bad || r.Exit == 0 || strings.Count(r.Output, "PROFILE\n") != 1 ||
 			strings.Contains(r.Output, "CHECK") || strings.Contains(r.Output, "PREPARE") {
-			t.Errorf("check that printed %q before the profile ended the shell: %+v", output, r)
+			t.Errorf("check of %s after the profile ended the shell: %+v", from, r)
 		}
 	}
 }
