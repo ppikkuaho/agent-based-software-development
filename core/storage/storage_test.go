@@ -1,6 +1,7 @@
 package storage_test
 
 import (
+	"bufio"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -249,11 +250,21 @@ func TestCopyMadeWhileActsGoOn(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer os.RemoveAll(home)
+	t.Cleanup(func() { os.RemoveAll(home) })
 	s := open(t, home)
 	defer s.Close()
+
+	// The home has records but has not given out its first number yet.
+	act(t, s, func(a *storage.Act) { items.Put(a, 0, item{"before"}) })
+	first, records := filepath.Join(t.TempDir(), "copy"), t.TempDir()
+	if err := errors.Join(s.Copy(first), s.CopyRecords(filepath.Join(records, "records.db"))); err != nil {
+		t.Fatal(err)
+	}
+	checkRecords(t, first, 0)
+	checkRecords(t, records, 0)
+
 	s.Folder("housekeeping")
-	copied := []string{"projects.json", "agents/top.txt", "agents/crew/builder-1/cache/work.txt", "later/new/file"}
+	copied := []string{"projects.json", "agents/top.txt", "agents/crew/builder-1/cache/work.txt", "later/new/file", ".git/work.lock"}
 	left := []string{"machines/cache/go/made", "housekeeping/cache/made"}
 	for _, name := range slices.Concat(copied, left) {
 		path := filepath.Join(home, name)
@@ -266,12 +277,14 @@ func TestCopyMadeWhileActsGoOn(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer socket.Close()
-	git := func(args ...string) {
+	git := func(args ...string) string {
 		t.Helper()
 		args = append([]string{"-c", "user.name=t", "-c", "user.email=t@localhost"}, args...)
-		if out, err := exec.Command("git", args...).CombinedOutput(); err != nil {
+		out, err := exec.Command("git", args...).CombinedOutput()
+		if err != nil {
 			t.Fatalf("git %v: %v: %s", args, err, out)
 		}
+		return strings.TrimSpace(string(out))
 	}
 	work := t.TempDir()
 	git("init", "-q", "-b", "main", work)
@@ -285,6 +298,16 @@ func TestCopyMadeWhileActsGoOn(t *testing.T) {
 	}
 	git("-C", work, "add", ".")
 	git("-C", work, "commit", "-q", "-m", "one")
+	tip := git("-C", work, "rev-parse", "HEAD")
+	// Like a project before Git packs its branches for the first time.
+	for _, name := range []string{"first.git", "quiet.git"} {
+		project := filepath.Join(home, "projects", name)
+		git("init", "-q", "--bare", "-b", "main", project)
+		git("-C", project, "fetch", "-q", work, "refs/heads/main:refs/heads/main")
+		if _, err := os.Stat(filepath.Join(project, "packed-refs")); !errors.Is(err, fs.ErrNotExist) {
+			t.Fatalf("%s should have only loose branches: %v", project, err)
+		}
+	}
 	git("clone", "-q", "--bare", work, filepath.Join(home, "projects/p.git"))
 
 	// The work goes on in the copy's worst moments, in a clone that borrows objects and in what it borrows from:
@@ -292,9 +315,18 @@ func TestCopyMadeWhileActsGoOn(t *testing.T) {
 	// clone whole, its branches come last. After packed-refs it packs the branches, and after the lender's objects
 	// the clone gives its own away.
 	lender, clone := filepath.Join(home, "projects/p.git"), filepath.Join(home, "machines/folders/p/one")
+	git("-C", lender, "branch", "early")
 	git("clone", "-q", "--shared", lender, clone)
 	git("-C", clone, "branch", "early")
 	agentsWork(t, home, lender, git)
+	bare, shared := "projects/quiet.git", "machines/folders/q/work"
+	next := git("-C", filepath.Join(home, bare), "commit-tree", "main^{tree}", "-p", "main", "-m", "next")
+	holdRef(t, filepath.Join(home, bare), "refs/heads/main", next)
+	holdRef(t, filepath.Join(home, shared), "refs/remotes/origin/main", "HEAD")
+	locks := []string{bare + "/config.lock", shared + "/.git/index.lock"}
+	for _, lock := range locks {
+		write(t, filepath.Join(home, lock), "busy")
+	}
 	folders := listing(t, filepath.Join(home, "machines/folders"))
 	tools := t.TempDir()
 	real, err := exec.LookPath("cp")
@@ -311,6 +343,8 @@ work() { (
 	git -C "$C" fetch -q && git -C "$C" update-ref refs/heads/theirs origin/main && git -C "$C" commit -q --allow-empty -m mine
 ) > "` + tools + `/words" 2>&1 || { cat "` + tools + `/words" >&2; exit 9; }; }
 case $2 in "$C"/.git/HEAD | "$C"/.git/*refs | "$C"/.git/objects | "$L"/HEAD | "$L"/*refs | "$L"/objects) work;; esac
+# First publication in first.git and a later one in the lender, after Copy listed the names.
+case $2 in */projects/first.git/refs | "$L"/refs) git -C "${2%/refs}" pack-refs --all || exit 9;; esac
 test -e "$T"; new=$?
 "` + real + `" "$@"; exit=$?
 if test $new = 1 && test -e "$T/refs"; then work; "` + real + `" -Rp "$C/.git/refs/." "$T/refs"; fi
@@ -328,6 +362,9 @@ exit $exit
 	var before number.N
 	act(t, s, func(a *storage.Act) {
 		before = a.Number()
+		if before != 1 {
+			t.Errorf("the home starts at %d, not 1", before)
+		}
 		items.Put(a, before, item{"before"})
 	})
 	stop, stopped, meanwhile := make(chan bool), make(chan bool), number.N(0)
@@ -352,18 +389,8 @@ exit $exit
 		t.Fatal(err)
 	}
 
-	for _, folder := range []string{to, alone} {
-		c := open(t, folder)
-		act(t, c, func(a *storage.Act) {
-			if one, ok := items.Get(a, before); !ok || one.Text != "before" {
-				t.Errorf("the record in the copy: %v, %v", one, ok)
-			}
-			if n := a.Number(); n <= before+100000 {
-				t.Errorf("the copy gives %d, after %d in the home", n, before)
-			}
-		})
-		c.Close()
-	}
+	checkRecords(t, to, before)
+	checkRecords(t, alone, before)
 	act(t, s, func(a *storage.Act) {
 		if n := a.Number(); n != before+meanwhile+1 {
 			t.Errorf("the home itself counts on at %d, after %d and %d more", n, before, meanwhile)
@@ -379,16 +406,79 @@ exit $exit
 			t.Errorf("%s is in the copy: %v", name, err)
 		}
 	}
-	git("-C", lender, "rev-parse", "--verify", "main~5") // there were commits meanwhile
-	// Without this the clone in the copy would borrow from the home, and nothing would seem to be missing.
-	borrows := filepath.Join(to, "machines/folders/p/one/.git/objects/info/alternates")
-	if err := os.WriteFile(borrows, []byte(filepath.Join(to, "projects/p.git/objects")+"\n"), 0600); err != nil {
+	for _, lock := range append(locks, bare+"/refs/heads/main.lock", shared+"/.git/refs/remotes/origin/main.lock") {
+		if _, err := os.Lstat(filepath.Join(home, lock)); err != nil {
+			t.Error(err)
+		}
+		if _, err := os.Lstat(filepath.Join(to, lock)); !errors.Is(err, fs.ErrNotExist) {
+			t.Errorf("Git's lock %s in the copy: %v", lock, err)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(home, "projects/first.git/packed-refs")); err != nil {
 		t.Fatal(err)
 	}
+	git("-C", lender, "rev-parse", "--verify", "main~5") // there were commits meanwhile
+	// Neither restored clone should be able to borrow missing objects from the home.
+	for _, folder := range []string{"machines/folders/p/one", shared} {
+		write(t, filepath.Join(to, folder, ".git/objects/info/alternates"), filepath.Join(to, "projects/p.git/objects")+"\n")
+	}
 	comesBack(t, home, to, folders)
-	for repository, branch := range map[string]string{"machines/folders/p/one": "early", "projects/p.git": "main"} {
-		git("-C", filepath.Join(to, repository), "fsck", "--connectivity-only")
-		git("-C", filepath.Join(to, repository), "rev-parse", "--verify", branch+"^{commit}")
+	git("-C", filepath.Join(to, "projects/p.git"), "rev-parse", "--verify", "main^{commit}")
+	for _, r := range []struct{ folder, branch string }{
+		{"projects/first.git", "main"}, {bare, "main"}, {"projects/p.git", "early"},
+		{"machines/folders/p/one", "early"}, {shared, "origin/main"},
+	} {
+		path := filepath.Join(to, r.folder)
+		git("-C", path, "fsck", "--connectivity-only")
+		if got := git("-C", path, "rev-parse", "--verify", r.branch+"^{commit}"); got != tip {
+			t.Errorf("%s in %s is %s, not %s", r.branch, path, got, tip)
+		}
+	}
+	git("-C", filepath.Join(to, bare), "update-ref", "refs/heads/main", next, tip)
+	git("-C", filepath.Join(to, shared), "update-ref", "refs/remotes/origin/main", "HEAD", tip)
+}
+
+func checkRecords(t *testing.T, folder string, before number.N) {
+	t.Helper()
+	c := open(t, folder)
+	defer c.Close()
+	act(t, c, func(a *storage.Act) {
+		if one, ok := items.Get(a, before); !ok || one.Text != "before" {
+			t.Errorf("the record in the copy: %v, %v", one, ok)
+		}
+		want := before + number.N(len(runs.All(a))) + 100001
+		if n := a.Number(); n != want {
+			t.Errorf("%s gives %d, not %d", folder, n, want)
+		}
+	})
+}
+
+// holdRef keeps Git's locks in place until the copy has been tried.
+func holdRef(t *testing.T, folder, ref, to string) {
+	t.Helper()
+	cmd := exec.Command("git", "-C", folder, "update-ref", "--stdin")
+	cmd.Stderr = os.Stderr
+	in, err := cmd.StdinPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, err := cmd.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := errors.Join(in.Close(), cmd.Wait()); err != nil {
+			t.Error(err)
+		}
+	})
+	if _, err := fmt.Fprintf(in, "update %s %s\nprepare\n", ref, to); err != nil {
+		t.Fatal(err)
+	}
+	if line, err := bufio.NewReader(out).ReadString('\n'); err != nil || line != "prepare: ok\n" {
+		t.Fatalf("prepare %s: %q, %v", ref, line, err)
 	}
 }
 
@@ -402,7 +492,7 @@ func write(t *testing.T, path, text string) {
 // agentsWork makes the folders q/work, with every kind of change, q/set, where a
 // setting names a program, and q/broken, which Git does not understand. Links lead
 // out of q/work and to it.
-func agentsWork(t *testing.T, home, lender string, git func(...string)) {
+func agentsWork(t *testing.T, home, lender string, git func(...string) string) {
 	t.Helper()
 	of := func(name string) string { return filepath.Join(home, "machines/folders/q", name) }
 	for _, name := range []string{"work", "set", "broken"} {
@@ -410,6 +500,7 @@ func agentsWork(t *testing.T, home, lender string, git func(...string)) {
 	}
 	write(t, of("work/edited"), "EDITED\n") // as long as before
 	write(t, of("work/crlf"), "crlf\r\n")   // to Git unchanged
+	write(t, of("work/deep/refs/heads/main.lock"), "work")
 	write(t, of("work/new"), "new")
 	write(t, of("work/ignored"), "ignored")
 	write(t, of("work/only here"), "only here")
