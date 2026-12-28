@@ -98,6 +98,9 @@ func TestMain(m *testing.M) {
 // Look says, a line of the pause with what pauses says, any other with what Use says
 // to it. It ends as core does.
 func standIn(home string) {
+	if housekeeping.TurnBack(home) {
+		os.Exit(0)
+	}
 	versions.Trial = time.Second
 	s, err := storage.Open(home)
 	if err != nil {
@@ -354,19 +357,37 @@ func TestUse(t *testing.T) {
 	remove("next")
 	comesUp(third)
 
-	// A version that ends on trial, three times the same build: keep.sh writes failed,
-	// removes next and starts the one before. The reason is always that of this time.
+	// Three failures of the same build. Only the reason for this exchange counts.
+	current := third
 	for i := range 3 {
 		reason := fmt.Sprintf("panic: no such column\nthe %d. time", i+1)
-		write("failed", begin(third, 5+i)+"\n"+reason)
-		remove("next")
+		next := begin(current, 5+i)
+		failure := next + "\n" + reason
+		write("failed", failure)
+		switch i {
+		case 0: // ordinary rollback
+			remove("next")
+		case 1: // on a retry an older version even wrote current before it was cut off
+			current = next
+			write("current", current)
+			remove("next")
+		case 2: // an older keep.sh starts the failed trial again after an interruption
+			start(t, home).ends()
+			is(current, "")
+		}
+
 		p := start(t, home)
 		if e := p.over(); !reflect.DeepEqual(e, housekeeping.Report{Version: filepath.Dir(p.cmd.Path), Failed: build, Reason: reason}) {
 			t.Errorf("turned back, and Look says %+v", e)
 		}
-		is(third, "")
+		is(current, "")
+		if read("failed") != failure {
+			t.Errorf("the failure changed to %q", read("failed"))
+		}
 		p.kill()
 	}
+	current = begin(current, 8) // a fresh exchange of that build can still succeed
+	comesUp(current)
 
 	// Without a copy of the records no version comes into use.
 	remove("cache/before")
@@ -378,6 +399,6 @@ func TestUse(t *testing.T) {
 	if e := p.over(); e.Failed != build || e.Reason == "" {
 		t.Errorf("without a copy Look says %+v", e)
 	}
-	is(third, "")
+	is(current, "")
 	p.kill()
 }

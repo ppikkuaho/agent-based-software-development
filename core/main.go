@@ -47,6 +47,9 @@ func findHome() (string, error) {
 }
 
 func serve(home, socket string) error {
+	if housekeeping.TurnBack(home) {
+		return nil
+	}
 	program, err := os.Executable()
 	if err != nil {
 		return err

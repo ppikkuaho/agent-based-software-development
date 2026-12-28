@@ -2,9 +2,9 @@
 // turned back.
 //
 // It shares four files with keep.sh, which starts the program: `next` has the path
-// of the version on trial and `current` that of the one in use; keep.sh starts
-// `next` as long as it is there. `failed` has the path of one that ended on trial
-// and, from the second line on, what it said. `ended` is only for people.
+// on trial and `current` the path in use. Writing `failed` turns back that exact
+// exchange folder (first line), keeping what it said (the rest). Only then is
+// `next` removed, before starting `current`. `ended` is only for people.
 package versions
 
 import (
@@ -49,6 +49,21 @@ type Versions struct {
 	folder  string    // of Housekeeping
 	began   time.Time // the first Step; zero before it
 	onTrial string    // this program's own version, if it has yet to show that it stays up
+}
+
+// TurnBack finishes a rollback interrupted under an older keep.sh. The returning
+// version settles the exchange, not the failed trial.
+func TurnBack(home string) bool {
+	folder := filepath.Join(home, "housekeeping")
+	next := read(folder, "next")
+	if next == "" {
+		return false
+	}
+	if failed, _ := failure(folder); next != failed {
+		return false
+	}
+	removeNext(folder)
+	return true
 }
 
 func New(s *storage.Store, end func()) *Versions {
@@ -96,8 +111,10 @@ func (v *Versions) Use(a *storage.Act, folder string) error {
 // what it returns, is said at the loop of Housekeeping. A file that cannot be read
 // or written ends the program: keep.sh then goes on with what the files say.
 func (v *Versions) Step() (again time.Time) {
-	next := v.read("next")
+	next := read(v.folder, "next")
 	if v.began.IsZero() {
+		// TurnBack ruled out a failed trial before startup. The keeper cannot
+		// record another failure until this program ends.
 		v.began, v.onTrial = time.Now(), next
 	}
 	if v.onTrial != "" {
@@ -106,7 +123,7 @@ func (v *Versions) Step() (again time.Time) {
 		}
 		// In this order: a version that is in both files counts as up at keep.sh.
 		v.write("current", v.onTrial)
-		must(os.Remove(filepath.Join(v.folder, "next")))
+		removeNext(v.folder)
 		v.onTrial = ""
 	} else if next != "" {
 		return time.Time{} // This program is ending for it.
@@ -114,13 +131,13 @@ func (v *Versions) Step() (again time.Time) {
 
 	var r record
 	v.store.Act(func(a *storage.Act) error { r, _ = exchanges.Get(a, only); return nil })
-	failed, said, _ := strings.Cut(v.read("failed"), "\n")
+	failed, said := failure(v.folder)
 	switch {
 	case r.Coming == "":
-	case r.Folder == v.read("current"):
-		v.over(record{})
 	case r.Folder == failed:
 		v.over(record{Failed: r.Coming, Reason: said})
+	case r.Folder == read(v.folder, "current"):
+		v.over(record{})
 	default:
 		if err := v.prepare(r); err != nil {
 			v.over(record{Failed: r.Coming, Reason: err.Error()})
@@ -179,9 +196,16 @@ func (v *Versions) copyRecords(name string) error {
 	return errors.Join(os.Rename(filepath.Join(work, "records.db"), filepath.Join(before, name+".db")), os.RemoveAll(work))
 }
 
+func failure(folder string) (path, reason string) {
+	path, reason, _ = strings.Cut(read(folder, "failed"), "\n")
+	return path, reason
+}
+
+func removeNext(folder string) { must(os.Remove(filepath.Join(folder, "next"))) }
+
 // read is what the file name has, without the last end of line; "" if there is none.
-func (v *Versions) read(name string) string {
-	text, err := os.ReadFile(filepath.Join(v.folder, name))
+func read(folder, name string) string {
+	text, err := os.ReadFile(filepath.Join(folder, name))
 	if !errors.Is(err, fs.ErrNotExist) {
 		must(err)
 	}

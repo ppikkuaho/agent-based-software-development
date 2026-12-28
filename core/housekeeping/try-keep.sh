@@ -30,6 +30,7 @@ is() { test "$1" = "$2" || fail "'$1' is not '$2'"; }
 use() { echo "$D/versions/$1" > next; touch end; } # what core does in Use
 swap() { cp "$1" new; mv -f new versions/b/core; } # b may be running
 start() { PAUSE=1 MINUTE=5 sh "$D/keep.sh" & k=$!; }
+restart() { kill -9 $k; wait $k 2> /dev/null; start; }
 
 : > log; echo "$D/versions/a" > current; start
 logged 1 'a begins'; use b; logged 1 'b begins'; touch up; logged 1 'b is up'
@@ -58,7 +59,24 @@ touch end; logged 7 'b begins'; touch end; logged 8 'b begins'
 test ! -e told || fail 'a run of a minute does not begin the count again'
 touch end; logged 9 'b begins'; is "$(cat told)" "$crash"
 
-use a; logged 2 'a begins'; kill -9 $k; wait $k 2> /dev/null; start; logged 3 'a begins' # keep.sh itself ends in a trial
+use a; logged 2 'a begins'; restart; logged 3 'a begins' # keep.sh itself ends in a trial
 wait_for "test \$(pgrep -f '$D/versions/' | wc -l) -eq 1" # the core that outlived it is gone
 touch up; logged 1 'a is up'; is "$(cat current)" "$D/versions/a"; test ! -e failed || fail 'a counts as failed'
+
+# Interrupted after recording the failure, before removing next. This time b would stay up.
+echo "$D/versions/b" > next
+failure="$D/versions/b
+panic: first try
+at startup"
+echo "$failure" > failed
+for try in 1 2; do
+	: > log; restart; wait_for 'test -s log'
+	is "$(cat log)" 'a begins'
+	is "$(cat current)" "$D/versions/a"; test ! -e next || fail 'the failed trial is still next'
+	is "$(cat failed)" "$failure"
+done
+
+cp -R versions/b versions/b2 # same build, different exchange
+use b2; logged 1 'b2 begins'; touch up; logged 1 'b2 is up'
+is "$(cat current)" "$D/versions/b2"; is "$(cat failed)" "$failure"
 echo 'core is kept running, a version that cannot start is turned back, and the person hears when core keeps crashing'

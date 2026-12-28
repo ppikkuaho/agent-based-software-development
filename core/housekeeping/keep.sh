@@ -2,8 +2,9 @@
 # keep.sh keeps core running, and turns back a version that ends before it is up. macOS starts it with gui2-helper.
 # `sh keep.sh install [BUILD]` puts that in place, with BUILD (from core/build.sh) or else with the version in `current`;
 # `sh keep.sh remove` ends it and core. Agents, tests and builds go on in both cases. The files are in H, see below:
-# `current` and `next` have the path of the version in use and of the one on trial. core makes next into current once it
-# has run for ten seconds. `ended` has what core said last, `failed` the path of a version turned back and what it said.
+# `current` and `next` name the folders in use and on trial. core makes next current after ten seconds. `ended` has what
+# core said last. Writing `failed` (the exact folder on the first line, then what it said) turns that trial back.
+# Before starting current, remove that next, even on a restart of keep.sh itself.
 # When core has ended by itself three times in a row, each within a minute, `tell` says so to the person, at this end and
 # at each further one until core has run for a minute. install puts tell there; without it nobody is told.
 #
@@ -47,14 +48,20 @@ stop() {
 	gone 'sh ' 'keep\.sh$' # first, or it starts core again
 	gone '' "$CORE"
 }
-put() { echo "$2" > "$H/$1.new"; mv -f "$H/$1.new" "$H/$1"; } # FILE TEXT: never half written
+put() { printf '%s\n' "$2" > "$H/$1.new" && mv -f "$H/$1.new" "$H/$1"; } # FILE TEXT: never half written
 xml() { printf %s "$1" | sed 's/&/\&amp;/g; s/</\&lt;/g'; }
 keep() {
 	H=$(cd "$(dirname "$0")" && pwd) && cd "$H" || exit
 	gone '' "$CORE" # one that outlived the last keep.sh has the lock, and a new one would wait for it
 	short=0 # how many times in a row core has ended by itself within a minute
 	while :; do
-		v=$(cat next 2> /dev/null); v=${v:-$(cat current)}
+		v=
+		if test -e next; then v=$(cat next) || exit; fi
+		if test -n "$v" && test -e failed; then
+			f=$(head -n 1 failed) || exit
+			if test "$v" = "$f"; then rm next || exit; continue; fi
+		fi
+		v=${v:-$(cat current)}
 		began=$(date +%s)
 		"$v/core" serve > said 2>&1
 		ran=$(($(date +%s) - began)); minute=${MINUTE:-60}
@@ -64,7 +71,7 @@ keep() {
 		if test -n "$n"; then
 			test "$n" = "$v" || continue # it has ended for a new version
 			if test "$v" != "$(cat current)"; then put failed "$v
-$(cat ended)"; rm next; continue; fi
+$(cat ended)" || exit; continue; fi
 			rm next # it was up, and ended before it had removed next
 		fi
 		test $ran -lt $minute || continue

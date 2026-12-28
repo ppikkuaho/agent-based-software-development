@@ -8,10 +8,10 @@ The regular look: review after every 15 changes.
 
 | Fixed | Who checks it |
 |---|---|
-| The file `next` is written last, after build and records are copied: from then on `keep.sh` starts the new version. | `TestUse` |
-| `failed` counts only if it names the `Folder` of this exchange. Nothing clears it, and the same build may come again. | `TestUse` |
-| `keep.sh` works when `core` cannot: it turns a version back by itself and needs no records. | `try-keep.sh` for turning back; otherwise the regular look |
-| `keep.sh` and `internal/versions/versions.go` mean the same by `current`, `next` and `failed`. Each is tested with a stand-in for the other. Differ about `failed`, and a version that cannot start is tried for ever. | `core/trial.py` |
+| `next` comes last, after copying the build and records. Until `failed` is written, an interrupted trial can restart. | `TestUse`, `try-keep.sh` |
+| Writing `failed` commits rollback for that exchange folder alone. Removing `next` is cleanup. The reason stays; the same build can come again. | `try-keep.sh`, `TestUse` |
+| On rollback `keep.sh` starts `current` without relying on `core` or records. If an older keeper starts the failed trial, `core` finishes cleanup and returns before taking work. | `try-keep.sh` for the keeper; `TestUse` for `core` |
+| `keep.sh` and `internal/versions/versions.go` agree on `current`, `next` and `failed`. | `core/trial.py` for ordinary exchanges |
 | `core use` brings in only the build; `keep.sh` and `tell` change only with `keep.sh install`. So a new `core` has to work with the older two. | `core/bring-in.sh` says when they differ; otherwise the regular look |
 | Within one conversation generation: `core/bring-in.sh` after trial, `core use` alone to go back. | Whoever switches |
 | A fresh tester must end the script's item with done within three minutes. Otherwise go back unless paused. | `core/bring-in.sh`, running under the previous version |
