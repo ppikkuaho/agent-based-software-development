@@ -167,20 +167,50 @@ exec sh -c "$*"
 	f.now = start
 	f.step()
 	is("good", false, start, true, "")
-	f.now = start.Add(night + time.Minute)
-	is("late without a failed try", true, start, true, "")
-	f.free = 1 << 40
+	f.now = start.Add(time.Hour)
 	f.step()
-	is("late and refused", true, start, true, " GB are free on srv1, and 1048576 are needed.")
-	f.free = 0
+	is("still good", false, start, true, "")
+
+	setLastCopy := func(last record) {
+		t.Helper()
+		s, err := storage.Open(f.home)
+		f.must(err)
+		defer s.Close()
+		f.must(s.Act(func(a *storage.Act) error { done.Put(a, only, last); return nil }))
+	}
+	// The night arrived, but the reply was lost before the day was recorded here.
+	setLastCopy(record{Why: "lost reply"})
+	f.must(os.WriteFile(filepath.Join(f.home, "part/file"), []byte("new work"), 0600))
+	f.now = start.Add(23 * time.Hour)
 	f.step()
-	is("good again", false, f.now, true, "")
+	f.nights("2026-01-01")
+	text, err := os.ReadFile(filepath.Join(f.to, "2026-01-01/part/file"))
+	f.must(err)
+	if string(text) != "work" {
+		t.Errorf("the same night was copied again: %q", text)
+	}
+	is("found again", false, start, false, "")
+
+	checkAge := func(made time.Time, hour bool) {
+		t.Helper()
+		f.now = made.Add(night)
+		is("exactly 36 hours", false, made, hour, "")
+		f.now = made.Add(37 * time.Hour)
+		is("late without a failed try", true, made, hour, "")
+		f.free = 1 << 40
+		f.step()
+		is("late and refused", true, made, hour, " GB are free on srv1, and 1048576 are needed.")
+		f.free = 0
+	}
+	checkAge(start, false)
+	f.step()
+	made := f.now
+	is("good again", false, made, true, "")
+	checkAge(made, true)
 
 	// The version before writes only the day.
-	s, err := storage.Open(f.home)
-	f.must(err)
-	s.Act(func(a *storage.Act) error { done.Put(a, only, record{Day: "2026-01-02"}); return nil })
-	s.Close()
+	f.now = made
+	setLastCopy(record{Day: "2026-01-02"})
 	is("without an hour", false, time.Date(2026, 1, 2, 3, 0, 0, 0, time.Local), false, "")
 }
 
@@ -256,6 +286,8 @@ func TestPackedNightsComeBack(t *testing.T) {
 		write("machines/folders/project/"+name+"/file", name)
 		write("machines/folders/project/"+name+"/.git", "gitdir: nowhere")
 	}
+	const note = "machines/folders/project/two/note"
+	write(note, "work A")
 	write("machines/folders/project/one/sample.packed.txz", "fixture data")
 	f.must(os.Mkdir(filepath.Join(f.home, "agents/sessions/omitted"), 0700))
 	f.must(os.Mkdir(filepath.Join(f.home, "agents/sessions/idle/empty"), 0700))
@@ -318,6 +350,7 @@ exec "$REAL" "$@"
 	f.must(os.Rename(filepath.Join(f.home, "agents/sessions/busy/said \n\"1\""), filepath.Join(f.home, "agents/sessions/busy/longer")))
 	f.must(os.Remove(filepath.Join(f.home, "agents/sessions/busy/gone")))
 	f.must(os.Remove(filepath.Join(outside, ".git")))
+	write(note, "work B") // Only the bytes change: write sets the same time, down to the nanosecond.
 	second := f.listing(f.home)
 	sent := func(pack string) []byte {
 		text, err := os.ReadFile(filepath.Join(f.to, "2026-01-01", pack+".packed.txz"))
