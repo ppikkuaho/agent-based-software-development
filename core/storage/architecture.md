@@ -10,9 +10,9 @@ The regular look is “review: one part”; `core whenever` gives the interval; 
 |---|---|
 | `Replace` syncs the whole text before replacing a file in one step, with the rights of a new file. On error the old file stays. | `TestReplace`; sync before rename: the regular look |
 | Keep the names in `storage.Of("tracker", "item")` and the spelling of keys or nobody finds the old records. | `core/trial.py` with the version in use. The tests of the parts stay green: they begin with an empty home. |
-| What a part cannot make again never lies in the folder `cache` directly in its own folder: the copy leaves that out. What it can make again lies there, or it is copied every night. | That it is left out: `TestCopyMadeWhileActsGoOn`. What the parts put there: the regular look |
+| Nightly copies omit each part's top-level `cache`. `housekeeping/cache/before` holds local pre-switch snapshots for rollback. A nightly copy cannot restore them after disk loss. | Exclusion: `TestCopyMadeWhileActsGoOn`. Contents: the regular look |
 | `objectsOf` names the places of all Git repositories in the home. Machines and `main.go` choose these places; whoever moves one changes it here too. Otherwise a branch in the copy can name a commit that is not in it. | For the projects, `git fsck` before a copy is sent, every night. For the agents' folders, the regular look |
-| Only `storage.go` knows the database. Two places outside change with it: the steps at the top of `housekeeping/keep.sh`, which put a copy back, and `grown.py`. | The regular look |
+| Storage owns production SQL. Housekeeping's Versions reopens `records.db` in a fresh home. After `Close` that file must hold the whole edited snapshot: Versions renames it alone. Copies packs `records.db`. | The regular look: check Versions, Copies, `grown.py` and recovery instructions (`housekeeping/keep.sh`, `commands/outside.md`): keep live `records.db` and `records.db-wal` together. |
 
 ## Why it is so
 - **One table for all, each value as JSON,** not a table for each kind of record. A new record or field needs no change here, and the version before can read the rest.
