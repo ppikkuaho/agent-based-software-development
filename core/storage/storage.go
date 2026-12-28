@@ -70,6 +70,8 @@ type list struct {
 // numbers is Storage's own drawer, with the last number that was given.
 var numbers = Of[number.N]("storage", "number")
 
+const lastNumber = "last"
+
 // Open opens the records in folder. It waits until the program that had them
 // before has ended, so two programs never share them.
 func Open(folder string) (*Store, error) {
@@ -172,7 +174,7 @@ func Replace(path, text string, mode fs.FileMode) error {
 }
 
 // Copy makes a home in the new folder to, while work goes on: everything but
-// sockets, the locks of Git in folders, what lies in a folder cache directly in a
+// sockets, Git locks in projects and clones, what lies in a folder cache directly in a
 // part's folder, and the files of folders that Git can lay out again from the copy.
 // Their names are in .git/left-out of each folder, and keep.sh says how they come
 // back. There to may lie, or outside the home. After an error what is in to is no copy.
@@ -185,10 +187,9 @@ func (s *Store) Copy(to string) error {
 		return err
 	}
 	objects, err := s.copyFolder(".", to)
-	// Last, or a branch in the copy could name a commit that is not in it. And those of
-	// the projects after those of the folders, which are clones that need them: backward,
-	// because the last name came first.
-	for _, path := range slices.Backward(objects) {
+	// Last, or a branch in the copy could name a commit that is not in it. ReadDir
+	// puts machines before projects, so the clones come before their lenders.
+	for _, path := range objects {
 		err = errors.Join(err, s.copyFiles(path, to))
 	}
 	if err != nil {
@@ -340,37 +341,66 @@ func towards(path string) (on, there bool) {
 }
 
 // copyFolder copies what is in folder, a path in the home, but gives back the
-// objects of repositories, which come last. The last name comes first: Git moves
-// branches from refs to packed-refs, and one that moves meanwhile would otherwise
-// be in neither copy.
+// objects of repositories, which come last.
 func (s *Store) copyFolder(folder, to string) (objects []string, err error) {
 	entries, err := os.ReadDir(filepath.Join(s.folder, folder))
-	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+	if errors.Is(err, fs.ErrNotExist) { // The folder went away before its turn.
+		return nil, nil
+	}
+	if err != nil {
 		return nil, err
 	}
-	for _, e := range slices.Backward(entries) {
-		path, err := filepath.Join(folder, e.Name()), error(nil)
+	_, repository := towards(filepath.Join(folder, "objects"))
+	for _, e := range entries {
+		path := filepath.Join(folder, e.Name())
 		on, there := towards(path)
 		switch parent := filepath.Dir(folder); {
 		case slices.Contains([]string{"records.db", "records.db-wal", "records.db-shm", "lock"}, path):
 		case folder != "." && parent == "." && e.Name() == "cache" && e.IsDir():
-		case filepath.Base(folder) == ".git" && strings.HasSuffix(path, ".lock"): // No Git is at work in the copy.
+		case repository && strings.HasSuffix(e.Name(), ".lock"): // No Git is at work in the copy.
+		case repository && e.Name() == "packed-refs": // Look again after refs.
 		case there:
 			objects = append(objects, path)
 		case e.IsDir() && (folder == "." || on):
-			if err = os.Mkdir(filepath.Join(to, path), 0700); err == nil {
-				var more []string
-				more, err = s.copyFolder(path, to)
-				objects = append(objects, more...)
+			if err := os.Mkdir(filepath.Join(to, path), 0700); err != nil {
+				return nil, err
 			}
+			more, err := s.copyFolder(path, to)
+			if err != nil {
+				return nil, err
+			}
+			objects = append(objects, more...)
 		default:
-			err = s.copyFiles(path, to)
+			if err := s.copyFiles(path, to); err != nil {
+				return nil, err
+			}
 		}
-		if err != nil {
+	}
+	if repository {
+		// Git publishes packed-refs before removing the loose branches from refs.
+		// On the first packing the name may not have been there at ReadDir.
+		if err := s.copyFiles(filepath.Join(folder, "packed-refs"), to); err != nil {
+			return nil, err
+		}
+		if err := clearRefLocks(filepath.Join(to, folder, "refs")); err != nil {
 			return nil, err
 		}
 	}
 	return objects, nil
+}
+
+// clearRefLocks removes the locks that came with refs in the copy. WalkDir
+// follows no links, not even if refs itself is a link back into the home.
+func clearRefLocks(refs string) error {
+	return filepath.WalkDir(refs, func(path string, d fs.DirEntry, err error) error {
+		if path == refs && errors.Is(err, fs.ErrNotExist) { // Nothing was copied.
+			return nil
+		}
+		if err != nil || d.IsDir() || !strings.HasSuffix(d.Name(), ".lock") {
+			return err
+		}
+		return os.Remove(path)
+	})
 }
 
 // copyFiles copies path, a file or a folder of the home, to the same path in to.
@@ -414,7 +444,9 @@ func (s *Store) CopyRecords(to string) error {
 	if db, err = openDatabase(to); err != nil {
 		return fmt.Errorf("storage: open the copy of the records: %w", err)
 	}
-	_, err = db.Exec("update record set value = value + 100000 where part = ? and kind = ?", numbers.part, numbers.kind)
+	_, err = db.Exec(`insert into record (part, kind, key, value) values (?, ?, ?, 100000)
+		on conflict (part, kind, key) do update set value = value + excluded.value`,
+		numbers.part, numbers.kind, lastNumber)
 	if err := errors.Join(err, db.Close()); err != nil {
 		return fmt.Errorf("storage: raise the number in the copy: %w", err)
 	}
@@ -432,8 +464,8 @@ func (s *Store) Close() {
 
 // Number gives the next number. None is given twice, also after a restart.
 func (a *Act) Number() number.N {
-	last, _ := numbers.Get(a, "last")
-	numbers.Put(a, "last", last+1)
+	last, _ := numbers.Get(a, lastNumber)
+	numbers.Put(a, lastNumber, last+1)
 	return last + 1
 }
 
