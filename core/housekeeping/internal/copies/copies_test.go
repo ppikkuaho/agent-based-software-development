@@ -359,19 +359,21 @@ exec "$REAL" "$@"
 			steps = append(steps, "find "+line)
 		}
 	}
-	if len(steps) != 2 {
+	if len(steps) != 3 {
 		t.Fatalf("the steps in keep.sh: %q", steps)
 	}
 	for i, want := range []map[string]string{first, second, third} {
 		put := filepath.Join(t.TempDir(), "home")
 		f.must(exec.Command("rsync", "-rlpt", filepath.Join(f.to, nights[i])+"/", put+"/").Run())
-		for _, step := range steps {
-			cmd := exec.Command("sh", "-c", step)
+		back := func(want string) {
+			t.Helper()
+			cmd := exec.Command("sh", "-c", strings.Join(steps, "\n"))
 			cmd.Dir = put
-			if said, err := cmd.CombinedOutput(); err != nil {
-				t.Errorf("%s: %v: %s", step, err, said)
+			if said, err := cmd.Output(); err != nil || string(said) != want {
+				t.Errorf("put back, %s says did not come back: %q, not %q: %v", nights[i], said, want, err)
 			}
 		}
+		back("")
 		got := f.listing(put)
 		for name := range want {
 			if got[name] != want[name] {
@@ -384,6 +386,8 @@ exec "$REAL" "$@"
 		if s, err := os.ReadFile(filepath.Join(put, "records.db")); err != nil || !strings.HasPrefix(string(s), "SQLite") {
 			t.Errorf("the records of %s: %v", nights[i], err)
 		}
+		f.must(os.WriteFile(filepath.Join(put, "agents/bad.packed.txz"), []byte("no pack"), 0600))
+		back("./agents/bad.packed.txz\n")
 	}
 }
 

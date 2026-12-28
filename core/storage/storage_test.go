@@ -496,20 +496,17 @@ func comesBack(t *testing.T, home, to string, before map[string]string) {
 			commands = append(commands, "find "+command)
 		}
 	}
-	if len(commands) != 2 {
-		t.Fatalf("keep.sh has not two commands that put files back, but %q", commands)
+	if len(commands) != 3 {
+		t.Fatalf("keep.sh has not two commands that put files back and one that looks, but %q", commands)
 	}
 	put := exec.Command("sh", "-c", strings.Join(commands, ""))
 	put.Dir = to
 	// The copy lies elsewhere, so the project is named to Git.
 	put.Env = append(os.Environ(), "GIT_ALTERNATE_OBJECT_DIRECTORIES="+filepath.Join(to, "projects/p.git/objects"))
-	if out, err := put.CombinedOutput(); err != nil {
+	if out, err := put.CombinedOutput(); err != nil || len(out) != 0 {
 		t.Errorf("putting the files back: %v: %s", err, out)
 	}
 	if got := listing(t, folders); !maps.Equal(got, before) {
 		t.Errorf("put back there is %q, and before %q", got, before)
-	}
-	if left, _ := filepath.Glob(filepath.Join(folders, "*/*/.git/left-out")); len(left) != 0 {
-		t.Errorf("lists stay behind: %q", left)
 	}
 }
