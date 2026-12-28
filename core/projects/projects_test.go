@@ -210,7 +210,7 @@ func TestBeginIsWholeOrNotAtAll(t *testing.T) {
 		return all
 	}
 	folder, project := w.folder("mine"), w.repository("mine")
-	byHand := `{"/another.git": {"folder": "/another", "orders": 2}}`
+	byHand := `{"` + w.repository("another") + `": {"folder": "` + w.folder("another") + `", "orders": 2}}`
 	first := func(a *storage.Act, got string) error {
 		if of, at := w.of(folder), w.at(got); got != project || of != project || at != folder {
 			t.Errorf("while first runs for %q, the folder belongs to %q and the project has %q", got, of, at)
@@ -236,6 +236,128 @@ func TestBeginIsWholeOrNotAtAll(t *testing.T) {
 	}
 	if err := w.begin(folder, nothing); err == nil || !strings.Contains(err.Error(), "belongs to the project "+project) {
 		t.Errorf("the same folder once more: %v", err)
+	}
+
+	// Git was cut off as soon as it made its directory. Only an empty one is ours to finish.
+	for cut, left := range map[string]string{"empty .git": "", "work alongside .git": "mine", "Git lock": ".git/index.lock"} {
+		t.Run(cut, func(t *testing.T) {
+			w := newWorld(t, "")
+			folder := w.folder("shop")
+			if err := os.Mkdir(filepath.Join(folder, ".git"), 0700); err != nil {
+				t.Fatal(err)
+			}
+			if left != "" {
+				if err := os.WriteFile(filepath.Join(folder, left), []byte("mine"), 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			before, calls := w.files(folder), 0
+			err := w.begin(folder, func(*storage.Act, string) error { calls++; return nil })
+			if left != "" {
+				if err == nil || calls != 0 || !reflect.DeepEqual(before, w.files(folder)) {
+					t.Errorf("Begin with %s left: %v, first called %d times", left, err, calls)
+				}
+				return
+			}
+			w.start()
+			if err != nil || calls != 1 || len(w.Names()) != 1 || w.of(folder) != w.repository("shop") {
+				t.Errorf("after git init: %v, first called %d times, projects %v", err, calls, w.List())
+			}
+		})
+	}
+
+	const file = "docs/principles.md"
+	full := w.git(folder, "show", "HEAD:"+file)
+	prefix := full[:20]
+	for _, c := range []struct {
+		cut, staged, work string
+		resume            bool
+	}{
+		{"during write", "", prefix, true},
+		{"before add", "", full, true},
+		{"after add", full, full, true},
+		{"staged draft", "my staged draft", prefix, false},
+		{"draft under complete write", "mine", full, false},
+		{"shorter after add", full, prefix, false},
+		{"staged prefix", prefix, prefix, false},
+	} {
+		t.Run(c.cut, func(t *testing.T) {
+			w := newWorld(t, "")
+			folder := w.folder("shop")
+			w.commit(folder, "kept")
+			if err := os.Mkdir(filepath.Join(folder, "docs"), 0700); err != nil {
+				t.Fatal(err)
+			}
+			write := func(text string) {
+				if err := os.WriteFile(filepath.Join(folder, file), []byte(text), 0644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if c.staged != "" {
+				write(c.staged)
+				w.git(folder, "add", file)
+			}
+			write(c.work)
+			before := w.files(folder)
+			err := w.begin(folder, nothing)
+			if c.resume {
+				if err != nil || w.of(folder) == "" || w.git(folder, "show", "HEAD:"+file) != full || w.git(folder, "status", "--porcelain") != "" {
+					t.Errorf("did not finish the principles: %v", err)
+				}
+				return
+			}
+			if err == nil || !strings.Contains(err.Error(), file) || len(w.Names()) != 0 {
+				t.Errorf("Begin gave %v; projects %v", err, w.List())
+			}
+			if w.git(folder, "show", ":"+file) != c.staged {
+				t.Error("Begin replaced the staged text")
+			}
+			if !reflect.DeepEqual(before, w.files(folder)) {
+				t.Error("Begin changed the work file, index or history")
+			}
+		})
+	}
+
+	for _, link := range []struct {
+		name          string
+		leaf, missing bool
+	}{
+		{"linked docs", false, false},
+		{"linked docs without principles", false, true},
+		{"linked principles", true, false},
+	} {
+		t.Run(link.name, func(t *testing.T) {
+			w := newWorld(t, "")
+			folder, other := w.folder("shop"), w.folder("other")
+			w.commit(folder, "kept")
+			path, target := filepath.Join(folder, "docs"), other
+			leaf := filepath.Join(other, "principles.md")
+			if !link.missing {
+				if err := os.WriteFile(leaf, []byte(prefix), 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if link.leaf {
+				if err := os.Mkdir(path, 0700); err != nil {
+					t.Fatal(err)
+				}
+				path, target = filepath.Join(folder, file), leaf
+			}
+			if err := os.Symlink(target, path); err != nil {
+				t.Fatal(err)
+			}
+			if !link.leaf {
+				w.git(folder, "add", "docs")
+				w.git(folder, "commit", "-qm", "link")
+			}
+			before := w.files(other)
+			if err := w.begin(folder, nothing); err == nil || !strings.Contains(err.Error(), file) || len(w.Names()) != 0 {
+				t.Errorf("Begin gave %v; projects %v", err, w.List())
+			}
+			if to, err := os.Readlink(path); err != nil || to != target || !reflect.DeepEqual(before, w.files(other)) {
+				t.Error("the link or its target changed")
+			}
+		})
 	}
 }
 
@@ -441,7 +563,7 @@ func shop(t *testing.T) (w *world, template, folder, project string) {
 func TestPlaceAndMarkTogetherAreTheProject(t *testing.T) {
 	copied := func(w *world, folder string) string {
 		to := filepath.Join(w.t.TempDir(), "copy")
-		w.run("/", "cp", "-Rp", folder, to)
+		w.run(filepath.Dir(to), "cp", "-Rp", folder, to)
 		return to
 	}
 	for kind, make := range map[string]func(w *world, template, folder string) string{
@@ -511,6 +633,96 @@ func TestPlaceAndMarkTogetherAreTheProject(t *testing.T) {
 			})
 		}
 	}
+
+	t.Run("copy of a linked worktree", func(t *testing.T) {
+		t.Parallel()
+		w := newWorld(t, "")
+		base, one, project := w.folder("base"), w.folder("one"), w.repository("one")
+		w.commit(base, "kept")
+		w.git(base, "switch", "-qc", "other")
+		w.git(base, "worktree", "add", "-q", one, "main")
+		if err := w.begin(one, nothing); err != nil {
+			t.Fatal(err)
+		}
+		two := copied(w, one)
+		private := strings.TrimSpace(w.git(one, "rev-parse", "--absolute-git-dir"))
+		before := w.files(private)
+		for _, own := range []bool{false, true} {
+			if own { // the same private Git by another path
+				alias := filepath.Join(t.TempDir(), "alias")
+				if err := os.Symlink(private, alias); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(filepath.Join(two, ".git"), []byte("gitdir: "+alias+"\n"), 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if _, err := w.Begin(two, own, nothing); err == nil || !strings.Contains(err.Error(), project) {
+				t.Errorf("own %v: Begin gave %v", own, err)
+			}
+			w.start()
+			if len(w.Names()) != 1 || w.of(two) != "" || w.at(project) != one || !reflect.DeepEqual(before, w.files(private)) {
+				t.Fatalf("own %v: shared Git changed or wrong projects: %v", own, w.List())
+			}
+		}
+		other := w.folder("other")
+		w.git(base, "worktree", "add", "-qf", other, "main")
+		if err := w.begin(other, nothing); err != nil || w.of(other) != w.repository("other") || w.at(project) != one {
+			t.Errorf("distinct worktrees: %v, %v", err, w.List())
+		}
+	})
+
+	t.Run("move with the right mark", func(t *testing.T) {
+		t.Parallel()
+		w, _, folder, project := shop(t)
+		alias := filepath.Join(t.TempDir(), "alias")
+		if err := os.Symlink(project, alias); err != nil {
+			t.Fatal(err)
+		}
+		mark := filepath.Join(folder, ".git/gui2-project")
+		for _, name := range []string{project, alias} {
+			if err := os.WriteFile(mark, []byte(name+"\n"), 0600); err != nil {
+				t.Fatal(err)
+			}
+			then := time.Unix(1000000000, 0)
+			if err := os.Chtimes(mark, then, then); err != nil {
+				t.Fatal(err)
+			}
+			if err := w.Move(project, folder); err != nil {
+				t.Fatal(err)
+			}
+			if info, err := os.Stat(mark); err != nil || !info.ModTime().Equal(then) {
+				t.Errorf("Move rewrote the mark %s: %v", name, err)
+			}
+		}
+	})
+
+	t.Run("restore at a place two projects have recorded", func(t *testing.T) {
+		t.Parallel()
+		w, _, folder, project := shop(t)
+		place, newer := w.clone(folder, "newer"), w.repository("newer")
+		if err := w.Move(project, place); err != nil {
+			t.Fatal(err)
+		}
+		w.move(place, place+" old")
+		w.run(folder, "mkdir", place)
+		w.commit(place, "unrelated")
+		if err := w.begin(place, nothing); err != nil {
+			t.Fatal(err)
+		}
+		if err := w.Move(project, copied(w, place)); err == nil || !strings.Contains(err.Error(), newer) {
+			t.Errorf("another project's mark in a copy: %v", err)
+		}
+		w.move(place, place+" away")
+		w.git(folder, "clone", "-q", place+" away", place)
+		if err := w.Move(newer, place); err != nil {
+			t.Fatal(err)
+		}
+		w.start()
+		if w.of(place) != newer || w.at(newer) != place || w.at(project) != "" || len(w.Names()) != 2 {
+			t.Errorf("after restore: %v", w.List())
+		}
+	})
 
 	t.Run("moved", func(t *testing.T) {
 		t.Parallel()
