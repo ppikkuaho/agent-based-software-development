@@ -20,9 +20,9 @@ var principles string
 const principlesFile = "docs/principles.md"
 
 // makeReady refuses a folder whose main is not all that belongs to the project.
-// One that is empty gets its Git.
+// One that is empty gets its Git. One without principles gets ours.
 func makeReady(folder string) error {
-	for _, settle := range []func(folder string) error{haveGit, onMain, whole, allCommitted} {
+	for _, settle := range []func(folder string) error{haveGit, onMain, whole, addPrinciples} {
 		if err := settle(folder); err != nil {
 			return err
 		}
@@ -31,8 +31,17 @@ func makeReady(folder string) error {
 }
 
 func haveGit(folder string) error {
-	if _, err := os.Stat(filepath.Join(folder, ".git")); !errors.Is(err, fs.ErrNotExist) {
-		return nil
+	path := filepath.Join(folder, ".git")
+	if info, err := os.Lstat(path); err == nil {
+		if !info.IsDir() {
+			return nil
+		}
+		// Git init can have stopped just after making .git. Anything in it is Git's to judge.
+		if files, err := os.ReadDir(path); err != nil || len(files) != 0 {
+			return nil
+		}
+	} else if !errors.Is(err, fs.ErrNotExist) {
+		return err
 	}
 	files, err := os.ReadDir(folder)
 	if err != nil {
@@ -40,7 +49,7 @@ func haveGit(folder string) error {
 	}
 	names := ""
 	for _, file := range files {
-		if name := file.Name(); name != ".gui2" && name != ".DS_Store" {
+		if name := file.Name(); name != ".git" && name != ".gui2" && name != ".DS_Store" {
 			names += name + "\n"
 		}
 	}
@@ -77,22 +86,25 @@ func whole(folder string) error {
 	return nil
 }
 
-func allCommitted(folder string) error {
-	status := []string{"status", "--porcelain", "--", ".", ":(exclude).gui2", ":(exclude,glob)**/.DS_Store"}
+// there is the working file when main lacks it, after checking the index.
+func allCommitted(folder string, there []byte) error {
+	status := []string{"--no-optional-locks", "status", "--porcelain"}
+	paths := []string{"--", ".", ":(exclude).gui2", ":(exclude,glob)**/.DS_Store"}
 	ignored := ""
-	if there, err := os.ReadFile(filepath.Join(folder, principlesFile)); err == nil && !hasPrinciples(folder) {
+	if there != nil {
 		if strings.HasPrefix(principles, string(there)) { // ours, from a try that was cut off
-			status = append(status, ":(exclude)"+principlesFile)
+			paths = append(paths, ":(exclude)"+principlesFile)
 		} else {
+			status = append(status, "--untracked-files=all")
 			ignored = "!! " + principlesFile + "\n" // unless status names it; addPrinciples would write over it
 		}
 	}
-	open, err := git(folder, status...)
+	open, err := git(folder, append(status, paths...)...)
 	if err != nil {
 		return err
 	}
-	if open == "" {
-		open = ignored
+	if !strings.Contains(open, principlesFile) {
+		open += ignored
 	}
 	if open != "" {
 		return fmt.Errorf("Not committed:\n%sSettle with the user what belongs to the project, and commit it. What does not belong goes into .gitignore or out of the folder.", open)
@@ -100,28 +112,105 @@ func allCommitted(folder string) error {
 	return nil
 }
 
-// hasPrinciples says whether the last commit has them. Without a commit it is false.
-func hasPrinciples(folder string) bool {
-	_, err := git(folder, "cat-file", "-e", "HEAD:"+principlesFile)
-	return err == nil
+// A link inside the project is no more our interrupted write than one leading out.
+func unfinished(root *os.Root) ([]byte, error) {
+	for _, name := range []string{"docs", principlesFile} {
+		info, err := root.Lstat(name)
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil, nil
+		}
+		if err != nil {
+			return nil, err
+		}
+		if name == "docs" && !info.IsDir() || name == principlesFile && !info.Mode().IsRegular() {
+			return nil, fmt.Errorf("%s is not a regular project file", principlesFile)
+		}
+	}
+	return root.ReadFile(principlesFile)
+}
+
+// We stage only after writing the whole file. A prefix cannot account for anything in the index.
+func checkIndex(folder string, there []byte) error {
+	entry, err := git(folder, "ls-files", "-v", "--stage", "--", principlesFile)
+	if err != nil || entry == "" {
+		return err
+	}
+	// H: ordinary tracked file (not skipped or assumed unchanged), 0: no conflict.
+	fields := strings.Fields(entry)
+	if len(fields) != 5 || entry != "H 100644 "+fields[2]+" 0\t"+principlesFile+"\n" || string(there) != principles {
+		return errors.New("not a normal staged addition of the supplied principles")
+	}
+	staged, err := git(folder, "cat-file", "blob", fields[2])
+	if err != nil {
+		return err
+	}
+	if staged != principles {
+		return errors.New("the staged file differs from the supplied principles")
+	}
+	// The bytes alone cannot show an unstaged change of mode.
+	if _, err := git(folder, "--no-optional-locks", "diff", "--quiet", "--", principlesFile); err != nil {
+		return fmt.Errorf("cannot confirm the working file matches the index: %w", err)
+	}
+	return nil
+}
+
+// Replace a prefix rather than truncating a file another name can lead to.
+func writePrinciples(root *os.Root, there []byte) error {
+	if string(there) == principles {
+		return nil
+	}
+	if there == nil {
+		if err := root.MkdirAll("docs", 0755); err != nil {
+			return err
+		}
+	} else if err := root.Remove(principlesFile); err != nil {
+		return err
+	}
+	file, err := root.OpenFile(principlesFile, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0644)
+	if err != nil {
+		return err
+	}
+	_, err = file.WriteString(principles)
+	return errors.Join(err, file.Close())
 }
 
 // addPrinciples is the only thing that a new project changes in the person's files.
 func addPrinciples(folder string) error {
-	if hasPrinciples(folder) {
-		return nil
+	head, err := git(folder, "rev-parse", "--revs-only", "HEAD")
+	if err != nil {
+		return fmt.Errorf("%s: %w", principlesFile, err)
 	}
-	file := filepath.Join(folder, principlesFile)
-	if err := os.MkdirAll(filepath.Dir(file), 0755); err != nil {
+	if head != "" {
+		entry, err := git(folder, "ls-tree", "HEAD", "--", principlesFile)
+		if err != nil {
+			return fmt.Errorf("%s: %w", principlesFile, err)
+		}
+		if entry != "" {
+			return allCommitted(folder, nil)
+		}
+	}
+	root, err := os.OpenRoot(folder)
+	if err != nil {
 		return err
 	}
-	if err := os.WriteFile(file, []byte(principles), 0644); err != nil {
+	defer root.Close()
+	there, err := unfinished(root)
+	if err != nil {
+		return err
+	}
+	if err := checkIndex(folder, there); err != nil {
+		return fmt.Errorf("%s: %w", principlesFile, err)
+	}
+	if err := allCommitted(folder, there); err != nil {
+		return err
+	}
+	if err := writePrinciples(root, there); err != nil {
 		return err
 	}
 	if _, err := git(folder, "add", "--force", "--", principlesFile); err != nil {
 		return err
 	}
-	_, err := git(folder, "commit", "--quiet", "--no-gpg-sign", "-m", "The principles, as they come with GUI 2", "--", principlesFile)
+	_, err = git(folder, "commit", "--quiet", "--no-gpg-sign", "-m", "The principles, as they come with GUI 2", "--", principlesFile)
 	return err
 }
 

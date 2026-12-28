@@ -34,6 +34,26 @@ func markPath(folder string) (string, error) {
 	return filepath.Join(path, markName), nil
 }
 
+// A copy of a linked worktree can still point at the original's index and mark.
+// A copy of the mark in a Git directory of its own does not tie the two together.
+func (l *list) separateCheckout(folder string) error {
+	path, err := markPath(folder)
+	if errors.Is(err, fs.ErrNotExist) { // a new folder has no Git yet
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	for _, p := range l.get() {
+		other, err := markPath(p.Folder)
+		// If its Git cannot be found, that project is away.
+		if err == nil && same(filepath.Dir(path), filepath.Dir(other)) && !same(folder, p.Folder) && p.away() == "" {
+			return fmt.Errorf("%s shares its Git index and mark with %s, the folder of the project %s. Nothing was done.", folder, p.Folder, p.Name)
+		}
+	}
+	return nil
+}
+
 // readMark gives the name of the project that folder is marked for. "": it has no mark.
 func readMark(folder string) (string, error) {
 	path, err := markPath(folder)

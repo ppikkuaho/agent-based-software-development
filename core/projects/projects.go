@@ -105,6 +105,9 @@ func (d *door) Begin(folder string, own bool, first func(a *storage.Act, project
 	if project, err := d.Of(folder); err == nil {
 		return nil, fmt.Errorf("%s belongs to the project %s. Nothing was done, and your text was not handed over. To bring it to the manager, run core open manager in that folder.", folder, project)
 	}
+	if err := d.separateCheckout(folder); err != nil {
+		return nil, err
+	}
 	akin := d.akin(folder)
 	name := filepath.Join(d.repositories, filepath.Base(folder)+".git")
 	err := d.free(name)
@@ -148,9 +151,6 @@ func (d *door) begin(name, folder string, first func(a *storage.Act, project str
 	if err := makeReady(folder); err != nil {
 		return err
 	}
-	if err := addPrinciples(folder); err != nil {
-		return err
-	}
 	if err := fill(name, folder); err != nil {
 		return err
 	}
@@ -182,9 +182,10 @@ func (d *door) Move(name, folder string) error {
 	if err != nil {
 		return fmt.Errorf("Nothing was done: %w", err)
 	}
-	// With the mark of this project it is no other's, whatever place that has.
+	// A recorded place alone is no claim. Even in a copy, another project's mark is.
+	marked := same(mark, name)
 	for _, p := range d.get() {
-		if !same(mark, name) && (same(mark, p.Name) || p.Name != name && same(folder, p.Folder)) {
+		if !marked && same(mark, p.Name) {
 			return fmt.Errorf("Nothing was done: %s is the folder of the project %s. If that one lies elsewhere now, move it first.", folder, p.Name)
 		}
 	}
@@ -193,8 +194,10 @@ func (d *door) Move(name, folder string) error {
 	}
 	// The mark comes first. Cut off after it, the project still has the place before, and
 	// the same call finishes it.
-	if err := writeMark(folder, name); err != nil {
-		return fmt.Errorf("Nothing was done: %w", err)
+	if !marked { // rewriting the right mark would briefly leave readers without it
+		if err := writeMark(folder, name); err != nil {
+			return fmt.Errorf("Nothing was done: %w", err)
+		}
 	}
 	d.store.Act(func(a *storage.Act) error { d.put(a, project{name, folder, true}); return nil })
 	d.UpdateFile()
