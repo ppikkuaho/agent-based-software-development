@@ -256,6 +256,7 @@ func TestPackedNightsComeBack(t *testing.T) {
 		write("machines/folders/project/"+name+"/file", name)
 		write("machines/folders/project/"+name+"/.git", "gitdir: nowhere")
 	}
+	write("machines/folders/project/one/sample.packed.txz", "fixture data")
 	f.must(os.Mkdir(filepath.Join(f.home, "agents/sessions/omitted"), 0700))
 	f.must(os.Mkdir(filepath.Join(f.home, "agents/sessions/idle/empty"), 0700))
 	// A link is data: even a .git at its destination must not split idle and leave the pipe loose.
@@ -390,15 +391,21 @@ exec "$REAL" "$@"
 	for i, want := range []map[string]string{first, second, third} {
 		put := filepath.Join(t.TempDir(), "home")
 		f.must(exec.Command("rsync", "-rlpt", filepath.Join(f.to, nights[i])+"/", put+"/").Run())
-		back := func(want string) {
+		back := func(want ...string) {
 			t.Helper()
 			cmd := exec.Command("sh", "-c", strings.Join(steps, "\n"))
 			cmd.Dir = put
-			if said, err := cmd.Output(); err != nil || string(said) != want {
-				t.Errorf("put back, %s says did not come back: %q, not %q: %v", nights[i], said, want, err)
+			said, err := cmd.Output()
+			f.must(err)
+			got := strings.Split(string(said), "\n")
+			want = append(want, "") // Each name ends in a newline.
+			slices.Sort(got)
+			slices.Sort(want)
+			if !slices.Equal(got, want) {
+				t.Errorf("put back, %s says did not come back: %q, not %q", nights[i], said, want[1:])
 			}
 		}
-		back("")
+		back()
 		got := f.listing(put)
 		for name := range want {
 			if got[name] != want[name] {
@@ -411,8 +418,18 @@ exec "$REAL" "$@"
 		if s, err := os.ReadFile(filepath.Join(put, "records.db")); err != nil || !strings.HasPrefix(string(s), "SQLite") {
 			t.Errorf("the records of %s: %v", nights[i], err)
 		}
-		f.must(os.WriteFile(filepath.Join(put, "agents/bad.packed.txz"), []byte("no pack"), 0600))
-		back("./agents/bad.packed.txz\n")
+		const marker = "./machines/folders/project/worker/.git/left-out"
+		f.must(os.MkdirAll(filepath.Dir(filepath.Join(put, marker)), 0700))
+		const root, inside = "./bad.packed.txz", "./agents/bad.packed.txz"
+		for _, missing := range [][]string{{root}, {inside}, {marker}, {root, inside, marker}} {
+			for _, name := range missing {
+				f.must(os.WriteFile(filepath.Join(put, name), []byte("unreadable"), 0600))
+			}
+			back(missing...)
+			for _, name := range missing {
+				f.must(os.Remove(filepath.Join(put, name)))
+			}
+		}
 	}
 }
 
