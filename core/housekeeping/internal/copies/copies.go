@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"hash"
+	"io"
 	"io/fs"
 	"log"
 	"os"
@@ -103,16 +104,21 @@ func (c *Copies) night() error {
 	if last.Day == day {
 		return nil
 	}
-	if err := c.send(strings.TrimSpace(string(text)), day); err != nil {
+	fresh, err := c.send(strings.TrimSpace(string(text)), day)
+	if err != nil {
 		return err
+	}
+	if !fresh {
+		began = time.Time{} // We know the night, not when the earlier try began.
 	}
 	return c.store.Act(func(a *storage.Act) error { done.Put(a, only, record{Day: day, Made: began}); return nil })
 }
 
-// send makes the copy and brings it to the folder to. If the program ends, its cp
-// and rsync can go on and still write. So each try has names of its own, here and
-// there, and what cannot be removed yet is left to the next one.
-func (c *Copies) send(to, day string) error {
+// send reports whether it made the copy in to rather than found it there.
+// If the program ends, its cp and rsync can go on and still write. So each try
+// has names of its own, here and there, and what cannot be removed yet is left
+// to the next one.
+func (c *Copies) send(to, day string) (bool, error) {
 	try := strconv.FormatInt(time.Now().UnixNano(), 10)
 	machine, folder, far := strings.Cut(to, ":")
 	if !far {
@@ -128,7 +134,7 @@ func (c *Copies) send(to, day string) error {
 
 	before, err := run(ready, append(shell, folder, day, strconv.Itoa(c.free), machine)...)
 	if err != nil || before == day {
-		return err
+		return false, err
 	}
 	copies := filepath.Join(c.folder, "cache", "copy")
 	clear := func() {
@@ -139,11 +145,11 @@ func (c *Copies) send(to, day string) error {
 	clear()
 	defer clear()
 	if err := os.MkdirAll(copies, 0700); err != nil {
-		return err
+		return false, err
 	}
 	home := filepath.Join(copies, try)
 	if err := c.store.Copy(home); err != nil {
-		return err
+		return false, err
 	}
 	if err := onlyInUse(home); err != nil { // A copy that is too large is better than none.
 		log.Printf("the copy takes old versions along: %v", err)
@@ -151,11 +157,11 @@ func (c *Copies) send(to, day string) error {
 	// Git may tidy up while it is copied, and then something can be missing.
 	repositories, err := filepath.Glob(filepath.Join(home, "projects", "*.git"))
 	if err != nil {
-		return err
+		return false, err
 	}
 	for _, r := range repositories {
 		if _, err := run("", "git", "--git-dir="+r, "fsck", "--connectivity-only", "--no-dangling", "--no-progress"); err != nil {
-			return err
+			return false, err
 		}
 	}
 	if err := pack(home, filepath.Join(c.folder, "cache", "packs"), repositories); err != nil {
@@ -168,10 +174,10 @@ func (c *Copies) send(to, day string) error {
 		rsync = append(rsync, "--link-dest=../"+before)
 	}
 	if _, err := run("", append(rsync, home+"/", to+"/"+part+"/")...); err != nil {
-		return err
+		return false, err
 	}
 	_, err = run(arrived, append(shell, folder, day, part)...)
-	return err
+	return err == nil, err
 }
 
 // onlyInUse removes from the copy in home all versions but the one that current
@@ -249,7 +255,7 @@ func pack(home, cache string, repositories []string) error {
 			}
 			if packs[of] == nil {
 				packs[of] = &content{sum: sha256.New()}
-				fmt.Fprintln(packs[of].sum, packed) // Packed in another way it is another pack.
+				fmt.Fprintln(packs[of].sum, packed, "with contents") // Never reuse a metadata-only key.
 			}
 			top, p = name, packs[of]
 			p.tops = append(p.tops, name)
@@ -266,6 +272,9 @@ func pack(home, cache string, repositories []string) error {
 		fmt.Fprintf(p.sum, "%q %v\n", name, info.Mode())
 		if !d.IsDir() { // The time of a folder can be new in each copy.
 			fmt.Fprintln(p.sum, info.Size(), info.ModTime().UnixNano())
+		}
+		if info.Mode().IsRegular() {
+			return hashContents(p.sum, path, info.Size())
 		}
 		if d.Type() == fs.ModeSymlink {
 			to, err := os.Readlink(path)
@@ -307,6 +316,24 @@ func pack(home, cache string, repositories []string) error {
 		}
 	}
 	return err
+}
+
+// hashContents adds exactly the number of bytes announced by the metadata:
+// the next member begins there, whatever the file contains.
+func hashContents(sum hash.Hash, path string, size int64) error {
+	file, err := os.Open(path)
+	if err != nil {
+		return err
+	}
+	defer file.Close()
+	n, err := io.Copy(sum, file)
+	if err != nil {
+		return err
+	}
+	if n != size {
+		return fmt.Errorf("%s: read %d bytes, expected %d", path, n, size)
+	}
+	return nil
 }
 
 // hasRepositories looks for NAME/.git. A link is data to pack, not a way to
