@@ -75,6 +75,11 @@ type door struct {
 	news     chan struct{} // has room for one, so nobody waits to wake the loop
 }
 
+// Call TurnBack before opening the records. It finishes an interrupted rollback
+// and returns true if this trial has already failed. In that case return to the
+// keeper without starting work.
+func TurnBack(home string) bool { return versions.TurnBack(home) }
+
 // New makes the part. end ends the program in good order; it does not wait for
 // that, and may be called more than once.
 func New(s *storage.Store, end func()) Door {
